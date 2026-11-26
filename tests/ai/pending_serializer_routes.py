@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import ast
 from collections.abc import Iterator, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
-from inspect import getattr_static, getclosurevars, getsource, unwrap
-from textwrap import dedent
-from typing import TYPE_CHECKING, Any
+from inspect import getattr_static, isfunction, ismethod, unwrap
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from apps.ai.pending_outputs import PendingOutput, SealedOutput
 from django.core.exceptions import FieldDoesNotExist
+from django.db import connections
 from django.db.models import Model
 from django.urls import URLResolver, get_resolver
 from django.utils.regex_helper import normalize
@@ -20,6 +20,12 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.mixins import ListModelMixin
 from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSetMixin
+
+from ai.pending_serializer_flow import (
+    UnresolvedSerializerError,
+    manual_outputs,
+    pure_method,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -32,8 +38,12 @@ type Models = frozenset[type[Model]]
 type Serializer = serializers.BaseSerializer[Any]
 
 
-class UnresolvedSerializerError(AssertionError):
-    """Static inspection cannot establish this route's field bindings."""
+class _Trace(NamedTuple):
+    ancestors: tuple[type, ...] = ()
+    literal: bool = False
+
+
+_ROOT = _Trace()
 
 
 @dataclass(frozen=True)
@@ -121,14 +131,20 @@ def _models(value: object) -> Models:
 def _related(model: type[Model], attr: str) -> Models:
     # Django's reverse query name need not be the attribute DRF traverses
     # (e.g. careproposal vs careproposal_set). Never invoke a model property.
+    if attr == "pk":
+        return frozenset()
     try:
         field = model._meta.get_field(attr)
     except FieldDoesNotExist:
-        return frozenset(
+        reverse = frozenset(
             r.related_model
             for r in model._meta.related_objects
             if r.get_accessor_name() == attr
         )
+        if not reverse and getattr_static(model, attr, None) is not None:
+            msg = f"unproved model attribute {model.__name__}.{attr}"
+            raise UnresolvedSerializerError(msg) from None
+        return reverse
     if attr != field.name and attr == getattr(field, "attname", None):
         return frozenset()  # scalar FK id, not the related instance
     return _models(field.related_model)
@@ -139,8 +155,22 @@ def _source(field: Field, parents: Models, path: str, issues: set[str]) -> Model
         for model in parents:
             if issubclass(model, (PendingOutput, SealedOutput)):
                 issues.add(f"{path} -> {model.__name__}.{attr}")
-        parents = frozenset(m for p in parents for m in _related(p, attr))
+        parents = frozenset(
+            m
+            for p in parents
+            if not issubclass(p, (PendingOutput, SealedOutput))
+            for m in _related(p, attr)
+        )
     return parents  # '*' has no source_attrs: the child receives the whole input
+
+
+def _custom_leaf(field: Field, path: str, *, literal: bool) -> None:
+    method = type(field).to_representation
+    if not method.__module__.startswith("rest_framework.") and not (
+        literal and pure_method(field.to_representation)
+    ):
+        msg = f"opaque field representation at {path}"
+        raise UnresolvedSerializerError(msg)
 
 
 def _fields(
@@ -148,33 +178,46 @@ def _fields(
     parents: Models,
     path: str,
     issues: set[str],
-    ancestors: tuple[type, ...] = (),
+    trace: _Trace = _ROOT,
 ) -> None:
+    ancestors, literal = trace
     if isinstance(field, serializers.Serializer) and type(field) in ancestors:
         msg = f"recursive serializer at {path}"
         raise UnresolvedSerializerError(msg)
-    chain = (*ancestors, type(field))
+    chain = _Trace((*ancestors, type(field)), literal)
     if isinstance(
         field,
         (serializers.ListSerializer, serializers.ListField, serializers.DictField),
     ):
+        if (
+            isinstance(field, serializers.ListSerializer)
+            and type(field).to_representation
+            is not serializers.ListSerializer.to_representation
+            and not (literal and pure_method(field.to_representation))
+        ):
+            msg = f"opaque list representation at {path or '<root>'}"
+            raise UnresolvedSerializerError(msg)
         if field.child is None:
             msg = f"missing child at {path}"
             raise UnresolvedSerializerError(msg)
         _fields(field.child, parents, path, issues, chain)
     elif isinstance(field, serializers.Serializer):
         parents |= _models(getattr(getattr(field, "Meta", None), "model", None))
-        if (
-            parents
-            and type(field).to_representation
-            is not serializers.Serializer.to_representation
+        if type(
+            field
+        ).to_representation is not serializers.Serializer.to_representation and not (
+            literal and not parents and pure_method(field.to_representation)
         ):
             name = type(field).__name__
             msg = f"opaque to_representation on {name} at {path or '<root>'}"
             raise UnresolvedSerializerError(msg)
         for name, bound in field.fields.items():
             child_path = f"{path}.{name}" if path else name
-            if parents and isinstance(bound, serializers.SerializerMethodField):
+            if isinstance(bound, serializers.SerializerMethodField) and not (
+                literal
+                and not parents
+                and pure_method(getattr(field, bound.method_name))
+            ):
                 msg = f"opaque method field {child_path} on {type(field).__name__}"
                 raise UnresolvedSerializerError(msg)
             reached = _source(bound, parents, child_path, issues)
@@ -183,6 +226,7 @@ def _fields(
         msg = f"opaque serializer {type(field).__name__} at {path}"
         raise UnresolvedSerializerError(msg)
     else:
+        _custom_leaf(field, path, literal=literal)
         issues.update(
             f"{path} -> {p.__name__}.*"
             for p in parents
@@ -205,44 +249,14 @@ def _as_serializers(value: object) -> Iterator[Serializer]:
         raise UnresolvedSerializerError(msg)
 
 
-def _manual_outputs(handler: Callable[..., object]) -> Iterator[Serializer]:
-    # A @extend_schema response is not evidence about an actual `.data`
-    # projection. Resolve the constructor on the handler itself, or refuse.
-    fn = unwrap(handler)
-    refs = getclosurevars(fn)
-    names = {**refs.globals, **refs.nonlocals}
-    tree = ast.parse(dedent(getsource(fn))).body[0]
-    if not isinstance(tree, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        msg = "unknown manual serializer handler"
-        raise UnresolvedSerializerError(msg)
-    for stmt in tree.body:
-        for access in ast.walk(stmt):
-            if not isinstance(access, ast.Attribute) or access.attr != "data":
-                continue
-            expr = access.value
-            if isinstance(expr, ast.Name) and expr.id == "request":
-                continue  # inbound Request.data is not serializer output
-            cls = (
-                names.get(expr.func.id)
-                if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name)
-                else None
-            )
-            if not isinstance(cls, type) or not issubclass(
-                cls, serializers.BaseSerializer
-            ):
-                msg = "cannot resolve manual serializer producing .data"
-                raise UnresolvedSerializerError(msg)
-            yield cls()
-
-
-def _manual(view: object, action: str, method: str) -> Iterator[Serializer]:
+def _manual(
+    view: object, action: str, method: str, *, concrete: bool
+) -> Iterator[Serializer]:
     # Plain APIViews don't implement get_serializer. Inspect serializer objects
     # referenced by the bound handler, as well as its explicit per-method DTO
     # response contract (some handlers build dicts, not serializer instances).
     handler = getattr(view, action)
     schema_class = getattr(handler, "kwargs", {}).get("schema")
-    concrete = list(_manual_outputs(handler))
-    yield from concrete
     if schema_class is None:
         if concrete:
             return
@@ -268,7 +282,9 @@ def _manual(view: object, action: str, method: str) -> Iterator[Serializer]:
     yield from _as_serializers(schema.get_response_serializers())
 
 
-def _selected(view: object, action: str, method: str) -> Iterator[Serializer]:
+def _selected(
+    view: object, action: str, method: str, *, concrete: bool
+) -> Iterator[Serializer]:
     getter = getattr(view, "get_serializer_class", None)
     direct = getattr(view, "serializer_class", None)
     factory = getattr(view, "get_serializer", None)
@@ -291,7 +307,7 @@ def _selected(view: object, action: str, method: str) -> Iterator[Serializer]:
             raise UnresolvedSerializerError(msg)
         yield selected
     else:
-        yield from _manual(view, action, method)
+        yield from _manual(view, action, method, concrete=concrete)
 
 
 def _inputs(view: object) -> Models:
@@ -331,12 +347,30 @@ def _routes(
 
 
 def _audit(view: object, action: str, method: str) -> set[str]:
+    handler = getattr(view, action) if action else view
+    protocol = _uses_serializers(view, type(view))
+    issues: set[str] = set()
+    concrete = False
+    if isfunction(handler) or ismethod(handler):
+        # Framework defaults use the actual factory and queryset below; a custom
+        # action can use *other* serializers regardless of its view's base.
+        fn = unwrap(handler)
+        for binding in manual_outputs(fn, strict=protocol, owner=type(view)):
+            _fields(
+                binding.serializer(many=binding.many),
+                binding.models,
+                "",
+                issues,
+                _Trace(literal=binding.literal),
+            )
+            concrete = True
+    if not protocol:
+        return issues
     parents = _inputs(view)
-    picked = list(_selected(view, action, method))
-    if not picked:
+    picked = list(_selected(view, action, method, concrete=concrete))
+    if not picked and not concrete:
         msg = "no statically resolvable serializer"
         raise UnresolvedSerializerError(msg)
-    issues: set[str] = set()
     for serializer in picked:
         _fields(serializer, parents, "", issues)
     return issues
@@ -378,9 +412,7 @@ def _at_route(
 ) -> Iterator[str]:
     cls = getattr(callback, "cls", getattr(callback, "view_class", None))
     target = cls or callback
-    if not _uses_serializers(target, cls):
-        return  # ordinary Django route with no DRF binding
-    label = f"{path} {target.__qualname__}"
+    label = f"{path} {getattr(target, '__qualname__', type(target).__name__)}"
     try:
         if cls is None:
             for issue in sorted(_audit(callback, "", "")):
@@ -392,7 +424,8 @@ def _at_route(
         actions = getattr(callback, "actions", None)
         methods = list(_routed_actions(callback, cls, kwargs))
         if not methods:
-            yield f"{label}: unresolved serializer (no resolved output action)"
+            if _uses_serializers(target, cls):
+                yield f"{label}: unresolved serializer (no resolved output action)"
             return
         for method, action in methods:
             label = f"{path} {cls.__qualname__}.{action} ({method.upper()})"
@@ -413,9 +446,17 @@ def _at_route(
 
 def resolved_serializer_violations() -> list[str]:
     found: list[str] = []
-    for path, callback, defaults in _routes(get_resolver().url_patterns):
-        try:
-            found.extend(_at_route(path, callback, defaults))
-        except UnresolvedSerializerError as exc:
-            found.append(str(exc))
+
+    def deny_sql(*_args: object) -> None:
+        msg = "serializer resolution attempted a database query"
+        raise UnresolvedSerializerError(msg)
+
+    with ExitStack() as stack:
+        for alias in connections:
+            stack.enter_context(connections[alias].execute_wrapper(deny_sql))
+        for path, callback, defaults in _routes(get_resolver().url_patterns):
+            try:
+                found.extend(_at_route(path, callback, defaults))
+            except UnresolvedSerializerError as exc:
+                found.append(str(exc))
     return found

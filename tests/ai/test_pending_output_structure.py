@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from ai.pending_boundary_inventory import (
     violations,
 )
 from ai.pending_declarations import framework_classes
+from ai.pending_manual_declarations import opaque_shapes
 from ai.pending_serializer_routes import resolved_serializer_violations
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,6 +45,7 @@ def test_pending_models_have_only_one_data_access_boundary() -> None:
         if "migrations" not in p.parts and p != Path(spec.origin)
     ]
     families = framework_classes(p.read_text() for p in paths)
+    manual_shapes = opaque_shapes(ast.parse(p.read_bytes()) for p in paths)
     processors = {
         s
         for engine in settings.TEMPLATES
@@ -58,6 +61,7 @@ def test_pending_models_have_only_one_data_access_boundary() -> None:
                 p.read_text(),
                 declared,
                 project_families=families,
+                manual_shapes=manual_shapes,
                 processors=frozenset(
                     s.rsplit(".", 1)[1]
                     for s in processors

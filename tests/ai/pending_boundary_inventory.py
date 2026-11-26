@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from django.apps import apps
 
 from ai.pending_declarations import declarative_bindings
+from ai.pending_manual_declarations import manual_violations
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -723,6 +724,7 @@ def violations(
     *,
     processors: frozenset[str] = frozenset(),
     project_families: frozenset[str] = frozenset(),
+    manual_shapes: tuple[frozenset[str], frozenset[str]] = (frozenset(), frozenset()),
 ) -> set[tuple[int, str]]:
     """Flag independent ORM/SQL reads and generic model serialization.
 
@@ -745,6 +747,7 @@ def violations(
         and _leaf(node.annotation) in names
     }
     bad = _direct_field_projections(tree, spec.fields, names)
+    bad |= manual_violations(tree, manual_shapes)
     bad |= _raw_projection_signatures(tree, spec, names)
     bad |= permit_issuance(source, spec)
     bad |= declarative_bindings(
