@@ -150,15 +150,19 @@ def test_allocation_refuses_to_adopt_existing_content(tmp_path: Path) -> None:
 def test_foreign_ignored_tree_in_other_scratch_refuses_first_effect(
     tmp_path: Path,
 ) -> None:
-    census = allocate_census({tmp_path: {}})
-    marker = tmp_path / "temp" / "other" / ".omo" / "foreign"
+    # The autouse synthetic secret store owns other files in tmp_path; it
+    # must not be enrolled in this test's disposable scratch.
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    census = allocate_census({scratch: {}})
+    marker = scratch / "temp" / "other" / ".omo" / "foreign"
     marker.parent.mkdir(parents=True)
     _ = marker.write_bytes(b"preserve from recursive removal")
     with pytest.raises(RetirementRefusedError, match="foreign retirement entry"):
         retire_after_census(
-            [tmp_path],
+            [scratch],
             census,
             [RetirementStep(lambda: pytest.fail("first effect reached"))],
-            scratch=tmp_path,
+            scratch=scratch,
         )
     assert marker.read_bytes() == b"preserve from recursive removal"

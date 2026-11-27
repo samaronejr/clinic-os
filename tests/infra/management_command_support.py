@@ -5,6 +5,7 @@ import os
 import pty
 import secrets
 import selectors
+import signal
 import sys
 import time
 from contextlib import suppress
@@ -19,6 +20,10 @@ if TYPE_CHECKING:
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 COMMAND_TIMEOUT_SECONDS = 20.0
+
+
+class CommandCancelledError(Exception):
+    """The owning test released the gate and cancelled its PTY commands."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,11 +62,62 @@ def wait_for_totp_commit(
             raise AssertionError(message)
 
 
+def _read_pty(
+    selector: selectors.BaseSelector,
+    master_fd: int,
+    cancellation_fd: int | None,
+    pending: list[tuple[str, str]],
+) -> bytearray:
+    output = bytearray()
+    deadline = time.monotonic() + COMMAND_TIMEOUT_SECONDS
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            message = "management command timed out"
+            raise AssertionError(message)
+        ready = selector.select(remaining)
+        if any(key.fd == cancellation_fd for key, _ in ready):
+            raise CommandCancelledError
+        if not ready:
+            continue
+        try:
+            chunk = os.read(master_fd, 4096)
+        except OSError as error:
+            if error.errno == errno.EIO:
+                break
+            raise
+        if not chunk:
+            break
+        output.extend(chunk)
+        if pending and pending[0][0].encode() in output:
+            _, response = pending.pop(0)
+            os.write(master_fd, response.encode() + b"\n")
+    return output
+
+
+def _wait_for_child(pid: int, cancellation_fd: int) -> None:
+    """A child that closes its PTY early must remain cancellable until it exits."""
+    child_fd = os.pidfd_open(pid)
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(child_fd, selectors.EVENT_READ)
+            selector.register(cancellation_fd, selectors.EVENT_READ)
+            ready = selector.select(COMMAND_TIMEOUT_SECONDS)
+            if any(key.fd == cancellation_fd for key, _ in ready):
+                raise CommandCancelledError
+            if not ready:
+                message = "management command did not exit after closing its PTY"
+                raise AssertionError(message)
+    finally:
+        os.close(child_fd)
+
+
 def run_management_command(
     arguments: tuple[str, ...],
     *,
     database_url: str,
     hidden_responses: tuple[tuple[str, str], ...],
+    cancellation_fd: int | None = None,
 ) -> CommandResult:
     pid, master_fd = pty.fork()
     if pid == 0:
@@ -72,38 +128,27 @@ def run_management_command(
         argv = (sys.executable, str(PROJECT_ROOT / "manage.py"), *arguments)
         os.execve(sys.executable, argv, environment)  # noqa: S606
 
-    output = bytearray()
-    pending = list(hidden_responses)
-    deadline = time.monotonic() + COMMAND_TIMEOUT_SECONDS
     selector = selectors.DefaultSelector()
-    selector.register(master_fd, selectors.EVENT_READ)
+    reaped = False
     try:
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                os.close(master_fd)
-                _, status = os.waitpid(pid, 0)
-                message = f"management command timed out with {status}"
-                raise AssertionError(message)
-            if not selector.select(remaining):
-                continue
-            try:
-                chunk = os.read(master_fd, 4096)
-            except OSError as error:
-                if error.errno == errno.EIO:
-                    break
-                raise
-            if not chunk:
-                break
-            output.extend(chunk)
-            if pending and pending[0][0].encode() in output:
-                _, response = pending.pop(0)
-                os.write(master_fd, response.encode() + b"\n")
+        selector.register(master_fd, selectors.EVENT_READ)
+        if cancellation_fd is not None:
+            selector.register(cancellation_fd, selectors.EVENT_READ)
+        output = _read_pty(selector, master_fd, cancellation_fd, list(hidden_responses))
+        if cancellation_fd is not None:
+            _wait_for_child(pid, cancellation_fd)
+        _, status = os.waitpid(pid, 0)
+        reaped = True
     finally:
         selector.close()
         with suppress(OSError):
             os.close(master_fd)
-    _, status = os.waitpid(pid, 0)
+        if not reaped:
+            # This caller alone can reap this specific fork; its PID cannot
+            # be reassigned before waitpid. Never signal a name or a group.
+            with suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
     return CommandResult(
         exit_code=os.waitstatus_to_exitcode(status),
         output=output.decode("utf-8", errors="replace"),

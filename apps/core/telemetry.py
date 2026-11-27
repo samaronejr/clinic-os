@@ -56,6 +56,7 @@ from opentelemetry.sdk.trace.export import (
 from opentelemetry.trace import Link, Status
 from sentry_sdk import consts as sentry_consts
 
+from apps.ai import request_scope
 from apps.ai.contracts import PURPOSES
 
 if TYPE_CHECKING:
@@ -77,6 +78,7 @@ logger = logging.getLogger(__name__)
 LOG_MESSAGE_ALLOWLIST: Final = frozenset(
     {
         "http request",
+        "pending output read denied",
         "telemetry span export failed",
         "provider probe refused: unregistered capability",
         "prescription signature dispatch failed",
@@ -1317,6 +1319,7 @@ class TelemetryMiddleware:
         """Store the downstream handler."""
         self.get_response = get_response
 
+    @request_scope.guard_response
     def __call__(self, request: HttpRequest) -> HttpResponseBase:
         """Wrap the request in telemetry context; never blocks the response."""
         request_id = _inbound_request_id(request)

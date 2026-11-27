@@ -21,6 +21,8 @@ def test_pending_read_census_observes_three_refusal_paths(
 ) -> None:
     symbols = {
         "apps.ai.pending_access._command_record",
+        "apps.ai.pending_access.require_projection",
+        "apps.ai.request_scope.restricted_scope",
         "apps.ai.care_views._preview",
         "apps.ai.pending_outputs.ai_pending_visible",
         "apps.ai.pending_outputs.decisions_visible",

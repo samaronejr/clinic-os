@@ -203,6 +203,32 @@ def artifact_selector(*, clinic_id: UUID, artifact_id: UUID) -> PendingKey[AIArt
     return PendingKey(AIArtifact, artifact.pk)
 
 
+def output_selector(*, clinic_id: UUID, invocation_id: UUID) -> PendingKey[AIArtifact]:
+    """Resolve only the output key; do not dereference a cached provenance relation."""
+    output = (
+        pending_rows(AIArtifact)
+        .filter(clinic_id=clinic_id, invocation_id=invocation_id, kind="output")
+        .values_list("pk", flat=True)
+        .first()
+    )
+    if output is None:
+        raise GatewayRefusedError(reason="authority_revoked")
+    return artifact_selector(clinic_id=clinic_id, artifact_id=output)
+
+
+def read_invocation_output(*, clinic_id: UUID, invocation_id: UUID) -> str:
+    """Project a completion by its current consent-filtered selector."""
+    selector = output_selector(clinic_id=clinic_id, invocation_id=invocation_id)
+
+    def project(batch: RenderSelection) -> str:
+        checked = batch.get(selector)
+        if checked is None:
+            raise GatewayRefusedError(reason="authority_revoked")
+        return artifact_content(checked)
+
+    return ai_pending_visible((selector,), project, clinic_id=clinic_id)
+
+
 def artifact_content(checked: VisiblePending[AIArtifact]) -> str:
     """Read only the fresh ciphertext projection, never the initial instance."""
     current = checked.record

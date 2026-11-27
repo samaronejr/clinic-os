@@ -10858,6 +10858,20 @@
       "reason": "The Finance decision oracle observes the post-lock command instance refresh under its real clinic and RLS scope, rejects an independent manager read, and verifies the actual decision through the typed projection."
     },
     {
+      "symbol": "apps.ai.pending_access.require_projection",
+      "signals": ["scope_name"],
+      "kind": "direct",
+      "probes": ["apps.ai.pending_access.require_projection#cut1"],
+      "reason": "The executed request projection oracle checks an unreviewed refusal, admission by the actual resolved clinic review callback, and denial of an unissued record."
+    },
+    {
+      "symbol": "apps.ai.request_scope.restricted_scope",
+      "signals": ["scope_name"],
+      "kind": "direct",
+      "probes": ["apps.ai.request_scope.restricted_scope#cut1"],
+      "reason": "The executed oracle enters new real request scopes, verifies denial sticks to the affected scope, then proves independent review admission is not raw row authority."
+    },
+    {
       "symbol": "apps.ai.pending_outputs.install_pending_access",
       "signals": ["scope_name"],
       "kind": "data_operation",
@@ -11125,6 +11139,7 @@
     "apps.ai.owner.set_global_switch#cut1",
     "apps.ai.owner.transition_model#cut1",
     "apps.ai.pending_access._command_record#cut1",
+    "apps.ai.pending_access.require_projection#cut1",
     "apps.ai.pending_outputs._export_page#cut1",
     "apps.ai.pending_outputs.ai_pending_visible#cut1",
     "apps.ai.pending_outputs.archive_current#cut1",
@@ -11137,6 +11152,7 @@
     "apps.ai.policy.organization_policy#cut1",
     "apps.ai.policy.rollout_approval#cut1",
     "apps.ai.proposals.propose_action#cut1",
+    "apps.ai.request_scope.restricted_scope#cut1",
     "apps.ai.revenue_sources._guide_context#cut1",
     "apps.ai.services.invoke#cut1",
     "apps.ai.tasks.run_agent#cut1",

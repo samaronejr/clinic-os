@@ -30,7 +30,7 @@ from apps.ai.action_payload import parse_payload
 from apps.ai.action_validation import authority_snapshot, database_time
 from apps.ai.agent_policies import CARE_TOOLS
 from apps.ai.approvals import approve_action
-from apps.ai.artifacts import create_input, input_for, read_artifact
+from apps.ai.artifacts import create_input, input_for, read_invocation_output
 from apps.ai.care_contracts import CareRequest, parse_request, validate_reply
 from apps.ai.care_models import CareProposal
 from apps.ai.care_sources import (
@@ -349,7 +349,9 @@ def collect_care_coordination(*, clinic_id: UUID, invocation_id: UUID) -> CareBu
     ):
         return CareBundle("stale", invocation.pk, plan.pk)
     try:
-        output = read_artifact(clinic_id=clinic_id, artifact_id=invocation.output.pk)
+        output = read_invocation_output(
+            clinic_id=clinic_id, invocation_id=invocation.pk
+        )
         items = _store(invocation=invocation, request=request, plan=plan, output=output)
     except (GatewayAccessDeniedError, GatewayInputError):
         return CareBundle("unavailable", invocation.pk, plan.pk)

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from time import monotonic_ns
 from typing import TYPE_CHECKING
 
+from apps.ai import request_scope
 from apps.ai.adapters import provider_for
 from apps.ai.artifacts import input_for
 from apps.ai.brief_contracts import SCHEMA
@@ -154,6 +155,11 @@ class GatewayActionAdapter:
             clinic_id=operation.clinic_id,
             user_id=operation.actor_id,
         )
+        scope = request_scope.current()
+        if scope is not None and scope.access == "worker":
+            if (scope.operation, scope.clinic) != (operation.pk, operation.clinic_id):
+                raise AITransportError
+            scope.input_ref = invocation.inputs_ref_id
         with workflow(operation.clinic_id):
             source = input_for(
                 clinic_id=operation.clinic_id,

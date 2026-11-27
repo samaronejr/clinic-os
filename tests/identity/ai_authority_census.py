@@ -12,16 +12,19 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from apps.ai import request_scope
 from apps.ai.action_contracts import ActionAccessDeniedError
 from apps.ai.approvals import reject_action
 from apps.ai.contracts import GatewayAccessDeniedError, Purpose
 from apps.ai.models import ActionProposal, AIArtifact
-from apps.ai.pending_access import PendingReadOutsideVisibilityError
+from apps.ai.pending_access import PendingReadOutsideVisibilityError, require_projection
 from apps.ai.pending_outputs import RenderSelection, ai_pending_visible, key
 from apps.ai.revenue_cycle import _reference
 from apps.identity import stepup
 from django.conf import settings
 from django.db import connections, transaction
+from django.test import RequestFactory
+from django.urls import resolve, reverse
 from psycopg import sql
 
 from ai import (
@@ -110,6 +113,27 @@ def _retained_finance_reference(world: RevenueWorld) -> None:
             )
 
 
+def _request_projection_admission() -> None:
+    clinic = uuid4()
+    request = RequestFactory().get(reverse("ai:care-coordination", args=[clinic]))
+    match = resolve(request.path_info)
+    request.resolver_match = match
+    with request_scope.restricted_scope() as unreviewed:
+        with pytest.raises(PendingReadOutsideVisibilityError):
+            require_projection()
+        assert unreviewed.refused
+    with request_scope.restricted_scope() as reviewed:
+        request_scope.bind_view(request, match.func, match.kwargs)
+        require_projection()
+        assert reviewed.clinic == clinic
+        # The matched callback admits only typed projections, not this
+        # arbitrary, unissued object, even inside the same clinic.
+        unissued = AIArtifact(pk=uuid4())
+        with pytest.raises(PendingReadOutsideVisibilityError):
+            _ = unissued.kind
+        assert reviewed.refused
+
+
 def exercise_pending_read_authority(
     proofs: _ProofRecorder,
     graph: Callable[[], RbacGraph],
@@ -117,6 +141,10 @@ def exercise_pending_read_authority(
     secret_root: Path,
 ) -> None:
     """Exercise the checked display and the independent command-side reselect."""
+    proofs.run(
+        "Request scope refuses unreviewed and unissued output",
+        _request_projection_admission,
+    )
     with patch.context() as local:
         local.setattr(settings, "INSURANCE_SYNTHETIC_ENABLED", True)
         finance = finance_setup._get_wrapped_function()(graph())

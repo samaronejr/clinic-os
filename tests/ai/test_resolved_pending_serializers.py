@@ -67,7 +67,7 @@ class RoutedSet(viewsets.ReadOnlyModelViewSet[Any]):
 def _guard(callback: Callable[..., HttpResponseBase]) -> None:
     routes = (path("probe/", include([path("preview/", callback)])),)
     with override_settings(ROOT_URLCONF=routes):
-        structure.test_pending_models_have_only_one_data_access_boundary()
+        structure.assert_fixture_lint()
 
 
 @pytest.mark.parametrize(
@@ -214,7 +214,7 @@ def test_reachable_detail_selector_cannot_hide_behind_empty_kwargs(
         with pytest.raises(
             AssertionError, match=r"Detail\.retrieve .*unresolved serializer"
         ) as exc:
-            structure.test_pending_models_have_only_one_data_access_boundary()
+            structure.assert_fixture_lint()
     assert (
         "URL capture 'pk'" if by_value else "detail selector cannot resolve"
     ) in str(exc.value)

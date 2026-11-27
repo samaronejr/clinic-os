@@ -19,6 +19,7 @@ import rfc8785
 from django.db import DatabaseError, connection, transaction
 from django.db.models.functions import Now
 
+from apps.ai import request_scope
 from apps.ai.pending_outputs import ai_pending_visible, sealed_part_key
 from apps.audit.services import record_phase1_event
 from apps.comms.models import IntegrationOperation
@@ -572,6 +573,10 @@ def download_export_part(
         expires_at__gt=Now(),
     ).first()
     if job is None or part > job.part_count:
+        raise InteropAccessDeniedError
+    if request_scope.current() is not None and job.pending_origins != []:
+        # Ready archive origins are immutable. A general download endpoint is
+        # not a pending-output review surface, even when consent is current.
         raise InteropAccessDeniedError
     selector = sealed_part_key(
         OrganizationExportPart,

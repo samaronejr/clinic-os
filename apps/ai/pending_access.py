@@ -17,12 +17,13 @@ from threading import get_ident
 from typing import TYPE_CHECKING, Any, Protocol, Self, cast, overload, override
 
 from django.apps import apps
-from django.core.exceptions import EmptyResultSet
+from django.core.exceptions import EmptyResultSet, PermissionDenied
 from django.db import connections, models
 from django.db.backends.signals import connection_created
 from django.db.models.fields.related_descriptors import ForeignKeyDeferredAttribute
 from django.db.models.fields.reverse_related import ForeignObjectRel
 
+from apps.ai import request_scope
 from apps.ai.contracts import GatewayAccessDeniedError
 from apps.consent.decision_fence import (
     clinic_marker,
@@ -39,11 +40,12 @@ if TYPE_CHECKING:
     from django.db.models.options import Options
 
 
-class PendingReadOutsideVisibilityError(RuntimeError):
+class PendingReadOutsideVisibilityError(PermissionDenied, RuntimeError):
     """A renderer attempted an independent pending read behind the consent fence."""
 
     def __init__(self) -> None:
         """Never include record identities, protected values or generated SQL."""
+        request_scope.note_denial()
         super().__init__("pending output requires typed visibility")
 
 
@@ -51,9 +53,14 @@ class _Lease:
     def __init__(self) -> None:
         self.thread = get_ident()
         self.open = True
+        self.scope = request_scope.current()
 
     def live(self) -> bool:
-        return self.open and self.thread == get_ident()
+        return (
+            self.open
+            and self.thread == get_ident()
+            and self.scope is request_scope.current()
+        )
 
 
 _loading: ContextVar[_Lease | None] = ContextVar("pending_batch_load", default=None)
@@ -167,15 +174,38 @@ def project_instances(
 
 
 def _restricted() -> bool:
-    if not decision_fenced():
+    scope = request_scope.current()
+    if scope is not None and (not scope.live or scope.refused):
+        return True
+    if scope is None and not decision_fenced():
         return False
     loading = _loading.get()
     return not (loading is not None and loading.live())
 
 
+def require_projection(*, sealed: bool = False, worker: bool = False) -> None:
+    """Only a reviewed handler can issue output, even through a legitimate helper."""
+    scope = request_scope.current()
+    if scope is not None and (
+        not scope.live
+        or scope.refused
+        or not (
+            scope.access == "review"
+            or (sealed and scope.access == "sealed")
+            or (worker and scope.access == "worker" and scope.input_ref is not None)
+        )
+    ):
+        raise PendingReadOutsideVisibilityError
+
+
 def _check_instance(instance: models.Model) -> None:
     frame = vars(_state(instance)).get("pending_frame")
     if frame is not None:
+        require_projection(
+            sealed=metadata(type(instance)).label_lower
+            == "interop.organizationexportpart",
+            worker=True,
+        )
         current = _issued.get()
         if (
             not frame.live()
@@ -193,7 +223,20 @@ def _check_instance(instance: models.Model) -> None:
 def workflow(clinic_id: UUID) -> Iterator[None]:
     """Bound command queries, never arbitrary ORM queries or cached relations."""
     parent = _workflow.get()
-    if parent is not None and parent.live() and parent.clinic == clinic_id:
+    scope = request_scope.current()
+    if scope is not None and (
+        not scope.live
+        or scope.refused
+        or scope.access not in {"review", "source", "worker"}
+        or scope.clinic != clinic_id
+    ):
+        raise PendingReadOutsideVisibilityError
+    if (
+        parent is not None
+        and parent.live()
+        and parent.clinic == clinic_id
+        and parent.scope is scope
+    ):
         yield
         return
     lease = _Workflow(clinic_id)
@@ -217,8 +260,13 @@ def clinic_workflow[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
     return run
 
 
-def _marker(lease: _Workflow, using: str) -> object | None:
-    if not decision_fenced():
+def _marker(
+    lease: _Workflow, using: str, *, previously_fenced: bool = False
+) -> object | None:
+    # Request scope restricts *who* may read. It must not start the final
+    # shared lock during preliminary, RLS-scoped discovery: a withdrawal
+    # must still be able to commit before the presenter reselects its rows.
+    if not previously_fenced and not decision_fenced():
         return None
     marker = clinic_marker(lease.clinic, using)
     if marker is None:
@@ -237,6 +285,9 @@ def _bind(lease: _Workflow, row: models.Model, stamp: object | None) -> None:
     ):
         return
     lease.records[id(row)] = (row, stamp)
+    if lease.scope is not None and lease.scope.access in {"source", "worker"}:
+        # Prefetching does not authorize a different output or a sibling job.
+        return
     for linked in _state(row).fields_cache.values():
         if (
             isinstance(linked, models.Model)
@@ -247,13 +298,17 @@ def _bind(lease: _Workflow, row: models.Model, stamp: object | None) -> None:
 
 def _command_record(row: models.Model) -> bool:
     lease = _workflow.get()
-    if lease is None or not lease.live():
+    scope = request_scope.current()
+    if lease is None or not lease.live() or lease.scope is not scope:
+        return False
+    if scope is not None and (not scope.live or scope.refused):
         return False
     owned = lease.records.get(id(row))
     if owned is None or owned[0] is not row:
         return False
     db = _state(row).db or "default"
-    stamp = _marker(lease, db)
+    # Never downgrade a row whose issuing fence has since rolled back.
+    stamp = _marker(lease, db, previously_fenced=owned[1] is not None)
     if owned[1] is not stamp:
         # The first lock was acquired after the original command lookup (or
         # rolled back to a savepoint). Re-read this exact row under FORCE RLS;
@@ -287,9 +342,21 @@ class CommandRows[M: models.Model](models.QuerySet[M]):
         # Django query.chain() copies per-query state when filters are cloned.
         lease = _workflow.get()
         bound: object = vars(self.query).get("pending_lease")
-        if lease is None or not lease.live() or bound is not lease:
+        scope = request_scope.current()
+        if (
+            lease is None
+            or not lease.live()
+            or bound is not lease
+            or lease.scope is not scope
+            or (scope is not None and (not scope.live or scope.refused))
+        ):
             raise PendingReadOutsideVisibilityError
-        stamp = _marker(lease, self.db)
+        stamp = _marker(
+            lease,
+            self.db,
+            previously_fenced=self._result_cache is not None
+            and vars(self).get("pending_snapshot") is not None,
+        )
         with _construction():
             # Do not re-label scalars (or instances) cached before a fence was
             # acquired or rolled back as if they came from the new snapshot.
@@ -382,7 +449,19 @@ def command_rows[M: models.Model](
         model=qs.model, query=qs.query.chain(), using=qs.db
     )
     vars(bound.query)["pending_lease"] = lease
-    return bound.filter(**{clinic_field: lease.clinic})
+    query = bound.filter(**{clinic_field: lease.clinic})
+    scope = request_scope.current()
+    if scope is not None and scope.access == "source":
+        if metadata(qs.model).label_lower != "ai.aiartifact":
+            raise PendingReadOutsideVisibilityError
+        return query.filter(kind="input")
+    if (
+        scope is not None
+        and scope.access == "worker"
+        and metadata(qs.model).label_lower == "ai.aiartifact"
+    ):
+        return query.filter(pk=scope.input_ref, kind="input")
+    return query
 
 
 class _Descriptor(Protocol):
@@ -403,6 +482,9 @@ class _ProtectedAttribute:
         if instance is None:
             return self.original.__get__(None, owner)
         if self.relation and _restricted():
+            scope = request_scope.current()
+            if scope is not None and scope.access in {"source", "worker"}:
+                raise PendingReadOutsideVisibilityError
             # An admitted parent never implicitly admits its related model,
             # even when select_related/prefetch populated the relation cache.
             if not _command_record(instance):
@@ -461,6 +543,10 @@ def _guard_sql(
 ) -> object:
     if _restricted() and _inventory.identifiers is not None:
         statement = str(sql)
+        if request_scope.current() is not None and re.search(
+            r"\binterop_export_rows\b", statement, re.IGNORECASE
+        ):
+            raise PendingReadOutsideVisibilityError
         if _inventory.identifiers.search(statement) and not (
             statement.startswith(("UPDATE ", "INSERT INTO ", "DELETE FROM "))
             and not re.search(

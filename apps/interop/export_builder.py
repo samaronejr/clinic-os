@@ -63,6 +63,20 @@ ZIP_DATE: Final = (1980, 1, 1, 0, 0, 0)
 ATTACHMENT_RELATION: Final = "ehr_clinicalattachment"
 _FORMULA_PREFIXES: Final = ("=", "+", "-", "@", "\t", "\r")
 _TEXT_TYPES: Final = frozenset({"text"})
+_REJECTION_HISTORY: Final = frozenset(
+    {
+        "id",
+        "organization_id",
+        "clinic_id",
+        "job_id",
+        "position",
+        "status",
+        "reviewed_by_id",
+        "reviewed_at",
+        "observation_id",
+        "created_at",
+    }
+)
 AUTHORITY_REVOKED: Final = "authority_revoked"
 DECRYPT_FAILED: Final = "decrypt_failed"
 ATTACHMENT_UNAVAILABLE: Final = "attachment_unavailable"
@@ -124,6 +138,10 @@ def _decode_envelope(column: Column, value: object) -> object:
 
 def _readable(dataset: Dataset, row: dict[str, object]) -> dict[str, object]:
     """Decrypt envelopes and encode other bytes, inside the tenant transaction."""
+    if dataset.relation == "ai_extractioncandidate" and row.get("status") == "rejected":
+        # Export the clinician's decision, not the proposal they discarded.
+        # Remove its encrypted envelope before decoding either archive format.
+        row = {name: value for name, value in row.items() if name in _REJECTION_HISTORY}
     columns = {column.name: column for column in dataset.columns}
     result: dict[str, object] = {}
     for name, value in row.items():

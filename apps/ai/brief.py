@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Literal
 
 from django.db import transaction
 
+from apps.ai import request_scope
 from apps.ai.artifacts import (
     ArtifactProjection,
     artifact_content,
@@ -20,6 +21,7 @@ from apps.ai.brief_contracts import (
     ChartRequest,
     parse_request,
     question_topic,
+    selected_sources,
     validate_reply,
 )
 from apps.ai.chart_authority import visit_permission
@@ -189,6 +191,28 @@ def prepare_chart_turn(
         return Brief("generating", invocation_id)
     if invocation.status != "succeeded":
         return Brief("unavailable")
+    scope = request_scope.current()
+    if scope is not None and scope.access == "source":
+        # The non-decision chart drawer may show independently authorized chart
+        # facts, never read the generated reply or use it to select a field.
+        current = assemble_context(clinic_id=clinic_id, enrollment_id=enrolled)
+        references = selected_sources(request)
+        sources = tuple(
+            item for item in current.sources if item.reference() in references
+        )
+        return Brief(
+            "ready",
+            invocation_id,
+            "sources" if sources else "not_found",
+            ChartBatch(
+                sources,
+                tuple(
+                    (section, state)
+                    for section, state in current.chart.coverage
+                    if request.topic in {"brief", section}
+                ),
+            ),
+        )
     try:
         selector = artifact_selector(
             clinic_id=clinic_id, artifact_id=invocation.output.pk

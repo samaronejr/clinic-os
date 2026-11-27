@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ from django.db import connection, transaction
 
 from database_urls import database_url_for_name
 from infra.management_command_support import (
-    COMMAND_TIMEOUT_SECONDS,
+    CommandCancelledError,
     CommandResult,
     generated_password,
     run_management_command,
@@ -162,12 +163,48 @@ def _wait_for_both_commands(
 ) -> None:
     # Each autocommit statement takes a fresh activity snapshot. Elapsed time
     # can only fail this test; it cannot establish that a command is waiting.
-    deadline = time.monotonic() + COMMAND_TIMEOUT_SECONDS
+    deadline = time.monotonic() + 10
     expected = set(labels)
     while {label for label, _ in _gate_waiters(observer, holder, labels)} != expected:
         if time.monotonic() >= deadline:
             message = "both lifecycle commands did not reach the held advisory lock"
             raise AssertionError(message)
+
+
+def _finish_workers(
+    workers: tuple[threading.Thread, threading.Thread],
+    cancel_read: int,
+    cancel_write: int,
+    *,
+    observed: bool,
+    fault: BaseException | None,
+) -> None:
+    try:
+        # On error the holder has already rolled its transaction back.
+        # On success both processes must finish the real provision command.
+        if not observed or fault is not None:
+            os.close(cancel_write)
+            cancel_write = -1
+        started = [worker for worker in workers if worker.ident is not None]
+        for worker in started:
+            worker.join(timeout=10)
+        alive = [worker for worker in started if worker.is_alive()]
+        if alive and cancel_write >= 0:
+            os.close(cancel_write)
+            cancel_write = -1
+        for worker in alive:
+            worker.join(timeout=10)
+        survivors = [worker for worker in started if worker.is_alive()]
+        assert not survivors, "lifecycle worker was not reaped"
+        assert not alive, "lifecycle workers did not exit after gate release"
+        assert len(started) == len(workers), "not all command workers started"
+        if not observed:
+            message = "both command workers were not observed before release"
+            raise AssertionError(message) from fault
+    finally:
+        if cancel_write >= 0:
+            os.close(cancel_write)
+        os.close(cancel_read)
 
 
 def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
@@ -189,16 +226,19 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
         username: str,
         password: str,
     ) -> None:
-        results.append(
-            run_management_command(
+        try:
+            result = run_management_command(
                 _arguments(setup, target_id, username),
                 database_url=_command_url(database_url, target_id),
+                cancellation_fd=cancel_read,
                 hidden_responses=(
                     ("Authentication code: ", setup.token),
                     ("Password: ", password),
                 ),
             )
-        )
+        except CommandCancelledError:
+            return
+        results.append(result)
 
     email_gate = next(
         key
@@ -216,6 +256,10 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
             args=(second, second_target, "Synthetic.Race.B", second_password),
         ),
     )
+    # One level-triggered EOF wakes both selectors, including a worker which
+    # registers after the observer fails. No sleep or PID discovery is needed.
+    cancel_read, cancel_write = os.pipe()
+    observed = False
     try:
         with psycopg.connect(database_url) as gate_connection:
             gate_connection.execute(
@@ -231,17 +275,18 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
                 blocked = _gate_waiters(observer, holder, labels)
                 assert {label for label, _ in blocked} == set(labels)
                 assert len({pid for _, pid in blocked}) == len(labels)
+                observed = True
             assert _device_consumed(database_url, first)
             assert _device_consumed(database_url, second)
             assert results == []
             assert all(worker.is_alive() for worker in workers)
             gate_connection.commit()
     finally:
-        # Even a failed observation must release the gate before joining.
-        for worker in workers:
-            if worker.ident is not None:
-                worker.join(timeout=10)
+        _finish_workers(
+            workers, cancel_read, cancel_write, observed=observed, fault=sys.exception()
+        )
 
+    assert observed
     assert all(not worker.is_alive() for worker in workers)
     assert sorted(result.exit_code for result in results) == [0, 1]
     assert all(first.token not in result.output for result in results)

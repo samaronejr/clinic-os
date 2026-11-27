@@ -28,7 +28,7 @@ from django.db.models.functions import Cast
 from django.http.response import HttpResponseBase
 from django.template.response import SimpleTemplateResponse
 
-from apps.ai import pending_access
+from apps.ai import pending_access, request_scope
 from apps.ai.contracts import GatewayAccessDeniedError
 from apps.consent.decision_fence import try_hold_decision, try_hold_organization_read
 from apps.core.secrets import secret_store
@@ -151,6 +151,8 @@ class RenderSelection(_VisibleOutput):
     _issuer: object
     _thread: int
     _ended: Event
+    _scope: request_scope.Scope | None
+    _worker_input: bool
 
     def __post_init__(self) -> None:
         """Reject construction outside the issuing boundary."""
@@ -162,6 +164,10 @@ class RenderSelection(_VisibleOutput):
         if not self._active():
             raise GatewayAccessDeniedError
         return cast("VisiblePending[M] | None", self._handles.get(selector))
+
+    def processing_input(self) -> bool:
+        """Bind nested processing to the checked worker input, never a web view."""
+        return self._active() and self._worker_input
 
     def many[M: models.Model](
         self, selectors: Iterable[PendingKey[M]]
@@ -189,6 +195,7 @@ class RenderSelection(_VisibleOutput):
             _CURRENT.get() is self
             and self._thread == get_ident()
             and not self._ended.is_set()
+            and self._scope is request_scope.current()
         )
 
 
@@ -211,6 +218,9 @@ def _read_batch(
         source = rows(model).filter(pk__in=ids).order_by()
         if clinic_id is not None:
             source = source.filter(**{pending_access.clinic_binding(model): clinic_id})
+        if request_scope.current() is not None and issubclass(model, SealedOutput):
+            # Enforce this at materialization, not just at the export service.
+            source = source.filter(export__pending_origins=[])
         # A typed NULL in every other arm preserves each field's native database
         # type and normal Django converter, including its own encryption purpose.
         slots = {
@@ -259,16 +269,41 @@ def ai_pending_visible[R](
     clinic_id: UUID | None = None,
 ) -> R:
     """Lock before the final statement; keep its admission through serialization."""
+    scope = request_scope.current()
+    if scope is not None and scope.access == "review" and clinic_id != scope.clinic:
+        raise pending_access.PendingReadOutsideVisibilityError
     with nullcontext() if connection.in_atomic_block else transaction.atomic():
+        worker = False
         records: dict[PendingKey[models.Model], models.Model] = {}
         export_data: list[tuple[str, str | dict[str, object]]] = []
         if isinstance(selectors, ExportPage):
+            if scope is not None:
+                # A private export worker iterates pages; no HTTP handler does.
+                raise pending_access.PendingReadOutsideVisibilityError
             if not try_hold_organization_read():
                 raise GatewayAccessDeniedError
             with pending_access.construct_batch(_ISSUER):
                 export_data = _export_page(selectors)
         else:
             selected = tuple(selectors)
+            if selected:
+                frame = _CURRENT.get()
+                worker = (
+                    scope is not None
+                    and scope.access == "worker"
+                    and scope.clinic == clinic_id
+                    and all(
+                        k.pk == scope.input_ref
+                        if pending_access.metadata(k.model).label_lower
+                        == "ai.aiartifact"
+                        else frame is not None and frame.processing_input()
+                        for k in selected
+                    )
+                )
+                pending_access.require_projection(
+                    sealed=all(issubclass(k.model, SealedOutput) for k in selected),
+                    worker=worker,
+                )
             if selected and (
                 try_hold_organization_read()
                 if clinic_id is None
@@ -287,6 +322,8 @@ def ai_pending_visible[R](
             _ISSUER,
             get_ident(),
             ended,
+            scope,
+            worker,
         )
         token = _CURRENT.set(selection)
         try:
@@ -429,6 +466,7 @@ def sealed_part_key[M: models.Model](
     """Resolve only a part's opaque key under its organization fence and RLS."""
     if model not in _registered() or not issubclass(model, SealedOutput):
         return None
+    pending_access.require_projection(sealed=True)
     if not try_hold_organization_read() or not archive_current(export_id):
         return None
     with pending_access.construct_batch(_ISSUER):

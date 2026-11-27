@@ -103,7 +103,7 @@ def test_mounted_manual_output_is_checked_without_dispatch(
                 assert issues, "route guard accepted an opaque manual model binding"
                 assert any("Probe.get (GET)" in issue for issue in issues)
                 with pytest.raises(AssertionError, match=r"Probe\.get"):
-                    structure.test_pending_models_have_only_one_data_access_boundary()
+                    structure.assert_fixture_lint()
             else:
                 assert issues == []
     finally:

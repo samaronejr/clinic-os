@@ -10,9 +10,9 @@ from django.db import transaction
 from apps.ai.artifacts import (
     ArtifactProjection,
     artifact_content,
-    artifact_selector,
     create_input,
     input_for,
+    output_selector,
     render_artifact,
 )
 from apps.ai.brief_contracts import ChartDisplay, ChartRequest, VisitPermission
@@ -199,9 +199,7 @@ def prepare_decision_support(
             return DecisionPanel(invocation_id=invocation_id)
         if invocation.status != "succeeded":
             return DecisionPanel()
-        selector = artifact_selector(
-            clinic_id=clinic_id, artifact_id=invocation.output.pk
-        )
+        selector = output_selector(clinic_id=clinic_id, invocation_id=invocation.pk)
         catalog = authorized_catalog(clinic_id=clinic_id)
     except (GatewayRefusedError, GatewayInputError):
         return DecisionPanel()

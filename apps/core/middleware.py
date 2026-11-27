@@ -13,6 +13,7 @@ from django.http import HttpResponse
 from django.utils.cache import patch_cache_control, patch_vary_headers
 from ops.release.activation import LiveModeHaltedError, require_live_runtime
 
+from apps.ai import request_scope
 from apps.realtime.transport import publish_on_commit
 
 if TYPE_CHECKING:
@@ -191,6 +192,7 @@ class ResponsePrivacyMiddleware:
         """Store the downstream handler this boundary always wraps."""
         self.get_response = get_response
 
+    @request_scope.guard_response
     def __call__(self, request: HttpRequest) -> HttpResponseBase:
         """Apply the private cache contract to inner responses and refusals."""
         response = self.get_response(request)
@@ -204,3 +206,15 @@ class ResponsePrivacyMiddleware:
             )
             patch_vary_headers(response, PRIVATE_VARY_HEADERS)
         return response
+
+    def process_exception(
+        self, request: HttpRequest, exception: Exception
+    ) -> HttpResponseBase | None:
+        """Translate a typed refusal without rendering or logging request data."""
+        del exception
+        scope = request_scope.current()
+        return (
+            request_scope.refusal(request)
+            if scope is not None and scope.refused
+            else None
+        )
