@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Never
 
-from ops.testing.cgroup_probe_child import run_probe_child
+from ops.testing.cgroup_probe_child import spawn_probe_child
 from ops.testing.cgroup_probe_records import (
     _initial_journal,
     _object,
@@ -117,18 +117,9 @@ def _run_child_barrier(
     ack_read, ack_write = os.pipe2(os.O_CLOEXEC)
     parent_pid = os.getpid()
     expected_relative = f"{parent_relative.rstrip('/')}/{child.name}"
-    pid = os.fork()
-    if pid == 0:
-        os.close(ready_read)
-        os.close(release_write)
-        os.close(ack_read)
-        run_probe_child(
-            ready_write,
-            release_read,
-            ack_write,
-            parent_pid,
-            expected_relative,
-        )
+    pid = spawn_probe_child(
+        ready_write, release_read, ack_write, parent_pid, expected_relative
+    )
     os.close(ready_write)
     os.close(release_read)
     os.close(ack_write)

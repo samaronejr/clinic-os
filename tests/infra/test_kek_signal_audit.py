@@ -33,6 +33,10 @@ def test_entire_kek_lane_has_no_numeric_signal_fallback() -> None:
             "import subprocess as sp\nsp.check_output(argv, **options)",
             "implicit-timeout-signal",
         ),
+        (
+            "from subprocess import run as invoke\ninvoke(argv, capture_output=True)",
+            "implicit-communication-error-signal",
+        ),
         ("import subprocess\nsubprocess.run(['/bin/kill', arg])", "signal-command"),
     ],
     ids=[
@@ -44,6 +48,7 @@ def test_entire_kek_lane_has_no_numeric_signal_fallback() -> None:
         "send-signal",
         "timed-run",
         "opaque-kwargs",
+        "untimed-io-error",
         "kill-binary",
     ],
 )

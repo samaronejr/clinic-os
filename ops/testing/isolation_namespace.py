@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import os
 import stat
 from dataclasses import dataclass
@@ -14,6 +13,7 @@ from ops.testing.isolation_common import (
     JsonObject,
     directory_identity,
 )
+from ops.testing.kill_domain_rename import rename_no_replace
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -123,26 +123,7 @@ def _create_or_adopt_link(
 
 
 def _rename_no_replace(directory: int, source: str, destination: str) -> None:
-    library = ctypes.CDLL(None, use_errno=True)
-    renameat2 = library.renameat2
-    renameat2.argtypes = (
-        ctypes.c_int,
-        ctypes.c_char_p,
-        ctypes.c_int,
-        ctypes.c_char_p,
-        ctypes.c_uint,
-    )
-    renameat2.restype = ctypes.c_int
-    result = renameat2(
-        directory,
-        source.encode(),
-        directory,
-        destination.encode(),
-        RENAME_NOREPLACE,
-    )
-    if result != 0:
-        error_number = ctypes.get_errno()
-        raise OSError(error_number, os.strerror(error_number))
+    rename_no_replace(directory, source, directory, destination)
 
 
 def _validate_link(

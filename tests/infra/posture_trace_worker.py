@@ -13,13 +13,8 @@ from threading import Event, Thread
 from typing import IO, TYPE_CHECKING
 
 import psycopg
-from ops.testing.final_e2e_supervisor import require_subreaper
 
-from infra.posture_child_lifetime import (
-    exited,
-    owned_spawn,
-    waitable_children,
-)
+from infra.posture_child_lifetime import owned_spawn, waitable_children
 from infra.posture_observation import ProcessWindow, activity
 from infra.test_db_posture_url import MAKE_BINARY, MAKE_TIMEOUT_SECONDS
 
@@ -106,29 +101,35 @@ def _probe(db: psycopg.Connection, deadline: float) -> dict[str, object]:
     stop = Event()
     timed_out = False
     at_deadline: list[dict[str, object]] = []
+    capture: dict[str, int] | None = None
     start = time.monotonic_ns()
     marks.append({"stage": "make-launch", "ns": start, "ordinal": 0})
-    until = start / 1e9 + deadline
-    with owned_spawn("make", until) as (proc, fd):
-        window = ProcessWindow(fd)
+    cutoff_ns = start + round(deadline * 1e9)
+    until = cutoff_ns / 1e9
+    with owned_spawn("make", until) as proc:
+        window = ProcessWindow(proc.process)
         pipe = proc.stderr
         assert pipe is not None
         try:
             reader = _stage_reader(pipe, marks)
             observer = _watch(lambda: _sample(db, window, stop, samples))
-            finished = exited(fd, until)
+            finished = proc.process.exited(until)
             end = time.monotonic_ns()
             timed_out = not finished or (end - start) / 1e9 >= deadline
         finally:
             stop.set()
-            try:
-                if timed_out:
-                    at_deadline = window.snapshot()
-            finally:
-                window.close()  # No numeric /proc read can cross ownership release.
-    until = time.monotonic() + _CLEANUP_SECONDS
+            window.close()  # Join procfs readers without waiting on the database.
+            if timed_out:
+                cut = proc.process.deadline_observation(until)
+                at_deadline = cut.processes
+                capture = {
+                    "cutoff_ns": cut.cutoff_ns,
+                    "started_ns": cut.started_ns,
+                    "finished_ns": cut.finished_ns,
+                }
+    cleanup_until = time.monotonic() + _CLEANUP_SECONDS
     for result in (reader, observer):
-        result.result(timeout=max(0, until - time.monotonic()))
+        result.result(timeout=max(0, cleanup_until - time.monotonic()))
     return {
         "exit": proc.returncode,
         "timed_out": timed_out,
@@ -139,8 +140,17 @@ def _probe(db: psycopg.Connection, deadline: float) -> dict[str, object]:
         "stages": marks,
         "samples": samples,
         "processes_at_deadline": at_deadline,
+        "deadline_capture": capture,
         "last_sample_before_deadline": next(
             (row for row in reversed(samples) if int(str(row["ns"])) <= end), None
+        ),
+        "last_sample_before_cutoff": next(
+            (
+                row
+                for row in reversed(samples)
+                if int(str(row["ns"])) <= min(end, cutoff_ns)
+            ),
+            None,
         ),
         "before": before,
         "after": activity(db),
@@ -149,15 +159,16 @@ def _probe(db: psycopg.Connection, deadline: float) -> dict[str, object]:
 
 
 def main() -> None:
-    with waitable_children() as inherited:
-        require_subreaper()
-        with psycopg.connect(
+    with (
+        waitable_children() as inherited,
+        psycopg.connect(
             os.environ["TEST_SUPERUSER_DATABASE_URL"],
             autocommit=True,
             connect_timeout=2,
             options="-c search_path=pg_catalog -c statement_timeout=500",
-        ) as monitor:
-            result = _probe(monitor, MAKE_TIMEOUT_SECONDS)
+        ) as monitor,
+    ):
+        result = _probe(monitor, MAKE_TIMEOUT_SECONDS)
     result["child_wait"] = {"inherited": inherited, "restored": True}
     json.dump(result, sys.stdout, separators=(",", ":"))
 

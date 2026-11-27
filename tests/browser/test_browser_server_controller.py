@@ -16,6 +16,8 @@ from ops.testing import browser_server_supervisor as supervisor
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from ops.testing.kill_domain_client import Process
+
 
 def test_controller_keeps_port_bound_through_gunicorn_handoff(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -27,7 +29,7 @@ def test_controller_keeps_port_bound_through_gunicorn_handoff(
         read_fd, write_fd = os.pipe()
         server.callback(os.close, write_fd)
         server.callback(os.close, read_fd)
-        started: list[subprocess.Popen[bytes]] = []
+        started: list[Process] = []
 
         def spawn(
             argv: list[str],

@@ -62,9 +62,9 @@ def _run(lease: ProvisionedDatabase, *, blocked: bool = False) -> dict[str, obje
         until = time.monotonic() + MAKE_TIMEOUT_SECONDS + 16
         with (
             waitable_children() as inherited,
-            owned_spawn("worker", until) as (proc, identity),
+            owned_spawn("worker", until) as proc,
         ):
-            stdout = worker_output(proc, identity, until)
+            stdout = worker_output(proc, until)
     value = json.loads(stdout)
     assert isinstance(value, dict)
     value["launcher_wait"] = {"inherited": inherited, "restored": True}
@@ -90,8 +90,21 @@ def _assert_trace(data: dict[str, object], *, blocked: bool = False) -> None:
         assert labels == ["make-launch", "uv-launch"], detail
         assert data["processes_at_deadline"], detail
         assert isinstance(data["last_sample_before_deadline"], dict), detail
+        last = data["last_sample_before_cutoff"]
+        assert isinstance(last, dict), detail
+        cut = data["deadline_capture"]
+        assert isinstance(cut, dict), detail
+        assert cut.keys() == {"cutoff_ns", "started_ns", "finished_ns"}, detail
+        assert (
+            cut["cutoff_ns"]
+            == int(str(data["start_ns"])) + MAKE_TIMEOUT_SECONDS * 1_000_000_000
+        ), detail
+        assert (
+            last["ns"] <= cut["cutoff_ns"] <= cut["started_ns"] <= cut["finished_ns"]
+        ), detail
         assert data["exit"] != 0
     else:
+        assert data["deadline_capture"] is None, detail
         assert data["exit"] == 0, detail
         assert int(str(data["elapsed_ns"])) < MAKE_TIMEOUT_SECONDS * 1_000_000_000, (
             detail

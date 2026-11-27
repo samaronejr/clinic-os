@@ -1,0 +1,5 @@
+{
+  "module": "ctypes",
+  "audit_events": ["ctypes.dlopen", "ctypes.dlsym"],
+  "unloadable_library": "/nonexistent/clinic-kek-refusal-control"
+}

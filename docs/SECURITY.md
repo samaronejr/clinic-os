@@ -394,17 +394,25 @@ database trust boundary, not as proof against a superuser.
   scheduling counters; never SQL, connection strings or input values.
   Before spawning, save the inherited `SIGCHLD` disposition, install `SIG_DFL`
   (including when the old setting appears to be default), and restore it on
-  exit. Launcher creation uses glibc `pidfd_spawn` (`CLONE_PIDFD`): the
-  kernel-created handle is published into a preallocated parent slot with
-  cleanup installed before the native call. A child-generated pidfd, sent
-  on a private socket, must match that original identity before the workload
-  is admitted. It is **not** needed to reclaim the child. A lost constructor
-  return together with EOF, an invalid/unreadable receipt, or a still-live
-  silent gate is cleaned up and reaped by the parent's birth handle.
-  On timeout or error, signal only kernel handles. The dedicated subreaper
-  reaps Make and its adopted children through authenticated pidfds. The outer
-  watchdog uses a pidfd bound to the worker's private group; if the kernel
-  lacks group-scoped pidfd signalling, fail before admitting the workload.
+  exit. The caller owns the only writer of a private lifeline pipe. If that
+  writer closes, the launcher tears down the entire job. Admission, exit
+  status and empty-domain confirmation are bytes; the caller receives no
+  pidfd and never pins or signals a process. Losing a Python constructor
+  result does not transfer or discard cleanup authority. Missing, incomplete
+  or invalid status is not evidence of an empty tree.
+  With delegated cgroup v2, glibc creates the workload directly in an
+  exclusively created cgroup (`POSIX_SPAWN_SETCGROUP`, `CLONE_INTO_CGROUP`).
+  `setsid()` changes a session, not this membership. The launcher writes
+  `cgroup.kill`, observes `populated 0`, and drains its own children through
+  `ECHILD`. Before admission its independent ancestor already holds the same
+  private directory and control FDs. On launcher SIGKILL or OOM that ancestor
+  completes the same teardown and reports **launcher lost**, not success.
+  When delegation is mandatory, its absence is a pre-admission error named
+  `no-delegated-cgroup-v2`. Portable operation explicitly reports that name
+  and reaps adopted descendants through authenticated child handles instead.
+  **Residual without delegation:** if the launcher itself is killed while
+  descendants remain, those descendants may survive. Owner death alone does
+  not have that residual. The local certification gates require delegation.
   No signal, including signal 0, uses a numeric PID or PGID. Close the procfs
   sampling window before releasing ownership; database observations do not
   hold that window open. Observer teardown has a separate bounded budget,
@@ -416,9 +424,19 @@ database trust boundary, not as proof against a superuser.
   shell and Make source census from Git history since the fixed lane base;
   a working-tree run includes pending renames and new, non-ignored files.
   It rejects numeric signal APIs, unresolved process signal methods and
-  implicit `subprocess` timeout signalling. The static certificate uses
-  the exact committed Git blobs. No subprocess fallback is selected if
-  atomic pidfd creation or the required group signalling is unavailable.
+  implicit `subprocess` signalling, including the untimed communication-error
+  path. This is lint on exact Git blobs, not a proof of native confinement.
+  Native setup runs in a separate, non-importable executable. The test-facing
+  client exposes no native object; its import boundary and audit hook refuse
+  native imports and `ctypes.dlopen`/`dlsym`. The original refusal guard is
+  separate. These controls are not a general-purpose Python sandbox.
+  The locked psycopg binary provider's optional system-library finder is
+  not a permission to load native code. In an owner started without any FFI
+  module, that exact dependency import receives a deny-only namespace: it
+  has no finder, cannot resolve a symbol, and is never entered in `sys.modules`.
+  Unrecognized dependency bytes do not receive it. Renewal's fixed serving-role
+  query runs separately, so provisioning imports no database driver into the
+  owner. No loader or symbol lookup is exempted from the audit hook.
 - Give the inspector `CONNECT` on restricted databases; do not grant runtime
   logins extra access for the check. On a stock PG16 cluster even a superuser
   cannot connect to `template0` while `datallowconn` is false. With an explicit

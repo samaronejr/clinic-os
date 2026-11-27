@@ -35,7 +35,6 @@ from typing import TYPE_CHECKING, Final, Never, cast
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
-import psycopg
 from config.display import (
     DEFAULT_DENSITY,
     DEFAULT_THEME,
@@ -56,7 +55,6 @@ from ops.testing.browser_server_supervisor import (
     supervised_argv,
 )
 from ops.testing.ci_postgres_settings import TEST_DATABASE_SETTINGS
-from ops.testing.ci_pytest import coverage_targets
 from ops.testing.current_source_snapshot import (
     capture_current_source,
     verify_current_source_record,
@@ -72,6 +70,7 @@ from ops.testing.isolation_common import (
     utc_now,
     write_no_replace,
 )
+from ops.testing.kill_domain_client import LAUNCHER
 from ops.testing.pidfd_command import Command, run_bytes
 from ops.testing.realtime_stack import browser_endpoint, realtime_broker
 from ops.testing.runtime_paths import runtime_directory
@@ -397,7 +396,16 @@ CI_GATES: Final = (
     "image-tls",
     "browser",
 )
-COVERAGE_TARGETS: Final = coverage_targets()
+# The same committed authority as the CI driver. Reading a flag file must
+# not import the CI driver's PostgreSQL client into this process.
+COVERAGE_TARGETS: Final = tuple(
+    line
+    for line in Path(__file__)
+    .with_name("coverage-targets.txt")
+    .read_text(encoding="utf-8")
+    .splitlines()
+    if line and not line.startswith("#")
+)
 POSTGRES_IMAGE: Final = "postgres:16"
 POSTGRES_CONTAINER_PORT: Final = 5432
 PROTECTED_DATABASE_PORT: Final = 5432
@@ -707,19 +715,16 @@ def _validate_serving_dsn(dsn: str) -> str:
 
 
 def _require_app_role(dsn: str) -> None:
-    """Prove the serving DSN authenticates as a non-superuser app role."""
-    try:
-        with psycopg.connect(dsn, connect_timeout=5) as connection:
-            row = connection.execute(
-                "SELECT current_user, "
-                "(SELECT rolsuper OR rolbypassrls FROM pg_roles "
-                "WHERE rolname = current_user)"
-            ).fetchone()
-    except (OSError, psycopg.Error) as error:
-        message = "renewal serving DSN cannot authenticate"
-        raise RenewalRunnerError(message) from error
-    if row != (APP_ROLE, False):
+    """Prove the real serving role without instantiating libpq or FFI in the owner."""
+    candidate = _validate_serving_dsn(dsn)
+    result = run_bytes(
+        (sys.executable, "-I", "-S", "-B", str(LAUNCHER), "--serving-role"),
+        Command(10, stdin=candidate.encode()),
+    )
+    if result.returncode == os.EX_NOPERM:
         _fail("renewal serving DSN does not resolve to the clinic_app role")
+    if result.returncode or result.stdout or result.stderr:
+        _fail("renewal serving DSN cannot authenticate")
 
 
 def _docker(

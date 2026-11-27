@@ -69,7 +69,10 @@ def _numeric_method(
         return False
     # Resolve a repository-defined, typed receiver to its own audited method.
     # An unknown receiver is not evidence that a call is safe.
-    return receivers.get(obj, "") + "." + method not in local_methods
+    return (
+        name not in local_methods
+        and receivers.get(obj, "") + "." + method not in local_methods
+    )
 
 
 def _aliases(tree: ast.AST) -> dict[str, str]:
@@ -115,17 +118,21 @@ def _receiver_facts(
     path: str,
     node: ast.FunctionDef | ast.AsyncFunctionDef,
     names: dict[str, str],
+    factories: dict[str, str],
 ) -> dict[str, str]:
     args = (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
     types = {a.arg: {_name(a.annotation, names)} for a in args if a.annotation}
     module = path.removesuffix(".py").replace("/", ".")
     for stmt in ast.walk(node):
+        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            types.setdefault(stmt.target.id, set()).add(_name(stmt.annotation, names))
         if not isinstance(stmt, ast.Assign):
             continue
         call = stmt.value
         if isinstance(call, ast.Call):
             cls = _name(call.func, names)
             cls = cls if "." in cls else module + "." + cls
+            cls = factories.get(cls, cls)
         elif isinstance(call, ast.Constant) and call.value is None:
             continue
         else:
@@ -157,7 +164,10 @@ def _shell_signal(node: ast.Call, fn: str) -> bool:
 
 
 def python_findings(
-    path: str, source: str, declared: set[str] | None = None
+    path: str,
+    source: str,
+    declared: set[str] | None = None,
+    factories: dict[str, str] | None = None,
 ) -> list[Finding]:
     """Resolve aliases and reject numeric signal and implicit timeout routes."""
     tree = ast.parse(source, filename=path)
@@ -167,7 +177,7 @@ def python_findings(
 
     def visit(node: ast.AST, receivers: dict[str, str]) -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            receivers = _receiver_facts(path, node, names)
+            receivers = _receiver_facts(path, node, names, factories or {})
         if isinstance(node, (ast.Attribute, ast.Name)):
             ref = _name(node, names)
             if ref in _NUMERIC or _numeric_method(ref, receivers, methods):
@@ -176,8 +186,13 @@ def python_findings(
             fn = _name(node.func, names)
             if fn in _NUMERIC or _numeric_method(fn, receivers, methods):
                 violations.add(Finding(path, node.lineno, "numeric-signal"))
-            if fn in _TIMED and _unsafe_timeout(node):
-                violations.add(Finding(path, node.lineno, "implicit-timeout-signal"))
+            if fn in _TIMED and not _shell_signal(node, fn):
+                rule = (
+                    "implicit-timeout-signal"
+                    if _unsafe_timeout(node)
+                    else "implicit-communication-error-signal"
+                )
+                violations.add(Finding(path, node.lineno, rule))
             if _shell_signal(node, fn):
                 violations.add(Finding(path, node.lineno, "signal-command"))
         for child in ast.iter_child_nodes(node):
@@ -261,12 +276,21 @@ def scope(repo: Path, revision: str | None = None) -> dict[str, str]:
 def audit(sources: dict[str, str]) -> list[Finding]:
     """Resolve local classes from the scanned sources themselves."""
     methods: set[str] = set()
+    factories: dict[str, str] = {}
     for name, src in sources.items():
         if _source_kind(name, src.partition("\n")[0].encode()) == "python":
             module = name[:-3].replace("/", ".")
+            parsed = ast.parse(src)
+            imported = _aliases(parsed)
+            for fn in parsed.body:
+                if isinstance(fn, ast.FunctionDef) and fn.returns is not None:
+                    returned = _name(fn.returns, imported)
+                    factories[module + "." + fn.name] = (
+                        returned if "." in returned else module + "." + returned
+                    )
             methods.update(
                 f"{module}.{cls.name}.{fn.name}"
-                for cls in ast.parse(src).body
+                for cls in parsed.body
                 if isinstance(cls, ast.ClassDef) and not cls.bases
                 for fn in cls.body
                 if isinstance(fn, ast.FunctionDef)
@@ -274,7 +298,7 @@ def audit(sources: dict[str, str]) -> list[Finding]:
     result: list[Finding] = []
     for name, src in sources.items():
         if _source_kind(name, src.partition("\n")[0].encode()) == "python":
-            result.extend(python_findings(name, src, methods))
+            result.extend(python_findings(name, src, methods, factories))
         else:
             result.extend(
                 Finding(name, line, "signal-command")

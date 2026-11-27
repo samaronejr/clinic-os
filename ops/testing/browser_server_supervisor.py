@@ -10,22 +10,20 @@ no master, worker, or listener can outlive the session.
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import errno
 import json
-import math
 import os
 import select
 import signal
 import socket
-import subprocess
 import sys
 import time
-import weakref
 from pathlib import Path
 from typing import Final, Never
 
 import rfc8785
+
+from ops.testing.kill_domain_client import Launch, Process
 
 START_MASTER: Final = "start-master"
 STOP_MASTER: Final = "stop-master"
@@ -43,44 +41,9 @@ TERMINATION_GRACE_SECONDS: Final = 10
 # connections only; it does not extend either process-group grace period.
 PORT_RELEASE_SECONDS: Final = 65
 TCP_TIME_WAIT: Final = "06"
-TFD_TIMER_ABSTIME: Final = 1
-PR_SET_CHILD_SUBREAPER: Final = 36
 PROTECTED_DATABASE_PORT: Final = 5432
 MAX_PORT: Final = 65535
-_PIDFD_SIGNAL_PROCESS_GROUP: Final = 1 << 2
-
-
-class _GroupHandle:
-    """A retained group-leader identity, valid even if its status was consumed."""
-
-    def __init__(self, process: subprocess.Popen[bytes]) -> None:
-        self.fd = os.pidfd_open(process.pid)
-        try:
-            os.waitid(os.P_PIDFD, self.fd, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-            if os.getpgid(process.pid) != process.pid:
-                _fail("master is not the leader of its private group")
-        except BaseException:
-            os.close(self.fd)
-            raise
-        self.close = weakref.finalize(process, os.close, self.fd)
-
-    def signal(self, signum: int) -> bool:
-        try:
-            signal.pidfd_send_signal(self.fd, signum, None, _PIDFD_SIGNAL_PROCESS_GROUP)
-        except ProcessLookupError:
-            return False
-        return True
-
-
-_GROUPS: Final[weakref.WeakKeyDictionary[subprocess.Popen[bytes], _GroupHandle]] = (
-    weakref.WeakKeyDictionary()
-)
-
-
-def _pin_group(process: subprocess.Popen[bytes]) -> _GroupHandle:
-    if process not in _GROUPS:
-        _GROUPS[process] = _GroupHandle(process)
-    return _GROUPS[process]
+MAX_SESSION_SECONDS: Final = 7200
 
 
 class SupervisorError(RuntimeError):
@@ -199,79 +162,6 @@ def supervised_argv(interpreter: Path, listener_fd: int, access_log: Path) -> li
     ]
 
 
-def _require_subreaper() -> None:
-    # Orphaned Gunicorn workers must be reparented here, not to PID 1.
-    if ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
-        _fail("could not adopt orphaned Gunicorn workers")
-
-
-def _adopted_member(pgid: int) -> int | None:
-    # After the master exits, a surviving process tree in the group has
-    # at least one root reparented to this subreaper.
-    identity = [str(os.getpid()).encode(), str(pgid).encode()]
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdecimal():
-            continue
-        try:
-            stat = (entry / "stat").read_bytes().rsplit(b")", 1)[1].split()
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            continue
-        if stat[1:3] == identity:
-            return int(entry.name)
-    return None
-
-
-def _wait_for_exit(pid: int, deadline: float) -> bool:
-    try:
-        fd = os.pidfd_open(pid)
-    except ProcessLookupError:
-        return True
-    try:
-        poller = select.poll()
-        poller.register(fd, select.POLLIN)
-        return bool(
-            poller.poll(max(0, math.ceil((deadline - time.monotonic()) * 1000)))
-        )
-    finally:
-        os.close(fd)
-
-
-def _wait_for_group(process: subprocess.Popen[bytes], deadline: float) -> bool:
-    while True:
-        if process.poll() is None:
-            pid = process.pid
-        else:
-            adopted = _adopted_member(process.pid)
-            if adopted is None:
-                if not _pin_group(process).signal(0):
-                    return True
-                # An adoption raced the process table scan. Never report an
-                # empty group without the kernel confirming it.
-                if time.monotonic() >= deadline:
-                    return False
-                continue
-            pid = adopted
-        if not _wait_for_exit(pid, deadline):
-            return False
-        if pid != process.pid:
-            with contextlib.suppress(ChildProcessError):
-                os.waitpid(pid, os.WNOHANG)
-
-
-def _terminate_group(process: subprocess.Popen[bytes]) -> None:
-    """Signal the owned session's process group even after its leader exits."""
-    for signum in (signal.SIGTERM, signal.SIGKILL):
-        # A live or unreaped owned child pins the group identity. Do not
-        # signal a numeric PGID after the entire owned group has been reaped.
-        handle = _pin_group(process)
-        handle.signal(signum)
-        if _wait_for_group(process, time.monotonic() + TERMINATION_GRACE_SECONDS):
-            handle.close()
-            del _GROUPS[process]
-            return
-    _fail("Gunicorn process group or listener still owned after teardown deadline")
-
-
 def _time_wait_seconds(port: int) -> float | None:
     # /proc exposes the remaining kernel timer in clock ticks. Only consider
     # retired TCP sockets at the address this IPv4 listener used.
@@ -292,33 +182,10 @@ def _time_wait_seconds(port: int) -> float | None:
     return None if latest is None else (latest + 1) / os.sysconf("SC_CLK_TCK")
 
 
-class _Timespec(ctypes.Structure):
-    _fields_ = (("seconds", ctypes.c_long), ("nanoseconds", ctypes.c_long))
-
-
-class _TimerSpec(ctypes.Structure):
-    _fields_ = (("interval", _Timespec), ("value", _Timespec))
-
-
 def _wait_for_tcp_expiry(until: float) -> None:
-    # Python 3.12 does not expose timerfd; wait for the observed kernel
-    # expiry on a monotonic timer FD rather than periodically probing.
-    library = ctypes.CDLL(None, use_errno=True)
-    fd = int(library.timerfd_create(time.CLOCK_MONOTONIC, os.O_CLOEXEC))
-    if fd < 0:
-        _fail("could not open a Gunicorn port release timer")
-    try:
-        seconds = int(until)
-        expiration = _Timespec(seconds, int((until - seconds) * 1e9))
-        timer = _TimerSpec(_Timespec(), expiration)
-        armed = library.timerfd_settime(
-            fd, TFD_TIMER_ABSTIME, ctypes.byref(timer), None
-        )
-        if armed != 0:
-            _fail("could not arm the Gunicorn port release timer")
-        os.read(fd, 8)
-    finally:
-        os.close(fd)
+    # Wait for the inspected kernel expiry once. The ordinary rebind, not
+    # passage of time, proves release.
+    select.select([], [], [], max(0, until - time.monotonic()))
 
 
 def require_released_port(port: int) -> None:
@@ -355,11 +222,9 @@ def _ordinary_bind_error(port: int) -> OSError | None:
 class SupervisedMaster:
     """Own one Gunicorn master process group for the session lifetime."""
 
-    def __init__(self, process: subprocess.Popen[bytes]) -> None:
-        """Retain the forked master and its process group."""
+    def __init__(self, process: Process) -> None:
+        """Keep the launcher's existing lifeline, not a post-spawn pin."""
         self.process = process
-        _pin_group(process)
-        # Popen completes setsid() before returning, even if exec exits fast.
         self.pgid = process.pid
         self._terminated = False
 
@@ -383,7 +248,7 @@ class SupervisedMaster:
             signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM}
         )
         try:
-            _terminate_group(self.process)
+            self.process.close()
             self._terminated = True
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
@@ -397,39 +262,26 @@ def start_master(
     owner: list[SupervisedMaster],
     pass_fds: tuple[int, ...] = (),
 ) -> SupervisedMaster:
-    """Perform the journaled second phase: exec the master in a new group.
-
-    SIGINT/SIGTERM are blocked for the whole spawn→publish interval, so a
-    cancellation can never land while a live spawned process is unowned:
-    the child restores the inherited mask before exec, the handle is
-    published into ``owner``, and only then is the mask restored — a
-    pending cancellation lands inside the protected region, where the
-    group is reaped before the exception propagates. Any other exception
-    between the spawn and the completed handoff reaps the same way.
-    """
-    _require_subreaper()
-    process: subprocess.Popen[bytes] | None = None
-    master: SupervisedMaster | None = None
+    """Transfer only a scoped lifeline after admission; never pin on the owner."""
+    process = Process()
     previous_mask = signal.pthread_sigmask(
         signal.SIG_BLOCK,
         {signal.SIGINT, signal.SIGTERM},
     )
     try:
-        with log.open("wb") as stream:
-            process = subprocess.Popen(  # noqa: S603 - frozen argv, resolved interpreter.
-                argv,
-                env=environment,
-                pass_fds=pass_fds,
-                start_new_session=True,
-                # The child must not inherit the blocked mask: restore it
-                # after fork, before exec, so the master stays killable.
-                preexec_fn=lambda: signal.pthread_sigmask(  # noqa: PLW1509 - single-threaded spawn; the hook is one sigmask call.
-                    signal.SIG_SETMASK,
-                    previous_mask,
-                ),
-                stdout=stream,
-                stderr=subprocess.STDOUT,
+        with log.open("wb") as stream, Path(os.devnull).open("rb") as stdin:
+            process.start(
+                Launch(
+                    argv,
+                    time.monotonic() + MAX_SESSION_SECONDS,
+                    stdin.fileno(),
+                    stream.fileno(),
+                    stream.fileno(),
+                    env=environment,
+                    pass_fds=pass_fds,
+                )
             )
+        process.observe_start()
         master = SupervisedMaster(process)
         owner.append(master)
         # Ownership is published; a deferred cancellation now lands inside
@@ -437,10 +289,7 @@ def start_master(
         signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
         return master  # noqa: TRY300 - the return boundary is where a deferred signal is delivered; it must stay inside the protected region.
     except BaseException:
-        if master is not None:
-            master.terminate()
-        elif process is not None:
-            _terminate_group(process)
+        process.close()
         raise
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
