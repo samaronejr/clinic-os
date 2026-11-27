@@ -65,7 +65,7 @@ print('backend_parameters_verified')
 """
     # When: real settings and Django's backend construct parameters in a fresh process.
     result = _run_process(
-        [sys.executable, "-c", code, str(transport), str(ca)],
+        [sys.executable, "-B", "-c", code, str(transport), str(ca)],
         env=environment,
         capture_output=True,
         text=True,
@@ -110,7 +110,7 @@ def test_production_rejects_invalid_transport_when_base_preserves_options(
     }
     # When: production settings are imported in a fresh process.
     result = _run_process(
-        [sys.executable, "-c", "import config.settings.prod"],
+        [sys.executable, "-B", "-c", "import config.settings.prod"],
         env=environment,
         capture_output=True,
         text=True,

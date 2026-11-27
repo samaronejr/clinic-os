@@ -91,6 +91,7 @@ def test_required_broker_redelivers_after_remote_effect_sigkill_without_duplicat
     }
     argv = (
         sys.executable,
+        "-B",
         "-m",
         "celery",
         "-A",
