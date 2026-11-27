@@ -20,6 +20,7 @@ from django.db import connection, transaction
 
 from database_urls import database_url_for_name
 from infra.management_command_support import (
+    COMMAND_TIMEOUT_SECONDS,
     CommandCancelledError,
     CommandResult,
     generated_password,
@@ -171,6 +172,20 @@ def _wait_for_both_commands(
             raise AssertionError(message)
 
 
+def _start_workers(
+    workers: tuple[threading.Thread, threading.Thread],
+    prompts: tuple[threading.Event, threading.Event],
+) -> None:
+    for worker in workers:
+        worker.start()
+    # The password prompts follow committed TOTP verification. Start the
+    # PostgreSQL observation budget here, not during Django startup.
+    for prompt in prompts:
+        assert prompt.wait(COMMAND_TIMEOUT_SECONDS), (
+            "command did not reach its post-verification password prompt"
+        )
+
+
 def _finish_workers(
     workers: tuple[threading.Thread, threading.Thread],
     cancel_read: int,
@@ -208,24 +223,27 @@ def _finish_workers(
 
 
 def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
-    first = _owner_setup("A")
-    second = _owner_setup("B")
-    first_target = uuid4()
-    second_target = uuid4()
-    first_password = generated_password()
-    second_password = generated_password()
+    first, second = _owner_setup("A"), _owner_setup("B")
+    first_target, second_target = uuid4(), uuid4()
+    first_password, second_password = generated_password(), generated_password()
     database_url = database_url_for_name(
         os.environ["MIGRATION_DATABASE_URL"],
         str(connection.settings_dict["NAME"]),
     )
     results: list[CommandResult] = []
+    prompts = (threading.Event(), threading.Event())
 
     def invoke(
         setup: OwnerSetup,
         target_id: UUID,
         username: str,
         password: str,
+        password_prompt: threading.Event,
     ) -> None:
+        def respond_to_password() -> str:
+            password_prompt.set()
+            return password
+
         try:
             result = run_management_command(
                 _arguments(setup, target_id, username),
@@ -233,7 +251,7 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
                 cancellation_fd=cancel_read,
                 hidden_responses=(
                     ("Authentication code: ", setup.token),
-                    ("Password: ", password),
+                    ("Password: ", respond_to_password),
                 ),
             )
         except CommandCancelledError:
@@ -249,11 +267,17 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
     workers = (
         threading.Thread(
             target=invoke,
-            args=(first, first_target, "Synthetic.Race.A", first_password),
+            args=(first, first_target, "Synthetic.Race.A", first_password, prompts[0]),
         ),
         threading.Thread(
             target=invoke,
-            args=(second, second_target, "Synthetic.Race.B", second_password),
+            args=(
+                second,
+                second_target,
+                "Synthetic.Race.B",
+                second_password,
+                prompts[1],
+            ),
         ),
     )
     # One level-triggered EOF wakes both selectors, including a worker which
@@ -267,8 +291,7 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
                 "pg_catalog.hashtextextended(%s, 0))",
                 [email_gate],
             )
-            for worker in workers:
-                worker.start()
+            _start_workers(workers, prompts)
             holder = gate_connection.info.backend_pid
             with psycopg.connect(database_url, autocommit=True) as observer:
                 _wait_for_both_commands(observer, holder, labels)

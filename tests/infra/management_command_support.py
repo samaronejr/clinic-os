@@ -16,10 +16,12 @@ from typing import TYPE_CHECKING
 import psycopg
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from uuid import UUID
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 COMMAND_TIMEOUT_SECONDS = 20.0
+type PromptResponse = tuple[str, str | Callable[[], str]]
 
 
 class CommandCancelledError(Exception):
@@ -66,7 +68,7 @@ def _read_pty(
     selector: selectors.BaseSelector,
     master_fd: int,
     cancellation_fd: int | None,
-    pending: list[tuple[str, str]],
+    pending: list[PromptResponse],
 ) -> bytearray:
     output = bytearray()
     deadline = time.monotonic() + COMMAND_TIMEOUT_SECONDS
@@ -91,6 +93,8 @@ def _read_pty(
         output.extend(chunk)
         if pending and pending[0][0].encode() in output:
             _, response = pending.pop(0)
+            if callable(response):
+                response = response()
             os.write(master_fd, response.encode() + b"\n")
     return output
 
@@ -116,7 +120,7 @@ def run_management_command(
     arguments: tuple[str, ...],
     *,
     database_url: str,
-    hidden_responses: tuple[tuple[str, str], ...],
+    hidden_responses: tuple[PromptResponse, ...],
     cancellation_fd: int | None = None,
 ) -> CommandResult:
     pid, master_fd = pty.fork()
