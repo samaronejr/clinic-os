@@ -7,6 +7,7 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID, uuid4
 
 import psycopg
@@ -18,6 +19,7 @@ from django.db import connection, transaction
 
 from database_urls import database_url_for_name
 from infra.management_command_support import (
+    COMMAND_TIMEOUT_SECONDS,
     CommandResult,
     generated_password,
     run_management_command,
@@ -116,6 +118,58 @@ def _device_consumed(database_url: str, setup: OwnerSetup) -> bool:
     return row is not None and row[0] >= 0
 
 
+def _command_label(target_id: UUID) -> str:
+    return f"lifecycle-race-{target_id.hex}"
+
+
+def _command_url(database_url: str, target_id: UUID) -> str:
+    url = urlsplit(database_url)
+    options = dict(parse_qsl(url.query, keep_blank_values=True))
+    options["application_name"] = _command_label(target_id)
+    return urlunsplit(url._replace(query=urlencode(options)))
+
+
+def _gate_waiters(
+    observer: psycopg.Connection[tuple[object, ...]],
+    holder: int,
+    labels: tuple[str, str],
+) -> set[tuple[str, int]]:
+    rows = observer.execute(
+        "SELECT a.application_name, a.pid FROM pg_catalog.pg_locks AS held "
+        "JOIN pg_catalog.pg_locks AS w "
+        "USING (locktype, database, classid, objid, objsubid, mode) "
+        "JOIN pg_catalog.pg_stat_activity AS a ON a.pid = w.pid "
+        "WHERE held.pid = %s AND held.granted AND NOT w.granted "
+        "AND held.locktype = 'advisory' AND held.mode = 'ExclusiveLock' "
+        "AND a.datid = held.database AND a.state = 'active' "
+        "AND a.wait_event_type = 'Lock' AND a.wait_event = 'advisory' "
+        "AND a.application_name = ANY(%s) "
+        "AND held.pid = ANY(pg_catalog.pg_blocking_pids(w.pid))",
+        (holder, list(labels)),
+    ).fetchall()
+    waiters: set[tuple[str, int]] = set()
+    for label, pid in rows:
+        assert isinstance(label, str)
+        assert isinstance(pid, int)
+        waiters.add((label, pid))
+    return waiters
+
+
+def _wait_for_both_commands(
+    observer: psycopg.Connection[tuple[object, ...]],
+    holder: int,
+    labels: tuple[str, str],
+) -> None:
+    # Each autocommit statement takes a fresh activity snapshot. Elapsed time
+    # can only fail this test; it cannot establish that a command is waiting.
+    deadline = time.monotonic() + COMMAND_TIMEOUT_SECONDS
+    expected = set(labels)
+    while {label for label, _ in _gate_waiters(observer, holder, labels)} != expected:
+        if time.monotonic() >= deadline:
+            message = "both lifecycle commands did not reach the held advisory lock"
+            raise AssertionError(message)
+
+
 def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
     first = _owner_setup("A")
     second = _owner_setup("B")
@@ -138,7 +192,7 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
         results.append(
             run_management_command(
                 _arguments(setup, target_id, username),
-                database_url=database_url,
+                database_url=_command_url(database_url, target_id),
                 hidden_responses=(
                     ("Authentication code: ", setup.token),
                     ("Password: ", password),
@@ -151,37 +205,42 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
         for key in identity_lock_keys("synthetic-a", "Shared.Identity@EXAMPLE.invalid")
         if key.startswith("clinic-lock-v1:identity-email:")
     )
-    with psycopg.connect(database_url) as gate_connection:
-        gate_connection.execute(
-            "SELECT pg_catalog.pg_advisory_xact_lock("
-            "pg_catalog.hashtextextended(%s, 0))",
-            [email_gate],
-        )
-        workers = (
-            threading.Thread(
-                target=invoke,
-                args=(first, first_target, "Synthetic.Race.A", first_password),
-            ),
-            threading.Thread(
-                target=invoke,
-                args=(second, second_target, "Synthetic.Race.B", second_password),
-            ),
-        )
+    labels = (_command_label(first_target), _command_label(second_target))
+    workers = (
+        threading.Thread(
+            target=invoke,
+            args=(first, first_target, "Synthetic.Race.A", first_password),
+        ),
+        threading.Thread(
+            target=invoke,
+            args=(second, second_target, "Synthetic.Race.B", second_password),
+        ),
+    )
+    try:
+        with psycopg.connect(database_url) as gate_connection:
+            gate_connection.execute(
+                "SELECT pg_catalog.pg_advisory_xact_lock("
+                "pg_catalog.hashtextextended(%s, 0))",
+                [email_gate],
+            )
+            for worker in workers:
+                worker.start()
+            holder = gate_connection.info.backend_pid
+            with psycopg.connect(database_url, autocommit=True) as observer:
+                _wait_for_both_commands(observer, holder, labels)
+                blocked = _gate_waiters(observer, holder, labels)
+                assert {label for label, _ in blocked} == set(labels)
+                assert len({pid for _, pid in blocked}) == len(labels)
+            assert _device_consumed(database_url, first)
+            assert _device_consumed(database_url, second)
+            assert results == []
+            assert all(worker.is_alive() for worker in workers)
+            gate_connection.commit()
+    finally:
+        # Even a failed observation must release the gate before joining.
         for worker in workers:
-            worker.start()
-        deadline = time.monotonic() + 10
-        while not (
-            _device_consumed(database_url, first)
-            and _device_consumed(database_url, second)
-        ):
-            if time.monotonic() >= deadline:
-                message = "management token commits did not finish"
-                raise AssertionError(message)
-        assert results == []
-        assert all(worker.is_alive() for worker in workers)
-        gate_connection.commit()
-    for worker in workers:
-        worker.join(timeout=10)
+            if worker.ident is not None:
+                worker.join(timeout=10)
 
     assert all(not worker.is_alive() for worker in workers)
     assert sorted(result.exit_code for result in results) == [0, 1]
