@@ -20,18 +20,19 @@ from django.db import connection, transaction
 
 from database_urls import database_url_for_name
 from infra.management_command_support import (
-    COMMAND_TIMEOUT_SECONDS,
     CommandCancelledError,
     CommandResult,
     generated_password,
     run_management_command,
 )
-from otp_test_support import create_totp_device, totp_generator
+from otp_test_support import create_totp_device, token_for
 
 if TYPE_CHECKING:
     from django_otp.plugins.otp_totp.models import TOTPDevice
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+HANG_CAP_SECONDS = 120.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,7 +41,6 @@ class OwnerSetup:
     clinic_id: UUID
     owner_id: UUID
     device: TOTPDevice
-    token: str
 
 
 def _owner_setup(label: str) -> OwnerSetup:
@@ -76,13 +76,11 @@ def _owner_setup(label: str) -> OwnerSetup:
             role=UserClinicRole.Role.OWNER,
         )
     device = create_totp_device(owner_id, confirmed=True)
-    generator = totp_generator(device)
     return OwnerSetup(
         organization_id=organization_id,
         clinic_id=clinic_id,
         owner_id=owner_id,
         device=device,
-        token=f"{generator.token():0{device.digits}d}",
     )
 
 
@@ -161,14 +159,22 @@ def _wait_for_both_commands(
     observer: psycopg.Connection[tuple[object, ...]],
     holder: int,
     labels: tuple[str, str],
-) -> None:
+) -> frozenset[tuple[str, int]]:
     # Each autocommit statement takes a fresh activity snapshot. Elapsed time
     # can only fail this test; it cannot establish that a command is waiting.
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + HANG_CAP_SECONDS
     expected = set(labels)
-    while {label for label, _ in _gate_waiters(observer, holder, labels)} != expected:
+    while True:
+        blocked = _gate_waiters(observer, holder, labels)
+        if {label for label, _ in blocked} == expected and len(
+            {pid for _, pid in blocked}
+        ) == len(labels):
+            return frozenset(blocked)
         if time.monotonic() >= deadline:
-            message = "both lifecycle commands did not reach the held advisory lock"
+            message = (
+                "both lifecycle commands did not reach the held advisory lock "
+                f"(observed {len(blocked)} waiter rows)"
+            )
             raise AssertionError(message)
 
 
@@ -176,12 +182,13 @@ def _start_workers(
     workers: tuple[threading.Thread, threading.Thread],
     prompts: tuple[threading.Event, threading.Event],
 ) -> None:
+    deadline = time.monotonic() + HANG_CAP_SECONDS
     for worker in workers:
         worker.start()
     # The password prompts follow committed TOTP verification. Start the
     # PostgreSQL observation budget here, not during Django startup.
     for prompt in prompts:
-        assert prompt.wait(COMMAND_TIMEOUT_SECONDS), (
+        assert prompt.wait(max(0, deadline - time.monotonic())), (
             "command did not reach its post-verification password prompt"
         )
 
@@ -201,8 +208,9 @@ def _finish_workers(
             os.close(cancel_write)
             cancel_write = -1
         started = [worker for worker in workers if worker.ident is not None]
+        deadline = time.monotonic() + (HANG_CAP_SECONDS if cancel_write >= 0 else 10)
         for worker in started:
-            worker.join(timeout=10)
+            worker.join(timeout=max(0, deadline - time.monotonic()))
         alive = [worker for worker in started if worker.is_alive()]
         if alive and cancel_write >= 0:
             os.close(cancel_write)
@@ -222,6 +230,17 @@ def _finish_workers(
         os.close(cancel_read)
 
 
+def _assert_hidden_responses(
+    results: list[CommandResult], tokens: list[str], passwords: tuple[str, str]
+) -> None:
+    assert len(tokens) == 2
+    assert all(
+        value not in result.output
+        for value in (*tokens, *passwords)
+        for result in results
+    )
+
+
 def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
     first, second = _owner_setup("A"), _owner_setup("B")
     first_target, second_target = uuid4(), uuid4()
@@ -231,6 +250,7 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
         str(connection.settings_dict["NAME"]),
     )
     results: list[CommandResult] = []
+    tokens: list[str] = []
     prompts = (threading.Event(), threading.Event())
 
     def invoke(
@@ -240,6 +260,12 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
         password: str,
         password_prompt: threading.Event,
     ) -> None:
+        def respond_to_authentication() -> str:
+            # A slow child must not use a code generated before it started.
+            token = token_for(setup.device)
+            tokens.append(token)
+            return token
+
         def respond_to_password() -> str:
             password_prompt.set()
             return password
@@ -249,8 +275,9 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
                 _arguments(setup, target_id, username),
                 database_url=_command_url(database_url, target_id),
                 cancellation_fd=cancel_read,
+                timeout_seconds=3 * HANG_CAP_SECONDS,
                 hidden_responses=(
-                    ("Authentication code: ", setup.token),
+                    ("Authentication code: ", respond_to_authentication),
                     ("Password: ", respond_to_password),
                 ),
             )
@@ -294,9 +321,10 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
             _start_workers(workers, prompts)
             holder = gate_connection.info.backend_pid
             with psycopg.connect(database_url, autocommit=True) as observer:
-                _wait_for_both_commands(observer, holder, labels)
-                blocked = _gate_waiters(observer, holder, labels)
-                assert {label for label, _ in blocked} == set(labels)
+                blocked = _wait_for_both_commands(observer, holder, labels)
+                assert {label for label, _ in blocked} == set(labels), (
+                    "gate release requires a simultaneous database waiter observation"
+                )
                 assert len({pid for _, pid in blocked}) == len(labels)
                 observed = True
             assert _device_consumed(database_url, first)
@@ -312,10 +340,7 @@ def test_cross_clinic_equal_canonical_email_waits_on_one_global_gate() -> None:
     assert observed
     assert all(not worker.is_alive() for worker in workers)
     assert sorted(result.exit_code for result in results) == [0, 1]
-    assert all(first.token not in result.output for result in results)
-    assert all(second.token not in result.output for result in results)
-    assert all(first_password not in result.output for result in results)
-    assert all(second_password not in result.output for result in results)
+    _assert_hidden_responses(results, tokens, (first_password, second_password))
     assert User.objects.filter(email="shared.identity@example.invalid").count() == 1
     assert User.objects.filter(pk__in=(first_target, second_target)).count() == 1
     with connection.cursor() as cursor:

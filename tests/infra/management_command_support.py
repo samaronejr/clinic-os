@@ -69,9 +69,10 @@ def _read_pty(
     master_fd: int,
     cancellation_fd: int | None,
     pending: list[PromptResponse],
+    timeout_seconds: float,
 ) -> bytearray:
     output = bytearray()
-    deadline = time.monotonic() + COMMAND_TIMEOUT_SECONDS
+    deadline = time.monotonic() + timeout_seconds
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -122,6 +123,7 @@ def run_management_command(
     database_url: str,
     hidden_responses: tuple[PromptResponse, ...],
     cancellation_fd: int | None = None,
+    timeout_seconds: float = COMMAND_TIMEOUT_SECONDS,
 ) -> CommandResult:
     pid, master_fd = pty.fork()
     if pid == 0:
@@ -138,7 +140,13 @@ def run_management_command(
         selector.register(master_fd, selectors.EVENT_READ)
         if cancellation_fd is not None:
             selector.register(cancellation_fd, selectors.EVENT_READ)
-        output = _read_pty(selector, master_fd, cancellation_fd, list(hidden_responses))
+        output = _read_pty(
+            selector,
+            master_fd,
+            cancellation_fd,
+            list(hidden_responses),
+            timeout_seconds,
+        )
         if cancellation_fd is not None:
             _wait_for_child(pid, cancellation_fd)
         _, status = os.waitpid(pid, 0)

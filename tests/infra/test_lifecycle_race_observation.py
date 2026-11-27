@@ -65,10 +65,21 @@ def test_clock_cannot_extend_the_observation_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # No sleeping, real database or favorable scheduling can make this pass.
-    clock = Mock(side_effect=[11.0, 21.01, 31.01])
+    clock = Mock(side_effect=[11.0, 11.01 + race.HANG_CAP_SECONDS])
     probes = Mock(return_value=set())
     monkeypatch.setattr(time, "monotonic", clock)
     monkeypatch.setattr(race, "_gate_waiters", probes)
     with pytest.raises(AssertionError, match="held advisory lock"):
         race._wait_for_both_commands(Mock(), 123, ("a", "b"))
     assert probes.call_count == 1
+
+
+def test_wait_requires_two_distinct_backends_in_the_same_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected = {("a", 41), ("b", 42)}
+    probes = Mock(side_effect=[set(), {("a", 41), ("b", 41)}, {("b", 42)}, expected])
+    monkeypatch.setattr(race, "_gate_waiters", probes)
+    monkeypatch.setattr(time, "monotonic", Mock(return_value=0.0))
+    assert race._wait_for_both_commands(Mock(), 123, ("a", "b")) == expected
+    assert probes.call_count == 4
