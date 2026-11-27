@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from ops.testing.isolation_common import JsonObject, JsonValue, load_json
@@ -66,7 +67,11 @@ def browser_ledger_fixture(tmp_path: Path) -> tuple[Path, JsonObject, JsonObject
     config = tmp_path / "ops" / "container" / "gunicorn_no_proxy.py"
     config.parent.mkdir(parents=True)
     config.write_bytes(GUNICORN_CONFIG)
-    launcher = Path(__file__).resolve().parents[2] / ".venv/bin/python"
+    # Exercise the real launcher-path contract without assuming that pytest's
+    # environment lives inside this (possibly read-only) checkout.
+    launcher = tmp_path / ".venv/bin/python"
+    launcher.parent.mkdir(parents=True)
+    launcher.symlink_to(Path(sys.executable).resolve(strict=True))
     environment = browser_environment(attempt_id, process_root / "ledger-rpc.sock")
     process = reserved_process(
         timestamp,

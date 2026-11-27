@@ -42,7 +42,8 @@ from renewal.test_release_readiness import _live_bundle
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-REPOSITORY = Path(__file__).resolve().parents[2]
+SOURCE_REPOSITORY = Path(__file__).resolve().parents[2]
+REPOSITORY = SOURCE_REPOSITORY
 RELEASE_ID = "test-release-2026-09-23"
 APPROVAL = "owner-signoff-2026-09-23"
 
@@ -1272,7 +1273,9 @@ def test_synthetic_startup_refused_on_claimed_database_with_sentinels(
     connection verifies no probe wrote.
     """
     token = f"t46iso{os.urandom(4).hex()}"
-    with _provision_database(REPOSITORY, token) as database:
+    # The Docker daemon bind-mounts the immutable bootstrap from the checkout.
+    # Only the claim registry belongs in the process-private deployment copy.
+    with _provision_database(SOURCE_REPOSITORY, token) as database:
         inspection = _run_process(
             (
                 "docker",
