@@ -141,5 +141,12 @@ def test_required_broker_redelivers_after_remote_effect_sigkill_without_duplicat
                 == 1
             )
     finally:
-        client.close()
+        consumer = client.backend.result_consumer
+        try:
+            consumer.stop()
+            # Celery's stop closes pub/sub but leaves it attached. A result
+            # finalized after Redis stops would then try to reconnect.
+            consumer._pubsub = None
+        finally:
+            client.close()
         assert current_app.main == original_app_name
