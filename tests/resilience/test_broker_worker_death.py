@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 __all__ = ("broker", "broker_url", "messaging_setup", "signing_setup", "worker")
 pytestmark = [
     pytest.mark.django_db(transaction=True),
+    pytest.mark.release_real_broker,
     pytest.mark.skipif(
         os.environ.get("CLINIC_BROKER_GATE") != "required",
         reason="requires the dedicated real broker/PG gate",

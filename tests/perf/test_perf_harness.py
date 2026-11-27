@@ -500,6 +500,7 @@ def _coordinate_smoke_import(
 
 
 @GATED
+@pytest.mark.release_real_broker
 @pytest.mark.django_db(transaction=True)
 def test_full_run_reports_every_scenario_and_fairness(
     synthetic_secret_backend: Path,

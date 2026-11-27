@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
 from ops.testing import realtime_stack
 from redis import Redis
 
@@ -13,9 +14,8 @@ if TYPE_CHECKING:
     from threading import Thread
     from typing import IO
 
-    import pytest
 
-
+@pytest.mark.release_real_broker
 def test_redis_readiness_reaps_its_observer_before_yielding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
