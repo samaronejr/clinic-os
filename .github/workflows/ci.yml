@@ -38,6 +38,14 @@ jobs:
           install -d -m 0700 /tmp/opencode
           ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
           echo "127.0.0.1 phase1a-db.qa.clinic-os.dev phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev" | sudo tee -a /etc/hosts
+          # Ubuntu limits unprivileged user namespaces with AppArmor, and the
+          # rehearsal's sandbox launcher needs one. This runner is single-use.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if [ -e /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          fi
       - name: Install PDF inspection prerequisites
         run: |
           sudo apt-get update
@@ -334,6 +342,14 @@ jobs:
           install -d -m 0700 /tmp/opencode
           ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
           echo "127.0.0.1 phase1a-db.qa.clinic-os.dev phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev" | sudo tee -a /etc/hosts
+          # Ubuntu limits unprivileged user namespaces with AppArmor, and the
+          # rehearsal's sandbox launcher needs one. This runner is single-use.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if [ -e /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          fi
       - name: Run fresh install and upgrade verification
         run: |
           trap 'ops/testing/ci_postgres.sh down' EXIT HUP INT TERM
@@ -356,7 +372,11 @@ jobs:
           ) != (
               "PASS", os.environ["UPGRADE_RUN_ID"], os.environ["UPGRADE_COMMIT_SHA"]
           ):
-              raise SystemExit("upgrade verdict does not belong to this invocation")' \
+              raise SystemExit("upgrade verdict does not belong to this invocation")
+          abi = verdict.get("landlock_abi")
+          if not isinstance(abi, int) or abi < 6:
+              raise SystemExit("upgrade verdict records no usable Landlock ABI")
+          print("upgrade verdict: landlock_abi", abi)' \
               "$RUNNER_TEMP/migration-upgrade/verdict.json" <<< "$wrapper_log"
       - name: Publish upgrade evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

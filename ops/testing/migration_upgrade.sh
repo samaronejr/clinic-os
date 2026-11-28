@@ -62,6 +62,7 @@ db_created=0
 sealed_tree=""
 sealed_root=""
 sealed_identity=""
+sandbox_probe=""
 helpers=""
 held_verified=""
 held_verdict=""
@@ -274,7 +275,8 @@ publish_verdict() {
     printf '%s\x1e%s' "$held_verdict" "$held_differential" |
         /usr/bin/python3 -B -I "$helpers/migration_upgrade_custody.py" publish \
             "$work_root" "$base_sha" "$upgrade_db" "$1" "$differential_stage" \
-            "$run_id" "$commit_sha" "$started_at" "$differential" "$run_nonce"
+            "$run_id" "$commit_sha" "$started_at" "$differential" "$run_nonce" \
+            "$sandbox_probe"
 }
 
 cleanup() {
@@ -447,6 +449,14 @@ fi
 echo "migration-upgrade: sealed_identity=$sealed_identity"
 helpers="$sealed_root/ops/testing"
 verify_sealed_helpers
+# What can confine a child on this machine, proven once before any child runs and
+# recorded in the verdict: the Landlock ABI, the machine the socket filter covers
+# and the digests of both filter programs.
+if ! sandbox_probe="$(/usr/bin/python3 -B -I "$helpers/migration_upgrade_sandbox.py" --probe)"; then
+    setup_detail=sandbox_unavailable
+    exit 1
+fi
+echo "migration-upgrade: sandbox=$sandbox_probe"
 readonly seed_file="$secret_dir/seed.json"
 base_worktree=""
 wave_tree=""
