@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
@@ -31,6 +31,21 @@ READ_ONLY_ENV = {
 NAME = "migration-upgrade-secrets." + "a" * 32
 INSIDE = f"/dev/shm/{NAME}"  # noqa: S108 - the sandbox's private mount point
 TMP_INSIDE = f"{INSIDE}/tmp"  # noqa: S108 - an entry of that mount
+
+
+def _unmeasured(environment: Mapping[str, str]) -> dict[str, str]:
+    """A sandboxed child is not measured by coverage.
+
+    Coverage's subprocess hook starts with the interpreter, keeps /dev/urandom open
+    and cannot write its data where the child may not write, so a hosted shard,
+    which measures coverage, would show every child one descriptor more than the
+    launcher left it. The tests below assert on that exact set.
+    """
+    return {
+        name: value
+        for name, value in environment.items()
+        if not name.startswith("COVERAGE_PROCESS_")
+    }
 
 
 class Run:
@@ -73,7 +88,7 @@ class Run:
             check=False,
             cwd=cwd or "/usr",
             env={
-                **(env or os.environ),
+                **_unmeasured(env or os.environ),
                 "UPGRADE_SANDBOX_READ_ONLY": os.pathsep.join(
                     [READ_ONLY_ENV["UPGRADE_SANDBOX_READ_ONLY"], *map(str, read_only)]
                 ),
@@ -194,32 +209,19 @@ def test_a_replaced_entry_is_refused_before_the_child_runs(run: Run) -> None:
     assert not (run.root / "ran").exists()
 
 
-# The child lists every open socket by family. Descriptors that are not sockets are
-# not asserted on: the interpreter, or coverage's startup hook (which holds
-# /dev/urandom on a hosted shard), may keep one, and none of them is network access.
-OPEN_SOCKETS = (
-    "import os, socket, stat\n"
-    "def open_sockets():\n"
-    "    found = []\n"
-    "    for number in range(3, 256):\n"
-    "        try:\n"
-    "            if stat.S_ISSOCK(os.fstat(number).st_mode):\n"
-    "                with socket.socket(fileno=os.dup(number)) as held:\n"
-    "                    family = getattr(held.family, 'name', held.family)\n"
-    "                    found.append((number, family))\n"
-    "        except OSError:\n"
-    "            pass\n"
-    "    return found\n"
-)
-
-
-def test_the_child_sees_no_host_processes_and_holds_no_inherited_network_descriptor(
+def test_the_child_sees_no_host_processes_and_holds_no_inherited_handles(
     run: Run,
 ) -> None:
     code = (
-        OPEN_SOCKETS
-        + "print(open_sockets())\n"
-        + "print(sorted(int(n) for n in os.listdir('/proc') if n.isdigit()))\n"
+        "import os\n"
+        "def live(n):\n"
+        "    try:\n"
+        "        os.fstat(n)\n"
+        "    except OSError:\n"
+        "        return False\n"
+        "    return True\n"
+        "print([n for n in range(3, 256) if live(n)])\n"
+        "print(sorted(int(n) for n in os.listdir('/proc') if n.isdigit()))\n"
     )
     result = run.python(code)
 
@@ -488,13 +490,13 @@ def test_a_child_is_given_no_host_service_to_delegate_to(
     server = socket.socket(socket.AF_UNIX)
     server.bind(str(service))
     server.listen(1)
-    code = OPEN_SOCKETS + (
+    code = (
         "import os, socket, sys\n"
         "scrubbed = ('DOCKER', 'SSH', 'DBUS', 'XDG_RUNTIME', 'DISPLAY')\n"
         "keys = sorted(k for k in os.environ if k.startswith(scrubbed))\n"
         "print('ENV', keys)\n"
         "print('DOCKER_SOCKET', os.path.exists('/run/docker.sock'))\n"
-        "print('SOCKETS', open_sockets())\n"
+        "print('FDS', sorted(int(n) for n in os.listdir('/proc/self/fd')))\n"
         "try:\n"
         "    socket.socket(socket.AF_UNIX).connect(sys.argv[1])\n"
         "    print('CONNECTED')\n"
@@ -518,7 +520,7 @@ def test_a_child_is_given_no_host_service_to_delegate_to(
     assert result.returncode == 0, result.stderr
     assert "ENV []" in result.stdout, result.stdout
     assert "DOCKER_SOCKET False" in result.stdout, result.stdout
-    assert "SOCKETS []" in result.stdout, result.stdout
+    assert "FDS [0, 1, 2, 3]" in result.stdout, result.stdout
     if landlock.kernel_abi() >= landlock.UNIX_ABI:  # ABI 9 refuses a pathname socket
         assert "CONNECT PermissionError" in result.stdout, result.stdout
 
@@ -632,12 +634,10 @@ def test_a_fetching_child_has_the_resolver_mounted(run: Run) -> None:
     assert result.stdout.strip() == "True"
 
 
-INHERITED = (
-    OPEN_SOCKETS
-    + """
+INHERITED = """
 import errno, os, socket, sys
 held = [int(value) for value in sys.argv[1:]]
-print("SOCKETS", open_sockets())
+print("FDS", sorted(int(name) for name in os.listdir("/proc/self/fd")))
 for number in held:
     try:
         os.fstat(number)
@@ -645,7 +645,6 @@ for number in held:
     except OSError as error:
         print("CLOSED", number, errno.errorcode[error.errno])
 """
-)
 
 
 @pytest.mark.parametrize("kind", [socket.SOCK_DGRAM, socket.SOCK_STREAM])
@@ -662,7 +661,7 @@ def test_a_child_inherits_no_network_descriptor(run: Run, kind: int) -> None:
 
         assert result.returncode == 0, result.stderr
         lines = result.stdout.splitlines()
-        assert lines[0] == "SOCKETS []", result.stdout
+        assert lines[0] == "FDS [0, 1, 2, 3]", result.stdout
         assert lines[1:] == [f"CLOSED {number} EBADF"], result.stdout
 
 
