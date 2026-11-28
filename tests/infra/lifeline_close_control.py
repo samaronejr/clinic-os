@@ -8,7 +8,7 @@ import sys
 import time
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
 from ops.testing import kill_domain_client as client
@@ -47,40 +47,58 @@ CUTS = (
 def interrupt(
     proc: client.Process, cut: str, patch: pytest.MonkeyPatch, fault: KeyboardInterrupt
 ) -> list[str]:
-    assert proc._life is not None
-    assert proc._status is not None
-    assert proc._thread is not None
-    target, attr = {
-        "permit-cancel": (proc._permit, "cancel"),
-        "stop-write": (proc._life, "write"),
-        "grace-wait": (proc, "exited"),
-        "lifeline-close": (proc._life, "close"),
-        "deadline": (client, "_recovery_deadline"),
-        "birth-report": (proc._reported, "wait"),
-        "terminal-read": (proc, "_read"),
-        "confirm": (proc, "_confirm"),
-        "reap-result": (proc._reaped, "result"),
-        "reap-join": (proc, "_join_reap"),
-        "thread-join": (proc._thread, "join"),
-        "owned-close": (proc._owned, "close"),
-        "status-eof": (proc._status, "read"),
-        "status-close": (proc._status, "close"),
-        "terminal-after-read": (proc, "_read"),
-    }[cut]
-    original = cast("Callable[..., object]", getattr(target, attr))
+    life, status, thread = proc._life, proc._status, proc._thread
+    assert life is not None
+    assert status is not None
+    assert thread is not None
     calls: list[str] = []
 
-    def once(*args: object, **kwargs: object) -> object:
-        if not calls:
-            calls.append(cut)
-            if cut == "terminal-after-read":
-                original(*args, **kwargs)
-            raise fault
-        result = original(*args, **kwargs)
-        calls.append("completed")
-        return result
+    def wrap(original: Callable[..., object]) -> Callable[..., object]:
+        def once(*args: object, **kwargs: object) -> object:
+            if not calls:
+                calls.append(cut)
+                if cut == "terminal-after-read":
+                    original(*args, **kwargs)
+                raise fault
+            result = original(*args, **kwargs)
+            calls.append("completed")
+            return result
 
-    patch.setattr(target, attr, once)
+        return once
+
+    # Each mutation names its actual receiver and a literal attribute. Only
+    # the selected operation is replaced; the refusal guard can inspect them all.
+    def read_cut() -> None:
+        patch.setattr(proc, "_read", wrap(proc._read))
+
+    installers: dict[str, Callable[[], None]] = {
+        "permit-cancel": lambda: patch.setattr(
+            proc._permit, "cancel", wrap(proc._permit.cancel)
+        ),
+        "stop-write": lambda: patch.setattr(life, "write", wrap(life.write)),
+        "grace-wait": lambda: patch.setattr(proc, "exited", wrap(proc.exited)),
+        "lifeline-close": lambda: patch.setattr(life, "close", wrap(life.close)),
+        "deadline": lambda: patch.setattr(
+            client, "_recovery_deadline", wrap(client._recovery_deadline)
+        ),
+        "birth-report": lambda: patch.setattr(
+            proc._reported, "wait", wrap(proc._reported.wait)
+        ),
+        "terminal-read": read_cut,
+        "confirm": lambda: patch.setattr(proc, "_confirm", wrap(proc._confirm)),
+        "reap-result": lambda: patch.setattr(
+            proc._reaped, "result", wrap(proc._reaped.result)
+        ),
+        "reap-join": lambda: patch.setattr(proc, "_join_reap", wrap(proc._join_reap)),
+        "thread-join": lambda: patch.setattr(thread, "join", wrap(thread.join)),
+        "owned-close": lambda: patch.setattr(
+            proc._owned, "close", wrap(proc._owned.close)
+        ),
+        "status-eof": lambda: patch.setattr(status, "read", wrap(status.read)),
+        "status-close": lambda: patch.setattr(status, "close", wrap(status.close)),
+        "terminal-after-read": read_cut,
+    }
+    installers[cut]()
     return calls
 
 

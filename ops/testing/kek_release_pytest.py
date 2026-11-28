@@ -22,7 +22,7 @@ from ops.testing.isolation_common import (
 from ops.testing.kek_pytest_basetemp import REFUSE_AT, preflight, private_base
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,8 +67,13 @@ class Gate:
             )
 
 
-def run(gate: Gate, arguments: Sequence[str]) -> int:
-    """Keep the lease around the actual pytest invocation, including its teardown."""
+def run(
+    gate: Gate,
+    arguments: Sequence[str],
+    *,
+    invoke: Callable[[list[str]], int] = pytest.main,
+) -> int:
+    """Own the lease even when a decision arm needs a cold, disposable interpreter."""
     if (
         bool(os.environ.get("PYTEST_ADDOPTS"))
         or any(arg.partition("=")[0] == "--basetemp" for arg in arguments)
@@ -84,7 +89,7 @@ def run(gate: Gate, arguments: Sequence[str]) -> int:
             gate.record("socket-base.json", {"base": os.fspath(base), "collect": True})
         else:
             gate.admit(base, redis_root)
-        status = int(pytest.main([f"--basetemp={base}", *arguments]))
+        status = int(invoke([f"--basetemp={base}", *arguments]))
     if os.path.lexists(base.parent.parent):
         msg = "release pytest lease was not retired"
         raise IsolationError(msg)
