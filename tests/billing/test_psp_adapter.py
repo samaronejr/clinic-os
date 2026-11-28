@@ -5,12 +5,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import multiprocessing
-import os
 import signal
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING
-from uuid import UUID
 
 import pytest
 from apps.billing.psp_contracts import (
@@ -28,15 +25,11 @@ from apps.billing.psp_policy import (
     validate_installments,
 )
 
+from billing.psp_proof_facts import KEY, PAID, REQUEST, SECRET
+from kek_proof_client import psp_effect
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from multiprocessing.sharedctypes import Synchronized
-
-KEY = UUID("10000000-0000-0000-0000-000000000057")
-TARGET = UUID("20000000-0000-0000-0000-000000000057")
-SECRET = b"synthetic-psp-fixture-authentication"
-REQUEST = PaymentRequest(KEY, "charge", TARGET, "pix", 10000)
-PAID = PaymentStatus("fixture-psp-57", "settled", 10000, "BRL", 2, 100)
 
 
 def signed_event(**changes: object) -> tuple[dict[str, str], bytes]:
@@ -195,45 +188,15 @@ def test_statement_preserves_gross_collection_and_separate_psp_fee() -> None:
     assert line.fee_minor == 100
 
 
-class KillAfterRemoteEffect(RecordedPaymentProvider):
-    def __init__(self, effects: Synchronized[int]) -> None:
-        super().__init__(secret=SECRET, records={KEY: PAID})
-        self.effects = effects
-
-    def lookup(self, *, request: PaymentRequest) -> PaymentStatus | None:
-        return PAID if self.effects.value else None
-
-    def create_charge(self, *, request: PaymentRequest) -> PaymentStatus:
-        self.effects.value += 1
-        os.kill(os.getpid(), signal.SIGKILL)
-        raise AssertionError
-
-
-def _send_and_die(effects: Synchronized[int]) -> None:
-    dispatch_payment(provider=KillAfterRemoteEffect(effects), request=REQUEST)
-
-
 def test_sigkill_after_remote_effect_recovers_without_a_second_create() -> None:
-    context = multiprocessing.get_context("fork")
-    effects = context.Value("i", 0)
-    worker = context.Process(target=_send_and_die, args=(effects,))
-    worker.start()
-    worker.join(timeout=10)
-    try:
-        assert worker.exitcode == -signal.SIGKILL
-        assert effects.value == 1
-        assert (
-            dispatch_payment(
-                provider=KillAfterRemoteEffect(effects), request=REQUEST, recovery=True
-            )
-            == PAID
-        )
-        assert effects.value == 1
-    finally:
-        if worker.is_alive():
-            worker.kill()
-            worker.join(timeout=10)
-        worker.close()
+    facts = psp_effect()
+    assert type(facts["child_exit"]) is int
+    assert facts["child_exit"] == -signal.SIGKILL
+    assert type(facts["before_recovery"]) is int
+    assert facts["before_recovery"] == 1
+    assert facts["recovered"] == asdict(PAID)
+    assert type(facts["after_recovery"]) is int
+    assert facts["after_recovery"] == 1
 
 
 def test_callback_signature_is_exact_raw_bytes_not_reencoded_json() -> None:

@@ -10,6 +10,7 @@ import pytest
 from ops.testing.kill_domain_client import Process, waitable_children
 
 from infra.lifeline_evidence import Family, descriptors
+from infra.owned_family_witness import FamilyWitness, SupervisorPair, foreign_children
 
 
 def test_native_interrupted_constructor_recovers_escrowed_handle(
@@ -22,11 +23,13 @@ def test_native_interrupted_constructor_recovers_escrowed_handle(
             job = Family(stack)
             ordinary = Process._read
             launcher: list[int] = []
+            witnessed: list[SupervisorPair] = []
 
             def interrupted(proc: Process, until: float) -> tuple[bytes, int, int]:
                 record = ordinary(proc, until)
                 if not launcher:
                     launcher.append(record[2])
+                    witnessed.append(SupervisorPair.pin(record[2], stack))
                     message = "interrupted native receipt publication"
                     raise OSError(message)
                 return record
@@ -37,8 +40,8 @@ def test_native_interrupted_constructor_recovers_escrowed_handle(
             assert len(launcher) == 1
             assert launcher[0] > 0
             job.empty()
-            with pytest.raises(ChildProcessError):
-                os.waitpid(launcher[0], os.WNOHANG)
+            (parent_pair,) = witnessed
+            parent_pair.verify()
             assert signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN
         assert descriptors() == baseline
     finally:
@@ -76,11 +79,10 @@ def test_native_child_remains_waitable_and_disposition_is_restored(prior: str) -
 
 
 def test_outer_watchdog_handle_terminates_its_owned_session() -> None:
-    with ExitStack() as stack:
+    with foreign_children(), ExitStack() as stack:
         job = Family(stack)
         job.start()
+        witness = FamilyWitness.pin(job.process, stack)
         job.process.close()
         assert job.process.returncode == -signal.SIGKILL
-        job.empty()
-        with pytest.raises(ChildProcessError):
-            os.waitpid(-1, os.WNOHANG)
+        witness.verify(job)

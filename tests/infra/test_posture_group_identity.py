@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Event
+from typing import TYPE_CHECKING
 
-import pytest
 from ops.testing.pidfd_command import Command, run_text
 
 from infra.lifeline_evidence import Family
+from infra.owned_family_witness import FamilyWitness, foreign_children
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def test_recycled_group_never_receives_an_owned_cleanup_signal(
@@ -48,15 +53,18 @@ def test_recycled_group_never_receives_an_owned_cleanup_signal(
 
 
 def _real_orphan() -> None:
-    with ExitStack() as owned:
+    with foreign_children(), ExitStack() as owned:
         family = Family(owned, mode="leader-first")
         family.start()
+        witness = FamilyWitness.pin(family.process, owned)
         assert family.process.returncode is None
         family.release.write(b"G")
+        before_cut = (
+            family.process.exited(family.until) and time.monotonic() < family.until
+        )
+        assert before_cut, "sole reader did not release the leader"
         assert family.process.wait(family.until) == 0
-        family.empty()
-        with pytest.raises(ChildProcessError):
-            os.waitpid(-1, os.WNOHANG)
+        witness.verify(family)
 
 
 def run_orphan(*, timeout: float = 12, witness: int | None = None) -> None:

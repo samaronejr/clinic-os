@@ -1,5 +1,5 @@
-"""Operational test helpers: native access is confined at the package boundary."""
+"""Operational helpers. Arm protected entry points, not neutral imports."""
 
-from .kill_domain_native_policy import install
+from .kill_domain_arming import watch_protected_roots
 
-install()
+watch_protected_roots()

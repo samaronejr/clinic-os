@@ -14,6 +14,7 @@ from ops.testing.kill_domain_client import Process
 
 from infra import test_posture_group_identity as orphan_driver
 from infra.lifeline_evidence import Family, descriptors
+from infra.owned_family_witness import SupervisorPair
 
 if TYPE_CHECKING:
     from ops.testing.pidfd_command import Command
@@ -25,6 +26,7 @@ def test_interrupted_outer_without_usable_receipt_is_already_reaped(
 ) -> None:
     before = descriptors()
     owned_number: list[int] = []
+    pairs: list[SupervisorPair] = []
     foreign = []
 
     def numeric(pid: int, sig: int) -> None:
@@ -42,6 +44,7 @@ def test_interrupted_outer_without_usable_receipt_is_already_reaped(
             if not owned_number:
                 kind, mode, launcher = record
                 assert (kind, mode) == (wire.READY, 1)
+                pairs.append(SupervisorPair.pin(launcher, owned))
                 owned_number.append(launcher)
                 if variant == "eof":
                     return b"", 0, 0
@@ -60,12 +63,11 @@ def test_interrupted_outer_without_usable_receipt_is_already_reaped(
             job.start()
         # This EOF is independent of the launcher record: a payload would
         # have first written R. The gate supervisor was observed alive above.
-        (launcher,) = owned_number
-        already_reaped = not Path(f"/proc/{launcher}").exists()
+        (pair,) = pairs
+        already_reaped = pair.both_reaped()
         assert already_reaped
         job.empty()
-        with pytest.raises(ChildProcessError):
-            os.waitpid(launcher, os.WNOHANG)
+        pair.verify()
         request.node.user_properties.append(
             (
                 "birth-custody",
@@ -103,6 +105,11 @@ def test_orphan_driver_timeout_uses_handle_runner(
 
     monkeypatch.setattr(subprocess, "run", legacy)
     monkeypatch.setattr(orphan_driver, "run_text", owned, raising=False)
-    orphan_driver.test_successful_leader_with_surviving_owned_child_is_reaped()
+
+    def no_birth(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("routing-only test attempted a real family birth")
+
+    monkeypatch.setattr(Process, "start", no_birth)
+    orphan_driver.run_orphan()
     assert numeric == []
     assert stable == [12]

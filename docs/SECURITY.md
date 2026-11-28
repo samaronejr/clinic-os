@@ -427,9 +427,16 @@ database trust boundary, not as proof against a superuser.
   implicit `subprocess` signalling, including the untimed communication-error
   path. This is lint on exact Git blobs, not a proof of native confinement.
   Native setup runs in a separate, non-importable executable. The test-facing
-  client exposes no native object; its import boundary and audit hook refuse
-  native imports and `ctypes.dlopen`/`dlsym`. The original refusal guard is
-  separate. These controls are not a general-purpose Python sandbox.
+  client exposes no native object. A protected pytest, renewal/CI or client
+  process arms the strict native guard before its protected entry point loads;
+  importing a neutral utility or an ordinary perf workload does not arm it.
+  The guard refuses first-party imports of `ctypes`, `_ctypes`, `cffi` and
+  `_cffi_backend`, and the enumerated `ctypes` resolution/data events. The
+  original refusal guard is separate. This is a **tripwire, not a sandbox**:
+  it does not mediate the cffi backend, already-resolved native callables,
+  built-in `os`/`signal` operations, or exec'd helpers. Real fork/spawn
+  shared-memory proofs run as fixed, contained workloads returning typed facts
+  only. They do not receive a native grant in their pytest owner.
   The locked psycopg binary provider's optional system-library finder is
   not a permission to load native code. In an owner started without any FFI
   module, that exact dependency import receives a deny-only namespace: it
@@ -437,6 +444,18 @@ database trust boundary, not as proof against a superuser.
   Unrecognized dependency bytes do not receive it. Renewal's fixed serving-role
   query runs separately, so provisioning imports no database driver into the
   owner. No loader or symbol lookup is exempted from the audit hook.
+  The prior recommendation to require “pytest has no children” was wrong.
+  Prove the complete **owned** family is no longer live or waitable and
+  no unrelated child is reaped: pin its actual direct recovery ancestor, inner
+  supervisor, live members and cgroup generation, require hangup after teardown,
+  targeted `ECHILD`, protocol and independent writer EOF, and preserve the
+  live and held-zombie foreign sentinels. Under inherited auto-reap or a
+  competing waiter, this shows no longer waitable, not who reaped it.
+  This claim is about reviewed KEK code, trusted boot/CPython and a private
+  non-escaping delegated job. It does not claim containment of hostile same-UID
+  tests or native extensions, every process on the host, external service
+  leases, survival after simultaneous loss of both cleanup owners, or an
+  unconditional teardown deadline during a kernel stall.
 - Give the inspector `CONNECT` on restricted databases; do not grant runtime
   logins extra access for the check. On a stock PG16 cluster even a superuser
   cannot connect to `template0` while `datallowconn` is false. With an explicit

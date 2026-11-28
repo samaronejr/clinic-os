@@ -100,8 +100,9 @@ def test_ordinary_test_cannot_import_or_resolve_native_symbols() -> None:
             Path(__file__).resolve().parents[1] / "fixtures/kek-native-refusals.json"
         ).read_bytes()
     )
-    with pytest.raises(ImportError, match="native access refused"):
-        importlib.import_module(vectors["module"])
+    for name in vectors["first_party_imports"]:
+        with pytest.raises(ImportError, match="native access refused"):
+            importlib.import_module(name)
     for event in vectors["audit_events"]:
         with pytest.raises(ImportError, match="native access refused"):
             sys.audit(event, None)

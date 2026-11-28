@@ -15,7 +15,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from types import FrameType, ModuleType
 
-_NATIVE: Final = frozenset({"ctypes", "_ctypes"})
+_NATIVE: Final = frozenset({"ctypes", "_ctypes", "cffi", "_cffi_backend"})
+_REPO: Final = Path(__file__).resolve().parents[2]
+_FIRST_PARTY: Final = tuple(str(_REPO / p) + "/" for p in ("apps", "ops", "config"))
 _LOADER: Final = frozenset(
     {
         "ctypes.dlopen",
@@ -56,7 +58,7 @@ def _scope(frame: FrameType | None) -> bool:
             continue
         if "/tests/" in path or path.startswith("tests/"):
             return True
-        if "/ops/testing/" in path or path.startswith("ops/testing/"):
+        if "/ops/testing/" in path or path.startswith(("ops/testing/", *_FIRST_PARTY)):
             return True
         # An audited resolution in an ordinary third-party dependency is not
         # an authorization to expose a native object to a lane module.
@@ -112,4 +114,13 @@ def install() -> None:
     sys.addaudithook(_audit)
     builtins.__import__ = _checked(_IMPORT)
     importlib.import_module = _checked(_DYNAMIC)
+    # A pre-existing audit hook can refuse a new hook without an exception.
+    # Prove the refusal with a notification only; never open a library here.
+    try:
+        sys.audit("ctypes.dlopen", None)
+    except NativeAccessError:
+        pass
+    else:
+        message = "native tripwire did not arm before protected entry"
+        raise NativeAccessError(message)
     _INSTALLED.add("active")
