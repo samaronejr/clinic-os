@@ -12,6 +12,8 @@ Organization-wide archive reads take the shared organization lock; migration
 `0025_pending_export_choice_fence` takes its exclusive counterpart in each
 source-choice writer, without changing any table or function grants. The export
 resolver still independently authenticates its requester and rechecks all origins.
+Portable organization exports include only human-decided projections from the
+decision-bearing relations, not pending output or discarded proposal text.
 
 While a frame is active its typed formatters may read its rows. Calling back
 through a handle starts a fresh scoped read; a retained handle never reuses

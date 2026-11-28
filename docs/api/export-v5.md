@@ -30,6 +30,23 @@ SHA-256 equals `X-Export-Archive-Sha256` and the receipt's `archive_sha256`.
 After expiry the receipt stays listed with its digests, and the parts no
 longer hold bytes.
 
+## Protected AI history
+
+The ordinary archive is not an AI review surface. Its protected datasets
+contain only human-decided projections, even when the patient currently
+consents to AI assistance. Pending rows and discarded machine text are omitted;
+rejection metadata and separately filed human records remain portable. Only
+care proposals, extraction candidates, transcript segments and versions,
+front-desk turns, suggested replies and analyst reviews can contribute
+decided protected rows. Other protected datasets are empty.
+
+The manifest's `decided_origins` carries the count and SHA-256 of the sorted
+UTF-8 `relation/id` key set (one key per line); it does not list the keys.
+Finalization compares that attestation to the independently frozen set and
+seals an empty pending-origin list. The worker verifies every stored part
+through the requester's sealed read against the archive bytes before `ready`
+becomes visible. Refusal of unproved legacy parts is unchanged.
+
 ## Archive layout
 
 ```

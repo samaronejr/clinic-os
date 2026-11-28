@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, cast
 
 import pytest
 from ops.testing import ci_pytest
 from ops.testing import ci_pytest_serial as serial
+from ops.testing.ci_census_privacy import inspect_artifacts, rewrite_junit
 from ops.testing.isolation_common import IsolationError, JsonValue, canonical_bytes
 
 if TYPE_CHECKING:
@@ -49,10 +51,16 @@ def _phase(cases: Path, phase: serial.Phase) -> serial.Census:
     )
     args = ["-c", "/dev/null", "--rootdir", str(cases.parents[1])]
     args.extend(["-o", "markers=release_real_broker"])
-    if phase == "reference":
-        args.append("--collect-only")
-    result = pytest.main([*args, str(cases)], plugins=[observer])
-    assert result == pytest.ExitCode.OK
+    with serial._junit_memory() as raw:
+        if phase == "reference":
+            args.append("--collect-only")
+        else:
+            args.extend(("-o", "junit_family=xunit1", f"--junitxml={raw}"))
+        result = pytest.main([*args, str(cases)], plugins=[observer])
+        assert result == pytest.ExitCode.OK
+        if phase != "reference":
+            safe = rewrite_junit(raw, observer.raw_selected, observer.items[phase])
+            (cases.parents[1] / f"{phase}.xml").write_bytes(safe)
     return observer
 
 
@@ -90,7 +98,17 @@ def test_real_collection_and_reports_cover_disjoint_populations(
     )
     for phase in (reference, memory, broker):
         _write(cases.parents[1], phase, reports=phase.reports)
-    assert serial.verify(cases.parents[1], "test-selectors") == {
+    evidence = cases.parents[1] / "evidence"
+    evidence.mkdir()
+    for name in (
+        "reference.json",
+        "memory.json",
+        "memory.xml",
+        "broker.json",
+        "broker.xml",
+    ):
+        (cases.parents[1] / name).rename(evidence / name)
+    assert serial.verify(evidence, "test-selectors") == {
         "memory": 1,
         "broker": 3,
     }
@@ -103,13 +121,15 @@ def test_real_collection_and_reports_cover_disjoint_populations(
 def test_union_rejects_non_passing_or_misassigned_ids(
     tmp_path: Path, phase: serial.Population, violation: str
 ) -> None:
+    root = tmp_path / "evidence"
+    root.mkdir()
     expected: serial.Partition = {
         "memory": ["tests/test_memory.py::sha256-" + "a" * 64],
         "broker": ["tests/test_broker.py::sha256-" + "b" * 64],
     }
     reference = serial.Census("reference", None)
     reference.items = expected
-    _write(tmp_path, reference, reports={})
+    _write(root, reference, reports={})
     for population in serial.POPULATIONS:
         selected = serial.Census(population, expected)
         selected.items = expected
@@ -128,9 +148,14 @@ def test_union_rejects_non_passing_or_misassigned_ids(
                         "broker" if phase == "memory" else "memory"
                     )
                     reports[expected[other][0]] = list(serial.REPORTS)
-        _write(tmp_path, selected, reports=reports)
+        _write(root, selected, reports=reports)
+        junit = ET.Element(
+            "testsuite", tests="1", errors="0", failures="0", skipped="0", time="0"
+        )
+        ET.SubElement(junit, "testcase", name=node.rsplit("::", 1)[-1], time="0")
+        ET.ElementTree(junit).write(root / f"{population}.xml", encoding="utf-8")
     with pytest.raises(IsolationError, match=r"exact partition|did not pass"):
-        serial.verify(tmp_path, "test-selectors")
+        serial.verify(root, "test-selectors")
 
 
 def test_opt_in_does_not_call_legacy_parser(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -143,3 +168,73 @@ def test_opt_in_does_not_call_legacy_parser(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(serial, "main", native)
     assert ci_pytest.main(["--serial-census", "--phase", "memory"]) == 7
     assert seen == ["--phase", "memory"]
+
+
+@pytest.mark.parametrize(
+    "sink", ["junit", "log", "receipt", "unknown", "report-attribute", "raw-name"]
+)
+def test_artifact_gate_rejects_a_planted_identifier(tmp_path: Path, sink: str) -> None:
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    identity = "sha256-" + "a" * 64
+    suspect = "019.298.574-06"  # A format-shaped synthetic value, not a registry entry.
+    root = ET.Element(
+        "testsuite", tests="1", errors="0", failures="0", skipped="0", time="0"
+    )
+    ET.SubElement(root, "testcase", name=identity, time="0")
+    ET.ElementTree(root).write(evidence / "memory.xml", encoding="utf-8")
+    (evidence / "run.log").write_text("ci-pytest census memory: exit=0\n")
+    (evidence / "verify.json").write_text('{"status":"pass"}\n')
+    inspect_artifacts(evidence)
+    match sink:
+        case "junit":
+            root[0].set("name", suspect)
+            ET.ElementTree(root).write(evidence / "memory.xml", encoding="utf-8")
+        case "log":
+            (evidence / "run.log").write_text("test_portability%5B" + suspect + "%5D\n")
+        case "receipt":
+            (evidence / "verify.json").write_text(
+                '{"status":"\\u0030' + suspect[1:] + '"}\n'
+            )
+        case "unknown":
+            (evidence / "opaque.zip").write_bytes(b"not inspectable")
+        case "report-attribute":
+            ET.SubElement(root[0], "failure", message="clinical free text")
+            ET.ElementTree(root).write(evidence / "memory.xml", encoding="utf-8")
+        case "raw-name":
+            (evidence / "run.log").write_text(
+                "test_portability[unclassified chart input]\n"
+            )
+    with pytest.raises(IsolationError, match="unsafe artifact") as rejected:
+        inspect_artifacts(evidence)
+    assert suspect not in str(rejected.value)
+
+
+def test_junit_rewrite_refuses_same_count_wrong_case(tmp_path: Path) -> None:
+    raw = tmp_path / "memory.xml"
+    raw.write_text(
+        '<testsuite tests="1" failures="0" errors="0" skipped="0" time="0">'
+        '<testcase classname="tests.f" name="test_replaced" time="0"/></testsuite>'
+    )
+    with pytest.raises(IsolationError, match="unsafe artifact"):
+        rewrite_junit(
+            raw, ["tests/f.py::test_expected"], ["tests/f.py::sha256-" + "a" * 64]
+        )
+
+
+def test_reporter_keeps_red_without_identity_or_capture(tmp_path: Path) -> None:
+    raw = tmp_path / "raw.xml"
+    raw.write_text(
+        '<testsuite tests="1" failures="1" errors="0" skipped="0" time="0">'
+        '<testcase classname="tests.f" name="test_example[SINTETICO-931]" time="0">'
+        '<failure message="SINTETICO-931">SINTETICO-931</failure>'
+        "<system-out>SINTETICO-931</system-out></testcase></testsuite>"
+    )
+    wire = rewrite_junit(
+        raw,
+        ["tests/f.py::test_example[SINTETICO-931]"],
+        ["tests/f.py::sha256-" + "a" * 64],
+    )
+    assert b"SINTETICO-931" not in wire
+    assert b'tests="1" failures="1"' in wire
+    assert b"<failure" in wire

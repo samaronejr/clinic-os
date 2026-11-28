@@ -80,14 +80,10 @@ def test_pending_output_reader_matrix(
         assert case.displays(reader == "partial") is case.remains_visible
         return
     archive = ArchiveProbe.create(rbac_graph)
-    # An aggregate has no patient choice. Keep it visible in both formats even
-    # when the *same archive* must withhold a different, patient-linked row.
-    retained = None
-    if purpose is Purpose.ANALYST:
-        retained = case
-        case = admin.front_case(rbac_graph, monkeypatch, request)
-    archive.check(case.relation, case.keys, visible=True, alongside=retained)
+    # The ordinary export isn't the review surface, even for patient-independent
+    # drafts. Prove the admitted reader still sees the undecided output first.
+    assert all(case.displays(hx) for hx in (False, True))
+    archive.check(case.relation, case.keys, visible=False)
     case.change_choice()
-    archive.check(
-        case.relation, case.keys, visible=case.remains_visible, alongside=retained
-    )
+    assert all(case.displays(hx) is case.remains_visible for hx in (False, True))
+    archive.check(case.relation, case.keys, visible=False)

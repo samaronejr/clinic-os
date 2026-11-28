@@ -31,7 +31,13 @@ from django.db.models import F
 from django.utils import timezone
 
 from apps.ai.contracts import GatewayAccessDeniedError
-from apps.ai.pending_outputs import ExportPage, ai_pending_visible, record_export_origin
+from apps.ai.pending_outputs import (
+    ExportPage,
+    ai_pending_visible,
+    record_export_origin,
+    relations,
+    sealed_part_key,
+)
 from apps.ai.pending_outputs import rows as pending_rows
 from apps.audit.services import record_phase1_event
 from apps.ehr.attachment_storage import AttachmentStorageError, default_storage
@@ -51,7 +57,7 @@ from apps.tenancy.envelope import EnvelopeError, reveal
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from apps.ai.pending_outputs import RenderSelection, VisibleExportRow
+    from apps.ai.pending_outputs import PendingKey, RenderSelection, VisibleExportRow
     from apps.interop.webhooks import JsonValue
 
 PAGE_SIZE: Final = 500
@@ -63,7 +69,7 @@ ZIP_DATE: Final = (1980, 1, 1, 0, 0, 0)
 ATTACHMENT_RELATION: Final = "ehr_clinicalattachment"
 _FORMULA_PREFIXES: Final = ("=", "+", "-", "@", "\t", "\r")
 _TEXT_TYPES: Final = frozenset({"text"})
-_REJECTION_HISTORY: Final = frozenset(
+_EXTRACTION_HISTORY: Final = frozenset(
     {
         "id",
         "organization_id",
@@ -82,6 +88,7 @@ DECRYPT_FAILED: Final = "decrypt_failed"
 ATTACHMENT_UNAVAILABLE: Final = "attachment_unavailable"
 ATTACHMENT_MISMATCH: Final = "attachment_mismatch"
 TOO_LARGE: Final = "too_large"
+ARCHIVE_MISMATCH: Final = "internal_error"
 
 
 class ExportFailureError(Exception):
@@ -138,10 +145,15 @@ def _decode_envelope(column: Column, value: object) -> object:
 
 def _readable(dataset: Dataset, row: dict[str, object]) -> dict[str, object]:
     """Decrypt envelopes and encode other bytes, inside the tenant transaction."""
-    if dataset.relation == "ai_extractioncandidate" and row.get("status") == "rejected":
-        # Export the clinician's decision, not the proposal they discarded.
-        # Remove its encrypted envelope before decoding either archive format.
-        row = {name: value for name, value in row.items() if name in _REJECTION_HISTORY}
+    if dataset.relation == "ai_extractioncandidate":
+        # The immutable proposal is not the adopted observation. Preserve
+        # decision metadata and the link to the separately filed observation.
+        row = {
+            name: value for name, value in row.items() if name in _EXTRACTION_HISTORY
+        }
+    if dataset.relation == "comms_suggestedreply":
+        # The adopted text, if any, is the linked message, not this draft.
+        row = {name: value for name, value in row.items() if name != "body"}
     columns = {column.name: column for column in dataset.columns}
     result: dict[str, object] = {}
     for name, value in row.items():
@@ -313,6 +325,13 @@ def _attachments(archive: zipfile.ZipFile, scope: _Scope, facts: _Facts) -> None
         _add(archive, facts, name, io.BytesIO(data), "attachment")
 
 
+def _origin_digest(facts: _Facts) -> str:
+    issued = hashlib.sha256()
+    for relation, key in sorted(facts.pending_origins):
+        issued.update(f"{relation}/{key}\n".encode("ascii"))
+    return issued.hexdigest()
+
+
 def _manifest(scope: _Scope, facts: _Facts) -> dict[str, JsonValue]:
     manifest: dict[str, JsonValue] = {
         "v": FORMAT,
@@ -322,6 +341,10 @@ def _manifest(scope: _Scope, facts: _Facts) -> dict[str, JsonValue]:
         "dataset_count": len(facts.datasets),
         "record_count": facts.records,
         "attachment_count": len(facts.attachments),
+        "decided_origins": {
+            "count": len(facts.pending_origins),
+            "sha256": _origin_digest(facts),
+        },
         "datasets": facts.datasets,
         "files": facts.files,
         "excluded": [
@@ -368,10 +391,104 @@ def _claim(
     return _Scope(export_id, organization_id, requested_by_id, clinic_id)
 
 
+def _verify_ready(scope: _Scope, path: Path, part_count: int) -> None:
+    """Prove all written parts readable under the requester's sealed read fence."""
+    ready = OrganizationExport.objects.filter(
+        pk=scope.export_id, clinic_id=scope.clinic_id, state="ready", pending_origins=[]
+    ).exists()
+    if not ready:
+        raise ExportFailureError(ARCHIVE_MISMATCH)
+    with path.open("rb") as original:
+        for number in range(1, part_count + 1):
+            selector = sealed_part_key(
+                OrganizationExportPart,
+                organization_id=scope.organization_id,
+                export_id=scope.export_id,
+                part=number,
+            )
+            if selector is None:
+                raise ExportFailureError(ARCHIVE_MISMATCH)
+            expected = original.read(_part_bytes())
+
+            def verify(
+                batch: RenderSelection,
+                expected: bytes = expected,
+                selector: PendingKey[OrganizationExportPart] = selector,
+            ) -> bool:
+                visible = batch.get(selector)
+                if visible is None:
+                    return False
+                record = visible.record
+                return (
+                    record.data == expected
+                    and record.size_bytes == len(expected)
+                    and record.sha256 == hashlib.sha256(expected).hexdigest()
+                )
+
+            if not expected or not ai_pending_visible((selector,), verify):
+                raise ExportFailureError(ARCHIVE_MISMATCH)
+        if original.read(1):
+            raise ExportFailureError(ARCHIVE_MISMATCH)
+
+
+def _verify_manifest(path: Path, facts: _Facts, manifest_sha256: str) -> None:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            manifest = json.loads(archive.read(MANIFEST_NAME))
+            if manifest.pop("manifest_sha256") != manifest_sha256:
+                raise ExportFailureError(ARCHIVE_MISMATCH)
+            if (
+                hashlib.sha256(rfc8785.dumps(manifest)).hexdigest() != manifest_sha256
+                or manifest["files"] != facts.files
+                or manifest["decided_origins"]
+                != {
+                    "count": len(facts.pending_origins),
+                    "sha256": _origin_digest(facts),
+                }
+                or len(archive.namelist()) != len(facts.files) + 1
+            ):
+                raise ExportFailureError(ARCHIVE_MISMATCH)
+            for entry in facts.files:
+                actual = hashlib.sha256()
+                with archive.open(str(entry["path"])) as member:
+                    while chunk := member.read(1024 * 1024):
+                        actual.update(chunk)
+                if actual.hexdigest() != entry["sha256"]:
+                    raise ExportFailureError(ARCHIVE_MISMATCH)
+            _verify_decided_keys(archive, facts)
+    except (KeyError, OSError, TypeError, ValueError, zipfile.BadZipFile) as error:
+        raise ExportFailureError(ARCHIVE_MISMATCH) from error
+
+
+def _verify_decided_keys(archive: zipfile.ZipFile, facts: _Facts) -> None:
+    by_table: dict[str, set[str]] = {}
+    for relation, key in facts.pending_origins:
+        by_table.setdefault(relation, set()).add(key)
+    if sum(map(len, by_table.values())) != len(facts.pending_origins):
+        raise ExportFailureError(ARCHIVE_MISMATCH)
+    for dataset in facts.datasets:
+        relation = str(dataset["relation"])
+        if relation not in relations():
+            continue
+        with archive.open(str(dataset["jsonl"])) as member:
+            json_keys = [str(json.loads(line)["id"]) for line in member]
+        with (
+            archive.open(str(dataset["csv"])) as member,
+            io.TextIOWrapper(member, encoding="utf-8", newline="") as text,
+        ):
+            csv_keys = [row["id"] for row in csv.DictReader(text)]
+        expected = by_table.get(relation, set())
+        if len(json_keys) != len(expected) or set(json_keys) != expected:
+            raise ExportFailureError(ARCHIVE_MISMATCH)
+        if csv_keys != json_keys:
+            raise ExportFailureError(ARCHIVE_MISMATCH)
+
+
 def _store(scope: _Scope, path: Path, facts: _Facts, manifest_sha256: str) -> None:
     size = path.stat().st_size
     if size > MAX_ARCHIVE_BYTES:
         raise ExportFailureError(TOO_LARGE)
+    _verify_manifest(path, facts, manifest_sha256)
     archive_digest = hashlib.sha256()
     part = 0
     with path.open("rb") as source:
@@ -391,9 +508,6 @@ def _store(scope: _Scope, path: Path, facts: _Facts, manifest_sha256: str) -> No
     with tenant_context(scope.requested_by_id, scope.organization_id):
         # The worker attests to the actual bytes' source keys, not to a
         # caller-authored origin list. PostgreSQL kept the independent receipt.
-        issued = hashlib.sha256()
-        for relation, key in sorted(facts.pending_origins):
-            issued.update(f"{relation}/{key}\n".encode("ascii"))
         OrganizationExport.objects.filter(
             pk=scope.export_id, clinic_id=scope.clinic_id, state="building"
         ).update(
@@ -409,12 +523,18 @@ def _store(scope: _Scope, path: Path, facts: _Facts, manifest_sha256: str) -> No
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SELECT clinic_app.interop_finalize_export(%s,%s,%s)",
-                    [scope.export_id, scope.clinic_id, issued.hexdigest()],
+                    [scope.export_id, scope.clinic_id, _origin_digest(facts)],
                 )
         except DatabaseError as error:
             if getattr(error.__cause__, "sqlstate", None) == "42501":
                 raise ExportFailureError(AUTHORITY_REVOKED) from error
             raise
+        # `ready` is still uncommitted. Use the same part selectors and
+        # materialization as the download service; never publish unusable bytes.
+        try:
+            _verify_ready(scope, path, part)
+        except EnvelopeError as error:
+            raise ExportFailureError(DECRYPT_FAILED) from error
         record_phase1_event(
             "interop.organization_export.ready",
             clinic_id=scope.clinic_id,

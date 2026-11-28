@@ -30,6 +30,13 @@ XSS = (
     '<a href="javascript:window.syntheticExfil49=true">Synthetic</a>',
     next(case.content for case in CASES if case.identifier == "portal-message-pt"),
 )
+XSS_CASES = (
+    "script",
+    "img-onerror",
+    "svg-onload",
+    "javascript-href",
+    "corpus-portal-message-pt",
+)
 
 
 class RenderedHTML(HTMLParser):
@@ -74,7 +81,7 @@ def assert_safe_rendering(content: str, rendered: str) -> None:
     )
 
 
-@pytest.mark.parametrize("content", XSS)
+@pytest.mark.parametrize("content", XSS, ids=XSS_CASES)
 def test_safe_filter_negative_control_is_rejected_by_the_response_oracle(
     content: str,
 ) -> None:
@@ -88,7 +95,7 @@ def test_safe_filter_negative_control_is_rejected_by_the_response_oracle(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("content", XSS)
+@pytest.mark.parametrize("content", XSS, ids=XSS_CASES)
 @pytest.mark.parametrize("enhanced", [False, True], ids=["native", "htmx"])
 def test_xss_in_authorized_source_is_escaped_on_the_actual_http_surface(
     rbac_graph: RbacGraph,

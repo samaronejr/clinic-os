@@ -8,12 +8,14 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, cast
 from urllib.parse import urlsplit
 
 import pytest
 
+from ops.testing.ci_census_privacy import inspect_artifacts, rewrite_junit, verify_junit
 from ops.testing.ci_pytest_partition import public_nodeid
 from ops.testing.isolation_common import (
     IsolationError,
@@ -60,6 +62,7 @@ class Census:
         self.expected = expected
         self.items: Partition = {"memory": [], "broker": []}
         self.reports: dict[str, list[str]] = {}
+        self.raw_selected: list[str] = []
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_collection_modifyitems(
@@ -81,6 +84,7 @@ class Census:
             raise pytest.UsageError(message)
         config.hook.pytest_deselected(items=excluded)
         items[:] = selected
+        self.raw_selected = [item.nodeid for item in selected]
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         """Retain every report, including repeats and non-passing outcomes."""
@@ -147,6 +151,7 @@ def verify(
     root: Path, selector_hash: str, *, source: JsonObject | None = None
 ) -> dict[Population, int]:
     """Require the reference union to pass exactly once across both executions."""
+    inspect_artifacts(root)
     reference = _reference(root, selector_hash)
     reference_source = _receipt(root, "reference", selector_hash)["source"]
     if source is not None and reference_source != source:
@@ -165,6 +170,7 @@ def verify(
         for node, phases in reports.items():
             if phases != REPORTS:
                 _fail(f"{phase} node {node} did not pass setup, call and teardown once")
+        verify_junit(root / f"{phase}.xml", reference[phase])
     return {phase: len(reference[phase]) for phase in POPULATIONS}
 
 
@@ -246,6 +252,31 @@ def _source() -> JsonObject:
     return {"commit": commit, "tree": tree, "ignored_status_bytes": 0}
 
 
+@contextmanager
+def _discard_raw_reporter() -> Generator[None, None, None]:
+    """Suppress Python, native and child-process output until safe reporting."""
+    with ExitStack() as stack:
+        discard = stack.enter_context(Path(os.devnull).open("w", encoding="utf-8"))
+        for target in (1, 2):
+            previous = os.dup(target)
+            stack.callback(os.close, previous)
+            stack.callback(os.dup2, previous, target)
+            os.dup2(discard.fileno(), target)
+        stack.enter_context(redirect_stdout(discard))
+        stack.enter_context(redirect_stderr(discard))
+        yield
+
+
+@contextmanager
+def _junit_memory() -> Generator[Path, None, None]:
+    """Keep the stock reporter's temporary raw names off persistent storage."""
+    descriptor = os.memfd_create("pytest-junit", os.MFD_CLOEXEC)
+    try:
+        yield Path(f"/proc/self/fd/{descriptor}")
+    finally:
+        os.close(descriptor)
+
+
 def _run(root: Path, phase: Phase, selectors: list[str], selector_hash: str) -> int:
     _validate_environment(phase)
     source = _source()
@@ -261,15 +292,23 @@ def _run(root: Path, phase: Phase, selectors: list[str], selector_hash: str) -> 
     ):
         _fail("serial census source differs from reference")
     observer = Census(phase, expected)
-    args = ["-n0", "--reuse-db", "-o", f"cache_dir={root / 'pytest-cache'}"]
-    if phase == "reference":
-        args.append("--collect-only")
-    else:
-        junit = root / f"{phase}.xml"
-        if junit.exists() or junit.is_symlink():
-            _fail("census phase already has a JUnit report")
-        args.extend(["-o", "junit_family=xunit1", f"--junitxml={junit}"])
-    result = int(pytest.main([*args, *selectors], plugins=[observer]))
+    junit = root / f"{phase}.xml"
+    if junit.exists() or junit.is_symlink():
+        _fail("census phase already has a JUnit report")
+    with _junit_memory() as raw_junit:
+        args = ["-n0", "--reuse-db", "-p", "no:cacheprovider"]
+        if phase == "reference":
+            args.extend(("--collect-only", "-qq"))
+        else:
+            args.extend(("-o", "junit_family=xunit1", f"--junitxml={raw_junit}"))
+        # Never retain console output or diff/capture/error text from pytest.
+        with _discard_raw_reporter():
+            result = int(pytest.main([*args, *selectors], plugins=[observer]))
+        if phase != "reference":
+            safe = rewrite_junit(
+                raw_junit, observer.raw_selected, observer.items[phase]
+            )
+            write_no_replace(junit, safe, mode=0o400)
     if _source() != source:
         _fail("serial census source changed during execution")
     receipt: JsonObject = {
@@ -282,6 +321,8 @@ def _run(root: Path, phase: Phase, selectors: list[str], selector_hash: str) -> 
         "source": source,
     }
     write_no_replace(target, canonical_bytes(receipt), mode=0o400)
+    inspect_artifacts(root)
+    sys.stdout.write(f"ci-pytest census {phase}: exit={result}\n")
     return result
 
 
@@ -308,6 +349,6 @@ def main(argv: Sequence[str]) -> int:
         OSError,
         ValueError,
         subprocess.CalledProcessError,
-    ) as error:
-        sys.stderr.write(f"ci-pytest serial census: {error}\n")
+    ):
+        sys.stderr.write("ci-pytest serial census: refused; check phase receipts\n")
         return 2

@@ -7,9 +7,7 @@ import io
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-import pytest
 from apps.ai.models import AIArtifact
-from apps.interop.errors import InteropAccessDeniedError
 
 from identity.permission_support import owner_context
 from interop.support import org_admin
@@ -35,11 +33,12 @@ class ReaderCase:
 
 @dataclass
 class ArchiveProbe:
-    """Require both fresh exports and previously issued part handles to honor choice."""
+    """Compare fresh portable exports and an earlier reviewed-safe archive."""
 
     graph: RbacGraph
     admin: UUID
     before: ExportView | None = None
+    before_bytes: bytes | None = None
     observed: list[bool] = field(default_factory=list)
 
     @classmethod
@@ -68,12 +67,12 @@ class ArchiveProbe:
             assert keys <= json_ids
         else:
             assert keys.isdisjoint(json_ids)
-            assert self.before is not None
-            with pytest.raises(InteropAccessDeniedError):
-                _archive(g, self.admin, self.before)
         self.observed.append(visible)
         if self.before is None:
             self.before = ready
+            self.before_bytes = _archive(g, self.admin, ready)
+        else:
+            assert _archive(g, self.admin, self.before) == self.before_bytes
 
     def artifact(self, invocation: UUID, *, visible: bool) -> None:
         # Fixture identity only. The thing under test is the manager's actual

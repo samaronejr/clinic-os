@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 from typing import TYPE_CHECKING
@@ -12,16 +13,18 @@ from apps.ai.extraction import candidate_data, review_extraction
 from apps.ai.models import ExtractionCandidateRecord
 from apps.ai.pending_outputs import key
 from apps.interop.export_registry import datasets
+from apps.interop.models import OrganizationExport
 from apps.orders.models import ResultObservation
+from apps.tenancy.db import tenant_context
 
 from ai.chart_consent_support import accept_ai
 from ai.pending_display_support import withdraw
 from ai.test_extraction_runtime import extracted_job
-from ai.test_pending_output_boundary import _fresh_archive
 from ehr.test_autosave import as_actor
 from interop.support import org_admin
-from interop.test_org_export import dispatched
+from interop.test_org_export import _files, _mounted_archive, dispatched
 from orders.support import ordered
+from patient_service_support import runtime_role
 
 if TYPE_CHECKING:
     from rbac_fixtures import RbacGraph
@@ -75,13 +78,31 @@ def test_fresh_export_keeps_rejection_not_generated_payload(
             is None
         )
     withdraw(patient, receipt)
-    files = _fresh_archive(graph, org_admin(graph))
+    admin = org_admin(graph)
+    export_id, archive = _mounted_archive(graph, admin)
+    files = _files(archive)
+    with runtime_role(), tenant_context(admin, graph.organization_a):
+        assert OrganizationExport.objects.get(pk=export_id).pending_origins == []
     names = {d.relation for d in datasets()}
     candidate, result = (
         ExtractionCandidateRecord._meta.db_table,
         ResultObservation._meta.db_table,
     )
     assert {candidate, result} <= names
+    candidate_bytes = files[f"data/{candidate}.{fmt}"]
+    rows = (
+        [json.loads(line) for line in candidate_bytes.splitlines()]
+        if fmt == "jsonl"
+        else list(csv.DictReader(io.StringIO(candidate_bytes.decode())))
+    )
+    assert {row["id"] for row in rows} == {str(filed_id), rejected_id}
+    assert all(not row.get("payload") for row in rows)
+    keys = sorted((str(filed_id), rejected_id))
+    serialized = "".join(f"{candidate}/{key}\n" for key in keys).encode()
+    assert json.loads(files["manifest.json"])["decided_origins"] == {
+        "count": 2,
+        "sha256": hashlib.sha256(serialized).hexdigest(),
+    }
     record = _row(files[f"data/{candidate}.{fmt}"], fmt, rejected_id)
     assert record["status"] == "rejected"
     assert record["reviewed_by_id"] == str(graph.physician)

@@ -7,6 +7,7 @@ import io
 from typing import TYPE_CHECKING
 
 import pytest
+from apps.ai.care_coordination import decide_care_item
 from apps.ai.contracts import GatewayAccessDeniedError
 from apps.ai.extraction import candidate_data, collect_extraction, start_extraction
 from apps.ai.pending_outputs import key
@@ -64,6 +65,17 @@ def _pending_care_ids(files: dict[str, bytes], fmt: str) -> set[str]:
     return {r["id"] for r in records if r["state"] == "pending"}
 
 
+def _decided_care_ids(files: dict[str, bytes], fmt: str) -> set[str]:
+    data = files["data/ai_careproposal." + fmt]
+    if fmt == "jsonl":
+        return {str(r["id"]) for r in _jsonl(data) if r["state"] == "rejected"}
+    return {
+        r["id"]
+        for r in csv.DictReader(io.StringIO(data.decode()))
+        if r["state"] == "rejected"
+    }
+
+
 def test_held_extraction_candidate_is_reselected_before_projection(
     rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -102,10 +114,20 @@ def test_fresh_download_omits_all_three_refused_care_proposals(
     care = care_support.care_world(g, monkeypatch, synthetic_secret_backend)
     accept_ai(g, care.plan.enrollment_id)
     bundle = care_support.request_and_collect(care)
-    keys = {str(i.pk) for i in bundle.items if i.state == "pending"}
+    pending = [i for i in bundle.items if i.state == "pending"]
+    keys = {str(i.pk) for i in pending}
     assert len(keys) == 3
+    with as_actor(g, g.physician):
+        decided = decide_care_item(
+            clinic_id=g.clinic_a,
+            item_id=pending[0].pk,
+            decision="reject",
+            expected_revision=pending[0].revision,
+        )
     admin = org_admin(g)
-    assert keys <= _pending_care_ids(_fresh_archive(g, admin), fmt)
+    before = _fresh_archive(g, admin)
+    assert not keys.intersection(_pending_care_ids(before, fmt))
+    assert str(decided.pk) in _decided_care_ids(before, fmt)
     with as_actor(g, g.physician):
         record_ai_disclosure(
             clinic_id=g.clinic_a,
@@ -114,7 +136,9 @@ def test_fresh_download_omits_all_three_refused_care_proposals(
             refused=True,
         )
     # New job, new bytes, through the authorized digest-checking part reader.
-    assert not keys.intersection(_pending_care_ids(_fresh_archive(g, admin), fmt))
+    after = _fresh_archive(g, admin)
+    assert not keys.intersection(_pending_care_ids(after, fmt))
+    assert str(decided.pk) in _decided_care_ids(after, fmt)
 
 
 @pytest.mark.parametrize("fragment", [False, True], ids=["native", "htmx"])

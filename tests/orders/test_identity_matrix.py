@@ -28,6 +28,13 @@ pytestmark = pytest.mark.django_db(transaction=True)
         ("wrong", "SINTETICO-31", True, "quarantined"),
         ("", "SINTETICO-31", False, "quarantined"),
     ],
+    ids=[
+        "registered-id-and-dob",
+        "exact-name-registered-id",
+        "exact-name-other-id",
+        "wrong-name",
+        "no-dob",
+    ],
 )
 def test_dob_and_identifier_never_override_an_explicit_conflicting_factor(
     rbac_graph: RbacGraph,

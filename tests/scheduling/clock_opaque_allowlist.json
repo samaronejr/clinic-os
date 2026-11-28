@@ -1916,15 +1916,6 @@
     "volatility": "i",
     "reason": "Reached SIMILAR TO constraints lower to this exact native escape implementation; retained risk."
   },
-  "pg_catalog.split_part(text, text, integer)": {
-    "extension": "",
-    "implementation": "split_part",
-    "language": "internal",
-    "library": "",
-    "returns": "text",
-    "volatility": "i",
-    "reason": "The export guard splits previously issued relation/key strings for the origin receipt. Admit this exact native text splitter on these inputs and keep it visible as opaque."
-  },
   "pg_catalog.string_agg(bytea, bytea)": {
     "extension": "",
     "implementation": "aggregate_dummy",
