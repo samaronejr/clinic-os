@@ -131,6 +131,14 @@ ALLOWED = Counter(
         ("renewal/test_runtime_paths.py", "setattr with dynamic name"): 1,
         ("renewal/test_browser_runner.py", "setattr with dynamic name"): 1,
         ("renewal/browser/test_workspace.py", "setattr with dynamic target"): 1,
+        # Landlock and user-namespace probes for the rehearsal sandbox call the
+        # kernel through ctypes and replace a stub in a throwaway subprocess; none
+        # of them reaches the refusal guard or the request handlers.
+        ("infra/landlock_ceiling_plugin.py", "mutates vars()"): 1,
+        ("infra/landlock_ceiling_plugin.py", "uses ctypes"): 4,
+        ("infra/sandbox_userns_escape_helper.py", "uses ctypes"): 3,
+        ("infra/sandbox_without_landlock_helper.py", "mutates vars()"): 1,
+        ("infra/test_migration_upgrade_landlock.py", "uses ctypes"): 3,
     }
 )
 

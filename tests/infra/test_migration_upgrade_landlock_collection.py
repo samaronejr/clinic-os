@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
+from ops.testing.migration_upgrade_landlock import kernel_abi
 
 ROOT = Path(__file__).resolve().parents[2]
 INFRA = Path(__file__).resolve().parent
@@ -62,13 +63,16 @@ def test_collection_survives_a_kernel_of_any_abi(ceiling: int) -> None:
     assert len(found) > 10
 
 
-@pytest.mark.parametrize(
-    ("ceiling", "skipped"),
-    [(8, NEEDS_ABI_9 | NEEDS_ABI_10), (9, NEEDS_ABI_10)],
-)
+@pytest.mark.parametrize("ceiling", [8, 9])
 def test_a_hosted_kernel_runs_every_test_but_the_newer_abi_ones(
-    tmp_path: Path, ceiling: int, skipped: set[str]
+    tmp_path: Path, ceiling: int
 ) -> None:
+    # The emulation never answers above the real kernel, so on a runner whose own
+    # ABI is 8 a ceiling of 9 is a kernel of ABI 8.
+    effective = min(ceiling, kernel_abi())
+    skipped = (NEEDS_ABI_9 if effective < 9 else set()) | (
+        NEEDS_ABI_10 if effective < 10 else set()
+    )
     report = tmp_path / "junit.xml"
 
     result = _pytest(
