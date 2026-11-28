@@ -1,0 +1,8 @@
+All checks passed!
+2998 files already formatted
+tests/billing/test_psp_policy.py:19: error: Module "billing.test_psp_adapter" does not explicitly export attribute "KEY"  [attr-defined]
+tests/billing/test_psp_policy.py:19: error: Module "billing.test_psp_adapter" does not explicitly export attribute "PAID"  [attr-defined]
+tests/billing/test_psp_policy.py:19: error: Module "billing.test_psp_adapter" does not explicitly export attribute "REQUEST"  [attr-defined]
+tests/billing/test_psp_policy.py:19: error: Module "billing.test_psp_adapter" does not explicitly export attribute "SECRET"  [attr-defined]
+Found 4 errors in 1 file (checked 2998 source files)
+R4I GATE static EXIT=1

@@ -1,0 +1,76 @@
+{
+  "added": 4,
+  "canary_each": 75,
+  "coverage": "93.59%",
+  "decision_mutants": 15,
+  "equivalent": [
+    "r.rolsuper"
+  ],
+  "focused": 260,
+  "handoff": {
+    "fresh": {
+      "elapsed_ns": 632350461,
+      "group_reaped": true,
+      "last_stage": "peer-finished",
+      "leftover_backends": 0,
+      "samples": 12
+    },
+    "fresh_control_distinct": true,
+    "idle_ns": 145915895042,
+    "injected_launcher_wait": {
+      "capture_duration_ns": 931335,
+      "elapsed_ns": 15048544091,
+      "group_reaped": true,
+      "last_pre_cutoff_sample_lag_ns": 32774802,
+      "last_stage": "uv-launch",
+      "leftover_backends": 0,
+      "pre_kill_processes": 5,
+      "samples": 295
+    },
+    "run_id": "13b47feecfe9439a852c3db9c16d490f",
+    "same_lease": true,
+    "warm": {
+      "elapsed_ns": 785484114,
+      "group_reaped": true,
+      "last_stage": "peer-finished",
+      "leftover_backends": 0,
+      "samples": 15
+    }
+  },
+  "inherited_mutants": 58,
+  "isolation": 3308,
+  "migrations": 259,
+  "origins": 608,
+  "parent": "50143e92343ea31f19e6577ed38ba2a5a7716d64",
+  "parent_ids": 16760,
+  "parent_negative_ids_in_target": 11,
+  "prior_ids": 16741,
+  "prior_negative_ids_in_target": 44,
+  "recorder_controls": 2,
+  "restore_guards": 6,
+  "sc5": {
+    "count": 16764,
+    "junit_sha256": "25293f08c3b901045fdcc15362c9dec8f57ccfc36d961565f6f22ac978fa0b53",
+    "manifest_sha256": "92c358313c02ccee43aa34cffa3e86bcda926921a4cfe2eb8944030656151eff",
+    "reference_sha256": "da69612191df9be912dfb7afc968249b3ecca21f19adf9277518439248a17995",
+    "run_id": "96cb8ffb3e684d34830ddf873c373284",
+    "sha": "15bdbe1eb9b87dfe777da4080e6e14848c04245b"
+  },
+  "sha": "15bdbe1eb9b87dfe777da4080e6e14848c04245b",
+  "sockets": {
+    "positive": {
+      "browser_bytes": 99,
+      "longest_bytes": 99,
+      "redis_bytes": 78,
+      "socket_cases": 11
+    },
+    "sc5": {
+      "browser_bytes": 99,
+      "longest_bytes": 99,
+      "redis_bytes": 78,
+      "socket_cases": 11
+    }
+  },
+  "sources": 94,
+  "tree": "0ab4742694749b05bc131fc8c08dae684a6ae993"
+}

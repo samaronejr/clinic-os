@@ -1,0 +1,29 @@
+{
+  "coverage": "93.59%",
+  "full_exit": 0,
+  "full_invocations": 1,
+  "full_marker_ns": 1795869780046476566,
+  "guards": [
+    126,
+    126
+  ],
+  "manager": {
+    "code": 1,
+    "exit_us": 1795884579747479,
+    "nice": 10,
+    "result": "success",
+    "run_id": "96cb8ffb3e684d34830ddf873c373284",
+    "start_us": 1795869777739427,
+    "state": "inactive",
+    "status": 0,
+    "unit": "cpi-kek-r4i-roles-sc5-15bdbe1e.service"
+  },
+  "parent": "50143e92343ea31f19e6577ed38ba2a5a7716d64",
+  "rejected_full_rows": 0,
+  "run_id": "96cb8ffb3e684d34830ddf873c373284",
+  "sc5_preflight_ns": 1795869778109169384,
+  "sha": "15bdbe1eb9b87dfe777da4080e6e14848c04245b",
+  "socket_preflight_ns": 1795869780046476566,
+  "socket_pytest_start_ns": 1795869781733846272,
+  "tree": "0ab4742694749b05bc131fc8c08dae684a6ae993"
+}

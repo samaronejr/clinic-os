@@ -1,0 +1,25 @@
+{
+  "candidate": "a8b64f3e91168e18387fb2fb45e9065cda729516",
+  "sc5_invocation": "e3667ead593e467f8f78d1aa6b3c311a",
+  "ownership_receipt": "CLEANUP-OWNERSHIP.json",
+  "ownership_receipt_sha256": "a5ff15a23d6cc661340139dba8768d8f4351c9d66de558241fedc75ce55830a9",
+  "retired_utc": "2026-11-28T04:25:16+00:00",
+  "verified_utc": "2026-11-28T04:27:51+00:00",
+  "method": "Revalidated full container IDs, run labels, exclusive named volumes and published bindings; stopped only those IDs, removed the stopped containers, then removed each verified unattached volume by name. No force or prune.",
+  "removed": [
+    {"container": "cpi-kek-r4i-pg-01a20d6b", "volume": "cpi-kek-r4i-pg-01a20d6b-data", "container_status_at_removal": "exited", "container_exit": 0, "oom_killed": false, "docker_stop_exit": 0, "docker_rm_exit": 0, "docker_volume_rm_exit": 0},
+    {"container": "cpi-kek-r4i-redis-01a20d6b", "volume": "cpi-kek-r4i-redis-01a20d6b-data", "container_status_at_removal": "exited", "container_exit": 0, "oom_killed": false, "docker_stop_exit": 0, "docker_rm_exit": 0, "docker_volume_rm_exit": 0}
+  ],
+  "postconditions": {
+    "containers_matching_ids_names_or_run_label": 0,
+    "volumes_matching_names_or_run_label": 0,
+    "container_cgroups_remaining": 0,
+    "loaded_chain_units_or_unit_files": 0,
+    "chain_user_cgroup_roots_remaining": 0,
+    "chain_units_already_collected": 13,
+    "ordinary_loopback_rebind_succeeded": [33996, 33997],
+    "diagnosis_unchanged": true,
+    "candidate_worktree_clean": true,
+    "gates_started_during_retirement": 0
+  }
+}

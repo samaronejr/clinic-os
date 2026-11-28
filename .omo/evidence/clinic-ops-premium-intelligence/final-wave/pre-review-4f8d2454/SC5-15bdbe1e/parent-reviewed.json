@@ -1,0 +1,1 @@
+{"mode": "source-and-inert-control; no real adverse operations on r4h", "observations": {"browser": {"no_post_spawn_pin_gap": false, "persistent_pin_attempts": 2}, "fd": {"owner_has_no_received_fd": false}, "ffi": {"guarded": false}, "outer": {"cleanup_extends_beyond_session": false}}, "target": "reviewed"}
