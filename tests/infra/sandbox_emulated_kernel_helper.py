@@ -18,7 +18,8 @@ def _load(name: str, path: Path) -> ModuleType:
 
 
 emulation = _load(
-    "landlock_ceiling_plugin", Path(__file__).resolve().with_name("landlock_ceiling_plugin.py")
+    "landlock_ceiling_plugin",
+    Path(__file__).resolve().with_name("landlock_ceiling_plugin.py"),
 )
 emulation.install(int(os.environ["LANDLOCK_CEILING"]))
 _load("sandbox", Path(sys.argv[1])).main(sys.argv[2:])
