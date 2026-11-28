@@ -2,9 +2,12 @@
 
 Only the version query is changed; every other call goes to the real libc, so a
 ruleset built for the emulated ABI is enforced by the real kernel. A ceiling of 0
-answers ``ENOSYS``, as a kernel without Landlock does. There is no production
-switch: a test loads this as a pytest plugin (``-p``) in a subprocess, where it
-reads ``LANDLOCK_CEILING``, or calls ``install`` before the policy is used.
+answers ``ENOSYS``, as a kernel without Landlock does. The answer is never above
+the real kernel's: an emulation can lower the ABI but cannot enforce rights the
+kernel lacks, so a ceiling above it behaves as the kernel's own ABI. There is no
+production switch: a test loads this as a pytest plugin (``-p``) in a subprocess,
+where it reads ``LANDLOCK_CEILING``, or calls ``install`` before the policy is
+used.
 """
 
 import ctypes
@@ -30,7 +33,8 @@ def install(ceiling: int) -> None:
             if ceiling == 0:
                 ctypes.set_errno(errno.ENOSYS)
                 return -1
-            return ceiling
+            real = int(self["syscall"](number, *arguments))
+            return min(ceiling, real) if real > 0 else real
 
     vars(ctypes)["CDLL"] = EmulatedKernel
 
