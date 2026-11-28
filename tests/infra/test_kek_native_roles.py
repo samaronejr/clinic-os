@@ -47,7 +47,9 @@ def test_protected_root_refuses_before_its_body(module: str, temperature: str) -
     )
     assert raw.returncode == 0, "protected startup failed"
     facts = json.loads(raw.stdout)
-    assert facts["before_body"] == vectors["audit_events"]
+    assert facts["before_body"] == vectors["audit_events"], (
+        "protected root missed a pre-body refusal"
+    )
     assert facts["after_body"] == vectors["audit_events"]
     assert facts["refused"] == vectors["first_party_imports"]
     assert facts["facade_loaded"] is (temperature == "warm")

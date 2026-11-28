@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import sys
-from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
@@ -10,7 +9,7 @@ from ops.testing import kill_domain_client as client
 from ops.testing import kill_domain_protocol as wire
 from ops.testing.pidfd_command import Command, run_text
 
-from infra.lifeline_close_control import CUTS, exercise
+from infra.lifeline_close_control import CUTS, close_test_scope, exercise
 from infra.lifeline_evidence import Family
 
 
@@ -47,12 +46,12 @@ def test_portable_first_close_finishes_before_propagation(
 def test_force_clock_sees_revoked_writer_and_first_error_survives(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with ExitStack() as scope:
+    with close_test_scope() as scope:
         family = Family(scope, mode="leaf")
         family.start()
         proc = family.process
         first = KeyboardInterrupt("permit")
-        second = RuntimeError("clock")
+        second = RuntimeError("injected force deadline failure after revocation")
         real_clock = client._recovery_deadline
         cancel = proc._permit.cancel
         order: list[str] = []
@@ -76,6 +75,8 @@ def test_force_clock_sees_revoked_writer_and_first_error_survives(
         with pytest.raises(KeyboardInterrupt) as caught:
             proc.close()
         assert caught.value is first, "cleanup replaced the original interruption"
-        assert order == ["cancel", "clock", "clock"]
+        assert order == ["cancel", "clock", "clock"], (
+            "revocation did not precede both deadline samples"
+        )
         assert proc._reaped.done()
         family.empty()

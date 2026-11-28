@@ -6,7 +6,7 @@ import os
 import signal
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -23,7 +23,7 @@ from infra.owned_family_witness import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 CUTS = (
     "permit-cancel",
@@ -178,6 +178,22 @@ def _admitted(
     return Witness(job, _pin(proc.launcher_pid, scope), workload, None, consumed)
 
 
+@contextmanager
+def close_test_scope() -> Iterator[ExitStack]:
+    """A rescue close must not replace the failed first-close observation."""
+    with ExitStack() as scope:
+        try:
+            yield scope
+        except BaseException as first:
+            try:
+                scope.close()
+            except wire.NotConfirmedEmpty as rescue:
+                first.add_note(
+                    f"rescue close also unconfirmed: {type(rescue).__name__}"
+                )
+            raise
+
+
 def exercise(cut: str, disposition: str, mode: str) -> None:
     baseline = descriptors()
     fault = KeyboardInterrupt(cut)
@@ -185,7 +201,7 @@ def exercise(cut: str, disposition: str, mode: str) -> None:
     # alone consumes its held zombie, after restoring its own disposition.
     with (
         foreign_children() as foreign,
-        ExitStack() as scope,
+        close_test_scope() as scope,
         pytest.MonkeyPatch.context() as patch,
     ):
         witness = _admitted(scope, patch, disposition, mode)

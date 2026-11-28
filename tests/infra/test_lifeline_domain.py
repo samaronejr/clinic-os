@@ -195,7 +195,9 @@ def test_owner_death_without_finally_closes_the_lifeline(mode: str) -> None:
         assert os.waitstatus_to_exitcode(status) == (
             -signal.SIGKILL if mode == "sigkill" else 31
         )
-        assert wire.readable(observed.fileno(), until)
+        assert wire.readable(observed.fileno(), until), (
+            "owner loss did not close the workload witness"
+        )
         while observed.read(1):
             assert wire.readable(observed.fileno(), until)
 

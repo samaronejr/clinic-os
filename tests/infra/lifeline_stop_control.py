@@ -91,7 +91,7 @@ def exercise(mode: str, log: Path, expected: str | None = None) -> None:
                 assert _markers(out, 2) == b"MW"
         assert proc.returncode == (
             -signal.SIGKILL if mode in {"resistant", "undeclared"} else 23
-        )
+        ), "shutdown lost the workload's terminal status"
         assert wire.readable(out.fileno(), time.monotonic() + 5)
         assert out.read() == b""
         assert proc._reaped.result(timeout=0) == 0
