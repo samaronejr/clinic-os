@@ -21,7 +21,14 @@ descriptor would otherwise leave open:
 * the child's standard streams are pipes this launcher relays (stdin is
   ``/dev/null`` unless the caller asks for a pipe), never the wrapper's host
   files, so ``/proc/self/fd/N`` cannot reopen one for writing;
-* every other descriptor is closed before the child runs.
+* every other descriptor is closed before the child runs, so a child starts with
+  no network descriptor at all (a test plants an inherited UDP socket).
+
+A second filter decides what kind of socket a child may create, because
+Landlock's TCP rule sees a port and not a protocol: a restricted child gets Unix
+and plain TCP sockets only; a fetching child (dependency sync) also gets UDP and
+route netlink for name resolution. A restricted child has no resolver socket
+mounted, since below Landlock ABI 9 a pathname socket cannot be refused.
 
 Usage: migration_upgrade_sandbox.py WRAPPER_PID RUN_FD RUN_NAME [FD:ENTRY ...]
        -- COMMAND ...
@@ -32,6 +39,7 @@ separated by ``os.pathsep``) and asks for a stdin pipe
 """
 
 import ctypes
+import hashlib
 import importlib.util
 import json
 import os
@@ -55,8 +63,8 @@ SYSTEM_READ_ONLY = (
     "/lib64",
     "/libx32",
     "/etc",
-    "/run/systemd/resolve",
 )
+RESOLVER = "/run/systemd/resolve"  # only a fetching child gets the resolver socket
 # Variables that point a child at a service the host runs on its behalf. A
 # child gets no Docker, session bus, agent or display endpoint.
 SCRUBBED_PREFIXES = ("DOCKER_", "SSH_", "DBUS_", "GPG_", "KRB5", "XDG_RUNTIME_DIR")
@@ -82,6 +90,11 @@ try:
     apply(policy["write_fds"], policy["read"], policy["ports"])
 except OSError as error:
     sys.stderr.write(f"sandbox_landlock_refused: {error}\\n")
+    raise SystemExit(125)
+try:
+    restrict_sockets(policy["ports"] is None)
+except OSError as error:
+    sys.stderr.write(f"sandbox_socket_filter_refused: {error}\\n")
     raise SystemExit(125)
 os.closerange(3, 1 << 20)
 if spec["cwd"]:
@@ -126,9 +139,9 @@ def _translator(pid: str, mounts: dict[str, str]) -> Callable[[str], str]:
     return translate
 
 
-def _read_paths(environment: dict[str, str]) -> list[str]:
+def _read_paths(environment: dict[str, str], *, fetching: bool) -> list[str]:
     """Return the host paths a child may read, minimal and absolute."""
-    wanted = [*SYSTEM_READ_ONLY]
+    wanted = [*SYSTEM_READ_ONLY, *([RESOLVER] if fetching else [])]
     wanted += [
         p
         for p in environment.get("UPGRADE_SANDBOX_READ_ONLY", "").split(os.pathsep)
@@ -212,8 +225,8 @@ def build(
     child_environment = {
         key: translate(value) for key, value in _scrub(environment).items()
     }
-    read_paths = _read_paths(environment)
     ports = _connect_ports(environment)
+    read_paths = _read_paths(environment, fetching=ports is None)
     translated = [translate(item) for item in command]
     here = Path().stat()
     cwd: list[str] = []
@@ -352,14 +365,36 @@ def _run(
     return 128 - status if status < 0 else status
 
 
+def probe() -> dict[str, object]:
+    """Prove this machine can confine a child, and say how.
+
+    The Landlock ABI and the socket filter are built here once, before any
+    child runs, so an unsupported machine is refused by name up front. The
+    answer goes into the published verdict: a claim about a hosted run depends
+    on the ABI the runner had.
+    """
+    module = _load_landlock()
+    return {
+        "landlock_abi": module.abi(),
+        "socket_filter": os.uname().machine,
+        "filter_sha256": {
+            profile: hashlib.sha256(module.socket_filter(fetching)).hexdigest()
+            for profile, fetching in (("restricted", False), ("fetching", True))
+        },
+    }
+
+
 def main(arguments: list[str]) -> None:
     """Replace this process with the sandboxed child's exit status."""
-    run_fd = arguments[1]
     try:
-        _load_landlock().abi()
+        report = probe()
     except OSError as error:
         sys.stderr.write(f"sandbox_landlock_unavailable: {error}\n")
         raise SystemExit(125) from error
+    if arguments == ["--probe"]:
+        sys.stdout.write(json.dumps(report) + "\n")
+        return
+    run_fd = arguments[1]
     argv, environment, pipe_stdin = build(arguments, dict(os.environ))
     keep = set() if run_fd == "-" else {int(run_fd)}
     for descriptor in keep:

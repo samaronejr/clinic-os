@@ -679,8 +679,13 @@ def publish_verdict(arguments: list[str], held: str) -> None:
         started,
         differential,
         nonce,
+        probe,
     ) = arguments
     attestation, _, report = held.partition(RECORD_SEPARATOR)
+    sandbox = json.loads(probe) if probe else {}
+    if result == "PASS" and not sandbox:
+        message = "sandbox_probe_missing"
+        raise RuntimeError(message)
     target = Path(root) / "verdict.json"
     details = (
         json.loads(report)
@@ -710,6 +715,13 @@ def publish_verdict(arguments: list[str], held: str) -> None:
         verdict["differential"] = details
     verdict.update(
         run_id=run_id, run_nonce=nonce, commit_sha=commit, started_at=started
+    )
+    # What confined the children, so a claim about a run can name the kernel's
+    # Landlock ABI. 0 and empty mean the run failed before the probe.
+    verdict.update(
+        landlock_abi=sandbox.get("landlock_abi", 0),
+        socket_filter=sandbox.get("socket_filter", ""),
+        filter_sha256=sandbox.get("filter_sha256", {}),
     )
     pending = target.with_name(f".verdict-{secrets.token_hex(16)}.pending")
     with pending.open("x", encoding="utf-8") as stream:

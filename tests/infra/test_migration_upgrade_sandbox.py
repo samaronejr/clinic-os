@@ -1,5 +1,6 @@
 """A rehearsal child reaches nothing writable except the private run directory."""
 
+import json
 import os
 import shutil
 import socket
@@ -10,6 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from ops.testing import migration_upgrade_landlock as landlock
 from ops.testing.migration_upgrade_custody import interpreter_prefixes
 
 SANDBOX = (
@@ -48,6 +50,7 @@ class Run:
         cwd: str | None = None,
         env: dict[str, str] | None = None,
         read_only: tuple[Path, ...] = (),
+        pass_fds: tuple[int, ...] = (),
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(  # noqa: S603 - fixed launcher under test
             [
@@ -64,7 +67,7 @@ class Run:
                 code,
                 *arguments,
             ],
-            pass_fds=(self.run_fd, self.entry_fd),
+            pass_fds=(self.run_fd, self.entry_fd, *pass_fds),
             capture_output=True,
             text=True,
             check=False,
@@ -503,14 +506,20 @@ def test_a_child_is_given_no_host_service_to_delegate_to(
     assert "ENV []" in result.stdout, result.stdout
     assert "DOCKER_SOCKET False" in result.stdout, result.stdout
     assert "FDS [0, 1, 2, 3]" in result.stdout, result.stdout
-    assert "CONNECT PermissionError" in result.stdout, result.stdout
+    if landlock.kernel_abi() >= landlock.UNIX_ABI:  # ABI 9 refuses a pathname socket
+        assert "CONNECT PermissionError" in result.stdout, result.stdout
+
+
+def _restricted(port: int) -> dict[str, str]:
+    """The environment of a restricted child: TCP to one port, no other network."""
+    return {**os.environ, "UPGRADE_SANDBOX_CONNECT_PORTS": str(port)}
 
 
 def test_a_sandboxed_child_cannot_send_a_datagram_to_a_host_listener(run: Run) -> None:
     code = (
         "import errno, socket, sys\n"
-        "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
         "try:\n"
+        "    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
         "    udp.sendto(b'x', ('127.0.0.1', int(sys.argv[1])))\n"
         "    print('SENT')\n"
         "except OSError as error:\n"
@@ -520,9 +529,174 @@ def test_a_sandboxed_child_cannot_send_a_datagram_to_a_host_listener(run: Run) -
         listener.bind(("127.0.0.1", 0))
         listener.settimeout(0)
 
-        result = run.python(code, str(listener.getsockname()[1]))
+        result = run.python(code, str(listener.getsockname()[1]), env=_restricted(9))
 
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == "REFUSED EACCES"
         with pytest.raises(BlockingIOError):
             listener.recv(1)
+
+
+KINDS = """
+import ctypes, errno, os, socket, sys
+database, multipath, datagram = (int(value) for value in sys.argv[1:4])
+
+def attempt(label, action):
+    try:
+        action()
+        print(label, "ALLOWED")
+    except OSError as error:
+        print(label, errno.errorcode.get(error.errno, error.errno))
+
+def tcp(port, kind, protocol=0):
+    socket.socket(socket.AF_INET, kind, protocol).connect(("127.0.0.1", port))
+
+attempt("database", lambda: tcp(database, socket.SOCK_STREAM | socket.SOCK_CLOEXEC, 6))
+attempt("mptcp", lambda: tcp(multipath, socket.SOCK_STREAM, 262))
+def send():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.sendto(b"x", ("127.0.0.1", datagram))
+attempt("udp", send)
+attempt("raw", lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, 1))
+attempt("netlink-uevent", lambda: socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 15))
+ring = ctypes.CDLL(None, use_errno=True).syscall(425, 4, None)
+print("io-uring", "ALLOWED" if ring >= 0 else errno.errorcode.get(ctypes.get_errno()))
+"""
+
+
+def test_a_restricted_child_reaches_the_database_port_and_no_other_kind_of_socket(
+    run: Run,
+) -> None:
+    with (
+        socket.socket() as database,
+        socket.socket() as multipath,
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as datagram,
+    ):
+        for server in (database, multipath):
+            server.bind(("127.0.0.1", 0))
+            server.listen(4)
+            server.settimeout(0)
+        datagram.bind(("127.0.0.1", 0))
+        datagram.settimeout(0)
+        ports = [s.getsockname()[1] for s in (database, multipath, datagram)]
+
+        result = run.python(KINDS, *map(str, ports), env=_restricted(ports[0]))
+
+        seen = dict(line.split(" ", 1) for line in result.stdout.splitlines())
+        assert result.returncode == 0, result.stderr
+        assert seen == {
+            "database": "ALLOWED",
+            "mptcp": "EACCES",
+            "udp": "EACCES",
+            "raw": "EACCES",
+            "netlink-uevent": "EACCES",
+            "io-uring": "ENOSYS",
+        }, result.stdout
+        database.accept()[0].close()
+        with pytest.raises(BlockingIOError):
+            multipath.accept()
+        with pytest.raises(BlockingIOError):
+            datagram.recv(1)
+
+
+RESOLVER_PRESENT = "import os\nprint(os.path.exists('/run/systemd/resolve'))\n"
+
+
+def test_a_restricted_child_has_no_resolver_socket_mounted(run: Run) -> None:
+    result = run.python(RESOLVER_PRESENT, env=_restricted(9))
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "False"
+
+
+@pytest.mark.skipif(
+    not Path("/run/systemd/resolve").is_dir(), reason="this host has no resolver"
+)
+def test_a_fetching_child_has_the_resolver_mounted(run: Run) -> None:
+    result = run.python(RESOLVER_PRESENT)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "True"
+
+
+INHERITED = """
+import errno, os, socket, sys
+held = [int(value) for value in sys.argv[1:]]
+print("FDS", sorted(int(name) for name in os.listdir("/proc/self/fd")))
+for number in held:
+    try:
+        os.fstat(number)
+        print("OPEN", number)
+    except OSError as error:
+        print("CLOSED", number, errno.errorcode[error.errno])
+"""
+
+
+@pytest.mark.parametrize("kind", [socket.SOCK_DGRAM, socket.SOCK_STREAM])
+def test_a_child_inherits_no_network_descriptor(run: Run, kind: int) -> None:
+    """A descriptor handed to the launcher never reaches the child, so there is
+    nothing connected for it to use without creating a socket."""
+    with socket.socket(socket.AF_INET, kind) as planted:
+        planted.set_inheritable(True)
+        number = planted.fileno()
+
+        result = run.python(
+            INHERITED, str(number), env=_restricted(9), pass_fds=(number,)
+        )
+
+        assert result.returncode == 0, result.stderr
+        lines = result.stdout.splitlines()
+        assert lines[0] == "FDS [0, 1, 2, 3]", result.stdout
+        assert lines[1:] == [f"CLOSED {number} EBADF"], result.stdout
+
+
+EMULATED_HELPER = Path(__file__).resolve().parent / "sandbox_emulated_kernel_helper.py"
+
+
+def _on_a_kernel(
+    ceiling: int, run: Run, *arguments: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - fixed launcher under test
+        [sys.executable, str(EMULATED_HELPER), str(SANDBOX), *arguments],
+        pass_fds=(run.run_fd,),
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd="/usr",
+        env={**os.environ, **READ_ONLY_ENV, "LANDLOCK_CEILING": str(ceiling)},
+    )
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "named"),
+    [(5, "landlock_abi_too_old: 5 < 6"), (0, "landlock_unavailable: ENOSYS")],
+)
+def test_a_kernel_below_the_minimum_refuses_to_run_the_child_by_name(
+    run: Run, ceiling: int, named: str
+) -> None:
+    result = _on_a_kernel(
+        ceiling,
+        run,
+        str(run.pid),
+        str(run.run_fd),
+        NAME,
+        "--",
+        sys.executable,
+        "-I",
+        "-c",
+        f"open('{INSIDE}/ran', 'w').write('x')",
+    )
+
+    assert result.returncode == 125, result.stderr
+    assert named in result.stderr
+    assert not (run.root / "ran").exists()
+
+
+def test_a_hosted_kernel_reports_its_abi_for_the_verdict(run: Run) -> None:
+    result = _on_a_kernel(8, run, "--probe")
+
+    report = json.loads(result.stdout)
+    assert result.returncode == 0, result.stderr
+    assert report["landlock_abi"] == 8
+    assert report["socket_filter"] == "x86_64"
+    assert set(report["filter_sha256"]) == {"restricted", "fetching"}

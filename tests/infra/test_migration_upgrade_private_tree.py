@@ -665,8 +665,21 @@ def test_capture_refuses_a_link_and_a_second_name(
         custody.capture_file(descriptor, identity, "hard.json")
 
 
+PROBE = json.dumps(
+    {
+        "landlock_abi": 8,
+        "socket_filter": "x86_64",
+        "filter_sha256": {"restricted": "a" * 64, "fetching": "b" * 64},
+    }
+)
+
+
 def _publish(
-    directory: Path, result: str, held: str, differential: str = ""
+    directory: Path,
+    result: str,
+    held: str,
+    differential: str = "",
+    probe: str = PROBE,
 ) -> dict[str, object]:
     custody.publish_verdict(
         [
@@ -680,6 +693,7 @@ def _publish(
             "1.5",
             differential,
             "n" * 32,
+            probe,
         ],
         held,
     )
@@ -732,3 +746,25 @@ def test_a_pass_without_a_passing_differential_is_refused(tmp_path: Path) -> Non
 
     with pytest.raises(RuntimeError, match="differential passing report is missing"):
         _publish(tmp_path, "PASS", held, differential="1")
+
+
+def test_a_pass_records_the_landlock_abi_and_the_filter_that_confined_it(
+    tmp_path: Path,
+) -> None:
+    verdict = _publish(tmp_path, "PASS", ATTESTATION + custody.RECORD_SEPARATOR)
+
+    assert verdict["landlock_abi"] == 8
+    assert verdict["socket_filter"] == "x86_64"
+    assert verdict["filter_sha256"] == {"restricted": "a" * 64, "fetching": "b" * 64}
+
+
+def test_a_fail_before_the_probe_records_no_abi(tmp_path: Path) -> None:
+    verdict = _publish(tmp_path, "FAIL", custody.RECORD_SEPARATOR, probe="")
+
+    assert verdict["landlock_abi"] == 0
+    assert verdict["socket_filter"] == ""
+
+
+def test_a_pass_without_the_sandbox_probe_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="sandbox_probe_missing"):
+        _publish(tmp_path, "PASS", ATTESTATION + custody.RECORD_SEPARATOR, probe="")
