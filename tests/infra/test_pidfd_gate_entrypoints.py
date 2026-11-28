@@ -64,10 +64,15 @@ async def _run(
         ("ci_hosted_gate", ("actionlint",)),
         ("ci_local", ("image",)),
         ("ci_local", ("browser",)),
-        ("ci_local", ("quality", "--make", "/usr/bin/false", "--workers", "1")),
+        ("ci_local", ("quality", "--workers", "1")),
         ("image_smoke_controller", ("build", "--sha", SHA)),
         ("tls_stack_controller", ("smoke",)),
         ("browser_runner_controller", ("probe",)),
+        ("browser_session", ("attest",)),
+        ("ci_postgres_controller", ("up",)),
+        ("ci_postgres_daemon", ()),
+        ("current_source_snapshot", ("build",)),
+        ("https_image_controller", ("smoke-current-source",)),
         ("renewal_runner", ("ci",)),
         ("renewal_runner", ("browser", "--suite", "clinical-inbox")),
     ],
@@ -104,35 +109,6 @@ def test_python_gate_refuses_before_dispatch(
     assert MISSING in stderr
     assert not work.exists()
     assert not artifacts.exists()
-
-
-def test_checked_quality_refuses_an_inherited_pidfdless_python(tmp_path: Path) -> None:
-    incapable = tmp_path / "python"
-    incapable.write_text(
-        f"#!{sys.executable}\nimport os\ndel os.pidfd_open\n"
-        "assert not hasattr(os, 'pidfd_open')\n"
-    )
-    incapable.chmod(0o700)
-    make = tmp_path / "make"
-    make.write_text("#!/bin/sh\n: > db-dispatched\n")
-    make.chmod(0o700)
-    status, _, stderr = asyncio.run(
-        _run(
-            sys.executable,
-            "-m",
-            "ops.testing.ci_local",
-            "quality",
-            "--make",
-            str(make),
-            "--workers",
-            "1",
-            cwd=tmp_path,
-            env={**os.environ, "PYTHONPATH": str(ROOT), "UV_PYTHON": str(incapable)},
-        )
-    )
-    assert status == 1
-    assert "UV_PYTHON does not name the checked interpreter" in stderr
-    assert not (tmp_path / "db-dispatched").exists()
 
 
 @pytest.mark.parametrize(
@@ -217,6 +193,7 @@ def test_make_dry_modes_start_no_process(
             target,
             "UV=touch uv-dispatched;",
             "COMPOSE=touch compose-dispatched;",
+            "DOCKER=touch docker-dispatched;",
             cwd=tmp_path,
             env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
         )
@@ -224,6 +201,7 @@ def test_make_dry_modes_start_no_process(
     assert status == expected, stderr
     assert not (tmp_path / "uv-dispatched").exists()
     assert not (tmp_path / "compose-dispatched").exists()
+    assert not (tmp_path / "docker-dispatched").exists()
 
 
 MAKE_EXEMPTIONS = {

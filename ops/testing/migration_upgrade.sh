@@ -7,16 +7,18 @@
 # preservation, protected-field transformation, FORCE RLS, tenant denial,
 # audit integrity, grants, and migration drift.
 #
-# Required environment (from ci-postgres.env):
-#   POSTGRES_CONTAINER POSTGRES_PASSWORD POSTGRES_USER POSTGRES_PORT
-#   MIGRATION_DATABASE_URL APP_DATABASE_URL GITHUB_WORKSPACE RUNNER_TEMP
-# Usage: migration_upgrade.sh <base_sha>
+# Database inputs are passed by the checked driver from its live grant.
+# Usage: migration_upgrade.sh <base_sha> <checked-python> <absolute-uv> <artifact>
 set -euo pipefail
 
 readonly base_sha="${1:?base SHA required}"
-readonly project_root="${GITHUB_WORKSPACE:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
-readonly work_root="${RUNNER_TEMP:-/tmp}/migration-upgrade"
+readonly checked_python="${2:?checked Python required}"
+readonly uv_bin="${3:?absolute uv required}"
+readonly work_root="${4:?artifact path required}"
+readonly project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 readonly base_worktree="$work_root/base"
+readonly base_python="$base_worktree/.venv/bin/python"
+readonly guard="$project_root/ops/testing/pidfd_preflight.py"
 readonly upgrade_db="upgrade_rc_$$"
 readonly seed_file="$work_root/seed.json"
 
@@ -42,8 +44,7 @@ psql_super() {
         -e CLINIC_OWNER_PASSWORD -e CLINIC_APP_PASSWORD \
         -e CLINIC_SUPER_PASSWORD \
         "$POSTGRES_CONTAINER" \
-        psql -v ON_ERROR_STOP=1 -h localhost -p "$POSTGRES_PORT" \
-        -U "$POSTGRES_USER" "$@"
+        psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres "$@"
 }
 
 # Cleanup is armed before any resource exists so every failure path drops
@@ -51,6 +52,7 @@ psql_super() {
 db_created=0
 worktree_added=0
 secret_dir="${RUNNER_TEMP:-/tmp}/migration-upgrade-secrets.$$"
+cache_dir="${RUNNER_TEMP:-/tmp}/migration-upgrade-cache.$$"
 cleanup() {
     rc=$?
     trap - EXIT
@@ -60,10 +62,20 @@ cleanup() {
     if [ "$db_created" = 1 ]; then
         psql_super -d postgres -qc "DROP DATABASE IF EXISTS $upgrade_db" || true
     fi
-    rm -rf "$secret_dir"
+    rm -rf "$secret_dir" "$cache_dir"
     exit $rc
 }
 trap cleanup EXIT
+
+echo "== check out base $base_sha =="
+git -C "$project_root" worktree add --detach "$base_worktree" "$base_sha"
+worktree_added=1
+
+echo "== sync base dependencies =="
+(cd "$base_worktree" && env -u PYTHONPATH "$uv_bin" --no-config sync \
+    --locked --all-groups --no-python-downloads \
+    --cache-dir "$cache_dir" --python "$(realpath "$checked_python")" --quiet)
+(cd "$base_worktree" && env -u PYTHONPATH "$base_python" "$guard")
 
 echo "== create upgrade database $upgrade_db =="
 psql_super -d postgres -qc "CREATE DATABASE $upgrade_db"
@@ -72,20 +84,6 @@ psql_super -d "$upgrade_db" \
     -v database_name="$upgrade_db" -v app_schema="clinic_app" \
     -f - < "$project_root/ops/db/bootstrap.sql"
 
-echo "== check out base $base_sha =="
-git -C "$project_root" worktree add --detach "$base_worktree" "$base_sha"
-worktree_added=1
-
-echo "== sync base dependencies =="
-if [ "${UPGRADE_REUSE_ENVIRONMENT:-0}" = 1 ]; then
-    # Reuse is safe only for an identical locked environment. This keeps local
-    # constrained-host rehearsals from rebuilding the same environment.
-    cmp "$base_worktree/uv.lock" "$project_root/uv.lock"
-    ln -s "$(realpath "$project_root/.venv")" "$base_worktree/.venv"
-else
-    (cd "$base_worktree" && uv sync --locked --all-groups --quiet)
-fi
-
 # The KEK dir must live outside work_root: the workflow publishes work_root
 # as an artifact and key material must never land in retained evidence.
 mkdir -m 0700 -p "$secret_dir"
@@ -93,16 +91,16 @@ head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$secret_dir/tenant-kek.se
 chmod 600 "$secret_dir/tenant-kek.secret"
 
 echo "== migrate at base revision =="
-(cd "$base_worktree" && env \
+(cd "$base_worktree" && env -u PYTHONPATH \
     APP_DATABASE_URL="$owner_dsn" \
     CLINIC_DATA_MODE="synthetic" \
     CLINIC_SECRET_BACKEND="synthetic-file" \
     CLINIC_SECRET_DIR="$secret_dir" \
     DJANGO_SETTINGS_MODULE="config.settings.base" \
-    uv run --frozen --no-sync --no-env-file python manage.py migrate --no-input)
+    "$base_python" "$guard" --manage migrate --no-input)
 
 echo "== seed representative data at base revision =="
-(cd "$base_worktree" && env \
+(cd "$base_worktree" && env -u PYTHONPATH \
     APP_DATABASE_URL="$owner_dsn" \
     CLINIC_DATA_MODE="synthetic" \
     CLINIC_SECRET_BACKEND="synthetic-file" \
@@ -110,7 +108,7 @@ echo "== seed representative data at base revision =="
     DJANGO_SETTINGS_MODULE="config.settings.base" \
     UPGRADE_SEED_FILE="$seed_file" \
     UPGRADE_HELPER_ROOT="$project_root" \
-    uv run --frozen --no-sync --no-env-file python manage.py shell \
+    "$base_python" "$guard" --manage shell \
         < "$project_root/ops/testing/migration_upgrade_seed.py")
 
 echo "== install the envelope boundary, then issue the tenant DEK =="
@@ -124,7 +122,7 @@ if ! psql_super "$upgrade_db" -tAc \
         APP_DATABASE_URL="$owner_dsn" \
         CLINIC_DATA_MODE="synthetic" \
         DJANGO_SETTINGS_MODULE="config.settings.base" \
-        uv run --frozen --no-sync --no-env-file python manage.py migrate tenancy 0003 --no-input)
+        "$checked_python" "$guard" --manage migrate tenancy 0003 --no-input)
     # A tenant DEK must exist before the protected-field backfill can
     # encrypt existing plaintext rows; issue it through the supported
     # owner boundary.
@@ -135,7 +133,7 @@ if ! psql_super "$upgrade_db" -tAc \
         CLINIC_SECRET_DIR="$secret_dir" \
         DJANGO_SETTINGS_MODULE="config.settings.base" \
         UPGRADE_SEED_FILE="$seed_file" \
-        uv run --frozen --no-sync --no-env-file python manage.py shell <<'PYEOF'
+        "$checked_python" "$guard" --manage shell <<'PYEOF'
 import json
 import os
 from uuid import UUID
@@ -164,7 +162,7 @@ echo "== migrate forward with the candidate =="
     CLINIC_SECRET_BACKEND="synthetic-file" \
     CLINIC_SECRET_DIR="$secret_dir" \
     DJANGO_SETTINGS_MODULE="config.settings.base" \
-    uv run --frozen --no-sync --no-env-file python manage.py migrate --no-input)
+    "$checked_python" "$guard" --manage migrate --no-input)
 
 echo "== verify preserved data, transform, and boundaries =="
 (cd "$project_root" && env \
@@ -175,14 +173,14 @@ echo "== verify preserved data, transform, and boundaries =="
     DJANGO_SETTINGS_MODULE="config.settings.base" \
     UPGRADE_APP_DATABASE_URL="$app_dsn" \
     UPGRADE_SEED_FILE="$seed_file" \
-    uv run --frozen --no-sync --no-env-file python manage.py shell \
+    "$checked_python" "$guard" --manage shell \
         < "$project_root/ops/testing/migration_upgrade_verify.py")
 
 echo "== confirm no migration drift =="
 (cd "$project_root" && env \
     APP_DATABASE_URL="$owner_dsn" \
     DJANGO_SETTINGS_MODULE="config.settings.base" \
-    uv run --frozen --no-sync --no-env-file python manage.py makemigrations --check --dry-run)
+    "$checked_python" "$guard" --manage makemigrations --check --dry-run)
 
 printf '{"schema_version":1,"result":"PASS","base_sha":"%s","upgrade_db":"%s"}\n' \
     "$base_sha" "$upgrade_db" > "$work_root/verdict.json"

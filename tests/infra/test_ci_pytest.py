@@ -19,7 +19,7 @@ import yaml
 from coverage.config import read_coverage_config
 from coverage.core import Core
 from coverage.sysmon import SysMonitor
-from ops.testing import ci_local, ci_pytest
+from ops.testing import ci_database_dispatch, ci_local, ci_pytest
 from ops.testing import renewal_runner as runner
 from ops.testing.ci_pytest_partition import public_nodeid
 from ops.testing.ci_pytest_plugin import (
@@ -42,9 +42,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PARALLEL = ("tests/a.py::test_one", "tests/a.py::test_two[x-1]")
 SERIAL = "tests/b.py::test_server_write"
 DRIVER = (
-    "CLINIC_PDF_TOOLS=required uv run python -m ops.testing.ci_pytest --workers 4 "
-    '--work-root "$RUNNER_TEMP/clinic-ci-pytest" '
-    '--shard "${{ matrix.shard }}" --artifact-root "$RUNNER_TEMP/python-shard"'
+    "uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate "
+    'test "$RUNNER_TEMP/python-shard" '
+    '--database-lease "$RUNNER_TEMP/quality-lease.json" '
+    '--shard "${{ matrix.shard }}"'
 )
 # Cross-check only: the guard derives its set from pg_class.relisshared.
 EXPECTED_SHARED = {
@@ -223,6 +224,12 @@ class FakeWindow:
 @pytest.fixture
 def phases(monkeypatch: pytest.MonkeyPatch) -> FakePhases:
     fake = FakePhases()
+    for name, role in (
+        ("APP_DATABASE_URL", "clinic_app"),
+        ("MIGRATION_DATABASE_URL", "clinic_owner"),
+        ("TEST_SUPERUSER_DATABASE_URL", "clinic_super"),
+    ):
+        monkeypatch.setenv(name, f"postgresql://{role}:dummy@127.0.0.1:55442/clinic")
 
     @contextlib.contextmanager
     def databases(workers: int) -> Iterator[FakeWindow]:
@@ -350,7 +357,13 @@ def test_pytest_phases_measure_with_the_sysmon_core(
     assert ci_pytest._run(["--collect-only"]) == 0
     assert captured == [
         (
-            [sys.executable, "-m", "pytest", "--collect-only"],
+            [
+                sys.executable,
+                "-m",
+                "ops.testing.ci_python_workload",
+                "pytest",
+                "--collect-only",
+            ],
             {"COVERAGE_CORE": "sysmon"},
         )
     ]
@@ -857,22 +870,16 @@ def test_hosted_job_make_ci_and_runner_run_the_shared_driver(
     assert "run pytest" not in recipe
     assert "-m pytest" not in recipe
     local_calls: list[tuple[str, ...]] = []
+    local_environment: dict[str, str] = {}
 
-    async def local_run(*argv: str, capture: bool = False) -> str:
+    async def local_run(
+        *argv: str, capture: bool = False, extra: dict[str, str] | None = None
+    ) -> str:
         local_calls.append(argv)
+        if extra is not None:
+            local_environment.update(extra)
         return "1" * 40 if capture else ""
 
-    monkeypatch.setattr(ci_local, "_run", local_run)
-    asyncio.run(ci_local._quality("/usr/bin/make", "4"))
-    assert (
-        sys.executable,
-        "-m",
-        "ops.testing.ci_pytest",
-        "--workers",
-        "4",
-        "--work-root",
-        str(Path.cwd() / "var/ci-pytest"),
-    ) in local_calls
     captured: list[list[str]] = []
 
     @contextlib.contextmanager
@@ -882,7 +889,7 @@ def test_hosted_job_make_ci_and_runner_run_the_shared_driver(
         *,
         docker: object = None,
         memory_backed: bool = False,
-    ) -> Iterator[object]:
+    ) -> Iterator[runner.ProvisionedDatabase]:
         assert memory_backed
         yield runner.ProvisionedDatabase(
             app_dsn="postgresql://clinic_app:pw@127.0.0.1:55432/clinic",
@@ -897,6 +904,27 @@ def test_hosted_job_make_ci_and_runner_run_the_shared_driver(
             super_password="pw",  # noqa: S106 - synthetic fixture value.
             volume="clinic_renewal_db_drv_data",
         )
+
+    with provision(PROJECT_ROOT, "drv", memory_backed=True) as issued:
+        target = ci_database_dispatch.local_target(issued, "drv")
+    monkeypatch.setattr(ci_local, "_run", local_run)
+    monkeypatch.setattr(ci_database_dispatch, "verify_live", lambda _: None)
+    monkeypatch.setenv("DJANGO_SETTINGS_MODULE", "config.settings.dev")
+    asyncio.run(
+        ci_local.run_quality(target, "--workers", "4", "--work-root", str(tmp_path))
+    )
+    assert (
+        sys.executable,
+        "-m",
+        "ops.testing.ci_pytest",
+        "--workers",
+        "4",
+        "--work-root",
+        str(tmp_path),
+    ) in local_calls
+    assert local_environment["DJANGO_SETTINGS_MODULE"] == "config.settings.test"
+    assert local_environment["APP_DATABASE_URL"] == target.app_dsn
+    assert all(call[0] == sys.executable for call in local_calls)
 
     def run(
         argv: list[str], environment: dict[str, str], log: Path, **_: object

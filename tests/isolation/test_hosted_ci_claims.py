@@ -52,7 +52,8 @@ def test_ci_browser_contract_dispatches_image_and_renewal_suites(
 ) -> None:
     calls: list[tuple[str, ...]] = []
 
-    async def run(*argv: str) -> str:
+    async def run(*argv: str, extra: dict[str, str] | None = None) -> str:
+        assert extra is None
         calls.append(argv)
         return ""
 
@@ -61,7 +62,9 @@ def test_ci_browser_contract_dispatches_image_and_renewal_suites(
     asyncio.run(ci_local._browser())
     assert calls == [
         (
-            "ops/testing/browser_runner.sh",
+            sys.executable,
+            "-m",
+            "ops.testing.browser_runner_controller",
             "probe",
             "--require-suite",
             "availability",

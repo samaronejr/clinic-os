@@ -1,9 +1,8 @@
-COMPOSE ?= docker compose
 DOCKER ?= docker
 UV ?= uv
 POSTGRES_PORT ?= 5432
 POSTGRES_HOST_IP ?= 127.0.0.1
-POSTGRES_HOST_PORT ?= 5432
+POSTGRES_HOST_PORT ?=
 POSTGRES_IMAGE ?= postgres:16
 POSTGRES_DATA_VOLUME ?= clinic_postgres_data
 POSTGRES_DB ?= clinic
@@ -13,9 +12,6 @@ CLINIC_OWNER_PASSWORD ?= clinic_owner_password
 CLINIC_APP_PASSWORD ?= clinic_app_password
 CLINIC_SUPER_PASSWORD ?= clinic_super_password
 CLINIC_AGENT_PASSWORD ?=
-APP_DATABASE_URL ?= postgresql://clinic_app:clinic_app_password@localhost:$(POSTGRES_HOST_PORT)/clinic
-MIGRATION_DATABASE_URL ?= postgresql://clinic_owner:clinic_owner_password@localhost:$(POSTGRES_HOST_PORT)/clinic
-TEST_SUPERUSER_DATABASE_URL ?= postgresql://clinic_super:clinic_super_password@localhost:$(POSTGRES_HOST_PORT)/clinic
 
 ifneq ($(origin POSTGRES_CONTAINER), undefined)
 override export POSTGRES_CONTAINER := $(value POSTGRES_CONTAINER)
@@ -94,7 +90,9 @@ define db_inputs
 		}; \
 	done; \
 	if [ -z "$${POSTGRES_CONTAINER+x}" ]; then \
-		POSTGRES_CONTAINER=$$($(COMPOSE) ps -q db 2>/dev/null) || exit 2; \
+		POSTGRES_CONTAINER=$$($(DOCKER) ps -q \
+			--filter "label=com.docker.compose.project.working_dir=$(CURDIR)" \
+			--filter "label=com.docker.compose.service=db" 2>/dev/null) || exit 2; \
 	fi; \
 	case "$${POSTGRES_CONTAINER}" in \
 		""|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) \
@@ -153,16 +151,10 @@ db-bootstrap:
 
 db-posture:
 	@$(db_inputs); \
-	if [ -n "$${CLINIC_CI_PYTHON:-}" ]; then \
-		exec "$${CLINIC_CI_PYTHON}" ops/db/posture.py; \
-	fi; \
 	exec $(UV) run python ops/db/posture.py
 
 migrate:
-	@export APP_DATABASE_URL="$${MIGRATION_DATABASE_URL}"; \
-	if [ -n "$${CLINIC_CI_PYTHON:-}" ]; then \
-		exec "$${CLINIC_CI_PYTHON}" manage.py migrate; \
-	fi; \
+	@export APP_DATABASE_URL="$${MIGRATION_DATABASE_URL:?}"; \
 	exec $(UV) run python manage.py migrate
 
 bootstrap-clinic:
@@ -239,6 +231,5 @@ current-source-snapshot:
 			--report "$${CLINIC_CURRENT_SOURCE_REPORT:?}" \
 			"$${@}"
 
-ci: override export DJANGO_SETTINGS_MODULE := config.settings.test
 ci:
 	$(UV) run --locked --all-groups python -m ops.testing.ci_local quality --workers "$(CI_PYTEST_WORKERS)"

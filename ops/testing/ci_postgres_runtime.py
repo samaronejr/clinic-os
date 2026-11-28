@@ -123,12 +123,16 @@ def ci_database_lease(
     )
     _reserve(ledger, spec)
     container_id = ""
+    volume_created = False
+    network_created = False
     try:
         label = f"clinic.phase1a.claim={claim_id}"
         run_docker_command(("volume", "create", "--label", label, pgdata))
+        volume_created = True
         run_docker_command(
             ("network", "create", "--driver", "bridge", "--label", label, network)
         )
+        network_created = True
         container_id = _create_container(project, claim_id, service, environment)
         run_docker_command(("start", container_id))
         _wait(container_id)
@@ -149,8 +153,10 @@ def ci_database_lease(
     finally:
         if container_id:
             _remove_container(container_id)
-        _remove("network", network)
-        _remove("volume", pgdata)
+        if network_created:
+            _remove("network", network)
+        if volume_created:
+            _remove("volume", pgdata)
         reconcile_same_boot(ledger)
 
 

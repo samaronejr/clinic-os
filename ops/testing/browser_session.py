@@ -16,6 +16,7 @@ from importlib.metadata import distribution, version
 from pathlib import Path, PurePosixPath
 from typing import Final, Never
 
+from ops.testing.pidfd_preflight import require_pidfd_at_startup
 from ops.testing.process_helpers import run_process
 
 RUNNER_ID: Final = 10001
@@ -129,6 +130,7 @@ def _chromium_revision() -> str:
 
 def main() -> None:
     """Serve the inert probe lifecycle or emit one canonical attestation."""
+    require_pidfd_at_startup()
     if sys.argv[1:] == ["attest"]:
         sys.stdout.write(json.dumps(attest_runtime(), sort_keys=True) + "\n")
         return

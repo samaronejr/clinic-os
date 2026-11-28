@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Final, Never
 
+from ops.testing.ci_process import enter_gate
 from ops.testing.isolation_common import JsonObject, JsonValue, canonical_bytes
 
 PROJECT_ROOT: Final = Path(__file__).resolve().parents[2]
@@ -21,6 +22,7 @@ PRIVATE_FILE_MODE: Final = 0o600
 
 def main() -> int:
     """Dispatch the exact up or down lifecycle form."""
+    enter_gate(PROJECT_ROOT)
     if sys.argv[1:] == ["up"]:
         _up()
         return 0
@@ -56,7 +58,6 @@ def _up() -> None:
         "PATH": "/usr/bin:/bin",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONTZPATH": "",
-        "UV_PROJECT_ENVIRONMENT": os.environ["UV_PROJECT_ENVIRONMENT"],
     }
     previous_directory = Path.cwd()
     try:

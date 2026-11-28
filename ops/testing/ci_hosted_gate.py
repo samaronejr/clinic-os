@@ -1,87 +1,223 @@
-"""Dispatch hosted singleton workloads behind an in-process pidfd check."""
+"""Dispatch hosted job workloads and hold their invocation-owned database."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
 import os
+import re
+import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import pytest
+from ops.testing.ci_local import _run, prepare_database, run_python, run_quality
+from ops.testing.ci_process import enter_gate, gate_signals
+from ops.testing.pidfd_preflight import write_hosted_record
 
-from ops.testing.pidfd_preflight import require_pidfd_at_startup, write_hosted_record
-from ops.testing.validate_action_pins import main as action_pins
-
-
-async def _run(*argv: str) -> int:
-    process = await asyncio.create_subprocess_exec(*argv)
-    return await process.wait()
+if TYPE_CHECKING:
+    from ops.testing.ci_database_dispatch import DatabaseTarget
 
 
-def _contracts() -> int:
-    for command in (
-        ("ops/testing/image_smoke.sh", "build", "--sha", os.environ["GITHUB_SHA"]),
-        (
-            "ops/testing/browser_runner.sh",
-            "probe",
-            "--require-suite",
-            "availability",
-            "--require-suite",
-            "patient",
-            "--require-suite",
-            "scheduling",
-        ),
-    ):
-        status = asyncio.run(_run(*command))
-        if status != 0:
-            return status
-    status = pytest.main(
-        [
-            "-q",
-            "--reuse-db",
-            "tests/infra/test_schema_policy.py",
-            "tests/audit/test_phase1_audit_migration.py",
-            "tests/browser/test_browser_runner_contract.py",
-            "tests/isolation/test_container_contract.py",
-        ]
+async def _contracts(database: DatabaseTarget) -> None:
+    await run_python(
+        "ops.testing.image_smoke_controller", "build", "--sha", os.environ["GITHUB_SHA"]
     )
-    if status:
-        return status
-    return asyncio.run(_run("ops/testing/tls_stack.sh", "smoke"))
+    await run_python(
+        "ops.testing.browser_runner_controller",
+        "probe",
+        "--require-suite",
+        "availability",
+        "--require-suite",
+        "patient",
+        "--require-suite",
+        "scheduling",
+    )
+    await run_python(
+        "pytest",
+        "-q",
+        "--reuse-db",
+        "tests/infra/test_schema_policy.py",
+        "tests/audit/test_phase1_audit_migration.py",
+        "tests/browser/test_browser_runner_contract.py",
+        "tests/isolation/test_container_contract.py",
+        workload=True,
+        extra=database.environment(),
+    )
+    await run_python("ops.testing.tls_stack_controller", "smoke")
+
+
+async def _run_job(args: argparse.Namespace, database: DatabaseTarget) -> None:
+    await prepare_database(
+        database, initialize_main=True, posture=args.job in {"test", "contracts"}
+    )
+    match args.job:
+        case "test":
+            await run_quality(
+                database,
+                "--workers",
+                "4",
+                "--work-root",
+                str(args.database_lease.parent / "clinic-ci-pytest"),
+                "--shard",
+                args.shard,
+                "--artifact-root",
+                str(args.artifact),
+            )
+        case "contracts":
+            await _contracts(database)
+        case "worker-integration":
+            await run_python(
+                "pytest",
+                "-q",
+                "--reuse-db",
+                f"--junitxml={args.artifact / 'junit.xml'}",
+                "tests/renewal/test_broker_delivery.py",
+                "tests/resilience/test_broker_worker_death.py",
+                "tests/realtime/",
+                workload=True,
+                extra={**database.environment(), "CLINIC_BROKER_GATE": "required"},
+            )
+        case "migration-upgrade":
+            await _upgrade(args, database)
+
+
+async def _upgrade(args: argparse.Namespace, database: DatabaseTarget) -> None:
+    await _run(
+        "/usr/bin/bash",
+        "ops/testing/migration_upgrade.sh",
+        args.base_sha,
+        sys.executable,
+        str(args.uv),
+        str(args.artifact),
+        extra={
+            **database.environment(),
+            "POSTGRES_CONTAINER": database.container,
+            "POSTGRES_PASSWORD": database.postgres_password,
+            "CLINIC_APP_PASSWORD": database.app_password,
+            "CLINIC_OWNER_PASSWORD": database.owner_password,
+            "CLINIC_SUPER_PASSWORD": database.super_password,
+        },
+    )
+
+
+async def _browser_shard(suites: str, artifact: Path) -> int:
+    if "@" in suites:
+        await run_python(
+            "playwright", "install", "--with-deps", "firefox", "webkit", workload=True
+        )
+    await run_python("playwright", "install", "ffmpeg", workload=True)
+    failed = False
+    for entry in suites.split(","):
+        suite, _, engine = entry.partition("@")
+        try:
+            await run_python(
+                "ops.testing.renewal_runner",
+                "browser",
+                "--suite",
+                suite,
+                "--engine",
+                engine or "chromium",
+                "--artifact-root",
+                str(artifact / entry),
+            )
+        except SystemExit:
+            failed = True
+    return int(failed)
+
+
+def _database_job(args: argparse.Namespace, repository: Path) -> None:
+    from ops.testing.ci_database_dispatch import (  # noqa: PLC0415
+        hosted_target,
+        leased,
+        write_lease,
+    )
+    from ops.testing.ci_postgres_runtime import ci_database_lease  # noqa: PLC0415
+    from ops.testing.ci_postgres_settings import TEST_DATABASE_SETTINGS  # noqa: PLC0415
+    from ops.testing.tls_export import public_ca_export  # noqa: PLC0415
+    from ops.testing.tls_materializer import materializer_lease  # noqa: PLC0415
+
+    lease: Path = args.database_lease
+    lease_issued = False
+    try:
+        with (
+            materializer_lease(repository) as materializer,
+            public_ca_export(materializer) as public_ca,
+            ci_database_lease(
+                repository,
+                materializer,
+                public_ca,
+                server_settings=TEST_DATABASE_SETTINGS,
+            ) as issued,
+        ):
+            target = hosted_target(issued)
+            write_lease(lease, repository, target)
+            lease_issued = True
+            database = leased(lease, repository, target)
+            if args.job in {"test", "worker-integration"}:
+                # The snapshot alias is only needed to acquire the live ledger.
+                alias = repository / ".omo"
+                if alias.is_symlink() and alias.resolve() == repository:
+                    alias.unlink()
+            asyncio.run(_run_job(args, database))
+    finally:
+        if lease_issued:
+            lease.unlink()
 
 
 def main() -> int:
-    """Record the actual gate interpreter, then run the named workload."""
-    capabilities = require_pidfd_at_startup()
+    """Record this interpreter and run the exact job with a scoped grant."""
+    repository = Path.cwd()
+    capabilities = enter_gate(repository)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "job",
-        choices=("contracts", "worker-integration", "migration-upgrade", "actionlint"),
+        choices=(
+            "test",
+            "contracts",
+            "worker-integration",
+            "migration-upgrade",
+            "actionlint",
+            "renewal-browser",
+        ),
     )
     parser.add_argument("artifact", type=Path)
+    parser.add_argument("--database-lease", type=Path)
     parser.add_argument("--base-sha")
+    parser.add_argument("--shard", choices=("1", "2", "3", "4"))
+    parser.add_argument("--suites")
+    parser.add_argument("--uv", type=Path)
     args = parser.parse_args()
-    if args.job == "migration-upgrade" and args.base_sha is None:
-        parser.error("migration-upgrade requires --base-sha")
-    write_hosted_record(args.artifact, args.job, capabilities)
-    match args.job:
-        case "contracts":
-            return _contracts()
-        case "worker-integration":
-            return pytest.main(
-                [
-                    "-q",
-                    "--reuse-db",
-                    f"--junitxml={args.artifact / 'junit.xml'}",
-                    "tests/renewal/test_broker_delivery.py",
-                    "tests/resilience/test_broker_worker_death.py",
-                    "tests/realtime/",
-                ]
-            )
-        case "migration-upgrade":
-            return asyncio.run(_run("ops/testing/migration_upgrade.sh", args.base_sha))
-        case _:
-            return action_pins()
+    if args.job == "actionlint":
+        from ops.testing.validate_action_pins import (  # noqa: PLC0415
+            main as action_pins,
+        )
+
+        write_hosted_record(args.artifact, args.job, capabilities)
+        return action_pins()
+    if args.job == "renewal-browser":
+        browser_pattern = r"[a-z-]+(?:@[a-z]+)?(?:,[a-z-]+(?:@[a-z]+)?)*"
+        if not re.fullmatch(browser_pattern, args.suites or ""):
+            parser.error("renewal-browser requires --suites")
+        with gate_signals():
+            return asyncio.run(_browser_shard(args.suites, args.artifact))
+    if args.database_lease is None or not args.database_lease.is_absolute():
+        parser.error("database job requires an absolute --database-lease path")
+    if args.database_lease.exists() or args.database_lease.is_symlink():
+        parser.error("database lease must not already exist")
+    if args.job == "test" and args.shard is None:
+        parser.error("test requires --shard")
+    if args.job == "migration-upgrade" and (
+        not re.fullmatch(r"[0-9a-f]{40}", args.base_sha or "")
+        or args.uv is None
+        or not args.uv.is_absolute()
+        or not args.uv.is_file()
+    ):
+        parser.error("migration-upgrade requires a full --base-sha and absolute --uv")
+    if args.job != "test":
+        write_hosted_record(args.artifact, args.job, capabilities)
+    with gate_signals():
+        _database_job(args, repository)
+    return 0
 
 
 if __name__ == "__main__":

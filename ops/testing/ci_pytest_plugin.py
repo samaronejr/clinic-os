@@ -46,6 +46,7 @@ from ops.testing.ci_pytest_partition import (
     partition,
     public_nodeid,
 )
+from ops.testing.pidfd_preflight import require_pidfd_at_startup
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -247,6 +248,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption("--ci-pytest-shard", type=int, choices=SHARDS, default=None)
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_load_initial_conftests(args: list[str]) -> None:
+    """Refuse an incapable xdist worker before loading test conftests."""
+    if any(argument.split("=", 1)[0] == "--ci-pytest-phase" for argument in args):
+        require_pidfd_at_startup()
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Activate the phase plugin only when the driver asked for it."""
     phase = config.getoption("--ci-pytest-phase")
@@ -257,6 +265,7 @@ def pytest_configure(config: pytest.Config) -> None:
         if record is not None or guard or shard is not None:
             _fail("--ci-pytest-record/--ci-pytest-guard need --ci-pytest-phase")
         return
+    require_pidfd_at_startup()
     if record is None or not Path(record).is_absolute() or not Path(record).is_dir():
         _fail("--ci-pytest-record must name an existing absolute directory")
     if guard and phase != "parallel":

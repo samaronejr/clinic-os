@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import runpy
 import signal
 import sys
 from pathlib import Path
@@ -102,4 +103,10 @@ def write_hosted_record(
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if sys.argv[1:2] == ["--manage"]:
+        require_pidfd_at_startup()
+        sys.argv = ["manage.py", *sys.argv[2:]]
+        sys.path.insert(0, str(Path.cwd()))
+        runpy.run_path("manage.py", run_name="__main__")
+    else:
+        raise SystemExit(main())

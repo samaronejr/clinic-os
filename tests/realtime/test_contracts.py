@@ -1,12 +1,15 @@
 """Machine-consumed integration contracts for this table-free transport."""
 
 import ast
+import asyncio
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 from apps.core.telemetry import LOG_MESSAGE_ALLOWLIST
 from django.apps import apps
+from ops.testing import ci_hosted_gate
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -40,17 +43,35 @@ def test_realtime_app_remains_table_free() -> None:
     assert list(config.get_models()) == []
 
 
-def test_browser_shards_install_video_dependency_before_running_suites() -> None:
+def test_browser_shards_install_video_dependency_before_running_suites(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     commands = [
         step.get("run", "") for step in workflow["jobs"]["renewal-browser"]["steps"]
     ]
-    script = next(command for command in commands if "for entry in" in command)
-    install = (
-        "uv run --frozen --no-sync --no-env-file python -m playwright install ffmpeg"
+    [script] = [command for command in commands if "--suites" in command]
+    assert "python -m ops.testing.ci_hosted_gate renewal-browser" in script
+    calls: list[tuple[str, tuple[str, ...], bool]] = []
+
+    async def checked_child(
+        module: str, *arguments: str, workload: bool = False
+    ) -> None:
+        calls.append((module, arguments, workload))
+
+    monkeypatch.setattr(ci_hosted_gate, "run_python", checked_child)
+    assert (
+        asyncio.run(ci_hosted_gate._browser_shard("realtime,realtime@webkit", tmp_path))
+        == 0
     )
-    assert install in script.splitlines()
-    assert script.index(install) < script.index("for entry in")
+    assert calls[:2] == [
+        ("playwright", ("install", "--with-deps", "firefox", "webkit"), True),
+        ("playwright", ("install", "ffmpeg"), True),
+    ]
+    assert [module for module, _, _ in calls[2:]] == [
+        "ops.testing.renewal_runner",
+        "ops.testing.renewal_runner",
+    ]
 
 
 def test_realtime_log_templates_are_registered_telemetry_messages() -> None:

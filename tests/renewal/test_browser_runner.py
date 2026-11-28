@@ -54,6 +54,7 @@ if TYPE_CHECKING:
     from playwright.sync_api import Browser, Playwright
 
 REPOSITORY = Path(__file__).resolve().parents[2]
+ALLOCATED_ID = "a" * 64
 
 
 def _private(path: Path) -> Path:
@@ -236,7 +237,7 @@ def test_serving_dsn_requires_exactly_the_app_role() -> None:
             runner._validate_serving_dsn(bad)
 
 
-def test_owner_dsn_override_is_rejected_before_any_provisioning(
+def test_ambient_owner_dsn_cannot_override_owned_provisioning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -245,11 +246,17 @@ def test_owner_dsn_override_is_rejected_before_any_provisioning(
         "postgresql://clinic_owner:pw@127.0.0.1:55432/clinic",
     )
 
-    def _explode(*args: object, **kwargs: object) -> None:
-        message = "docker must never run for a rejected DSN"
-        raise AssertionError(message)
+    granted = []
 
-    monkeypatch.setattr(runner, "_docker", _explode)
+    def _observe() -> None:
+        assert "CLINIC_RENEWAL_APP_DATABASE_URL" not in os.environ
+        granted.append("owned allocator reached")
+        message = "stop after observing the allocator boundary"
+        raise IsolationError(message)
+
+    monkeypatch.setattr(runner, "_resolve_browser", lambda _: "/synthetic-chrome")
+    monkeypatch.setattr(runner, "_capture_source", lambda *_: ({}, "digest"))
+    monkeypatch.setattr(runner, "_provision_database", lambda *_: _observe())
     assert (
         runner.main(
             [
@@ -262,6 +269,7 @@ def test_owner_dsn_override_is_rejected_before_any_provisioning(
         )
         == 2
     )
+    assert granted == ["owned allocator reached"]
 
 
 def test_missing_browser_is_rejected(
@@ -1838,18 +1846,18 @@ def test_gate_coverage_binds_the_pytest_child_to_the_memory_broker(
     assert "CELERY_RESULT_BACKEND" not in environment
 
 
-def test_browser_children_preserve_owned_runtime_paths_and_broker(
+def test_browser_children_preserve_owned_paths_but_not_ambient_broker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     owned = {
         "CLINIC_EVIDENCE_ROOT": str(tmp_path / "evidence"),
         "TMPDIR": str(tmp_path / "tmp"),
         "PLAYWRIGHT_BROWSERS_PATH": str(tmp_path / "browsers"),
-        "REALTIME_REDIS_URL": "redis://127.0.0.1:65431/1",
     }
     for name, value in owned.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("CLINIC_UNRELATED_SECRET", "must-not-inherit")
+    monkeypatch.setenv("REALTIME_REDIS_URL", "redis://127.0.0.1:65431/1")
     environments = (
         runner._child_env({}),
         runner._server_environment(
@@ -1868,6 +1876,7 @@ def test_browser_children_preserve_owned_runtime_paths_and_broker(
     for environment in environments:
         assert {name: environment[name] for name in owned} == owned
         assert "CLINIC_UNRELATED_SECRET" not in environment
+        assert "REALTIME_REDIS_URL" not in environment
 
 
 @pytest.mark.parametrize("suite", sorted(runner.SIGNING_SUITES))
@@ -1903,9 +1912,16 @@ def test_signing_suites_export_the_app_worker_dsn(
         ),
     )
     monkeypatch.setattr(runner, "_require_app_role", lambda _dsn: None)
-    monkeypatch.setattr(
-        runner, "realtime_broker", lambda *_args, **_kwargs: contextlib.nullcontext()
-    )
+
+    @contextlib.contextmanager
+    def broker(
+        repository: Path, environment: dict[str, str], root: Path, *, enabled: bool
+    ) -> Iterator[None]:
+        if enabled:
+            environment["REALTIME_REDIS_URL"] = "redis://127.0.0.1:65431/1"
+        yield
+
+    monkeypatch.setattr(runner, "realtime_broker", broker)
     monkeypatch.setattr(runner, "broker_tap", lambda *_args: contextlib.nullcontext())
     monkeypatch.setattr(
         runner, "start_master", lambda *_args, **_kwargs: SimpleNamespace(process=None)
@@ -1918,7 +1934,6 @@ def test_signing_suites_export_the_app_worker_dsn(
     )
     monkeypatch.setattr(runner, "scan_suite_runtime", lambda **_kwargs: None)
     monkeypatch.setattr(runner, "_flagship_report", lambda *_args: {})
-    monkeypatch.setenv("REALTIME_REDIS_URL", "redis://127.0.0.1:65431/1")
     captured: dict[str, str] = {}
 
     def fake_run(
@@ -2005,14 +2020,10 @@ def test_provisioned_database_uses_unique_names_and_cleans_only_its_own(
 
     def fake_docker(*arguments: str, timeout: int = 60) -> str:
         calls.append(arguments)
-        if arguments[:2] == ("container", "inspect"):
-            return "abc123\n"
-        if arguments[:2] == ("exec",) or arguments[0] == "exec":
-            return ""
-        return ""
+        return ALLOCATED_ID + "\n" if arguments[0] == "run" else ""
 
     with runner._provision_database(REPOSITORY, "deadbeef", docker=fake_docker) as db:
-        assert db.container.startswith("clinic_renewal_db_deadbeef")
+        assert db.container == ALLOCATED_ID
         assert db.volume.startswith("clinic_renewal_db_deadbeef")
         assert db.app_dsn.startswith("postgresql://clinic_app:")
         assert db.owner_dsn.startswith("postgresql://clinic_owner:")
@@ -2028,6 +2039,7 @@ def test_provisioned_database_uses_unique_names_and_cleans_only_its_own(
         db.volume,
     ) in calls
     [started] = [call for call in calls if call[0] == "run"]
+    assert started[started.index("--name") + 1] == "clinic_renewal_db_deadbeef"
     assert "--memory" not in started
     assert started[started.index(runner.POSTGRES_IMAGE) + 1 :] == TEST_DATABASE_SETTINGS
     assert removed == [("container", "rm", "-f", db.container)]
@@ -2040,7 +2052,7 @@ def test_coverage_database_bounds_memory_and_retains_durability_defaults() -> No
 
     def fake_docker(*arguments: str, timeout: int = 60) -> str:
         calls.append(arguments)
-        return ""
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     with runner._provision_database(
         REPOSITORY, "memorycov", docker=fake_docker, memory_backed=True
@@ -2089,15 +2101,34 @@ def test_provision_cleans_up_when_readiness_fails(tmp_path: Path) -> None:
         if arguments[0] == "exec":
             message = "database never became ready"
             raise IsolationError(message)
-        return ""
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     with (
         pytest.raises(IsolationError, match="ready"),
         runner._provision_database(REPOSITORY, "cafef00d", docker=fake_docker),
     ):
         pass
-    assert ("container", "rm", "-f", "clinic_renewal_db_cafef00d") in calls
+    assert ("container", "rm", "-f", ALLOCATED_ID) in calls
     assert ("volume", "rm", "clinic_renewal_db_cafef00d_data") in calls
+
+
+def test_failed_allocation_never_removes_a_container_by_guessed_name() -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_docker(*arguments: str, timeout: int = 60) -> str:
+        calls.append(arguments)
+        if arguments[0] == "run":
+            message = "synthetic create failed"
+            raise runner.RenewalRunnerError(message)
+        return ""
+
+    with (
+        pytest.raises(runner.RenewalRunnerError, match="synthetic create failed"),
+        runner._provision_database(REPOSITORY, "failedcreate", docker=fake_docker),
+    ):
+        pytest.fail("failed allocator yielded a target")
+    assert ("volume", "rm", "clinic_renewal_db_failedcreate_data") in calls
+    assert not [call for call in calls if call[0] in {"exec", "container"}]
 
 
 def test_provision_teardown_reports_docker_failures() -> None:
@@ -2109,14 +2140,14 @@ def test_provision_teardown_reports_docker_failures() -> None:
         if arguments[:2] in {("container", "rm"), ("volume", "rm")}:
             message = "repro: Docker removal failed"
             raise runner.RenewalRunnerError(message)
-        return ""
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     with (
         pytest.raises(IsolationError, match="teardown failed"),
         runner._provision_database(REPOSITORY, "badteard", docker=fake_docker),
     ):
         pass
-    assert ("container", "rm", "-f", "clinic_renewal_db_badteard") in calls
+    assert ("container", "rm", "-f", ALLOCATED_ID) in calls
     assert ("volume", "rm", "clinic_renewal_db_badteard_data") in calls
 
 
@@ -2128,7 +2159,7 @@ def test_provision_teardown_failure_surfaces_over_body_error() -> None:
         if arguments[:2] == ("volume", "rm"):
             message = "repro: volume removal timed out"
             raise runner.RenewalRunnerError(message)
-        return ""
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     body_error = ValueError("body exploded")
     with (
@@ -2137,7 +2168,7 @@ def test_provision_teardown_failure_surfaces_over_body_error() -> None:
     ):
         raise body_error
     assert caught.value.__context__ is body_error
-    assert ("container", "rm", "-f", "clinic_renewal_db_bodyfail") in calls
+    assert ("container", "rm", "-f", ALLOCATED_ID) in calls
     assert ("volume", "rm", "clinic_renewal_db_bodyfail_data") in calls
 
 
@@ -2149,7 +2180,7 @@ def test_provision_teardown_completes_through_a_second_interrupt() -> None:
         calls.append(arguments)
         if arguments[:2] == ("container", "rm"):
             os.kill(os.getpid(), signal.SIGTERM)
-        return ""
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     previous = signal.signal(signal.SIGTERM, runner._interrupted)
     try:
@@ -2160,7 +2191,7 @@ def test_provision_teardown_completes_through_a_second_interrupt() -> None:
             pass
     finally:
         signal.signal(signal.SIGTERM, previous)
-    assert ("container", "rm", "-f", "clinic_renewal_db_sigterm2") in calls
+    assert ("container", "rm", "-f", ALLOCATED_ID) in calls
     assert ("volume", "rm", "clinic_renewal_db_sigterm2_data") in calls
 
 
@@ -2174,7 +2205,7 @@ def test_provision_teardown_tolerates_absent_resources() -> None:
         if arguments[:2] == ("volume", "rm"):
             message = "renewal docker command failed: no such volume"
             raise runner.RenewalRunnerError(message)
-        return ""
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     with runner._provision_database(REPOSITORY, "gonegone", docker=fake_docker):
         pass

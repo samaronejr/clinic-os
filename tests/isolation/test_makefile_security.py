@@ -8,7 +8,6 @@ import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MAKE_BINARY = shutil.which("make")
-BASH_BINARY = shutil.which("bash")
 MAKE_TIMEOUT_SECONDS = 15
 
 
@@ -222,18 +221,26 @@ def test_make_dry_run_redacts_passwords_and_database_urls() -> None:
 
 
 @pytest.mark.parametrize("target", ["db-bootstrap", "db-posture"])
-@pytest.mark.parametrize(("mode", "status"), [("", 0), ("-n", 0), ("-q", 1)])
+@pytest.mark.parametrize(("mode", "status"), [("", 0), ("-n", 0), ("-q", 1), ("-t", 0)])
 def test_db_container_discovery_only_runs_when_executed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, target: str, mode: str, status: int
 ) -> None:
     monkeypatch.delenv("POSTGRES_CONTAINER", raising=False)
-    monkeypatch.delenv("CLINIC_CI_PYTHON", raising=False)
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "app_mei")
     calls = tmp_path / "calls"
     sentry = tmp_path / "sentry"
     sentry.write_text(
         f"""#!/bin/sh
 printf '%s|%s %s %s\\n' "$POSTGRES_CONTAINER" "$1" "$2" "$3" >> '{calls}'
-if [ "$1" = ps ]; then printf '%s\\n' discovered-db; fi
+if [ "$1" = ps ]; then
+    if [ "$3" = --filter ] &&
+        [ "$4" = 'label=com.docker.compose.project.working_dir={PROJECT_ROOT}' ] &&
+        [ "$6" = label=com.docker.compose.service=db ]; then
+        printf '%s\\n' discovered-db
+    else
+        printf '%s\\n' foreign-db
+    fi
+fi
 """
     )
     sentry.chmod(0o700)
@@ -244,6 +251,9 @@ if [ "$1" = ps ]; then printf '%s\\n' discovered-db; fi
             f"COMPOSE={sentry}",
             f"DOCKER={sentry}",
             f"UV={sentry}",
+            "APP_DATABASE_URL=unused",
+            "MIGRATION_DATABASE_URL=unused",
+            "TEST_SUPERUSER_DATABASE_URL=unused",
         )
     )
     assert result.returncode == status, _output(result)
@@ -251,7 +261,7 @@ if [ "$1" = ps ]; then printf '%s\\n' discovered-db; fi
         assert not calls.exists()
     else:
         discovery, *dispatch = calls.read_text().splitlines()
-        assert discovery == "|ps -q db"
+        assert discovery == "|ps -q --filter"
         assert len(dispatch) == (3 if target == "db-bootstrap" else 1)
         assert all(line.startswith("discovered-db|") for line in dispatch)
 
@@ -283,29 +293,14 @@ def test_ci_normal_output_redacts_database_urls() -> None:
     assert all(sentinel not in output for sentinel in sentinels), output
 
 
-def test_ci_uses_test_settings_when_env_example_is_sourced() -> None:
-    # Given: the documented local workflow exports development settings
-    assert BASH_BINARY is not None
-    script = (
-        "set -a\n"
-        "source .env.example\n"
-        "set +a\n"
-        "make --no-print-directory "
-        "'--eval=ci: ci-settings-probe' "
-        "'--eval=ci-settings-probe: ; "
-        '@test "$$DJANGO_SETTINGS_MODULE" = config.settings.test\' '
-        "ci MAKE=true UV=true POSTGRES_CONTAINER=fixture"
-    )
-
-    # When: the real CI target runs with external tools replaced by inert commands
-    result = subprocess.run(  # noqa: S603 - fixed local Bash executes fixed source.
-        (BASH_BINARY, "-ceu", script),
-        cwd=PROJECT_ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=MAKE_TIMEOUT_SECONDS,
-    )
-
-    # Then: target-scoped test settings replace the sourced development value
+def test_developer_migrate_never_executes_the_retired_gate_handoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    called = tmp_path / "old-interpreter-was-used"
+    handoff = tmp_path / "python"
+    handoff.write_text(f"#!/bin/sh\n: > '{called}'\nexit 7\n")
+    handoff.chmod(0o700)
+    monkeypatch.setenv("CLINIC_CI_PYTHON", str(handoff))
+    result = _run_make(("migrate", "UV=true", "MIGRATION_DATABASE_URL=unused"))
     assert result.returncode == 0, _output(result)
+    assert not called.exists()

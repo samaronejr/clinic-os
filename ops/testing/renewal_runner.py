@@ -56,6 +56,7 @@ from ops.testing.browser_server_supervisor import (
     supervised_argv,
 )
 from ops.testing.ci_postgres_settings import TEST_DATABASE_SETTINGS
+from ops.testing.ci_process import close_gate_environment, gate_environment
 from ops.testing.ci_pytest import coverage_targets
 from ops.testing.current_source_snapshot import (
     capture_current_source,
@@ -403,6 +404,7 @@ CI_GATES: Final = (
 )
 COVERAGE_TARGETS: Final = coverage_targets()
 POSTGRES_IMAGE: Final = "postgres:16"
+CONTAINER_ID_LENGTH: Final = 64
 POSTGRES_CONTAINER_PORT: Final = 5432
 PROTECTED_DATABASE_PORT: Final = 5432
 APP_ROLE: Final = "clinic_app"
@@ -811,8 +813,9 @@ def _provision_database(
         f"clinic.renewal.run={token}",
         volume,
     )
+    container_id = ""
     try:
-        docker(
+        container_id = docker(
             "run",
             "--detach",
             "--name",
@@ -839,12 +842,17 @@ def _provision_database(
             f"type=bind,src={init},dst=/docker-entrypoint-initdb.d,readonly",
             POSTGRES_IMAGE,
             *TEST_DATABASE_SETTINGS,
-        )
-        _await_database(container, docker=docker)
+        ).strip()
+        if len(container_id) != CONTAINER_ID_LENGTH or any(
+            ch not in "0123456789abcdef" for ch in container_id
+        ):
+            container_id = ""
+            _fail("renewal allocator did not return a full container ID")
+        _await_database(container_id, docker=docker)
         yield ProvisionedDatabase(
             _dsn(APP_ROLE, passwords["CLINIC_APP_PASSWORD"], port, database),
             passwords["CLINIC_APP_PASSWORD"],
-            container,
+            container_id,
             database,
             _dsn(OWNER_ROLE, passwords["CLINIC_OWNER_PASSWORD"], port, database),
             passwords["CLINIC_OWNER_PASSWORD"],
@@ -855,7 +863,7 @@ def _provision_database(
             volume,
         )
     finally:
-        _remove_owned_database(container, volume, docker)
+        _remove_owned_database(container_id, volume, docker)
 
 
 def _remove_owned_database(
@@ -878,6 +886,8 @@ def _remove_owned_database(
         ("container", "rm", "-f", container),
         ("volume", "rm", volume),
     ):
+        if not arguments[-1]:
+            continue
         try:
             docker(*arguments)
         except RenewalInterruptError as error:
@@ -922,24 +932,7 @@ def _await_database(
 
 
 def _child_env(extra: dict[str, str]) -> dict[str, str]:
-    environment = {
-        "HOME": os.environ.get("HOME", "/"),
-        "LANG": "C.UTF-8",
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "PYTHONPATH": str(_repository()),
-        "PYTHONTZPATH": "",
-    }
-    for name in (
-        "CLINIC_EVIDENCE_ROOT",
-        "TMPDIR",
-        "PLAYWRIGHT_BROWSERS_PATH",
-        "REALTIME_REDIS_URL",
-    ):
-        if name in os.environ:
-            environment[name] = os.environ[name]
-    environment.update(extra)
-    return environment
+    return {**gate_environment(_repository()), **extra}
 
 
 def _run_bounded(
@@ -976,7 +969,14 @@ def _run_bounded(
 
 def _migrate(repository: Path, owner_dsn: str, log: Path) -> None:
     code = _run_bounded(
-        [sys.executable, "manage.py", "migrate", "--no-input"],
+        [
+            sys.executable,
+            "-m",
+            "ops.testing.ci_python_workload",
+            "manage.py",
+            "migrate",
+            "--no-input",
+        ],
         _child_env(
             {
                 "APP_DATABASE_URL": owner_dsn,
@@ -1281,8 +1281,6 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
     request = DisplayRequest() if display is None else display
     display_environment = request.environment()
     browser = _resolve_browser(engine)
-    override = os.environ.get("CLINIC_RENEWAL_APP_DATABASE_URL", "")
-    override_dsn = _validate_serving_dsn(override) if override else None
     manifest, digest = _capture_source(repository, run_root, record)
     browser_root = artifact_root / "browser"
     ensure_private_directory(browser_root)
@@ -1292,27 +1290,17 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
     provisioned: ProvisionedDatabase | None = None
     fixture: dict[str, str] = {"password": "", "username": ""}
     sentinel_receipt: JsonObject | None = None
-    database_cm = (
-        contextlib.nullcontext()
-        if override
-        else _provision_database(repository, secrets.token_hex(8))
-    )
     with (
         _synthetic_secret_store(run_root) as secret_environment,
-        database_cm as database,
+        _provision_database(repository, secrets.token_hex(8)) as database,
         contextlib.ExitStack() as extra_processes,
     ):
-        if override_dsn is not None:
-            app_dsn = override_dsn
-        else:
-            if not isinstance(database, ProvisionedDatabase):
-                _fail("renewal database provisioning returned no lease")
-            provisioned = database
-            _migrate(repository, provisioned.owner_dsn, pytest_log)
-            fixture = _seed(
-                repository, provisioned.owner_dsn, pytest_log, secret_environment
-            )
-            app_dsn = _validate_serving_dsn(provisioned.app_dsn)
+        provisioned = database
+        _migrate(repository, provisioned.owner_dsn, pytest_log)
+        fixture = _seed(
+            repository, provisioned.owner_dsn, pytest_log, secret_environment
+        )
+        app_dsn = _validate_serving_dsn(provisioned.app_dsn)
         _require_app_role(app_dsn)
         spawned: list[SupervisedMaster] = []
         server_environment = {
@@ -1348,9 +1336,16 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
             with reserve_listener() as listener:
                 port, listener_fd = int(listener.getsockname()[1]), listener.fileno()
                 master = start_master(
-                    supervised_argv(
-                        Path(sys.executable), listener_fd, artifact_root / "access.log"
-                    ),
+                    [
+                        sys.executable,
+                        "-m",
+                        "ops.testing.ci_python_workload",
+                        *supervised_argv(
+                            Path(sys.executable),
+                            listener_fd,
+                            artifact_root / "access.log",
+                        )[2:],
+                    ],
                     server_environment,
                     server_log,
                     owner=spawned,
@@ -1417,6 +1412,7 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
                 [
                     sys.executable,
                     "-m",
+                    "ops.testing.ci_python_workload",
                     "pytest",
                     "-q",
                     "--tb=short",
@@ -1534,15 +1530,14 @@ def _flagship_report(
 
 
 def _gate_static(repository: Path, logs: Path) -> list[JsonObject]:
-    venv = repository / ".venv" / "bin"
     results: list[JsonObject] = []
     for name, argv in (
-        ("ruff-check", [str(venv / "ruff"), "check", "."]),
-        ("ruff-format", [str(venv / "ruff"), "format", "--check", "."]),
-        ("mypy", [str(venv / "mypy"), "."]),
+        ("ruff-check", ["ruff", "check", "."]),
+        ("ruff-format", ["ruff", "format", "--check", "."]),
+        ("mypy", ["mypy", "."]),
     ):
         code = _run_bounded(
-            argv,
+            [sys.executable, "-m", "ops.testing.ci_python_workload", *argv],
             _child_env({}),
             logs / f"gate-static-{name}.log",
             timeout=STATIC_GATE_TIMEOUT_SECONDS,
@@ -1584,6 +1579,8 @@ def _gate_migration(
         code = _run_bounded(
             [
                 sys.executable,
+                "-m",
+                "ops.testing.ci_python_workload",
                 "manage.py",
                 "makemigrations",
                 "--check",
@@ -1698,9 +1695,14 @@ def _gate_coverage(
 
 
 def _gate_dependency(repository: Path, logs: Path) -> list[JsonObject]:
-    venv = repository / ".venv" / "bin"
     code = _run_bounded(
-        [str(venv / "pip-audit"), "--local"],
+        [
+            sys.executable,
+            "-m",
+            "ops.testing.ci_python_workload",
+            "pip_audit",
+            "--local",
+        ],
         _child_env({}),
         logs / "gate-dependency.log",
         timeout=DEPENDENCY_TIMEOUT_SECONDS,
@@ -1940,6 +1942,7 @@ def _browser(arguments: list[str]) -> int:
     display.environment()  # refuse an unknown value before any provisioning
     capabilities = require_pidfd_support()
     repository = _repository()
+    close_gate_environment(repository)
     artifact_root = _artifact_root(options.get("--artifact-root"), repository)
     write_hosted_record(
         artifact_root,
@@ -1970,6 +1973,7 @@ def _ci(arguments: list[str]) -> int:
     options = _options(arguments, _CI_OPTIONS)
     require_pidfd_support()
     repository = _repository()
+    close_gate_environment(repository)
     artifact_root = _artifact_root(options.get("--artifact-root"), repository)
     run_root = _run_root(options.get("--run-root"), artifact_root)
     return _run_ci(repository, artifact_root, run_root)
@@ -1983,6 +1987,7 @@ def _interrupted(_signum: int, _frame: object) -> Never:
 def main(argv: list[str] | None = None) -> int:
     """Dispatch the closed browser/ci grammar; rejections exit 2."""
     arguments = sys.argv[1:] if argv is None else argv
+    original_environment = dict(os.environ)
     previous_term = signal.signal(signal.SIGTERM, _interrupted)
     previous_int = signal.signal(signal.SIGINT, _interrupted)
     try:
@@ -2007,6 +2012,8 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"renewal-runner: {error}\n")
         return 2
     finally:
+        os.environ.clear()
+        os.environ.update(original_environment)
         signal.signal(signal.SIGTERM, previous_term)
         signal.signal(signal.SIGINT, previous_int)
 

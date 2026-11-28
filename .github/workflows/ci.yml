@@ -56,21 +56,8 @@ jobs:
       - name: Run claimed database quality gates
         env:
           CLINIC_CI_ARTIFACT: renewal-python-py${{ matrix.python-version }}-shard-${{ matrix.shard }}
-        run: |
-          trap 'ops/testing/ci_postgres.sh down' EXIT HUP INT TERM
-          ops/testing/ci_postgres.sh up
-          source "$RUNNER_TEMP/clinic-phase1a-ci-postgres/ci-postgres.env"
-          export CELERY_BROKER_URL="memory://"
-          rm -f "$GITHUB_WORKSPACE/.omo"
-          uv sync --locked --all-groups
-          make db-bootstrap
-          make migrate
-          make db-posture
-          uv run ruff check .
-          uv run ruff format --check .
-          uv run mypy .
-          CLINIC_PDF_TOOLS=required uv run python -m ops.testing.ci_pytest --workers 4 --work-root "$RUNNER_TEMP/clinic-ci-pytest" --shard "${{ matrix.shard }}" --artifact-root "$RUNNER_TEMP/python-shard"
-          uv run pip-audit --local
+          CLINIC_PDF_TOOLS: required
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate test "$RUNNER_TEMP/python-shard" --database-lease "$RUNNER_TEMP/quality-lease.json" --shard "${{ matrix.shard }}"
       - name: Publish Python shard evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -114,12 +101,7 @@ jobs:
       - name: Prove partition and combine coverage and detectors
         env:
           CLINIC_CI_ARTIFACT: renewal-coverage-py${{ matrix.python-version }}
-        run: |
-          uv sync --locked --all-groups
-          uv run --frozen --no-sync --no-env-file python -m ops.testing.ci_pytest_artifacts \
-            --python-version "${{ matrix.python-version }}" \
-            --artifacts "$RUNNER_TEMP/python-shards" \
-            --output "$RUNNER_TEMP/python-combined"
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_pytest_artifacts --python-version "${{ matrix.python-version }}" --artifacts "$RUNNER_TEMP/python-shards" --output "$RUNNER_TEMP/python-combined"
       - name: Publish machine-readable coverage
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -155,15 +137,9 @@ jobs:
           ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
           echo "127.0.0.1 phase1a-db.qa.clinic-os.dev phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev" | sudo tee -a /etc/hosts
       - name: Run claimed migration and contract gates
-        run: |
-          trap 'ops/testing/ci_postgres.sh down' EXIT HUP INT TERM
-          ops/testing/ci_postgres.sh up
-          source "$RUNNER_TEMP/clinic-phase1a-ci-postgres/ci-postgres.env"
-          uv sync --locked --all-groups
-          make db-bootstrap
-          make migrate
-          make db-posture
-          CLINIC_CI_ARTIFACT=renewal-contracts uv run --locked python -m ops.testing.ci_hosted_gate contracts "$RUNNER_TEMP/contracts"
+        env:
+          CLINIC_CI_ARTIFACT: renewal-contracts
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate contracts "$RUNNER_TEMP/contracts" --database-lease "$RUNNER_TEMP/contracts-lease.json"
       - name: Publish contract gate evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -243,34 +219,10 @@ jobs:
         run: |
           command -v google-chrome || command -v google-chrome-stable || command -v chromium
           google-chrome --version 2>/dev/null || google-chrome-stable --version 2>/dev/null || chromium --version
-      - name: Install Playwright-managed Firefox and WebKit
-        if: contains(matrix.shard, '@')
-        run: |
-          uv sync --locked --all-groups
-          uv run --frozen --no-sync --no-env-file playwright install --with-deps firefox webkit
       - name: Run renewal browser suites
         env:
-          RENEWAL_SUITES: ${{ matrix.shard }}
           CLINIC_CI_ARTIFACT: renewal-browser-${{ strategy.job-index }}
-        run: |
-          set -u
-          uv sync --locked --all-groups
-          uv run --frozen --no-sync --no-env-file python -m playwright install ffmpeg
-          status=0
-          for entry in ${RENEWAL_SUITES//,/ }; do
-            suite="${entry%%@*}"
-            engine=chromium
-            if [ "$entry" != "$suite" ]; then engine="${entry#*@}"; fi
-            label="$suite"
-            if [ "$engine" != chromium ]; then label="$suite@$engine"; fi
-            if ! CLINIC_BROWSER_ENGINE="$engine" uv run --frozen --no-sync --no-env-file \
-                python -m ops.testing.renewal_runner \
-                browser --suite "$suite" \
-                --artifact-root "$RUNNER_TEMP/renewal/$label"; then
-              status=1
-            fi
-          done
-          exit $status
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate renewal-browser "$RUNNER_TEMP/renewal" --suites "${{ matrix.shard }}"
       - name: Publish suite evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -313,15 +265,9 @@ jobs:
           command -v redis-server
           redis-server --version
       - name: Run broker and worker integration gate
-        run: |
-          trap 'ops/testing/ci_postgres.sh down' EXIT HUP INT TERM
-          ops/testing/ci_postgres.sh up
-          source "$RUNNER_TEMP/clinic-phase1a-ci-postgres/ci-postgres.env"
-          uv sync --locked --all-groups
-          make db-bootstrap
-          make migrate
-          rm -f "$GITHUB_WORKSPACE/.omo"
-          CLINIC_BROKER_GATE=required CLINIC_CI_ARTIFACT=renewal-worker-integration uv run --locked python -m ops.testing.ci_hosted_gate worker-integration "$RUNNER_TEMP/worker-integration"
+        env:
+          CLINIC_CI_ARTIFACT: renewal-worker-integration
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate worker-integration "$RUNNER_TEMP/worker-integration" --database-lease "$RUNNER_TEMP/worker-lease.json"
       - name: Publish broker gate evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -358,16 +304,9 @@ jobs:
           ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
           echo "127.0.0.1 phase1a-db.qa.clinic-os.dev phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev" | sudo tee -a /etc/hosts
       - name: Run fresh install and upgrade verification
-        run: |
-          trap 'ops/testing/ci_postgres.sh down' EXIT HUP INT TERM
-          ops/testing/ci_postgres.sh up
-          source "$RUNNER_TEMP/clinic-phase1a-ci-postgres/ci-postgres.env"
-          uv sync --locked --all-groups
-          make db-bootstrap
-          make migrate
-          base_sha="$(git merge-base origin/main HEAD)"
-          echo "upgrade base: $base_sha"
-          CLINIC_CI_ARTIFACT=renewal-migration-upgrade uv run --locked python -m ops.testing.ci_hosted_gate migration-upgrade "$RUNNER_TEMP/migration-upgrade" --base-sha "$base_sha"
+        env:
+          CLINIC_CI_ARTIFACT: renewal-migration-upgrade
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate migration-upgrade "$RUNNER_TEMP/migration-upgrade" --database-lease "$RUNNER_TEMP/upgrade-lease.json" --base-sha "$(git merge-base origin/main HEAD)" --uv "$(command -v uv)"
       - name: Publish upgrade evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -410,8 +349,7 @@ jobs:
           NEEDS_JSON: ${{ toJson(needs) }}
         run: |
           printf '%s' "$NEEDS_JSON" > "$RUNNER_TEMP/needs.json"
-          uv sync --locked --all-groups
-          uv run --frozen --no-sync --no-env-file python -m ops.testing.ci_pidfd_producers \
+          uv run --locked --all-groups --no-env-file python -m ops.testing.ci_pidfd_producers \
             .github/workflows/ci.yml "$RUNNER_TEMP/producers.json" "$GITHUB_OUTPUT"
       - name: Download renewal evidence
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0

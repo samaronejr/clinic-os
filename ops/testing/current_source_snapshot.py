@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final, Never, cast
 import rfc8785
 
 from ops.testing.approved_plan import ApprovedPlan, verify_plan
+from ops.testing.ci_process import enter_gate
 from ops.testing.image_builder import build_candidate_image
 from ops.testing.image_source import (
     REQUIRED_CONTEXT_TARGETS,
@@ -57,8 +58,8 @@ if TYPE_CHECKING:
 
     from ops.testing.isolation_ledger_store import LedgerSession
 
-GIT: Final = shutil.which("git")
-DOCKER: Final = shutil.which("docker")
+GIT: Final = shutil.which("git", path="/usr/bin:/bin")
+DOCKER: Final = shutil.which("docker", path="/usr/bin:/bin")
 SHA40: Final = re.compile(r"[0-9a-f]{40}")
 SHA64: Final = re.compile(r"[0-9a-f]{64}")
 IMAGE_ID: Final = re.compile(r"sha256:[0-9a-f]{64}")
@@ -434,6 +435,8 @@ def expected_image_labels(contract: JsonObject) -> dict[str, str]:
 def main(argv: list[str] | None = None) -> int:
     """Run the closed snapshot/build/verify command grammar."""
     arguments = sys.argv[1:] if argv is None else argv
+    if arguments[:1] == ["build"]:
+        enter_gate(Path.cwd())
     try:
         _dispatch(arguments)
     except (IsolationError, OSError, ValueError) as error:

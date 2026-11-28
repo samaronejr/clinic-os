@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from ops.testing.browser_runner_probe import probe_runner_image
 from ops.testing.candidate_pair import validate_candidate_pair
+from ops.testing.ci_process import enter_gate
 from ops.testing.current_source_snapshot import verify_current_source_record
 from ops.testing.https_stack_runtime import run_https_stack
 from ops.testing.https_stack_specs import HttpsStackInput, build_https_stack_plan
@@ -34,6 +35,7 @@ CURRENT_SOURCE_ARGUMENTS = 5
 def main() -> None:
     """Accept only the exact smoke forms validated by the shell wrappers."""
     repository = Path.cwd()
+    enter_gate(repository)
     browser_probe: Callable[[Path], None] | None = None
     if sys.argv[1:] == ["smoke"]:
         revision = _clean_revision(repository)

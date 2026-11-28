@@ -84,6 +84,7 @@ from ops.testing.isolation_common import (
     ensure_private_directory,
     load_json,
 )
+from ops.testing.isolation_stack_service import validate_loopback_port
 from ops.testing.pidfd_preflight import require_pidfd_at_startup, write_hosted_record
 from ops.testing.runtime_paths import runtime_directory
 
@@ -143,6 +144,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run collect, parallel and serial phases; return the job's exit code."""
     capabilities = require_pidfd_at_startup()
     arguments = _parse(sys.argv[1:] if argv is None else argv)
+    _require_database_routes()
     work_root = Path(arguments.work_root)
     if not work_root.is_absolute():
         _fail("--work-root must be absolute")
@@ -499,6 +501,27 @@ def _serial_paths(expected_serial: set[str]) -> list[str]:
     return files
 
 
+def _require_database_routes() -> None:
+    """Refuse implicit or non-loopback connections before Django collection."""
+    for name, role in (
+        ("APP_DATABASE_URL", "clinic_app"),
+        ("MIGRATION_DATABASE_URL", "clinic_owner"),
+        ("TEST_SUPERUSER_DATABASE_URL", "clinic_super"),
+    ):
+        try:
+            route = conninfo_to_dict(os.environ.get(name, ""))
+            host = route.get("hostaddr", route.get("host"))
+            port = int(str(route.get("port", "")))
+        except (psycopg.Error, ValueError):
+            _fail("CI pytest requires explicit loopback database URLs")
+        if host != "127.0.0.1" or route.get("user") != role or not route.get("dbname"):
+            _fail("CI pytest requires explicit loopback database URLs")
+        validate_loopback_port(
+            {"transport": "tcp", "host": "127.0.0.1", "port": port},
+            published=False,
+        )
+
+
 @contextmanager
 def _worker_databases(workers: int) -> Iterator[CatalogWindow]:
     """Migrate the test database once, clone it per worker, drop the clones."""
@@ -529,6 +552,8 @@ def _cloned(
     migrate = _run_command(
         [
             sys.executable,
+            "-m",
+            "ops.testing.ci_python_workload",
             "manage.py",
             "migrate",
             "--run-syncdb",
@@ -644,7 +669,13 @@ def _run(
     coverage_file: Path | None = None,
 ) -> int:
     return _run_command(
-        [sys.executable, "-m", "pytest", *pytest_args],
+        [
+            sys.executable,
+            "-m",
+            "ops.testing.ci_python_workload",
+            "pytest",
+            *pytest_args,
+        ],
         {
             **PYTEST_ENVIRONMENT,
             **({} if coverage_file is None else {"COVERAGE_FILE": str(coverage_file)}),
