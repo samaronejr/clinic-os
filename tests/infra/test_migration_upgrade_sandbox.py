@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
@@ -31,6 +31,21 @@ READ_ONLY_ENV = {
 NAME = "migration-upgrade-secrets." + "a" * 32
 INSIDE = f"/dev/shm/{NAME}"  # noqa: S108 - the sandbox's private mount point
 TMP_INSIDE = f"{INSIDE}/tmp"  # noqa: S108 - an entry of that mount
+
+
+def _unmeasured(environment: Mapping[str, str]) -> dict[str, str]:
+    """A sandboxed child is not measured by coverage.
+
+    Coverage's subprocess hook starts with the interpreter, keeps /dev/urandom open
+    and cannot write its data where the child may not write, so a hosted shard,
+    which measures coverage, would show every child one descriptor more than the
+    launcher left it. The tests below assert on that exact set.
+    """
+    return {
+        name: value
+        for name, value in environment.items()
+        if not name.startswith("COVERAGE_PROCESS_")
+    }
 
 
 class Run:
@@ -73,7 +88,7 @@ class Run:
             check=False,
             cwd=cwd or "/usr",
             env={
-                **(env or os.environ),
+                **_unmeasured(env or os.environ),
                 "UPGRADE_SANDBOX_READ_ONLY": os.pathsep.join(
                     [READ_ONLY_ENV["UPGRADE_SANDBOX_READ_ONLY"], *map(str, read_only)]
                 ),
