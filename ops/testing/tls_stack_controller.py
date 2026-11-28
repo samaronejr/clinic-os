@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 from typing import Never
 
-from ops.testing.ci_process import enter_gate
+from ops.testing.ci_process import close_gate_environment
 from ops.testing.isolation_docker_metadata import run_docker_command
+from ops.testing.pidfd_preflight import require_pidfd_at_startup
 from ops.testing.tls_materializer import materializer_lease
 
 VOLUME_COUNT = 6
@@ -16,7 +17,7 @@ VOLUME_COUNT = 6
 
 def main() -> None:
     """Dispatch the smoke form; standalone export requires a retained lease."""
-    enter_gate(Path.cwd())
+    require_pidfd_at_startup()
     if sys.argv[1:] == ["smoke"]:
         smoke_materializer(Path.cwd())
         return
@@ -78,4 +79,5 @@ class _TlsControllerError(RuntimeError):
 
 
 if __name__ == "__main__":
+    close_gate_environment(Path.cwd())
     main()

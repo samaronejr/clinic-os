@@ -25,6 +25,7 @@ from ops.testing import (
     ci_local,
     ci_postgres_runtime,
     ci_process,
+    https_image_controller,
     tls_export,
     tls_materializer,
 )
@@ -35,6 +36,9 @@ from ops.testing.renewal_acceptance import _workflow_guard_failures
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+pytest_plugins = ("gate_environment_support",)
+pytestmark = pytest.mark.usefixtures("unchanged_process_environment")
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -136,6 +140,67 @@ def test_allow_list_excludes_ambient_selectors() -> None:
     assert SELECTOR.search("PGNEW_SELECTOR")
 
 
+@pytest.mark.parametrize("failure", [False, True])
+def test_embedded_gate_never_touches_its_callers_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, failure: bool
+) -> None:
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    parent_inputs = {
+        "APP_DATABASE_URL": "explicit-parent-app-route",
+        "TEST_SUPERUSER_DATABASE_URL": "explicit-parent-admin-route",
+        "DJANGO_SETTINGS_MODULE": "explicit.parent.settings",
+        "CLINIC_CI_PYTHON": "not-a-child-launcher",
+    }
+    for key, value in parent_inputs.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(tmp_path)
+    report = tmp_path / "source.json"
+    run_root = tmp_path / "runs"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "controller",
+            "smoke-current-source",
+            "--record",
+            str(report),
+            "--run-root",
+            str(run_root),
+        ],
+    )
+    before = dict(os.environ)
+
+    def verify(repository: Path, record: Path, root: Path) -> object:
+        assert (repository, record, root) == (tmp_path, report, run_root)
+        assert os.environ == before
+        if failure:
+            message = "explicit source verification failed"
+            raise IsolationError(message)
+        return {
+            "images": {"application": "image", "browser-runner": "probe"},
+            "contexts": {
+                "application": {"contract": {}},
+                "browser-runner": {"contract": {}},
+            },
+        }
+
+    calls: list[Path] = []
+
+    def smoke(repository: Path, *_args: object, **_kwargs: object) -> None:
+        assert os.environ == before
+        calls.append(repository)
+
+    monkeypatch.setattr(https_image_controller, "verify_current_source_record", verify)
+    monkeypatch.setattr(https_image_controller, "_run_stack_phases", smoke)
+    if failure:
+        with pytest.raises(IsolationError, match="explicit source verification failed"):
+            https_image_controller.main()
+    else:
+        https_image_controller.main()
+    assert calls == ([] if failure else [tmp_path])
+    assert os.environ == before
+
+
 def test_checked_process_projects_environment_and_python_children(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -169,7 +234,7 @@ def test_checked_process_projects_environment_and_python_children(
         return Process()
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", execute)
-    ci_process.enter_gate(tmp_path)
+    monkeypatch.setattr(os, "environ", ci_process.gate_environment(tmp_path))
     fixed = {
         "PATH",
         "LANG",
@@ -256,7 +321,7 @@ def test_poisoned_target_cannot_redirect_bootstrap_or_client(
     monkeypatch.setenv("COMPOSE_PROJECT_NAME", "app_mei")
     monkeypatch.setenv("POSTGRES_CONTAINER", "axrm-pg-048")
     monkeypatch.setenv("DOCKER_HOST", "unix:///foreign-daemon")
-    ci_process.enter_gate(ROOT)
+    monkeypatch.setattr(os, "environ", ci_process.gate_environment(ROOT))
     calls: list[tuple[str, ...]] = []
 
     def inspect(arguments: tuple[str, ...]) -> str:
@@ -691,6 +756,90 @@ def test_checked_paths_cannot_reach_final_wave_f2_or_review_exemptions() -> None
         + '\nasync def mutant(): await _run("ops/testing/f2_gate.sh")\n'
     )
     assert _exempt_calls(_reachable_modules(roots, override={name: source})) == [name]
+
+
+def _scrubs(tree: ast.AST) -> list[ast.Call]:
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func).split(".")[-1]
+        in {"enter_gate", "close_gate_environment"}
+    ]
+
+
+def _in_process_scrubs(tree: ast.Module) -> list[int]:
+    owned = {
+        node
+        for statement in tree.body
+        if isinstance(statement, ast.If)
+        and ast.unparse(statement.test) == "__name__ == '__main__'"
+        for body in statement.body
+        for node in _scrubs(body)
+    }
+    return [node.lineno for node in _scrubs(tree) if node not in owned]
+
+
+def test_scrubbing_entrypoints_are_process_owned() -> None:
+    sources = {path: path.read_text() for path in (ROOT / "ops/testing").glob("*.py")}
+    derived = {path: ast.parse(source) for path, source in sources.items()}
+    assert any(_scrubs(tree) for tree in derived.values())
+    assert {
+        path: names
+        for path, tree in derived.items()
+        if (names := _in_process_scrubs(tree))
+    } == {}
+    source = sources[ROOT / "ops/testing/https_image_controller.py"]
+    mutant = source.replace(
+        "    require_pidfd_at_startup()\n",
+        "    close_gate_environment(repository)\n",
+    )
+    assert len(_in_process_scrubs(ast.parse(mutant))) == 1
+
+
+def test_environment_invariant_detects_in_process_scrub_mutation(
+    tmp_path: Path,
+) -> None:
+    case = tmp_path / "test_process_owner.py"
+    source = (
+        "from pathlib import Path\n"
+        "import pytest\n"
+        "from ops.testing.ci_process import close_gate_environment\n"
+        "pytestmark = pytest.mark.usefixtures('unchanged_process_environment')\n"
+        "def test_embedded_main():\n"
+    )
+    argv = (
+        sys.executable,
+        "-m",
+        "pytest",
+        "-p",
+        "gate_environment_support",
+        "-q",
+        str(case),
+    )
+    environment = {
+        "PYTHONPATH": f"{ROOT}:{ROOT / 'tests'}",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "APP_DATABASE_URL": "explicit-parent-route",
+    }
+    for statement, exit_code in (
+        ("pass", 0),
+        ("close_gate_environment(Path.cwd())", 1),
+    ):
+        case.write_text(f"{source}    {statement}\n")
+        completed = subprocess.run(  # noqa: S603 - fixed inert pytest canary.
+            argv,
+            cwd=tmp_path,
+            env=environment,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert completed.returncode == exit_code, completed.stdout + completed.stderr
+        assert (
+            "test leaked process environment keys: APP_DATABASE_URL" in completed.stdout
+        ) is bool(exit_code)
 
 
 def _ambient_selector_reads(tree: ast.Module) -> list[str]:

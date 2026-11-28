@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Final, cast
 import yaml
 
 from ops.testing.ci_pidfd_producers import SINGLETONS
-from ops.testing.ci_process import enter_gate
+from ops.testing.ci_process import close_gate_environment
 from ops.testing.ci_pytest_artifacts import load_version, validate_combined
 from ops.testing.ci_pytest_partition import PYTHONS, SHARDS
 from ops.testing.ci_workflow_dispatch import workflow_dispatches
@@ -45,6 +45,7 @@ from ops.testing.pidfd_preflight import (
     CAPABILITIES,
     RECORD_NAME,
     RECORD_SCHEMA,
+    require_pidfd_at_startup,
 )
 from ops.testing.renewal_runner import DEFAULT_ENGINE, ENGINES, SUITES
 from ops.testing.validate_action_pins import SNAPSHOT
@@ -552,7 +553,7 @@ def _hosted_producers(
 
 def main(argv: list[str] | None = None) -> int:
     """Validate hosted renewal evidence and exit 0/2."""
-    enter_gate(Path.cwd())
+    require_pidfd_at_startup()
     arguments = argv if argv is not None else sys.argv[1:]
     options: dict[str, str] = {}
     index = 0
@@ -620,4 +621,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    close_gate_environment(Path.cwd())
     raise SystemExit(main())

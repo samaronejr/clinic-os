@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ops.testing.ci_local import _run, prepare_database, run_python, run_quality
-from ops.testing.ci_process import enter_gate, gate_signals
-from ops.testing.pidfd_preflight import write_hosted_record
+from ops.testing.ci_process import close_gate_environment, gate_signals
+from ops.testing.pidfd_preflight import require_pidfd_at_startup, write_hosted_record
 
 if TYPE_CHECKING:
     from ops.testing.ci_database_dispatch import DatabaseTarget
@@ -167,7 +167,7 @@ def _database_job(args: argparse.Namespace, repository: Path) -> None:
 def main() -> int:
     """Record this interpreter and run the exact job with a scoped grant."""
     repository = Path.cwd()
-    capabilities = enter_gate(repository)
+    capabilities = require_pidfd_at_startup()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "job",
@@ -221,4 +221,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    close_gate_environment(Path.cwd())
     raise SystemExit(main())

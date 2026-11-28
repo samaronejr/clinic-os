@@ -31,6 +31,9 @@ from ops.testing.validate_action_pins import SNAPSHOT
 
 from infra.ci_shard_support import write_python_artifacts
 
+pytest_plugins = ("gate_environment_support",)
+pytestmark = pytest.mark.usefixtures("unchanged_process_environment")
+
 REPOSITORY = Path(__file__).resolve().parents[2]
 
 FIRST_SUITE = sorted(SUITES)[0]
@@ -301,7 +304,7 @@ def test_successful_driver_that_skips_preflight_is_not_accepted(
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(sys, "argv", ["ci_hosted_gate", "actionlint", str(destination)])
-    monkeypatch.setattr(ci_hosted_gate, "enter_gate", lambda _: {})
+    monkeypatch.setattr(ci_hosted_gate, "require_pidfd_at_startup", dict)
 
     assert ci_hosted_gate.main() == 0
     assert "pidfd preflight actionlint/actionlint: missing or invalid PASS" in validate(

@@ -9,8 +9,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Never
 
-from ops.testing.pidfd_preflight import require_pidfd_at_startup
-
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -49,15 +47,8 @@ def gate_environment(repository: Path) -> dict[str, str]:
     }
 
 
-def enter_gate(repository: Path) -> dict[str, bool]:
-    """Check this interpreter before closing the environment in this process."""
-    capabilities = require_pidfd_at_startup()
-    close_gate_environment(repository)
-    return capabilities
-
-
 def close_gate_environment(repository: Path) -> None:
-    """Close the environment after a driver with its own error contract checks."""
+    """Close the environment of a process owned by a CLI entry point."""
     environment = gate_environment(repository)
     os.environ.clear()
     os.environ.update(environment)

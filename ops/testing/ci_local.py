@@ -13,7 +13,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ops.testing.ci_process import enter_gate, gate_signals
+from ops.testing.ci_process import close_gate_environment, gate_signals
+from ops.testing.pidfd_preflight import require_pidfd_at_startup
 
 if TYPE_CHECKING:
     from ops.testing.ci_database_dispatch import DatabaseTarget
@@ -166,7 +167,7 @@ async def _quality(workers: str) -> None:
 
 def main() -> None:
     """Refuse unsupported interpreters before any contract work is dispatched."""
-    enter_gate(Path.cwd())
+    require_pidfd_at_startup()
     parser = argparse.ArgumentParser(description=__doc__)
     gates = parser.add_subparsers(dest="gate", required=True)
     gates.add_parser("browser")
@@ -184,4 +185,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    close_gate_environment(Path.cwd())
     main()

@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from ops.testing.browser_runner_probe import probe_runner_image
 from ops.testing.candidate_pair import validate_candidate_pair
-from ops.testing.ci_process import enter_gate
+from ops.testing.ci_process import close_gate_environment
 from ops.testing.current_source_snapshot import verify_current_source_record
 from ops.testing.https_stack_runtime import run_https_stack
 from ops.testing.https_stack_specs import HttpsStackInput, build_https_stack_plan
@@ -21,6 +21,7 @@ from ops.testing.isolation_common import (
     JsonValue,
     load_json,
 )
+from ops.testing.pidfd_preflight import require_pidfd_at_startup
 from ops.testing.process_helpers import run_process
 from ops.testing.tls_export import public_ca_export
 from ops.testing.tls_materializer import materializer_lease
@@ -35,7 +36,7 @@ CURRENT_SOURCE_ARGUMENTS = 5
 def main() -> None:
     """Accept only the exact smoke forms validated by the shell wrappers."""
     repository = Path.cwd()
-    enter_gate(repository)
+    require_pidfd_at_startup()
     browser_probe: Callable[[Path], None] | None = None
     if sys.argv[1:] == ["smoke"]:
         revision = _clean_revision(repository)
@@ -177,4 +178,5 @@ def _fail(message: str) -> Never:
 
 
 if __name__ == "__main__":
+    close_gate_environment(Path.cwd())
     main()

@@ -1942,7 +1942,6 @@ def _browser(arguments: list[str]) -> int:
     display.environment()  # refuse an unknown value before any provisioning
     capabilities = require_pidfd_support()
     repository = _repository()
-    close_gate_environment(repository)
     artifact_root = _artifact_root(options.get("--artifact-root"), repository)
     write_hosted_record(
         artifact_root,
@@ -1973,7 +1972,6 @@ def _ci(arguments: list[str]) -> int:
     options = _options(arguments, _CI_OPTIONS)
     require_pidfd_support()
     repository = _repository()
-    close_gate_environment(repository)
     artifact_root = _artifact_root(options.get("--artifact-root"), repository)
     run_root = _run_root(options.get("--run-root"), artifact_root)
     return _run_ci(repository, artifact_root, run_root)
@@ -1987,7 +1985,6 @@ def _interrupted(_signum: int, _frame: object) -> Never:
 def main(argv: list[str] | None = None) -> int:
     """Dispatch the closed browser/ci grammar; rejections exit 2."""
     arguments = sys.argv[1:] if argv is None else argv
-    original_environment = dict(os.environ)
     previous_term = signal.signal(signal.SIGTERM, _interrupted)
     previous_int = signal.signal(signal.SIGINT, _interrupted)
     try:
@@ -2012,11 +2009,10 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"renewal-runner: {error}\n")
         return 2
     finally:
-        os.environ.clear()
-        os.environ.update(original_environment)
         signal.signal(signal.SIGTERM, previous_term)
         signal.signal(signal.SIGINT, previous_int)
 
 
 if __name__ == "__main__":
+    close_gate_environment(Path.cwd())
     raise SystemExit(main())

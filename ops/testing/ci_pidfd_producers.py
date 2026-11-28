@@ -12,9 +12,10 @@ from typing import TYPE_CHECKING, Never, TypedDict, cast
 
 import yaml
 
-from ops.testing.ci_process import enter_gate
+from ops.testing.ci_process import close_gate_environment
 from ops.testing.ci_pytest_partition import PYTHONS, SHARDS
 from ops.testing.isolation_common import IsolationError
+from ops.testing.pidfd_preflight import require_pidfd_at_startup
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -138,7 +139,7 @@ def _items(endpoint: str, field: str) -> list[dict[str, object]]:
 
 def main() -> None:
     """Write the producer metadata and exact artifact IDs for hosted acceptance."""
-    enter_gate(Path.cwd())
+    require_pidfd_at_startup()
     workflow, metadata, outputs = map(Path, sys.argv[1:])
     run_id = int(os.environ["GITHUB_RUN_ID"])
     attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
@@ -178,4 +179,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    close_gate_environment(Path.cwd())
     main()

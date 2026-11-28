@@ -10,8 +10,9 @@ import time
 from pathlib import Path
 from typing import Final, Never
 
-from ops.testing.ci_process import enter_gate
+from ops.testing.ci_process import close_gate_environment
 from ops.testing.isolation_common import JsonObject, JsonValue, canonical_bytes
+from ops.testing.pidfd_preflight import require_pidfd_at_startup
 
 PROJECT_ROOT: Final = Path(__file__).resolve().parents[2]
 STATE_NAME: Final = "clinic-phase1a-ci-postgres"
@@ -22,7 +23,7 @@ PRIVATE_FILE_MODE: Final = 0o600
 
 def main() -> int:
     """Dispatch the exact up or down lifecycle form."""
-    enter_gate(PROJECT_ROOT)
+    require_pidfd_at_startup()
     if sys.argv[1:] == ["up"]:
         _up()
         return 0
@@ -210,4 +211,5 @@ def _fail(message: str) -> Never:
 
 
 if __name__ == "__main__":
+    close_gate_environment(PROJECT_ROOT)
     raise SystemExit(main())

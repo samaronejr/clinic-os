@@ -53,6 +53,9 @@ if TYPE_CHECKING:
 
     from playwright.sync_api import Browser, Playwright
 
+pytest_plugins = ("gate_environment_support",)
+pytestmark = pytest.mark.usefixtures("unchanged_process_environment")
+
 REPOSITORY = Path(__file__).resolve().parents[2]
 ALLOCATED_ID = "a" * 64
 
