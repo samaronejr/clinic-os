@@ -21,7 +21,8 @@ from ops.testing.kill_domain_observation import DeadlineCut
 from ops.testing.runtime_paths import runtime_directory
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from typing import Self
 
 LAUNCHER = Path(__file__).with_name("kill_domain_launcher.py")
 _WAIT_THIS_THREAD = 0x20000000  # Linux __WNOTHREAD: no sibling thread's child.
@@ -147,6 +148,34 @@ def _wait_birth(pid: int | None) -> int | None:
             # No birth, or already collected. Never widen the selector.
             return None
         return os.waitstatus_to_exitcode(status)
+
+
+@dataclass(slots=True)
+class _CloseFault:
+    """Remember the first synchronous fault while the mandatory steps finish."""
+
+    first: BaseException | None = None
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self, _typ: type[BaseException] | None, error: BaseException | None, _tb: object
+    ) -> bool:
+        if self.first is None:
+            self.first = error
+        return error is not None
+
+    def retry[T](self, operation: Callable[[], T]) -> T:
+        # Only idempotent releases, joins and clock reads use this path. In
+        # particular, never retry a possibly-consumed terminal status record.
+        with self:
+            return operation()
+        return operation()
+
+
+def _recovery_deadline() -> float:
+    return time.monotonic() + wire.RECOVERY_SECONDS
 
 
 class Process:
@@ -518,36 +547,64 @@ class Process:
                 message = "previous launcher close was not confirmed empty"
                 raise wire.NotConfirmedEmpty(message)
             return
-        self._permit.cancel()
+        fault = _CloseFault()
         try:
-            if not math.isfinite(grace) or grace < 0:
-                msg = "invalid graceful stop interval"
-                raise ValueError(msg)
-            if grace and self._admitted and self._stoppable and self.returncode is None:
-                self.request_stop()
-                if self._stop_at is not None:
-                    self.exited(min(self._until, self._stop_at + grace))
+            with fault:
+                fault.retry(self._permit.cancel)
+                if fault.first is None:
+                    self._polite_close(grace)
         finally:
-            until = time.monotonic() + wire.RECOVERY_SECONDS
             try:
-                try:
-                    try:
-                        self._revoke()
-                    finally:
-                        self._finish_close(until)
-                finally:
-                    self._join_reap(until)
-            except BaseException:
-                self._not_confirmed = True
-                raise
+                with fault:
+                    fault.retry(self._revoke)
             finally:
-                try:
-                    self._owned.close()
-                except BaseException:
-                    self._not_confirmed = True
-                    raise
-                finally:
-                    self._closed = True
+                self._after_revoke(fault)
+        if fault.first is not None:
+            raise fault.first
+
+    def _polite_close(self, grace: float) -> None:
+        if not math.isfinite(grace) or grace < 0:
+            msg = "invalid graceful stop interval"
+            raise ValueError(msg)
+        if grace and self._admitted and self._stoppable and self.returncode is None:
+            self.request_stop()
+            if self._stop_at is not None:
+                self.exited(min(self._until, self._stop_at + grace))
+
+    def _after_revoke(self, fault: _CloseFault) -> None:
+        # Even an unavailable clock cannot prevent issuing EOF. On repeated
+        # failure a zero bound permits only an already completed wait.
+        until = 0.0
+        confirmed = joined = released = False
+        try:
+            with fault:
+                until = fault.retry(_recovery_deadline)
+                self._finish_close(until)
+                confirmed = True
+        finally:
+            try:
+                with fault:
+                    fault.retry(lambda: self._join_reap(until))
+                    joined = True
+            finally:
+                with fault:
+                    released = self._release_owned(fault)
+                self._closed = True
+                self._not_confirmed = not (confirmed and joined and released)
+
+    def _release_owned(self, fault: _CloseFault) -> bool:
+        streams = (self._cut, self._status, self._life)
+        try:
+            fault.retry(self._owned.close)
+        finally:
+            # ExitStack pops a callback before calling it. If a stream's own
+            # close raised before releasing the FD, the stack cannot retry
+            # that popped callback. We still own the actual stream objects.
+            for stream in streams:
+                if stream is not None and not stream.closed:
+                    with fault:
+                        fault.retry(stream.close)
+        return all(stream is None or stream.closed for stream in streams)
 
     def _finish_close(self, until: float) -> None:
         if (

@@ -405,6 +405,18 @@ database trust boundary, not as proof against a superuser.
   unchanged process group; it never drains pytest's children. Admission
   failures revoke the writer and wake the owner before the wait. Close joins
   that same reap even after a birth-publication or terminal-read fault.
+  On the **first** close, a one-shot synchronous exception in an owner-held
+  operation still revokes the writer, joins the existing wait, and releases
+  the owner's descriptors before the original exception propagates. The
+  force deadline is sampled after revocation. An ambiguous terminal read
+  is not replayed as proof of empty. Under exclusive `SIG_DFL` the birth
+  thread consumes the direct child's status; with inherited `SIG_IGN` the
+  kernel can auto-reap it. The common guarantee is **no waitable launcher
+  remains**, not that Python consumed a status in both modes.
+  **Not claimed:** a Python signal-handler exception delivered *between*
+  statements, permanently stuck kernel work, or simultaneous loss of both
+  cleanup owners. Close does not install a signal mask or swap signal
+  handlers. Owner loss still closes the lifeline.
   Only a declared stoppable browser accepts `STOP`. Its isolated launcher
   requires Linux 6.9+ and probes actual pidfd process-group signal support
   before permitting application exec. A failure refuses by name: no numeric
