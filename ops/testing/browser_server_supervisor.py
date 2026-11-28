@@ -233,13 +233,6 @@ class SupervisedMaster:
         """Return the supervised master process identifier."""
         return self.process.pid
 
-    def worker_pids(self) -> tuple[int, ...]:
-        """Return the direct worker children observed for the master."""
-        children = Path(f"/proc/{self.pid}/task/{self.pid}/children")
-        if not children.exists():
-            return ()
-        return tuple(int(item) for item in children.read_text().split())
-
     def terminate(self) -> None:
         """Terminate the whole group with a bounded TERM then KILL and reap."""
         if self._terminated:
@@ -248,7 +241,7 @@ class SupervisedMaster:
             signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM}
         )
         try:
-            self.process.close()
+            self.process.close(grace=TERMINATION_GRACE_SECONDS)
             self._terminated = True
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
@@ -279,6 +272,7 @@ def start_master(
                     stream.fileno(),
                     env=environment,
                     pass_fds=pass_fds,
+                    stoppable=True,
                 )
             )
         process.observe_start()
@@ -312,9 +306,14 @@ def main() -> int:
             [interpreter, "-m", CONTROLLER_MODULE, *sys.argv[1:]],
         )
         raise SystemExit(127)
-    child.close()
     try:
-        _, status = os.waitpid(pid, 0)
+        try:
+            child.close()
+        except BaseException:
+            parent.close()
+            raise
+        finally:
+            _, status = os.waitpid(pid, 0)
     finally:
         with contextlib.suppress(OSError):
             parent.close()

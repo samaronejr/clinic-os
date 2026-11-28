@@ -7,8 +7,10 @@ import fcntl
 import importlib
 import math
 import os
+import re
 import select
 import signal
+import socket
 import sys
 import time
 from contextlib import ExitStack, suppress
@@ -54,6 +56,8 @@ _RENAME_ARGS: Final = 4
 _PRIVATE_CHANNELS: Final = 3
 _DSN_LIMIT: Final = 8192
 _DATABASE_PORT: Final = 5432
+_PIDFD_SIGNAL_PROCESS_GROUP: Final = 1 << 2  # Linux 6.9 UAPI, linux/pidfd.h.
+_GROUP_FLOOR: Final = (6, 9)
 
 
 class _Attributes(c.Structure):
@@ -156,6 +160,7 @@ class Request:
     until: float
     required: bool
     observe: bool
+    stoppable: bool
     owner: int
     cut: int
     inherit: tuple[int, ...]
@@ -178,7 +183,7 @@ class Request:
         if (
             len(args) < _ARGS
             or args[7] not in {"required", "portable"}
-            or args[8] not in {"observe", "run"}
+            or args[8] not in {"observe", "run", "stoppable"}
         ):
             message = "invalid launcher invocation"
             raise ValueError(message)
@@ -227,6 +232,7 @@ class Request:
             until,
             args[7] == "required",
             observe,
+            args[8] == "stoppable",
             caller,
             cut,
             inherit,
@@ -245,7 +251,9 @@ def _add_observation_sink(allowed: set[int], cut: int, *, observe: bool) -> None
     allowed.add(cut)
 
 
-def _birth(lib: c.CDLL, request: Request, domain: Domain | None) -> int:
+def _birth(
+    lib: c.CDLL, request: Request, domain: Domain | None, exec_gate: int | None
+) -> int:
     """Only the fixed stdlib payload bootstrap, never caller code, runs natively."""
     entry = Path(__file__).resolve()
     mode = wire.CGROUP if domain is not None else wire.NO_DELEGATION
@@ -258,6 +266,7 @@ def _birth(lib: c.CDLL, request: Request, domain: Domain | None) -> int:
         "--payload",
         mode,
         str(request.spec),
+        *((str(exec_gate),) if exec_gate is not None else ()),
     )
     env = ("LANG=C", "PATH=/usr/bin:/bin")
     attrs, actions = _Attributes(), _Actions()
@@ -275,6 +284,8 @@ def _birth(lib: c.CDLL, request: Request, domain: Domain | None) -> int:
         _check(lib.posix_spawnattr_setsigmask(c.byref(attrs), c.byref(mask)))
         _check(lib.posix_spawnattr_setflags(c.byref(attrs), flags))
         transfers = [(n, n) for n in (request.spec, *request.inherit)]
+        if exec_gate is not None:
+            transfers.append((exec_gate, exec_gate))
         transfers.extend(
             enumerate((request.input_fd, request.output_fd, request.error_fd))
         )
@@ -358,6 +369,116 @@ def _record_timeout(req: Request, handle: int) -> None:
         cut.write(req.cut)
 
 
+def _group_capable(handle: int) -> bool:
+    try:
+        signal.pidfd_send_signal(handle, 0, None, _PIDFD_SIGNAL_PROCESS_GROUP)
+    except (AttributeError, OSError):
+        return False
+    return True
+
+
+def _group_api() -> bool:
+    version = re.match(r"^(\d+)\.(\d+)", os.uname().release)
+    return (
+        version is not None
+        and tuple(map(int, version.groups())) >= _GROUP_FLOOR
+        and callable(getattr(signal, "pidfd_send_signal", None))
+        and callable(getattr(os, "pidfd_open", None))
+        and hasattr(os, "P_PIDFD")
+    )
+
+
+def _start_stoppable(
+    req: Request, handle: int, channel: socket.socket, controls: Sequence[int]
+) -> bool:
+    # No application executes until we have probed the pinned group. The ACK
+    # comes from inside bwrap, not from the outer monitor's exec.
+    channel.sendall(wire.ADMIT)
+    wake = _wake([*controls, handle, channel.fileno()], req.until)
+    return (
+        not set(controls).intersection(wake)
+        and channel.fileno() in wake
+        and channel.recv(1) == wire.READY
+    )
+
+
+def _grace_family(domain: Domain | None, controls: Sequence[int], until: float) -> None:
+    """After leader exit, keep draining until the family exits or force is due."""
+    if domain is not None:
+        poller = select.poll()
+        for fd in controls:
+            poller.register(fd, select.POLLIN)
+        poller.register(domain.events, select.POLLPRI | select.POLLERR)
+        while domain.populated():
+            events = dict(
+                poller.poll(max(0, math.ceil((until - time.monotonic()) * 1000)))
+            )
+            if not events or set(controls).intersection(events):
+                break
+        return
+    # Portable mode: only this single-job subreaper's own adopted children.
+    while True:
+        try:
+            status = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG)
+        except ChildProcessError:
+            return
+        if status is not None:
+            continue
+        words = Path("/proc/thread-self/children").read_text().split()
+        if words:
+            fd = os.pidfd_open(int(words[0]))
+            try:
+                os.waitid(os.P_PIDFD, fd, _PEEK)
+                wake = _wake([*controls, fd], until)
+                if fd not in wake or set(controls).intersection(wake):
+                    return
+            finally:
+                os.close(fd)
+
+
+def _finish_work(
+    req: Request, handle: int, controls: Sequence[int], domain: Domain | None
+) -> tuple[bytes, int]:
+    stopped = False
+    while True:
+        arrived = _wake([*controls, handle], req.until)
+        if not arrived:
+            _record_timeout(req, handle)
+            return wire.DEADLINE, -int(signal.SIGKILL)
+        if any(fd in arrived for fd in controls if fd != req.life):
+            return wire.EMPTY, -int(signal.SIGKILL)
+        if req.life in arrived:
+            msg = os.read(req.life, 1)
+            if not msg:
+                return wire.EMPTY, -int(signal.SIGKILL)
+            if msg != wire.STOP or not req.stoppable or stopped:
+                return wire.REFUSED, -int(signal.SIGKILL)
+            _stop_group(handle)
+            stopped = True
+        if handle in arrived:
+            code = _leader_exit(handle)
+            if stopped:
+                _grace_family(domain, controls, req.until)
+            elif req.observe and wire.notify(req.status, wire.OBSERVED_EXIT, code):
+                _wake(controls, req.until)
+            return wire.EMPTY, code
+
+
+def _leader_exit(handle: int) -> int:
+    observed = os.waitid(os.P_PIDFD, handle, _PEEK)
+    if observed is None:
+        message = "missing workload exit status"
+        raise DomainError(message)
+    return _code(observed)
+
+
+def _stop_group(handle: int) -> None:
+    with suppress(ProcessLookupError):
+        signal.pidfd_send_signal(
+            handle, signal.SIGTERM, None, _PIDFD_SIGNAL_PROCESS_GROUP
+        )
+
+
 def _launch(
     lib: c.CDLL, req: Request, domain: Domain | None, guard: int | None
 ) -> tuple[bytes, int]:
@@ -378,26 +499,25 @@ def _launch(
             or os.read(req.life, 1) != wire.ADMIT
         ):
             return reason, code
-        handle = _birth(lib, req, domain)
-        req.drop_workload_fds()
+        if req.stoppable:
+            # Keep wrapper processes alive throughout application drain. Only
+            # the fixed application-side exec resets this inherited disposition.
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            channel, child = socket.socketpair()
+            with channel, child:
+                handle = _birth(lib, req, domain, child.fileno())
+                child.close()
+                req.drop_workload_fds()
+                if not _group_capable(handle):
+                    return wire.REFUSED, errno.EOPNOTSUPP
+                if not _start_stoppable(req, handle, channel, controls):
+                    return reason, code
+        else:
+            handle = _birth(lib, req, domain, None)
+            req.drop_workload_fds()
         if not wire.notify(req.status, wire.BORN, _identity(handle), os.getpid()):
             return reason, code
-        arrived = _wake([*controls, handle], req.until)
-        if handle in arrived:
-            observed = os.waitid(os.P_PIDFD, handle, _PEEK)
-            if observed is None:
-                message = "missing workload exit status"
-                raise DomainError(message)
-            reason, code = wire.EMPTY, _code(observed)
-            if req.observe and wire.notify(req.status, wire.OBSERVED_EXIT, code):
-                # The sampling owner closes admission to its readers before
-                # closing the lifeline. A deadline still wins on owner loss.
-                _wake(controls, req.until)
-        elif not arrived:
-            reason = wire.DEADLINE
-            _record_timeout(req, handle)
-        else:
-            reason = wire.EMPTY
+        reason, code = _finish_work(req, handle, controls, domain)
     finally:
         if domain is not None:
             domain.empty(time.monotonic() + _CLEANUP)
@@ -509,7 +629,16 @@ def _fixed_operation() -> int | None:
     if sys.argv[1:] == ["--serving-role"]:
         return _serving_role()
     if sys.argv[1:2] == ["--payload"]:
-        _native_exec(*prepare(sys.argv[2], sys.argv[3]))
+        _native_exec(*prepare(sys.argv[2], sys.argv[3], sys.argv[4:]))
+    if sys.argv[1:2] == ["--stoppable-exec"]:
+        channel = int(sys.argv[2])
+        if os.read(channel, 1) != wire.ADMIT:
+            return 125
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+        os.write(channel, wire.READY)
+        os.close(channel)
+        _native_exec(sys.argv[3:], os.environ)
     if sys.argv[1:2] == ["--f3-supervisor"]:
         return supervisor_entry(sys.argv[2:], lambda: _subreaper(_library()))
     if sys.argv[1:2] == ["--existing-f3-barrier"]:
@@ -583,6 +712,9 @@ def main() -> int:
     if fixed is not None:
         return fixed
     req = Request.read(sys.argv[1:])
+    if req.stoppable and not _group_api():
+        wire.notify(req.status, wire.REFUSED, errno.EOPNOTSUPP)
+        return 125
     lib = _library()
     _subreaper(lib)
     try:

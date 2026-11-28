@@ -18,14 +18,26 @@ def main() -> None:
     job = Process()
     with Path(os.devnull).open("r+b") as null:
         fd = null.fileno()
+        argv = (sys.executable, "-I", "-S", str(family), "sessions", witness, gate)
+        if mode == "stop-exit":
+            argv = (
+                sys.executable,
+                "-I",
+                "-S",
+                str(family.with_name("lifeline_stop_workload.py")),
+                "resistant",
+                witness,
+                gate,
+            )
         job.start(
             Launch(
-                (sys.executable, "-I", "-S", str(family), "sessions", witness, gate),
+                argv,
                 time.monotonic() + 30,
                 fd,
                 fd,
                 fd,
                 pass_fds=(wr, rd),
+                stoppable=mode == "stop-exit",
             )
         )
     os.close(wr)
@@ -34,6 +46,10 @@ def main() -> None:
     os.close(int(ready))
     if os.read(int(loss), 1) != b"G":
         raise RuntimeError
+    if mode == "stop-exit":
+        job.request_stop()
+        if os.read(int(loss), 1) != b"X":
+            raise RuntimeError
     os.close(int(loss))
     if mode == "sigkill":
         signal.raise_signal(signal.SIGKILL)

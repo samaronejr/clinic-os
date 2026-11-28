@@ -400,6 +400,22 @@ database trust boundary, not as proof against a superuser.
   pidfd and never pins or signals a process. Losing a Python constructor
   result does not transfer or discard cleanup authority. Missing, incomplete
   or invalid status is not evidence of an empty tree.
+  A fresh single-birth thread arms its final wait before creation. A lost
+  spawn return is resolved only among that thread's own children in the
+  unchanged process group; it never drains pytest's children. Admission
+  failures revoke the writer and wake the owner before the wait. Close joins
+  that same reap even after a birth-publication or terminal-read fault.
+  Only a declared stoppable browser accepts `STOP`. Its isolated launcher
+  requires Linux 6.9+ and probes actual pidfd process-group signal support
+  before permitting application exec. A failure refuses by name: no numeric
+  signal or silent hard-stop fallback. Bubblewrap keeps TERM ignored; the
+  trusted application-side exec resets and unblocks it. A normal request
+  signals the pinned original group once, with an absolute grace capped by
+  the session deadline. Startup before the application's handler is installed
+  is not a guarantee of a handled TERM. Lifeline EOF, owner loss or deadline
+  forces the remaining owned family; force confirmation still has the separate
+  five-second recovery bound. The application and its workers can drain
+  before the monitor reports their status; monitor exit alone is not empty.
   With delegated cgroup v2, glibc creates the workload directly in an
   exclusively created cgroup (`POSIX_SPAWN_SETCGROUP`, `CLONE_INTO_CGROUP`).
   `setsid()` changes a session, not this membership. The launcher writes

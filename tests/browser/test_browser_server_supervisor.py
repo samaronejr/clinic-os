@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import select
 import signal
 import socket
 import sys
@@ -25,6 +24,7 @@ from ops.testing.browser_totp_helpers import HelperSequence
 from ops.testing.kill_domain_client import Process
 
 from browser.browser_server_fakes import RecordingEffects
+from infra.lifeline_stop_control import exercise as stop_control
 
 if TYPE_CHECKING:
     from ops.testing.kill_domain_client import Launch
@@ -103,45 +103,13 @@ def test_supervised_argv_is_frozen_and_preloaded(tmp_path: Path) -> None:
 
 
 def test_master_runs_in_its_own_group_and_is_reaped_on_term(tmp_path: Path) -> None:
-    master = _spawn("import time; time.sleep(120)", tmp_path / "term.log")
-    pid, pgid = master.pid, master.pgid
-
-    assert pgid == pid
-    assert _alive(pid)
-    master.terminate()
-
-    assert master.process.poll() is not None
-    assert not _alive(pid)
+    stop_control("cooperative", tmp_path / "term.log")
 
 
 def test_term_resistant_master_is_escalated_to_kill_and_reaped(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(supervisor, "TERMINATION_GRACE_SECONDS", 1)
-    read_fd, write_fd = os.pipe()
-    with os.fdopen(read_fd, "rb") as ready:
-        try:
-            master = _spawn(
-                "import os, signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                f"os.write({write_fd}, b'R'); signal.pause()",
-                tmp_path / "kill.log",
-                pass_fds=(write_fd,),
-            )
-        finally:
-            os.close(write_fd)
-        try:
-            assert select.select([ready], [], [], 10)[0]
-            assert ready.read(1) == b"R"
-            pid = master.pid
-
-            master.terminate()
-
-            assert master.process.poll() is not None
-            assert master.process.returncode == -signal.SIGKILL
-            assert not _alive(pid)
-        finally:
-            master.terminate()
+    stop_control("resistant", tmp_path / "kill.log")
 
 
 def test_terminate_is_idempotent_and_leaves_no_zombie(tmp_path: Path) -> None:

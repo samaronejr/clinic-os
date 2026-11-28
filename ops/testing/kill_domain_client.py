@@ -13,7 +13,7 @@ from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Thread, current_thread, main_thread
+from threading import Event, RLock, Thread, current_thread, main_thread
 from typing import TYPE_CHECKING, BinaryIO
 
 from ops.testing import kill_domain_protocol as wire
@@ -112,44 +112,41 @@ class Launch:
     pass_fds: tuple[int, ...] = ()
     observe: bool = False
     posture_observer: bool = False
+    stoppable: bool = False
 
 
-def _run_launcher(
-    args: list[str],
-    inherited: tuple[int, ...],
-    child_ends: ExitStack,
-    spawned: Future[None],
-    reaped: Future[int | None],
-) -> None:
-    # Signals target the owner thread, not this short spawn/wait transaction.
-    # A lost client return cannot lose a child wait: this thread waits for
-    # exactly its one child, even after the owner closes its pipe. __WNOTHREAD
-    # also excludes everybody else's children if an inherited waiter or IGN
-    # consumed our status and the numeric observation was since recycled.
-    try:
-        with child_ends:
-            actions = [(os.POSIX_SPAWN_DUP2, fd, fd) for fd in inherited]
-            pid = os.posix_spawn(
-                sys.executable,
-                args,
-                {"LANG": "C", "PATH": "/usr/bin:/bin"},
-                file_actions=actions,
-                setsigdef=(signal.SIGCHLD,),
-                setsigmask=(),
-            )
-        spawned.set_result(None)
+def _spawn(args: list[str], inherited: tuple[int, ...]) -> int:
+    return os.posix_spawn(
+        sys.executable,
+        args,
+        {"LANG": "C", "PATH": "/usr/bin:/bin"},
+        file_actions=[(os.POSIX_SPAWN_DUP2, fd, fd) for fd in inherited],
+        setsigdef=(signal.SIGCHLD,),
+        setsigmask=(),
+    )
+
+
+def _wait_birth(pid: int | None) -> int | None:
+    # This fresh, single-birth thread never adopts or spawns another child.
+    # The direct recovery executable stays in our group; only its payload
+    # changes session. An ambiguous native return cannot orphan the wait.
+    while True:
         try:
+            if pid is None:
+                info = os.waitid(
+                    os.P_PGID, 0, os.WEXITED | os.WNOWAIT | _WAIT_THIS_THREAD
+                )
+                if info is None:
+                    message = "lost birth without a waitable launcher identity"
+                    raise wire.NotConfirmedEmpty(message)
+                pid = info.si_pid
             _, status = os.waitpid(pid, _WAIT_THIS_THREAD)
+        except InterruptedError:
+            continue
         except ChildProcessError:
-            # A foreign waiter or inherited auto-reap: no retry by number.
-            # An authenticated terminal empty record and EOF remain mandatory.
-            reaped.set_result(None)
-        else:
-            reaped.set_result(os.waitstatus_to_exitcode(status))
-    except (OSError, ValueError, RuntimeError) as exc:
-        if not spawned.done():
-            spawned.set_exception(exc)
-        reaped.set_exception(exc)
+            # No birth, or already collected. Never widen the selector.
+            return None
+        return os.waitstatus_to_exitcode(status)
 
 
 class Process:
@@ -164,14 +161,89 @@ class Process:
         self._thread: Thread | None = None
         self._spawned: Future[None] = Future()
         self._reaped: Future[int | None] = Future()
+        self._permit: Future[None] = Future()
+        self._reported = Event()
+        self._birth_error: BaseException | None = None
+        self._closing = RLock()
         self._terminal: tuple[bytes, int, int] | None = None
         self._closed = False
         self._not_confirmed = False
         self._admitted = False
+        self._stoppable = False
+        self._stop_at: float | None = None
+        self._until = 0.0
         self.mode = ""
         self.pid = -1
         self.launcher_pid = -1
         self.returncode: int | None = None
+
+    def _run_launcher(
+        self, args: list[str], inherited: tuple[int, ...], child_ends: ExitStack
+    ) -> None:
+        pid = None
+        attempted = False
+        with ExitStack() as outcome:
+            # Register the reporter before the permit. No fallible setup
+            # or callback registration is left between birth and its wait.
+            outcome.push(self._wait_error)
+            try:
+                with ExitStack() as birth:
+                    birth.push(self._publish_birth)
+                    self._permit.result()
+                    birth.enter_context(child_ends)
+                    attempted = True
+                    pid = _spawn(args, inherited)
+                    child_ends.close()
+                    self._spawned.set_result(None)
+            finally:
+                result = _wait_birth(pid) if attempted else None
+                self._reaped.set_result(result)
+
+    def _publish_birth(
+        self,
+        _typ: type[BaseException] | None,
+        error: BaseException | None,
+        _tb: object,
+    ) -> bool:
+        try:
+            if error is not None:
+                self._birth_error = error
+                try:
+                    self._revoke()
+                finally:
+                    if not self._spawned.done():
+                        self._spawned.set_exception(error)
+        finally:
+            self._reported.set()
+        return error is not None  # The owner, not threading.excepthook, receives it.
+
+    def _wait_error(
+        self,
+        _typ: type[BaseException] | None,
+        error: BaseException | None,
+        _tb: object,
+    ) -> bool:
+        if error is not None and not self._reaped.done():
+            self._reaped.set_exception(error)
+        return error is not None
+
+    def _revoke(self) -> None:
+        if self._life is not None:
+            self._life.close()
+
+    def _join_reap(self, until: float) -> None:
+        if self._thread is None or self._thread.ident is None:
+            return
+        try:
+            self._reaped.result(timeout=max(0, until - time.monotonic()))
+        except TimeoutError as exc:
+            msg = "launcher reap not confirmed empty"
+            raise wire.NotConfirmedEmpty(msg) from exc
+        finally:
+            self._thread.join(max(0, until - time.monotonic()))
+        if self._thread.is_alive():
+            msg = "launcher wait thread not confirmed finished"
+            raise wire.NotConfirmedEmpty(msg)
 
     def birth_identity(self) -> tuple[int, int]:
         """Report observer-only PID and start ticks. This never authorizes a signal."""
@@ -190,6 +262,11 @@ class Process:
         if not plan.argv or not Path(plan.argv[0]).is_absolute():
             message = "require an absolute workload executable"
             raise ValueError(message)
+        if plan.stoppable and (plan.observe or plan.posture_observer):
+            message = "invalid stoppable observer"
+            raise ValueError(message)
+        self._stoppable = plan.stoppable
+        self._until = plan.until
         required = os.environ.get("CLINIC_KEK_REQUIRE_CGROUP") == "1"
         child_ends = ExitStack()
         try:
@@ -225,7 +302,11 @@ class Process:
                     *map(str, fds),
                     str(plan.until),
                     "required" if required else "portable",
-                    "observe" if plan.observe else "run",
+                    "stoppable"
+                    if plan.stoppable
+                    else "observe"
+                    if plan.observe
+                    else "run",
                     str(os.getpid()),
                     str(cut_fd),
                     *map(str, plan.pass_fds),
@@ -235,27 +316,52 @@ class Process:
                     allowed.add(cut_fd)
                 inherited = tuple(sorted(allowed))
             with waitable_children():
-                thread = Thread(
-                    target=_run_launcher,
-                    args=(args, inherited, child_ends, self._spawned, self._reaped),
-                    name="kek-owned-wait",
-                    daemon=True,
-                )
-                self._thread = thread
-                thread.start()
-                self._spawned.result(timeout=max(0, plan.until - time.monotonic()))
+                self._start_waiter(args, inherited, child_ends, plan.until)
                 self._accept_ready(plan.until, required=required)
-                self._life.write(wire.ADMIT)
                 self._admitted = True
+                self._life.write(wire.ADMIT)
                 self._accept_birth(plan.until)
-        except BaseException:
-            if self._thread is None or self._thread.ident is None:
-                child_ends.close()
-            self.close()
+        except BaseException as exc:
+            self._abort_start(child_ends, exc)
             raise
+
+    def _start_waiter(
+        self,
+        args: list[str],
+        inherited: tuple[int, ...],
+        child_ends: ExitStack,
+        until: float,
+    ) -> None:
+        self._thread = Thread(
+            target=self._run_launcher,
+            args=(args, inherited, child_ends),
+            name="kek-owned-wait",
+            daemon=True,
+        )
+        self._thread.start()
+        self._permit.set_result(None)
+        if not self._reported.wait(max(0, until - time.monotonic())):
+            msg = "launcher birth was not confirmed"
+            raise wire.NotConfirmedEmpty(msg)
+        if self._birth_error is not None:
+            raise self._birth_error
+        self._spawned.result(timeout=0)
+
+    def _abort_start(self, child_ends: ExitStack, primary: BaseException) -> None:
+        try:
+            try:
+                if self._permit.cancel():
+                    child_ends.close()
+            finally:
+                self.close()
+        except BaseException as cleanup:
+            raise primary from cleanup
 
     def _accept_ready(self, until: float, *, required: bool) -> None:
         kind, mode, launcher = self._read(until)
+        if kind == wire.REFUSED and mode == errno.EOPNOTSUPP:
+            self._terminal = (kind, mode, launcher)
+            raise RuntimeError(wire.NO_GROUP_SIGNAL)
         if kind == wire.REFUSED and mode == errno.ENODEV:
             self._terminal = (kind, mode, 0)
             raise RuntimeError(wire.NO_DELEGATION)
@@ -272,6 +378,9 @@ class Process:
 
     def _accept_birth(self, until: float) -> None:
         kind, pid, identity = self._read(until)
+        if kind == wire.REFUSED and pid == errno.EOPNOTSUPP:
+            self._terminal = (kind, pid, identity)
+            raise RuntimeError(wire.NO_GROUP_SIGNAL)
         if kind != wire.BORN or pid <= 0 or identity != self.launcher_pid:
             message = "malformed workload admission"
             raise wire.NotConfirmedEmpty(message)
@@ -295,9 +404,21 @@ class Process:
             message = "terminal status not followed by EOF"
             raise wire.NotConfirmedEmpty(message)
         status = self._reaped.result(timeout=max(0, until - time.monotonic()))
-        if kind == wire.REFUSED and code == errno.ENODEV and status in {125, None}:
+        if kind == wire.REFUSED and (
+            (code == errno.ENODEV and status in {125, None})
+            or (code == errno.EOPNOTSUPP and status in {0, 125, None})
+        ):
             self.returncode = 125
             return self.returncode
+        if kind == wire.REFUSED:
+            if not self._admitted and status in {0, None} and code == -signal.SIGKILL:
+                # An owner-aborted admission: the authenticated final refusal
+                # and EOF confirm that no workload was released. This is
+                # distinct from an invalid STOP after admission.
+                self.returncode = 125
+                return self.returncode
+            message = "launcher refused the workload or stop request"
+            raise wire.NotConfirmedEmpty(message)
         if status not in {0, None} or (
             self.mode and delegated != int(self.mode == wire.CGROUP)
         ):
@@ -366,43 +487,95 @@ class Process:
             self._status.fileno(), until
         )
 
-    def close(self) -> None:
-        """EOF first; never report empty on a missing receipt or an unbounded wait."""
+    def request_stop(self) -> None:
+        """Request TERM once, only for this admitted stoppable workload."""
+        with self._closing:
+            if (
+                self._admitted
+                and self._stoppable
+                and self.pid > 0
+                and self._stop_at is None
+                and not self._closed
+                and self.returncode is None
+            ):
+                self._stop_at = time.monotonic()
+                if self._life is not None and not self._life.closed:
+                    try:
+                        self._life.write(wire.STOP)
+                    except BrokenPipeError:
+                        # A naturally exited launcher still owes a terminal and a wait.
+                        return
+
+    def close(self, *, grace: float = 0.0) -> None:
+        """Join one close: optional TERM/grace, then EOF, empty receipt and reap."""
+        with self._closing:
+            self._close(grace)
+
+    def _close(self, grace: float) -> None:
         if self._closed:
             if self._not_confirmed:
+                self._join_reap(time.monotonic() + wire.RECOVERY_SECONDS)
                 message = "previous launcher close was not confirmed empty"
                 raise wire.NotConfirmedEmpty(message)
             return
-        until = time.monotonic() + wire.RECOVERY_SECONDS
+        self._permit.cancel()
         try:
-            if self._life is not None:
-                self._life.close()
-            if self._thread is None or self._thread.ident is None:
-                return
-            self._spawned.result(timeout=max(0, until - time.monotonic()))
-            if self.returncode is None:
-                while self._terminal is None:
-                    result = self._read(until)
-                    if result[0] in {wire.READY, wire.BORN, wire.OBSERVED_EXIT}:
-                        continue
-                    if result[0] not in {
-                        wire.EMPTY,
-                        wire.REFUSED,
-                        wire.DEADLINE,
-                        wire.LAUNCHER_LOST,
-                    }:
-                        message = "launcher not confirmed empty"
-                        raise wire.NotConfirmedEmpty(message)
-                    self._terminal = result
-                self._confirm(until)
+            if not math.isfinite(grace) or grace < 0:
+                msg = "invalid graceful stop interval"
+                raise ValueError(msg)
+            if grace and self._admitted and self._stoppable and self.returncode is None:
+                self.request_stop()
+                if self._stop_at is not None:
+                    self.exited(min(self._until, self._stop_at + grace))
         finally:
-            self._owned.close()
-            self._closed = True
-            self._not_confirmed = (
-                self._thread is not None
-                and self._thread.ident is not None
-                and self.returncode is None
-            )
+            until = time.monotonic() + wire.RECOVERY_SECONDS
+            try:
+                try:
+                    try:
+                        self._revoke()
+                    finally:
+                        self._finish_close(until)
+                finally:
+                    self._join_reap(until)
+            except BaseException:
+                self._not_confirmed = True
+                raise
+            finally:
+                try:
+                    self._owned.close()
+                except BaseException:
+                    self._not_confirmed = True
+                    raise
+                finally:
+                    self._closed = True
+
+    def _finish_close(self, until: float) -> None:
+        if (
+            self._thread is None
+            or self._thread.ident is None
+            or self.returncode is not None
+        ):
+            return
+        if not self._reported.wait(max(0, until - time.monotonic())):
+            msg = "launcher birth not confirmed empty"
+            raise wire.NotConfirmedEmpty(msg)
+        if self._birth_error is not None and not self._admitted:
+            # No grant was sent; even here _close must still join the birth wait.
+            return
+        while self._terminal is None:
+            result = self._read(until)
+            if result[0] in {wire.READY, wire.BORN, wire.OBSERVED_EXIT}:
+                continue
+            if result[0] not in {
+                wire.EMPTY,
+                wire.REFUSED,
+                wire.DEADLINE,
+                wire.LAUNCHER_LOST,
+            }:
+                msg = "launcher not confirmed empty"
+                raise wire.NotConfirmedEmpty(msg)
+            self._terminal = result
+        self._confirm(until)
 
 
 @contextmanager

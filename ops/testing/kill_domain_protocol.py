@@ -17,8 +17,10 @@ REFUSED: Final = b"F"
 DEADLINE: Final = b"T"
 LAUNCHER_LOST: Final = b"L"
 ADMIT: Final = b"G"
+STOP: Final = b"S"
 PROTOCOL: Final = struct.Struct("!cii")
 NO_DELEGATION: Final = "no-delegated-cgroup-v2"
+NO_GROUP_SIGNAL: Final = "graceful stop requires Linux 6.9+ pidfd process-group signals"
 CGROUP: Final = "delegated-cgroup-v2"
 RECOVERY_SECONDS: Final = 5
 

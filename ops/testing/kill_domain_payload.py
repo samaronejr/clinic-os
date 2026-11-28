@@ -102,12 +102,28 @@ def _load(number: str) -> tuple[list[str], dict[str, str], str | None, bool]:
     return argv, env, cwd, record["posture_observer"]
 
 
-def prepare(mode: str, number: str) -> tuple[list[str], dict[str, str]]:
+def prepare(
+    mode: str, number: str, stop_gate: list[str]
+) -> tuple[list[str], dict[str, str]]:
     """Prepare a closed payload in the disposable process after admission."""
     if mode not in {"delegated-cgroup-v2", "no-delegated-cgroup-v2"}:
         message = "invalid kernel containment mode"
         raise ValueError(message)
     argv, env, cwd, observer = _load(number)
+    if stop_gate:
+        if len(stop_gate) != 1 or not stop_gate[0].isdecimal() or observer:
+            message = "invalid application stop gate"
+            raise ValueError(message)
+        argv = [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            str(Path(__file__).with_name("kill_domain_launcher.py")),
+            "--stoppable-exec",
+            stop_gate[0],
+            *argv,
+        ]
     if cwd is not None:
         os.chdir(cwd)
     if observer:

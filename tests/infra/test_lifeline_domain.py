@@ -152,7 +152,7 @@ def test_unconfirmed_launcher_eof_is_never_an_empty_receipt(
     assert descriptors() == baseline
 
 
-@pytest.mark.parametrize("mode", ["exit", "sigkill"])
+@pytest.mark.parametrize("mode", ["exit", "sigkill", "stop-exit"])
 def test_owner_death_without_finally_closes_the_lifeline(mode: str) -> None:
     root = Path(__file__).resolve().parents[2]
     with ExitStack() as owned:
@@ -182,8 +182,15 @@ def test_owner_death_without_finally_closes_the_lifeline(mode: str) -> None:
         assert wire.readable(ready.fileno(), until)
         assert ready.read(1) == b"B"
         assert wire.readable(observed.fileno(), until)
-        assert observed.read(1) == b"R"
+        if mode == "stop-exit":
+            assert bytes(sorted(observed.read(1) + observed.read(1))) == b"mw"
+        else:
+            assert observed.read(1) == b"R"
         allow_loss.write(b"G")
+        if mode == "stop-exit":
+            assert wire.readable(observed.fileno(), until)
+            assert bytes(sorted(observed.read(1) + observed.read(1))) == b"MW"
+            allow_loss.write(b"X")  # Owner exits without close, grace or force.
         _, status = os.waitpid(pid, 0)
         assert os.waitstatus_to_exitcode(status) == (
             -signal.SIGKILL if mode == "sigkill" else 31
