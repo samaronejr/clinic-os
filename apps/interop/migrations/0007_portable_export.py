@@ -8,7 +8,7 @@ from apps.interop.migrations import _portable_export_sql
 
 
 class Migration(migrations.Migration):
-    """Replace the existing export guard without changing model state or grants."""
+    """Replace the export guard; populated installs roll back only by restore."""
 
     dependencies: ClassVar = [
         ("interop", "0006_export_finalize"),

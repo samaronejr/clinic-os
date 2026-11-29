@@ -52,6 +52,12 @@ if scope == "native":
         "test_export_never_commits_ready_when_stored_part_bytes_drift",
         "test_legacy_nonempty_origin_refusal_matches_unknown_without_audit",
     ))
+    rollback = "tests/interop/test_portable_export_rollback.py"
+    added.extend(
+        f"{rollback}::test_populated_portable_rollback_refuses_before_any_change[{case}]"
+        for case in ("identity-direct", "identity-deeper", "export-direct", "export-deeper")
+    )
+    added.append(f"{rollback}::test_unused_portable_rollback_restores_only_the_previous_guard")
 
 
 def digest(data):
@@ -109,6 +115,10 @@ assert [node for node in want if node not in extra] == [
     mapping.get(node, node) for node in memory if node not in retired
 ]
 assert set(want) - set(memory) == extra | set(mapping.values())
+assert len(want) == len(memory) - len(retired) + len(extra)
+counts = {phase: len(nodes) for phase, nodes in after["items"].items()}
+if scope == "native":
+    assert sum(counts.values()) == 15544
 print(json.dumps({
     "scope": scope,
     "old_reference_sha256": frozen_hash,
@@ -117,6 +127,5 @@ print(json.dumps({
     "relabeled": mapping,
     "added": sorted(extra),
     "retired": sorted(retired),
-    "memory": len(want),
-    "broker": len(after["items"]["broker"]),
+    **counts,
 }, sort_keys=True))

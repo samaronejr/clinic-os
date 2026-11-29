@@ -88,8 +88,11 @@ assert audience["original_accepted"] and audience["restored_accepted"] and pin["
 assert upgrade["unknown_preimage_refused"] == audience["narrowed_policy_refused"] == "55000"
 assert (g / "static.exit").read_text().strip() == (g / "migration.exit").read_text().strip() == "0"
 
+native_reference = read(g / "native-reference-proof.json")
+native_counts = {p: native_reference[p] for p in ("memory", "broker")}
+assert sum(native_counts.values()) == 15544
 groups = {
-    "query-before": 9, "ai": 1571, "native": 15539, "clock": 304,
+    "query-before": 9, "ai": 1571, "native": sum(native_counts.values()), "clock": 304,
     "guard": 175, "query": 9, "repairs": 24, "finance": 16, "consent": 131, "principal_pin": 1,
 }
 old = base / "r9d-v5" / "final"
@@ -105,10 +108,10 @@ for name in (*groups, "impacted"):
     phase_counts = verify(root, file_hash(selector), source=source)
     if name == "impacted":
         groups[name] = impacted_total(g / "impacted-union.txt", phase_counts)
+    elif name == "native":
+        assert phase_counts == native_counts
     else:
-        count = groups[name]
-        assert phase_counts == {"memory": count - (127 if name == "native" else 0),
-                                "broker": 127 if name == "native" else 0}
+        assert phase_counts == {"memory": groups[name], "broker": 0}
     assert (g / f"{name}.exit").read_text().strip() == "0"
     assert read(g / f"{name}-medium.json")["identity"] == medium
     expected.update(f"{name}-{stage}.{ext}" for stage, ext in (
@@ -166,6 +169,7 @@ row = dict(
     launcher_sha256=dependencies([
         "qualify.sh", "dev-db.sh", "reference-proof.py", "medium-proof.py", "budget-proof.py",
         "historical.sh", "historical-proof.py", "impacted.args", "seal.py", "seal_counts.py",
+        "deliver.sh", "deliver-after.sh", "append-claim.py",
     ]),
 )
 if mode == "create":

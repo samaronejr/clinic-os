@@ -1,7 +1,7 @@
 """Freeze human-decided protected rows for ordinary organization exports."""
 
 from apps.ai.migrations._care_sql import _edit
-from apps.interop.migrations._export_finalize_sql import _GUARDED, _KEYS
+from apps.interop.migrations._export_finalize_sql import _GUARDED, _KEYS, _UNUSED
 
 DECIDED = {
     "ai_careproposal": "t.state IN ('accepted','approved','rejected')",
@@ -58,5 +58,5 @@ FORWARD = (
     )
     + "\nRESET ROLE;\n"
 )
-# A build claimed on either side of the boundary must finish on that side.
-REVERSE = _IDLE + _GUARDED + "\nRESET ROLE;\n"
+# Refuse populated rollback before a deeper plan can leave the old guard active.
+REVERSE = _UNUSED + _IDLE + _GUARDED + "\nRESET ROLE;\n"
