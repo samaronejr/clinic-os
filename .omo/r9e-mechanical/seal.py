@@ -7,6 +7,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from seal_counts import impacted_total
 
 run, mode = Path(sys.argv[1]), sys.argv[2]
 assert mode in ("create", "check")
@@ -103,11 +104,11 @@ for name in (*groups, "impacted"):
                 old / (("query" if name == "query-before" else name) + ".args"))
     phase_counts = verify(root, file_hash(selector), source=source)
     if name == "impacted":
-        assert phase_counts["memory"] > 100
-        groups[name] = phase_counts["memory"]
-    count = groups[name]
-    assert phase_counts == {"memory": count - (127 if name == "native" else 0),
-                            "broker": 127 if name == "native" else 0}
+        groups[name] = impacted_total(g / "impacted-union.txt", phase_counts)
+    else:
+        count = groups[name]
+        assert phase_counts == {"memory": count - (127 if name == "native" else 0),
+                                "broker": 127 if name == "native" else 0}
     assert (g / f"{name}.exit").read_text().strip() == "0"
     assert read(g / f"{name}-medium.json")["identity"] == medium
     expected.update(f"{name}-{stage}.{ext}" for stage, ext in (
@@ -117,8 +118,9 @@ for name in (*groups, "impacted"):
     ref = read(root / "reference.json")
     all_ids[name] = set(ref["items"]["memory"] + ref["items"]["broker"])
     expected.update(f"{name}/{filename}" for filename in ("reference.json", "memory.json", "memory.xml"))
-    if name == "native":
+    if phase_counts["broker"]:
         expected.update(f"{name}/{filename}" for filename in ("broker.json", "broker.xml"))
+    if name == "native":
         phase_rows = [read(root / (phase + ".json")) for phase in ("memory", "broker")]
         assert phase_rows[0]["pid"] != phase_rows[1]["pid"]
         execution[name] = {phase: {"pid": row["pid"], "passes": phase_counts[phase]}
@@ -163,7 +165,7 @@ row = dict(
     skipped_preflights=["reader", "storage-medium panel", "pilot", "browser suites"],
     launcher_sha256=dependencies([
         "qualify.sh", "dev-db.sh", "reference-proof.py", "medium-proof.py", "budget-proof.py",
-        "historical.sh", "historical-proof.py", "impacted.args", "seal.py",
+        "historical.sh", "historical-proof.py", "impacted.args", "seal.py", "seal_counts.py",
     ]),
 )
 if mode == "create":
