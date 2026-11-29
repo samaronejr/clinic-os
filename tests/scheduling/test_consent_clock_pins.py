@@ -1,6 +1,8 @@
 """Each opaque PostgreSQL dependency reached by F5 has its own reviewed identity."""
 
+import json
 from dataclasses import asdict
+from pathlib import Path
 
 import pytest
 
@@ -14,15 +16,28 @@ from scheduling.test_scheduling_clock_inventory import (
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
-F5_NATIVE = (
-    'pg_catalog.jsonb_object_agg("any", "any")',
-    "pg_catalog.pg_try_advisory_xact_lock_shared(bigint)",
-    "pg_catalog.pg_try_advisory_xact_lock_shared(integer, integer)",
-    "pg_catalog.split_part(text, text, integer)",
+F5_NATIVE_FAMILIES = (
+    "pg_catalog.jsonb_object_agg(",
+    "pg_catalog.pg_try_advisory_xact_lock_shared(",
+    "pg_catalog.split_part(",
 )
 
 
-@pytest.mark.parametrize("identity", F5_NATIVE)
+def _reviewed_f5_native() -> tuple[str, ...]:
+    inventory = json.loads(
+        Path(__file__).with_name("clock_catalog_inventory.json").read_text()
+    )
+    reachable = []
+    for key, node in inventory.items():
+        identity = key.removeprefix("function:")
+        if key.startswith("function:") and identity.startswith(F5_NATIVE_FAMILIES):
+            assert node["direct"] == {"opaque:reviewed:" + identity: 1}
+            reachable.append(identity)
+    assert reachable
+    return tuple(sorted(reachable))
+
+
+@pytest.mark.parametrize("identity", _reviewed_f5_native())
 def test_removing_one_consent_clock_pin_is_detected(
     identity: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
