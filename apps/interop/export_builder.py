@@ -49,6 +49,8 @@ from apps.interop.export_registry import (
     Column,
     Dataset,
     datasets,
+    portable_columns,
+    portable_projection,
 )
 from apps.interop.models import OrganizationExport, OrganizationExportPart
 from apps.tenancy.db import TenantAccessDeniedError, tenant_context
@@ -69,20 +71,6 @@ ZIP_DATE: Final = (1980, 1, 1, 0, 0, 0)
 ATTACHMENT_RELATION: Final = "ehr_clinicalattachment"
 _FORMULA_PREFIXES: Final = ("=", "+", "-", "@", "\t", "\r")
 _TEXT_TYPES: Final = frozenset({"text"})
-_EXTRACTION_HISTORY: Final = frozenset(
-    {
-        "id",
-        "organization_id",
-        "clinic_id",
-        "job_id",
-        "position",
-        "status",
-        "reviewed_by_id",
-        "reviewed_at",
-        "observation_id",
-        "created_at",
-    }
-)
 AUTHORITY_REVOKED: Final = "authority_revoked"
 DECRYPT_FAILED: Final = "decrypt_failed"
 ATTACHMENT_UNAVAILABLE: Final = "attachment_unavailable"
@@ -145,15 +133,11 @@ def _decode_envelope(column: Column, value: object) -> object:
 
 def _readable(dataset: Dataset, row: dict[str, object]) -> dict[str, object]:
     """Decrypt envelopes and encode other bytes, inside the tenant transaction."""
-    if dataset.relation == "ai_extractioncandidate":
-        # The immutable proposal is not the adopted observation. Preserve
-        # decision metadata and the link to the separately filed observation.
-        row = {
-            name: value for name, value in row.items() if name in _EXTRACTION_HISTORY
-        }
-    if dataset.relation == "comms_suggestedreply":
-        # The adopted text, if any, is the linked message, not this draft.
-        row = {name: value for name, value in row.items() if name != "body"}
+    projection = portable_projection(dataset.relation, row)
+    if projection is not None:
+        if not projection or not projection <= row.keys():
+            raise ExportFailureError(ARCHIVE_MISMATCH)
+        row = {name: row[name] for name in projection}
     columns = {column.name: column for column in dataset.columns}
     result: dict[str, object] = {}
     for name, value in row.items():
@@ -253,7 +237,12 @@ def _dataset(
             record_export_origin(facts.pending_origins, dataset.relation, row)
             if header is None:
                 # Model columns plus any column the live relation also carries.
-                header = sorted({column.name for column in dataset.columns} | set(row))
+                declared = set(types)
+                header = sorted(
+                    declared | set(row)
+                    if portable_columns(dataset.relation) is None
+                    else declared
+                )
                 writer.writerow(header)
             lines.write(
                 json.dumps(
@@ -466,22 +455,46 @@ def _verify_decided_keys(archive: zipfile.ZipFile, facts: _Facts) -> None:
         by_table.setdefault(relation, set()).add(key)
     if sum(map(len, by_table.values())) != len(facts.pending_origins):
         raise ExportFailureError(ARCHIVE_MISMATCH)
+    declared = {entry.relation: entry for entry in datasets()}
     for dataset in facts.datasets:
         relation = str(dataset["relation"])
-        if relation not in relations():
+        if portable_columns(relation) is None:
             continue
-        with archive.open(str(dataset["jsonl"])) as member:
-            json_keys = [str(json.loads(line)["id"]) for line in member]
-        with (
-            archive.open(str(dataset["csv"])) as member,
-            io.TextIOWrapper(member, encoding="utf-8", newline="") as text,
+        json_keys = _verify_projection(archive, dataset, declared[relation])
+        if relation in relations() and (
+            len(set(json_keys)) != len(json_keys)
+            or set(json_keys) != by_table.get(relation, set())
         ):
-            csv_keys = [row["id"] for row in csv.DictReader(text)]
-        expected = by_table.get(relation, set())
-        if len(json_keys) != len(expected) or set(json_keys) != expected:
             raise ExportFailureError(ARCHIVE_MISMATCH)
-        if csv_keys != json_keys:
+
+
+def _verify_projection(
+    archive: zipfile.ZipFile, facts: dict[str, JsonValue], dataset: Dataset
+) -> list[str]:
+    types = {column.name: column.type for column in dataset.columns}
+    header = sorted(types)
+    allowed = portable_columns(dataset.relation)
+    if allowed is None or frozenset(header) != allowed:
+        raise ExportFailureError(ARCHIVE_MISMATCH)
+    seen: list[str] = []
+    with (
+        archive.open(str(facts["jsonl"])) as jsonl,
+        archive.open(str(facts["csv"])) as member,
+        io.TextIOWrapper(member, encoding="utf-8", newline="") as text,
+    ):
+        rows = csv.reader(text)
+        if next(rows, None) != header:
             raise ExportFailureError(ARCHIVE_MISMATCH)
+        for line, cells in zip(jsonl, rows, strict=True):
+            row = json.loads(line)
+            if not isinstance(row, dict) or not row:
+                raise ExportFailureError(ARCHIVE_MISMATCH)
+            if row.keys() != portable_projection(dataset.relation, row) or cells != [
+                _cell(types[name], row.get(name)) for name in header
+            ]:
+                raise ExportFailureError(ARCHIVE_MISMATCH)
+            seen.append(str(row["id"]))
+    return seen
 
 
 def _store(scope: _Scope, path: Path, facts: _Facts, manifest_sha256: str) -> None:

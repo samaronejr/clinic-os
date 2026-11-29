@@ -57,6 +57,8 @@ from django.db import DatabaseError, connection, connections, transaction
 from django.test import RequestFactory
 
 from ai.support import model, seed
+from interop.support import org_admin
+from interop.test_org_export import _files, _jsonl, _mounted_archive
 from patient_service_support import runtime_role
 from scribe.test_ingest import World, chunk, media, world
 
@@ -239,7 +241,12 @@ def test_governed_completion_review_and_final_are_retained_successors(
             clinic_id=graph.clinic_a,
             session_id=scope.session,
             expected_revision=current.revision,
-            review=SegmentReview(current.segments[0].segment_id, speaker="caregiver"),
+            review=SegmentReview(
+                current.segments[0].segment_id,
+                text="Texto confirmado na revisão.",
+                speaker="caregiver",
+                uncertainty=(),
+            ),
         )
         control_recording(
             clinic_id=graph.clinic_a,
@@ -280,8 +287,25 @@ def test_governed_completion_review_and_final_are_retained_successors(
         ).fetchall()
     assert set(rows) == {
         ("scribe.transcript", "finalized"),
-        ("scribe.transcript", "speaker_relabeled"),
+        ("scribe.transcript", "corrected"),
     }
+    monkeypatch.setattr("apps.interop.tasks.build_export.apply_async", lambda **_: None)
+    _, archive = _mounted_archive(graph, org_admin(graph))
+    files = _files(archive)
+    versions = {
+        row["id"]: row for row in _jsonl(files["data/scribe_transcriptversion.jsonl"])
+    }
+    assert str(current.version_id) not in versions
+    assert versions[str(updated.version_id)]["created_by_id"] == str(graph.physician)
+    assert versions[str(final.version_id)]["mutation"] == "finalized"
+    (reviewed,) = _jsonl(files["data/scribe_transcriptsegment.jsonl"])
+    assert reviewed["text"] == "Texto confirmado na revisão."
+    assert reviewed["version_id"] == str(updated.version_id)
+    assert reviewed["text_reviewed"] is True
+    assert (
+        str(current.version_id).encode()
+        not in files["data/scribe_transcriptsegment.csv"]
+    )
 
 
 def test_read_unknown_and_foreign_clinic_have_the_same_denial(

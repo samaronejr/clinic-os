@@ -34,6 +34,7 @@ from interop.test_org_export import (
     _build,
     _files,
     _jsonl,
+    _mounted_archive,
     _receipt,
     _request,
     dispatched,
@@ -65,15 +66,19 @@ def _pending_care_ids(files: dict[str, bytes], fmt: str) -> set[str]:
     return {r["id"] for r in records if r["state"] == "pending"}
 
 
-def _decided_care_ids(files: dict[str, bytes], fmt: str) -> set[str]:
+def _decided_care_ids(files: dict[str, bytes], fmt: str, actor: UUID) -> set[str]:
     data = files["data/ai_careproposal." + fmt]
-    if fmt == "jsonl":
-        return {str(r["id"]) for r in _jsonl(data) if r["state"] == "rejected"}
-    return {
-        r["id"]
-        for r in csv.DictReader(io.StringIO(data.decode()))
-        if r["state"] == "rejected"
-    }
+    rows = (
+        _jsonl(data)
+        if fmt == "jsonl"
+        else list(csv.DictReader(io.StringIO(data.decode())))
+    )
+    rejected = [r for r in rows if r["state"] == "rejected"]
+    for row in rejected:
+        assert row["decided_by_id"] == str(actor)
+        assert row["decided_at"]
+        assert row.keys().isdisjoint({"kind", "audience", "window_start", "window_end"})
+    return {str(row["id"]) for row in rejected}
 
 
 def test_held_extraction_candidate_is_reselected_before_projection(
@@ -117,6 +122,7 @@ def test_fresh_download_omits_all_three_refused_care_proposals(
     pending = [i for i in bundle.items if i.state == "pending"]
     keys = {str(i.pk) for i in pending}
     assert len(keys) == 3
+    rejected = pending[0]
     with as_actor(g, g.physician):
         decided = decide_care_item(
             clinic_id=g.clinic_a,
@@ -127,7 +133,7 @@ def test_fresh_download_omits_all_three_refused_care_proposals(
     admin = org_admin(g)
     before = _fresh_archive(g, admin)
     assert not keys.intersection(_pending_care_ids(before, fmt))
-    assert str(decided.pk) in _decided_care_ids(before, fmt)
+    assert str(decided.pk) in _decided_care_ids(before, fmt, g.physician)
     with as_actor(g, g.physician):
         record_ai_disclosure(
             clinic_id=g.clinic_a,
@@ -136,9 +142,16 @@ def test_fresh_download_omits_all_three_refused_care_proposals(
             refused=True,
         )
     # New job, new bytes, through the authorized digest-checking part reader.
-    after = _fresh_archive(g, admin)
+    _, blob = _mounted_archive(g, admin)
+    after = _files(blob)
     assert not keys.intersection(_pending_care_ids(after, fmt))
-    assert str(decided.pk) in _decided_care_ids(after, fmt)
+    assert str(decided.pk) in _decided_care_ids(after, fmt, g.physician)
+    for field_value in (rejected.window_start, rejected.window_end):
+        if field_value is not None:
+            assert (
+                field_value.isoformat().encode()
+                not in after[f"data/ai_careproposal.{fmt}"]
+            )
 
 
 @pytest.mark.parametrize("fragment", [False, True], ids=["native", "htmx"])

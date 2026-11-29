@@ -47,10 +47,14 @@ from django.db import connections
 from django.utils import formats, timezone, translation
 from django.utils.translation import gettext
 
+from ai.chart_consent_support import ConsentActors, choose_ai
+from ai.pending_display_support import withdraw
 from ai.support import GatewayWorld, seed, set_policy
 from comms.support import CONTACT, InboxWorld, inbox_account, manager_of
 from ehr.test_autosave import as_actor
 from identity.permission_support import owner_context
+from interop.support import org_admin
+from interop.test_org_export import _files, _jsonl, _mounted_archive
 from patient_service_support import runtime_role
 
 if TYPE_CHECKING:
@@ -382,6 +386,51 @@ def test_no_availability_offers_the_existing_waitlist(
     assert thread_of(desk).offered_start is None
     assert appointment_start(desk) == original
     assert (turns(desk)[-1].tool, turns(desk)[-1].outcome) == ("", "waitlist")
+
+
+def test_portable_export_withholds_automatic_turns_and_held_slot(
+    rbac_graph: RbacGraph,
+    settings: SettingsWrapper,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("apps.interop.tasks.build_export.apply_async", lambda **_: None)
+    desk = desk_world(rbac_graph, settings, monkeypatch)
+    patient, receipt = choose_ai(
+        ConsentActors(
+            rbac_graph.organization_a,
+            rbac_graph.clinic_a,
+            desk.administrator,
+            rbac_graph.shared_user,
+        ),
+        desk.enrollment,
+    )
+    verify(desk)
+    assert say(desk, "Quero remarcar")
+    turn = turns(desk)[-1]
+    assert turn.reply_id is not None
+    reply = next(
+        message for message in agent_replies(rbac_graph) if message.pk == turn.reply_id
+    )
+    assert reply.sent_by_id is None
+    thread = thread_of(desk)
+    assert thread.offered_start is not None
+
+    admin = org_admin(rbac_graph)
+    for revoke in (False, True):
+        if revoke:
+            withdraw(patient, receipt)
+        _, blob = _mounted_archive(rbac_graph, admin)
+        files = _files(blob)
+        assert not _jsonl(files["data/ai_frontdeskturn.jsonl"])
+        assert not files["data/ai_frontdeskturn.csv"].strip()
+        (history,) = _jsonl(files["data/ai_frontdeskthread.jsonl"])
+        assert history["id"] == str(thread.pk)
+        assert not any(name.startswith("offered_") for name in history)
+        assert b"offered_" not in files["data/ai_frontdeskthread.csv"]
+        assert str(reply.pk) in {
+            row["id"] for row in _jsonl(files["data/comms_message.jsonl"])
+        }
+        assert str(reply.pk).encode() in files["data/comms_message.csv"]
 
 
 def test_urgency_routes_to_a_human_with_fixed_safety_text(

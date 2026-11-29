@@ -37,8 +37,14 @@ contain only human-decided projections, even when the patient currently
 consents to AI assistance. Pending rows and discarded machine text are omitted;
 rejection metadata and separately filed human records remain portable. Only
 care proposals, extraction candidates, transcript segments and versions,
-front-desk turns, suggested replies and analyst reviews can contribute
-decided protected rows. Other protected datasets are empty.
+suggested replies and analyst reviews can contribute decided protected rows.
+Terminal outcomes must come from a human command and name its actor, or use
+the transcript's human-only review marker. Care proposal kind, audience and
+window, extraction payload, draft reply body, and rejected analyst
+descriptors and windows are withheld. Adopted care actions, filed
+observations, and sent messages remain ordinary records. Automatic front-desk
+turns contribute no rows; front-desk thread history excludes held slot offers.
+Other protected datasets are empty.
 
 The manifest's `decided_origins` carries the count and SHA-256 of the sorted
 UTF-8 `relation/id` key set (one key per line); it does not list the keys.

@@ -6,9 +6,18 @@ import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from apps.intake.demographics import CNS_LENGTH, CPF_LENGTH, normalize_identifier
 from ops.testing import ci_pytest
 from ops.testing import ci_pytest_serial as serial
-from ops.testing.ci_census_privacy import inspect_artifacts, rewrite_junit
+from ops.testing.ci_census_privacy import (
+    IDENTIFIER_LENGTHS,
+    PHASE_LINE,
+    UNION_LINE,
+    inspect_artifacts,
+    inspect_census,
+    rewrite_junit,
+    verify_transcript,
+)
 from ops.testing.isolation_common import IsolationError, JsonValue, canonical_bytes
 
 if TYPE_CHECKING:
@@ -85,7 +94,7 @@ def _write(root: Path, observation: serial.Census, *, reports: object) -> None:
 
 
 def test_real_collection_and_reports_cover_disjoint_populations(
-    cases: Path, monkeypatch: pytest.MonkeyPatch
+    cases: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # The synthetic child suite has neither Django fixtures nor browser tests.
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
@@ -112,6 +121,34 @@ def test_real_collection_and_reports_cover_disjoint_populations(
         "memory": 1,
         "broker": 3,
     }
+    # Exercise the real verify command on the same collected populations.
+    monkeypatch.chdir(serial.REPOSITORY)
+    source = {"commit": "a" * 40, "tree": "b" * 40, "ignored_status_bytes": 0}
+    monkeypatch.setattr(serial, "_source", lambda: source)
+    monkeypatch.setattr(serial, "_selectors", lambda _: ([], "test-selectors"))
+    argv = [
+        "--phase",
+        "verify",
+        "--artifact-root",
+        str(evidence),
+        "--selectors",
+        str(cases),
+    ]
+    assert serial.main(argv) == 0
+    assert capsys.readouterr().out.endswith(UNION_LINE.format(memory=1, broker=3))
+    for value in (
+        "0" * 15,
+        "000 0000 0000 0000",
+        "\\x" + (b"0" * 15).hex(),
+        "free text",
+    ):
+        planted = evidence / "unexpected.log"
+        planted.write_text(value)
+        assert serial.main(argv) == 2
+        captured = capsys.readouterr()
+        assert not captured.out
+        assert "refused" in captured.err
+        planted.unlink()
 
 
 @pytest.mark.parametrize("phase", serial.POPULATIONS)
@@ -208,6 +245,82 @@ def test_artifact_gate_rejects_a_planted_identifier(tmp_path: Path, sink: str) -
     with pytest.raises(IsolationError, match="unsafe artifact") as rejected:
         inspect_artifacts(evidence)
     assert suspect not in str(rejected.value)
+
+
+@pytest.mark.parametrize("length", [11, 15], ids=("cpf-shape", "cns-shape"))
+@pytest.mark.parametrize("form", ["bare", "typed", "bytea"])
+@pytest.mark.parametrize("sink", ["json-value", "json-key", "filename", "junit"])
+def test_stored_identifier_shapes_are_refused(
+    tmp_path: Path, length: int, form: str, sink: str
+) -> None:
+    import json  # noqa: PLC0415 - local to the hostile artifact fixture
+
+    assert {CPF_LENGTH, CNS_LENGTH} == IDENTIFIER_LENGTHS
+    # Construct a checksum-valid synthetic CPF without storing an identifier literal.
+    base = "".join(str(i) for i in range(1, 10))
+    for weight in (10, 11):
+        remainder = sum(int(n) * (weight - i) for i, n in enumerate(base)) % 11
+        base += str(0 if remainder < 2 else 11 - remainder)
+    kind, stored = ("cpf", base) if length == CPF_LENGTH else ("cns", "0" * length)
+    value = stored
+    if form == "typed":
+        value = " ".join((value[:3], value[3:7], value[7:]))
+        assert normalize_identifier(kind, value) == stored
+    elif form == "bytea":
+        value = "\\x" + value.encode().hex()
+    assert normalize_identifier(kind, stored) == stored
+    match sink:
+        case "json-value":
+            (tmp_path / "reference.json").write_text(json.dumps({"value": value}))
+        case "json-key":
+            (tmp_path / "reference.json").write_text(json.dumps({value: 1}))
+        case "filename":
+            (tmp_path / f"{value}.json").write_text("{}")
+        case "junit":
+            suite = ET.Element(
+                "testsuite", tests="1", errors="0", failures="0", skipped="0", time="0"
+            )
+            ET.SubElement(suite, "testcase", name="sha256-" + "a" * 64, time=value)
+            ET.ElementTree(suite).write(tmp_path / "memory.xml", encoding="utf-8")
+    with pytest.raises(IsolationError, match="unsafe artifact"):
+        inspect_artifacts(tmp_path)
+
+
+@pytest.mark.parametrize("form", ["bare", "typed", "bytea", "shapeless"])
+@pytest.mark.parametrize("layer", ["verify-root", "cli-log", "seal-log", "seal-union"])
+def test_closed_layers_refuse_record_content(
+    tmp_path: Path, form: str, layer: str
+) -> None:
+    value = {
+        "bare": "0" * 15,
+        "typed": "000 0000 0000 0000",
+        "bytea": "\\x" + (b"0" * 15).hex(),
+        "shapeless": "not a number",
+    }[form]
+    with pytest.raises(IsolationError, match="unsafe artifact"):
+        _plant_closed_layer(tmp_path, layer, value)
+
+
+def _plant_closed_layer(tmp_path: Path, layer: str, value: str) -> None:
+    if layer == "verify-root":
+        (tmp_path / "unrecognized.log").write_text(value)
+        inspect_census(tmp_path)
+    elif layer == "cli-log":
+        (tmp_path / "cohort-memory.log").write_text(
+            PHASE_LINE.format(phase="memory", status=0) + value
+        )
+        inspect_artifacts(tmp_path)
+    else:
+        for phase in ("reference", "memory"):
+            (tmp_path / f"cohort-{phase}.log").write_text(
+                PHASE_LINE.format(phase=phase, status=0)
+                + (value if layer == "seal-log" and phase == "memory" else "")
+            )
+        (tmp_path / "cohort-union.txt").write_text(
+            UNION_LINE.format(memory=1, broker=0)
+            + (value if layer == "seal-union" else "")
+        )
+        verify_transcript(tmp_path, "cohort", {"memory": 1, "broker": 0})
 
 
 def test_junit_rewrite_refuses_same_count_wrong_case(tmp_path: Path) -> None:

@@ -16,9 +16,20 @@ from ops.testing.isolation_common import IsolationError
 
 CASE: Final = re.compile(r"sha256-[a-f0-9]{64}")
 _RAW_ID: Final = re.compile(r"\btest_[A-Za-z0-9_]+\[")
-_PATIENT_FORMAT: Final = re.compile(
-    r"(?i)\b(?:[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}"
-    r"|(?:sint[eé]tic[oa]|synthetic)[-_][0-9]+)\b"
+_FIXTURE_LABEL: Final = re.compile(r"(?i)\b(?:sint[eé]tic[oa]|synthetic)[-_][0-9]+\b")
+IDENTIFIER_LENGTHS: Final = frozenset({11, 15})
+_DIGIT_CHAIN: Final = re.compile(
+    r"(?<![A-Za-z0-9])[0-9]+(?:[. /-][0-9]+)*(?![A-Za-z0-9])"
+)
+_PHASE_LINE: Final = re.compile(
+    r"ci-pytest census (?:reference|memory|broker): exit=[0-5]\n"
+)
+PHASE_LINE: Final = "ci-pytest census {phase}: exit={status}\n"
+UNION_LINE: Final = (
+    "ci-pytest serial census: {{'memory': {memory}, 'broker': {broker}}}\n"
+)
+CENSUS_FILES: Final = frozenset(
+    {"reference.json", "memory.json", "memory.xml", "broker.json", "broker.xml"}
 )
 _SUFFIXES: Final = frozenset(
     {
@@ -37,7 +48,7 @@ _SUFFIXES: Final = frozenset(
         ".xml",
     }
 )
-_ESCAPE: Final = re.compile(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2})")
+_ESCAPE: Final = re.compile(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]+)")
 _COUNT_PROPERTIES: Final = frozenset({"queries", "shared_fences", "final_batches"})
 _ROUTE: Final = re.compile(r"config\.urls(?:_realtime)?:[a-zA-Z0-9_:.<>/+\-]+")
 _TIMING: Final = re.compile(r"[0-9]+(?:\.[0-9]+)?")
@@ -63,16 +74,31 @@ def _fail() -> Never:
 
 def _text(value: str) -> None:
     for _ in range(10):
-        if _RAW_ID.search(value) or _PATIENT_FORMAT.search(value):
+        if (
+            _RAW_ID.search(value)
+            or _FIXTURE_LABEL.search(value)
+            or any(
+                sum(character.isdecimal() for character in chain.group())
+                in IDENTIFIER_LENGTHS
+                for chain in _DIGIT_CHAIN.finditer(value)
+            )
+        ):
             _fail()
-        decoded = _ESCAPE.sub(
-            lambda m: chr(int("0x" + m.group()[2:], 0)),
-            html.unescape(unquote(value)),
-        )
+        decoded = _ESCAPE.sub(_unescape, html.unescape(unquote(value)))
         if decoded == value:
             return
         value = decoded
     _fail()
+
+
+def _unescape(match: re.Match[str]) -> str:
+    token = match.group()
+    if token.startswith("\\u"):
+        return chr(int("0x" + token[2:], 0))
+    payload = token[2:]
+    if len(payload) % 2:
+        return token
+    return bytes.fromhex(payload).decode("utf-8", errors="replace")
 
 
 def _json(value: object) -> None:
@@ -126,8 +152,8 @@ def _inspect_xml(text: str) -> None:
 def _inspect_file(path: Path) -> None:
     if not path.is_file() or path.suffix not in _SUFFIXES:
         _fail()
-    text = path.read_text(encoding="utf-8")
-    if "\0" in text:
+    text = path.read_bytes().decode("utf-8")
+    if "\0" in text or (path.suffix == ".log" and not _PHASE_LINE.fullmatch(text)):
         _fail()
     _text(text)
     if path.suffix == ".json":
@@ -153,6 +179,34 @@ def inspect_artifacts(root: Path) -> None:
             for name in files:
                 _inspect_file(Path(directory) / name)
     except (OSError, ValueError, ET.ParseError, RecursionError):
+        _fail()
+
+
+def inspect_census(root: Path, expected: set[str] | None = None) -> None:
+    """Refuse any unrecognized files or paths in a cohort root."""
+    try:
+        files = {path.name for path in root.iterdir()}
+        if not files <= CENSUS_FILES or (expected is not None and files != expected):
+            _fail()
+        if any(not path.is_file() or path.is_symlink() for path in root.iterdir()):
+            _fail()
+        inspect_artifacts(root)
+    except OSError:
+        _fail()
+
+
+def verify_transcript(root: Path, name: str, counts: dict[str, int]) -> None:
+    """Recompute every retained reporter line from the verified cohort."""
+    try:
+        for phase in ("reference", "memory"):
+            log = root / f"{name}-{phase}.log"
+            if log.read_bytes() != PHASE_LINE.format(phase=phase, status=0).encode():
+                _fail()
+        if (root / f"{name}-union.txt").read_bytes() != UNION_LINE.format(
+            **counts
+        ).encode():
+            _fail()
+    except OSError:
         _fail()
 
 

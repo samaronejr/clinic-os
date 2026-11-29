@@ -13,11 +13,15 @@ import psycopg
 import pytest
 from apps.ai.care_coordination import decide_care_item
 from apps.ai.migrations._pending_choice_sql import RELATIONS
+from apps.ai.pending_outputs import relations
 from apps.interop.export_builder import _claim, write_archive
+from apps.interop.export_registry import datasets
 from apps.interop.migrations import _portable_export_sql
 from apps.interop.migrations._export_finalize_sql import _GUARDED
+from apps.interop.migrations._export_v5_sql import EXPORT_V5
 from apps.interop.models import OrganizationExport, OrganizationExportPart
 from apps.tenancy.db import tenant_context
+from django.apps import apps
 from django.db import DatabaseError, connection, transaction
 from django.db.models import F
 from django.utils import timezone
@@ -172,72 +176,56 @@ def test_finalizer_refuses_excluded_or_subsequently_withdrawn_origin(
         assert current.pending_origins == []
 
 
-def test_portable_trigger_partitions_every_protected_relation() -> None:
-    decided = set(_portable_export_sql.DECIDED)
-    withheld = _portable_export_sql.WITHHELD
-    assert len(decided) == len(withheld) == 7
-    assert decided.isdisjoint(withheld)
-    assert decided | withheld == set(RELATIONS)
-
-
-def test_decision_predicates_keep_only_human_keys_across_all_seven_arms() -> None:
-    # Every synthetic row is choice-visible. Exercise the SQL predicate itself:
-    # current consent alone (old claim) and dropping an arm each change the set.
-    inventory = {
-        "ai_careproposal": ("accepted-state", "approved-state", "rejected-state"),
-        "ai_extractioncandidate": ("confirmed-status", "rejected-status"),
-        "scribe_transcriptsegment": ("reviewed-text", "parent-final"),
-        "scribe_transcriptversion": ("final-state", "corrected-text", "relabeled-text"),
-        "ai_frontdeskturn": ("human-reply",),
-        "comms_suggestedreply": ("rejected-state", "accepted-state"),
-        "analytics_analystreview": ("human-review",),
+def test_portable_registry_covers_export_relations_and_protected_columns() -> None:
+    entries = dict(_portable_export_sql.PORTABLE)
+    frozen = {relation for relation, *_ in EXPORT_V5}
+    assert len(entries) == len(_portable_export_sql.PORTABLE)
+    assert entries.keys() == frozen
+    assert relations() == frozenset(RELATIONS)
+    assert {
+        relation for relation, outcomes in entries.items() if outcomes is not None
+    } == (relations() | {"ai_frontdeskthread"})
+    withheld = {
+        "ai_careproposal": {"kind", "audience", "window_start", "window_end"},
+        "ai_extractioncandidate": {"payload", "expires_at"},
+        "comms_suggestedreply": {"body"},
+        "analytics_analystreview": set(),
+        "scribe_transcriptversion": set(),
+        "scribe_transcriptsegment": set(),
+        "ai_frontdeskthread": {
+            "offered_appointment_id",
+            "offered_practitioner_id",
+            "offered_start",
+            "offered_until",
+            "offered_turn_id",
+        },
     }
+    models = {model._meta.db_table: model for model in apps.get_models()}
+    manifest = {
+        dataset.relation: {column.name for column in dataset.columns}
+        for dataset in datasets()
+    }
+    for relation, hidden in withheld.items():
+        fields = {f.column for f in models[relation]._meta.concrete_fields}
+        assert manifest[relation].isdisjoint(hidden)
+        assert manifest[relation] | hidden == fields
+    assert all(
+        not manifest[relation] for relation in relations() if not entries[relation]
+    )
+
+
+def test_installed_guard_uses_the_portable_human_arms() -> None:
     with connection.cursor() as cur:
-        for relation, wanted in inventory.items():
-            predicate = _portable_export_sql.DECIDED[relation].replace(
-                "clinic_app.scribe_transcriptversion", "versions"
-            )
-            # Fixed SQL fixtures, no value or identifier from a caller.
-            query = """
-              WITH versions(id,organization_id,state) AS (
-                VALUES (1,1,'final'),(2,1,'draft'),(3,2,'final')
-              ), candidates AS (
-                SELECT * FROM (VALUES
-                  ('accepted-state','accepted','pending',false,2,'raw',NULL),
-                  ('approved-state','approved','pending',false,2,'raw',NULL),
-                  ('rejected-state','rejected','pending',false,2,'raw',NULL),
-                  ('confirmed-status','proposed','confirmed',false,2,'raw',NULL),
-                  ('rejected-status','proposed','rejected',false,2,'raw',NULL),
-                  ('reviewed-text','proposed','pending',true,2,'raw',NULL),
-                  ('parent-final','proposed','pending',false,1,'raw',NULL),
-                  ('foreign-parent','proposed','pending',false,3,'raw',NULL),
-                  ('final-state','final','pending',false,2,'raw',NULL),
-                  ('corrected-text','proposed','pending',false,2,'corrected',NULL),
-                  ('relabeled-text','proposed','pending',false,2,'speaker_relabeled',NULL),
-                  ('human-reply','proposed','pending',false,2,'raw',1),
-                  ('human-review','proposed','pending',false,2,'raw',NULL),
-                  ('never-decided','proposed','pending',false,2,'raw',NULL)
-                ) AS value(
-                  label,state,status,text_reviewed,version_id,mutation,reply_id
-                )
-                WHERE label=ANY(%s)
-              )
-              SELECT label FROM (SELECT *,1 AS organization_id FROM candidates) t
-              WHERE __DECISION__
-            """
-            candidates = list(wanted)
-            # Every analyst review row is a decision; non-review output lives
-            # in a separate relation (covered by the partition oracle).
-            if relation != "analytics_analystreview":
-                candidates += ["never-decided", "foreign-parent"]
-            statement = query.replace("__DECISION__", predicate)
-            cur.execute(statement, [candidates])
-            assert {row[0] for row in cur.fetchall()} == set(wanted)
-            for mutation in ("false", "true"):
-                cur.execute(query.replace("__DECISION__", mutation), [candidates])
-                observed = {row[0] for row in cur.fetchall()}
-                if relation != "analytics_analystreview" or mutation == "false":
-                    assert observed != set(wanted)
+        cur.execute(
+            "SELECT pg_get_functiondef("
+            "'clinic_app.interop_partner_guard()'::regprocedure)"
+        )
+        (definition,) = cur.fetchone()
+    assert _portable_export_sql._DECIDED_KEYS in definition
+    assert definition.count("SELECT '") >= 6
+    for relation, outcomes in _portable_export_sql.PORTABLE:
+        if relation in RELATIONS:
+            assert (f"'{relation}/'||t.id::text AS k" in definition) is bool(outcomes)
 
 
 @contextmanager
@@ -272,7 +260,17 @@ def test_stale_pending_bytes_stay_denied_after_the_same_key_is_decided(
     assert all(case.displays(hx) for hx in (False, True))
     admin = org_admin(g)
     path = tmp_path / "historical.zip"
-    with _legacy_guard():
+    with _legacy_guard(), monkeypatch.context() as legacy_patch:
+        # Bypass the new projection only while constructing old, already
+        # sealed bytes under the prior guard; the mounted read is unmodified.
+        legacy_patch.setattr(
+            "apps.interop.export_builder.portable_projection",
+            lambda _relation, _row: None,
+        )
+        legacy_patch.setattr(
+            "apps.interop.export_builder.portable_columns",
+            lambda _relation: None,
+        )
         legacy = _prepare(g, admin, path)
         keys = {(case.relation, item) for item in case.keys}
         assert keys <= legacy.origins

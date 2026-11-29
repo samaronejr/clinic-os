@@ -15,7 +15,13 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from ops.testing.ci_census_privacy import inspect_artifacts, rewrite_junit, verify_junit
+from ops.testing.ci_census_privacy import (
+    PHASE_LINE,
+    UNION_LINE,
+    inspect_census,
+    rewrite_junit,
+    verify_junit,
+)
 from ops.testing.ci_pytest_partition import public_nodeid
 from ops.testing.isolation_common import (
     IsolationError,
@@ -151,13 +157,20 @@ def verify(
     root: Path, selector_hash: str, *, source: JsonObject | None = None
 ) -> dict[Population, int]:
     """Require the reference union to pass exactly once across both executions."""
-    inspect_artifacts(root)
+    inspect_census(root)
     reference = _reference(root, selector_hash)
+    expected_files = {"reference.json"} | {
+        f"{phase}.{suffix}"
+        for phase in POPULATIONS
+        if reference[phase]
+        for suffix in ("json", "xml")
+    }
+    inspect_census(root, expected_files)
     reference_source = _receipt(root, "reference", selector_hash)["source"]
     if source is not None and reference_source != source:
         _fail("reference census is not from the current clean source")
     for phase in POPULATIONS:
-        if not reference[phase] and not (root / f"{phase}.json").exists():
+        if not reference[phase]:
             continue
         result = _receipt(root, phase, selector_hash)
         if result["source"] != reference_source:
@@ -281,6 +294,7 @@ def _run(root: Path, phase: Phase, selectors: list[str], selector_hash: str) -> 
     _validate_environment(phase)
     source = _source()
     ensure_private_directory(root)
+    inspect_census(root)
     target = root / f"{phase}.json"
     if target.exists() or target.is_symlink():
         _fail("census phase already has a receipt")
@@ -321,8 +335,8 @@ def _run(root: Path, phase: Phase, selectors: list[str], selector_hash: str) -> 
         "source": source,
     }
     write_no_replace(target, canonical_bytes(receipt), mode=0o400)
-    inspect_artifacts(root)
-    sys.stdout.write(f"ci-pytest census {phase}: exit={result}\n")
+    inspect_census(root)
+    sys.stdout.write(PHASE_LINE.format(phase=phase, status=result))
     return result
 
 
@@ -341,7 +355,7 @@ def main(argv: Sequence[str]) -> int:
         selectors, selector_hash = _selectors(args.selectors)
         if args.phase == "verify":
             result = verify(root, selector_hash, source=_source())
-            sys.stdout.write(f"ci-pytest serial census: {result}\n")
+            sys.stdout.write(UNION_LINE.format(**result))
             return 0
         return _run(root, args.phase, selectors, selector_hash)
     except (

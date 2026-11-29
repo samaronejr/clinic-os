@@ -2,31 +2,211 @@
 
 from apps.ai.migrations._care_sql import _edit
 from apps.interop.migrations._export_finalize_sql import _GUARDED, _KEYS, _UNUSED
+from apps.interop.migrations._export_v5_sql import EXPORT_V5
 
-DECIDED = {
-    "ai_careproposal": "t.state IN ('accepted','approved','rejected')",
-    "ai_extractioncandidate": "t.status IN ('confirmed','rejected')",
-    "scribe_transcriptsegment": """(t.text_reviewed OR EXISTS (
-      SELECT 1 FROM clinic_app.scribe_transcriptversion v
-      WHERE v.id=t.version_id AND v.organization_id=t.organization_id
-        AND v.state='final'))""",
-    "scribe_transcriptversion": (
-        "(t.state='final' OR t.mutation IN ('corrected','speaker_relabeled'))"
+# Each outcome: decision column, human values, actor column, allowed columns.
+# Segment text is explicitly supplied by the review command; a segment records
+# the version link, not a separate reviewer column. Finalization alone is not
+# evidence of a segment text edit.
+type Outcome = tuple[str, tuple[str, ...], str, tuple[str, ...]]
+_ANALYST = (
+    "id",
+    "organization_id",
+    "clinic_id",
+    "user_id",
+    "invocation_id",
+    "authorization_version",
+    "decision",
+    "created_at",
+)
+_RESTRICTED: tuple[tuple[str, tuple[Outcome, ...]], ...] = (
+    (
+        "ai_careproposal",
+        (
+            (
+                "state",
+                ("accepted", "approved", "rejected"),
+                "decided_by_id",
+                (
+                    "id",
+                    "organization_id",
+                    "clinic_id",
+                    "created_at",
+                    "invocation_id",
+                    "plan_id",
+                    "enrollment_id",
+                    "source_version_id",
+                    "plan_revision",
+                    "requested_by_id",
+                    "position",
+                    "state",
+                    "reason_code",
+                    "action_proposal_id",
+                    "care_action_id",
+                    "decided_by_id",
+                    "decided_at",
+                    "revision",
+                ),
+            ),
+        ),
     ),
-    "ai_frontdeskturn": "t.reply_id IS NOT NULL",
-    "comms_suggestedreply": "t.state<>'proposed'",
-    "analytics_analystreview": "true",
-}
-WITHHELD = frozenset(
-    {
-        "ai_aiartifact",
-        "ai_agentrun",
-        "ai_actionproposal",
-        "ai_extractionjob",
-        "scribe_aidraft",
-        "scribe_draftsectionsuggestion",
-        "scribe_draftactionproposal",
-    }
+    (
+        "ai_extractioncandidate",
+        (
+            (
+                "status",
+                ("confirmed", "rejected"),
+                "reviewed_by_id",
+                (
+                    "id",
+                    "organization_id",
+                    "clinic_id",
+                    "job_id",
+                    "position",
+                    "status",
+                    "reviewed_by_id",
+                    "reviewed_at",
+                    "observation_id",
+                    "created_at",
+                ),
+            ),
+        ),
+    ),
+    (
+        "comms_suggestedreply",
+        (
+            (
+                "state",
+                ("used", "edited", "discarded"),
+                "decided_by_id",
+                (
+                    "id",
+                    "organization_id",
+                    "conversation_id",
+                    "in_reply_to_id",
+                    "state",
+                    "drafter",
+                    "invocation_ref",
+                    "decided_by_id",
+                    "used_message_id",
+                    "created_at",
+                ),
+            ),
+        ),
+    ),
+    (
+        "scribe_transcriptversion",
+        (
+            (
+                "mutation",
+                ("finalized", "corrected", "speaker_relabeled"),
+                "created_by_id",
+                (
+                    "id",
+                    "organization_id",
+                    "session_id",
+                    "predecessor_id",
+                    "revision",
+                    "state",
+                    "mutation",
+                    "incomplete_acknowledged",
+                    "created_by_id",
+                    "created_at",
+                    "coverage",
+                    "request_id",
+                    "recognition_index",
+                    "latency_ms",
+                    "write_transaction_id",
+                ),
+            ),
+        ),
+    ),
+    (
+        "scribe_transcriptsegment",
+        (
+            (
+                "text_reviewed",
+                ("true",),
+                "version_id",
+                (
+                    "id",
+                    "organization_id",
+                    "session_id",
+                    "version_id",
+                    "source_id",
+                    "chunk_id",
+                    "start_ms",
+                    "end_ms",
+                    "text",
+                    "text_reviewed",
+                    "speaker",
+                    "confidence_milli",
+                    "uncertainty",
+                    "language",
+                    "speaker_reviewed",
+                ),
+            ),
+        ),
+    ),
+    (
+        "analytics_analystreview",
+        (
+            (
+                "decision",
+                ("accepted",),
+                "user_id",
+                (*_ANALYST, "descriptor", "window_start", "window_end"),
+            ),
+            ("decision", ("rejected",), "user_id", _ANALYST),
+        ),
+    ),
+    (
+        "ai_frontdeskthread",
+        (
+            (
+                "",
+                (),
+                "",
+                (
+                    "id",
+                    "organization_id",
+                    "clinic_id",
+                    "conversation_id",
+                    "state",
+                    "handoff_reason",
+                    "verified_enrollment_id",
+                    "verified_until",
+                    "verified_contact_id",
+                    "verified_contact_version",
+                    "session_id",
+                    "challenge_attempts",
+                    "challenge_until",
+                    "automation_after",
+                    "handoff_turn_id",
+                    "resolved_by_id",
+                    "revision",
+                    "created_at",
+                    "updated_at",
+                ),
+            ),
+        ),
+    ),
+    ("ai_frontdeskturn", ()),
+    ("ai_aiartifact", ()),
+    ("ai_agentrun", ()),
+    ("ai_actionproposal", ()),
+    ("ai_extractionjob", ()),
+    ("scribe_aidraft", ()),
+    ("scribe_draftsectionsuggestion", ()),
+    ("scribe_draftactionproposal", ()),
+)
+PORTABLE = (
+    *_RESTRICTED,
+    *(
+        (entry[0], None)
+        for entry in EXPORT_V5
+        if entry[0] not in tuple(relation for relation, _ in _RESTRICTED)
+    ),
 )
 
 _ARM = (
@@ -35,8 +215,24 @@ _ARM = (
     "AND clinic_app.ai_pending_choice('__TABLE__',t.id)"
 )
 _DECIDED_KEYS = "\nUNION ALL\n".join(
-    _ARM.replace("__TABLE__", table).replace("__DECISION__", DECIDED[table])
-    for table in DECIDED
+    _ARM.replace("__TABLE__", table).replace(
+        "__DECISION__",
+        "("
+        + " OR ".join(
+            "(t."
+            + column
+            + " IN ('"
+            + "','".join(values)
+            + "')"
+            + (" AND t." + actor + " IS NOT NULL" if actor else "")
+            + ")"
+            for column, values, actor, _columns in outcomes
+        )
+        + ")",
+    )
+    for table, outcomes in _RESTRICTED
+    if outcomes
+    if table != "ai_frontdeskthread"
 )
 _SEAL = """SELECT coalesce(jsonb_agg(jsonb_build_array(split_part(k,'/',1),
       split_part(k,'/',2)) ORDER BY k COLLATE "C"),'[]'::jsonb)

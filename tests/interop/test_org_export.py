@@ -35,6 +35,7 @@ from apps.interop.export_registry import (
     EXCLUSION_REASONS,
     FORMAT,
     datasets,
+    portable_columns,
 )
 from apps.interop.management import (
     create_client,
@@ -362,7 +363,10 @@ def test_export_registry_partitions_every_recovery_relation() -> None:
     assert list(by_relation) == EXPORTED
     for relation, key, _kind, omitted, scope in EXPORT_V5:
         names = {column.name for column in by_relation[relation].columns}
-        assert key in names, relation
+        if portable_columns(relation) == frozenset():
+            assert not names, relation
+        else:
+            assert key in names, relation
         assert names.isdisjoint(omitted), relation
         assert scope in {"organization", "self", "staff"}, relation
     staff = {column.name for column in by_relation["identity_user"].columns}
@@ -706,6 +710,51 @@ def portable_care_world(
     synthetic_secret_backend: Path,
 ) -> care_support.CareWorld:
     return care_support.care_world(rbac_graph, monkeypatch, synthetic_secret_backend)
+
+
+@pytest.mark.usefixtures("dispatched")
+def test_portable_readback_refuses_a_reintroduced_proposal_field(
+    portable_care_world: care_support.CareWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from apps.interop import export_builder  # noqa: PLC0415 - patch the worker seam
+
+    care = portable_care_world
+    graph = care.graph
+    accept_ai(graph, care.plan.enrollment_id)
+    item = care_support.request_and_collect(care).items[0]
+    with as_actor(graph, graph.physician):
+        decide_care_item(
+            clinic_id=graph.clinic_a,
+            item_id=item.pk,
+            decision="reject",
+            expected_revision=item.revision,
+        )
+    original = export_builder._readable
+
+    def contaminated(dataset: Dataset, row: dict[str, object]) -> dict[str, object]:
+        result = original(dataset, row)
+        if dataset.relation == "ai_careproposal":
+            assert "window_start" in row
+            result["window_start"] = row["window_start"]
+        return result
+
+    monkeypatch.setattr(export_builder, "_readable", contaminated)
+    admin = org_admin(graph)
+    job = _request(graph, admin)
+    assert _build(graph, admin, job) == "failed"
+    result = _receipt(graph, admin, job.export_id)
+    assert result.state == "failed"
+    assert result.failure_reason == "internal_error"
+    with staff_client(admin) as http:
+        refused = _manage(
+            http,
+            "exports.download",
+            graph.clinic_a,
+            export_id=str(job.export_id),
+            part=1,
+        )
+    assert (refused.status_code, refused.json()) == (403, {"code": "not_available"})
 
 
 @pytest.mark.usefixtures("attachment_root")
