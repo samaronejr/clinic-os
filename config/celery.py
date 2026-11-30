@@ -17,13 +17,10 @@ queue.
 
 import logging
 import logging.config
-import os
 
 from celery import Celery
 from celery.signals import setup_logging
 from kombu import Queue  # type: ignore[import-untyped]
-
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.dev")
 
 # Worker-side log formats never include the message: they only apply if
 # Celery ever configures logging itself, which the receiver below prevents.

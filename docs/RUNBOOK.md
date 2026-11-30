@@ -250,7 +250,8 @@ in `config/celery.py` and tasks route by module prefix; the existing
 | `bulk` | imports, retention and workflow runs; per-tenant quota |
 
 Run one worker per queue (or a small set of queues) with the broker URL
-exported in the environment:
+and an explicit `DJANGO_SETTINGS_MODULE` exported in the environment
+(`config.settings.dev` for local development):
 
 ```sh
 uv run celery -A config.celery worker -Q clinic-integrations -c 2
