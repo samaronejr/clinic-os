@@ -1584,10 +1584,15 @@ def _gate_migration(
     return [{"command": "makemigrations-check", "exit": code}]
 
 
-def _create_test_database(repository: Path, database: ProvisionedDatabase) -> None:
+def _create_test_database(
+    repository: Path,
+    database: ProvisionedDatabase,
+    *,
+    docker: Callable[..., str] = _docker,
+) -> None:
     """Mirror ``make db-bootstrap``: owner-owned test DB plus role bootstrap."""
     test_name = f"test_{database.database}"
-    _docker(
+    docker(
         "exec",
         "-i",
         "-e",
@@ -1606,7 +1611,7 @@ def _create_test_database(repository: Path, database: ProvisionedDatabase) -> No
         f"CREATE DATABASE {test_name} OWNER {OWNER_ROLE}",
     )
     bootstrap = (repository / "ops/db/bootstrap.sql").read_bytes()
-    _docker(
+    docker(
         "exec",
         "-i",
         "-e",

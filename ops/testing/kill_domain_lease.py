@@ -33,6 +33,22 @@ _RUN_HEADER: Final = 5
 _MIN_PORT: Final = 1024
 _MAX_PORT: Final = 65535
 _PG_PORT: Final = 5432
+_REDIS_PORT: Final = 6379
+POSTURE_PG_PORT: Final = 55457
+POSTURE_PG_IMAGE: Final = (
+    "sha256:95206741a5b214807675e14165369d05b93a9cf692223b616d07cca227e74b0b"
+)
+POSTURE_PG_OPTIONS: Final = (
+    "--pull=never",
+    "--env",
+    f"PGPORT={POSTURE_PG_PORT}",
+    "--health-cmd",
+    f"pg_isready -h 127.0.0.1 -p {POSTURE_PG_PORT} -U postgres -d clinic",
+    "--health-interval=1s",
+    "--health-timeout=2s",
+    "--health-retries=60",
+)
+_POSTURE_TOKEN: Final = re.compile(r"posture_[0-9a-f]{32}\Z")
 
 
 def _identity(container: str) -> str:
@@ -61,13 +77,28 @@ def _pg_run(args: list[str]) -> bool:
         rest = rest[4:]
     if len(rest) < _PAIR or rest[0] != "--publish":
         return False
-    port = re.fullmatch(r"127\.0\.0\.1:(\d{1,5}):5432/tcp", rest[1])
+    port = re.fullmatch(
+        rf"127\.0\.0\.1:(\d{{1,5}}):({_PG_PORT}|{POSTURE_PG_PORT})/tcp", rest[1]
+    )
     if (
         port is None
         or not _MIN_PORT < int(port[1]) <= _MAX_PORT
         or int(port[1]) == _PG_PORT
+        or (
+            port[2] == str(POSTURE_PG_PORT)
+            and (not _POSTURE_TOKEN.fullmatch(token) or int(port[1]) == _REDIS_PORT)
+        )
     ):
         return False
+    if port[2] == str(POSTURE_PG_PORT):
+        launch = [
+            *POSTURE_PG_OPTIONS,
+            POSTURE_PG_IMAGE,
+            "-p",
+            str(POSTURE_PG_PORT),
+        ]
+    else:
+        launch = ["postgres:16"]
     rest = rest[2:]
     env = {}
     while len(rest) >= _PAIR and rest[0] == "--env":
@@ -90,7 +121,7 @@ def _pg_run(args: list[str]) -> bool:
             "--mount",
             f"type=bind,src={_ROOT / 'ops/db/init'},"
             "dst=/docker-entrypoint-initdb.d,readonly",
-            "postgres:16",
+            *launch,
             "-c",
             "max_locks_per_transaction=512",
         ]
@@ -110,9 +141,15 @@ def _pg_exec(args: list[str]) -> bool:
             return False
         names.add(key)
         rest = rest[2:]
-    if not rest or not _identity(rest[0]):
+    if not rest or not (token := _identity(rest[0])):
         return False
-    prefix = ["psql", "-h", "127.0.0.1", "-U", "postgres", "-d"]
+    prefix = ["psql", "-h", "127.0.0.1"]
+    if _POSTURE_TOKEN.fullmatch(token) and rest[4:6] == [
+        "-p",
+        str(POSTURE_PG_PORT),
+    ]:
+        prefix += ["-p", str(POSTURE_PG_PORT)]
+    prefix += ["-U", "postgres", "-d"]
     return rest[1:] == [
         *prefix,
         "clinic",
