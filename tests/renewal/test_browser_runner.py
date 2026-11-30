@@ -244,22 +244,45 @@ def test_ambient_owner_dsn_cannot_override_owned_provisioning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(
-        "CLINIC_RENEWAL_APP_DATABASE_URL",
-        "postgresql://clinic_owner:pw@127.0.0.1:55432/clinic",
-    )
+    variable = "CLINIC_RENEWAL_APP_DATABASE_URL"
+    ambient = "postgresql://clinic_owner:pw@127.0.0.1:55432/clinic"
+    monkeypatch.setenv(variable, ambient)
+    owned_port = 55433
+    observed: list[str] = []
 
-    granted = []
+    def fake_docker(*arguments: str, timeout: int = 60) -> str:
+        assert os.environ[variable] == ambient
+        if arguments[0] == "run":
+            assert arguments[arguments.index("--publish") + 1] == (
+                f"127.0.0.1:{owned_port}:5432/tcp"
+            )
+            observed.append("allocated")
+            return ALLOCATED_ID
+        return ""
 
-    def _observe() -> None:
-        assert "CLINIC_RENEWAL_APP_DATABASE_URL" not in os.environ
-        granted.append("owned allocator reached")
-        message = "stop after observing the allocator boundary"
+    def observe_migration(_repository: Path, dsn: str, _log: Path) -> None:
+        assert dsn.startswith("postgresql://clinic_owner:")
+        assert dsn.endswith(f"@127.0.0.1:{owned_port}/clinic")
+        observed.append("migrated")
+
+    def observe_serving(dsn: str) -> None:
+        assert dsn.startswith("postgresql://clinic_app:")
+        assert dsn.endswith(f"@127.0.0.1:{owned_port}/clinic")
+        observed.append("serving")
+        message = "stop before connecting to the synthetic serving target"
         raise IsolationError(message)
 
     monkeypatch.setattr(runner, "_resolve_browser", lambda _: "/synthetic-chrome")
     monkeypatch.setattr(runner, "_capture_source", lambda *_: ({}, "digest"))
-    monkeypatch.setattr(runner, "_provision_database", lambda *_: _observe())
+    monkeypatch.setattr(runner, "_unused_loopback_port", lambda: owned_port)
+    monkeypatch.setattr(
+        runner,
+        "_provision_database",
+        functools.partial(runner._provision_database, docker=fake_docker),
+    )
+    monkeypatch.setattr(runner, "_migrate", observe_migration)
+    monkeypatch.setattr(runner, "_seed", lambda *_: {})
+    monkeypatch.setattr(runner, "_require_app_role", observe_serving)
     assert (
         runner.main(
             [
@@ -272,7 +295,8 @@ def test_ambient_owner_dsn_cannot_override_owned_provisioning(
         )
         == 2
     )
-    assert granted == ["owned allocator reached"]
+    assert observed == ["allocated", "migrated", "serving"]
+    assert os.environ[variable] == ambient
 
 
 def test_missing_browser_is_rejected(
