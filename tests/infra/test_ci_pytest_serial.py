@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, cast
 
@@ -42,6 +43,10 @@ def test_marked(value):
 def test_fixture():
     pass
 """
+
+# Same registered synthetic CPF as the R9f review and the patients create test.
+REGISTERED_CPF = "52998224725"
+CNS_CONTROL = "1" + "0" * (CNS_LENGTH - 1)
 
 
 @pytest.fixture
@@ -253,8 +258,6 @@ def test_artifact_gate_rejects_a_planted_identifier(tmp_path: Path, sink: str) -
 def test_stored_identifier_shapes_are_refused(
     tmp_path: Path, length: int, form: str, sink: str
 ) -> None:
-    import json  # noqa: PLC0415 - local to the hostile artifact fixture
-
     assert {CPF_LENGTH, CNS_LENGTH} == IDENTIFIER_LENGTHS
     # Construct a checksum-valid synthetic CPF without storing an identifier literal.
     base = "".join(str(i) for i in range(1, 10))
@@ -284,6 +287,72 @@ def test_stored_identifier_shapes_are_refused(
             ET.ElementTree(suite).write(tmp_path / "memory.xml", encoding="utf-8")
     with pytest.raises(IsolationError, match="unsafe artifact"):
         inspect_artifacts(tmp_path)
+
+
+def test_allowed_evidence_fields_are_scanned(tmp_path: Path) -> None:
+    evidence = tmp_path / "evidence"
+    cohort = evidence / "query-before"
+    cohort.mkdir(parents=True)
+    render = evidence / "render.json"
+    render.write_text('{"arm":"clean","renders":27724}\n')
+    case = "sha256-" + "a" * 64
+    reference = serial.Census("reference", None)
+    reference.items["memory"] = [f"tests/test_memory.py::{case}"]
+    memory = serial.Census("memory", reference.items)
+    memory.items = reference.items
+    _write(cohort, reference, reports={})
+    _write(cohort, memory, reports={reference.items["memory"][0]: serial.REPORTS})
+    suite = ET.Element(
+        "testsuite", tests="1", errors="0", failures="0", skipped="0", time="1.23"
+    )
+    testcase = ET.SubElement(suite, "testcase", name=case, time="0.01")
+    properties = ET.SubElement(testcase, "properties")
+    route = ET.SubElement(
+        properties,
+        "property",
+        name="resolved_requests",
+        value='{"config.urls:view":200}',
+    )
+    junit = cohort / "memory.xml"
+    junit.write_bytes(ET.tostring(suite))
+    assert serial.verify(cohort, "test-selectors") == {"memory": 1, "broker": 0}
+    inspect_artifacts(evidence)
+
+    for kind, stored, typed in (
+        ("cpf", REGISTERED_CPF, "529  982  247  25"),
+        ("cns", CNS_CONTROL, "100  0000  0000  0000"),
+    ):
+        assert normalize_identifier(kind, typed) == stored
+        bytea = "\\x" + stored.encode().hex()
+        for field in ("arm", "renders"):
+            for plant in (stored, typed, bytea):
+                before = render.read_bytes()
+                fields = json.loads(before)
+                fields[field] = (
+                    int(plant)
+                    if field == "renders" and plant.isdecimal()
+                    else f"{plant} 7"
+                )
+                render.write_text(json.dumps(fields))
+                with pytest.raises(IsolationError, match="unsafe artifact"):
+                    inspect_artifacts(evidence)
+                render.write_bytes(before)
+        for node, key, plant in (
+            (suite, "time", f"1.{stored}"),
+            (testcase, "time", f"0.{stored}"),
+            (testcase, "time", typed),
+            (testcase, "time", bytea),
+            (route, "value", json.dumps({f"config.urls:view/{stored}": 200})),
+        ):
+            old = node.attrib[key]
+            node.set(key, plant)
+            junit.write_bytes(ET.tostring(suite))
+            with pytest.raises(IsolationError, match="unsafe artifact"):
+                serial.verify(cohort, "test-selectors")
+            with pytest.raises(IsolationError, match="unsafe artifact"):
+                inspect_artifacts(evidence)
+            node.set(key, old)
+            junit.write_bytes(ET.tostring(suite))
 
 
 @pytest.mark.parametrize("form", ["bare", "typed", "bytea", "shapeless"])

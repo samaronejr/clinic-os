@@ -18,8 +18,13 @@ CASE: Final = re.compile(r"sha256-[a-f0-9]{64}")
 _RAW_ID: Final = re.compile(r"\btest_[A-Za-z0-9_]+\[")
 _FIXTURE_LABEL: Final = re.compile(r"(?i)\b(?:sint[eé]tic[oa]|synthetic)[-_][0-9]+\b")
 IDENTIFIER_LENGTHS: Final = frozenset({11, 15})
-_DIGIT_CHAIN: Final = re.compile(
-    r"(?<![A-Za-z0-9])[0-9]+(?:[. /-][0-9]+)*(?![A-Za-z0-9])"
+_STORED_SHAPE: Final = re.compile(
+    r"(?<![A-Za-z0-9])(?:"
+    + "|".join(
+        rf"(?:[0-9][\s./-]*){{{length - 1}}}[0-9]"
+        for length in sorted(IDENTIFIER_LENGTHS)
+    )
+    + r")(?![A-Za-z0-9])"
 )
 _PHASE_LINE: Final = re.compile(
     r"ci-pytest census (?:reference|memory|broker): exit=[0-5]\n"
@@ -72,16 +77,15 @@ def _fail() -> Never:
     raise IsolationError(message)
 
 
-def _text(value: str) -> None:
+def inspect_text(value: str) -> None:
+    """Scan complete evidence text and each of its decoded forms."""
     for _ in range(10):
+        # Search from every numeric boundary, not just the start of the
+        # maximal chain: a nearby number or decimal point is not a shield.
         if (
             _RAW_ID.search(value)
             or _FIXTURE_LABEL.search(value)
-            or any(
-                sum(character.isdecimal() for character in chain.group())
-                in IDENTIFIER_LENGTHS
-                for chain in _DIGIT_CHAIN.finditer(value)
-            )
+            or _STORED_SHAPE.search(value)
         ):
             _fail()
         decoded = _ESCAPE.sub(_unescape, html.unescape(unquote(value)))
@@ -98,15 +102,20 @@ def _unescape(match: re.Match[str]) -> str:
     payload = token[2:]
     if len(payload) % 2:
         return token
-    return bytes.fromhex(payload).decode("utf-8", errors="replace")
+    decoded = bytes.fromhex(payload).decode("utf-8", errors="replace")
+    # A bytea marker is itself a boundary, even when the next decoded pass
+    # joins the digits directly to adjacent label text.
+    if _STORED_SHAPE.search(decoded):
+        _fail()
+    return decoded
 
 
 def _json(value: object) -> None:
     if isinstance(value, str):
-        _text(value)
+        inspect_text(value)
     elif isinstance(value, dict):
         for key, field in value.items():
-            _text(key)
+            inspect_text(key)
             _json(field)
     elif isinstance(value, list):
         for field in value:
@@ -141,8 +150,8 @@ def _inspect_xml(text: str) -> None:
         if node.tag == "testcase" and not CASE.fullmatch(node.attrib["name"]):
             _fail()
         for key, value in node.attrib.items():
-            _text(key)
-            _text(value)
+            inspect_text(key)
+            inspect_text(value)
         if node.tag == "property" and not _property_is_safe(
             node.attrib["name"], node.attrib["value"]
         ):
@@ -155,7 +164,7 @@ def _inspect_file(path: Path) -> None:
     text = path.read_bytes().decode("utf-8")
     if "\0" in text or (path.suffix == ".log" and not _PHASE_LINE.fullmatch(text)):
         _fail()
-    _text(text)
+    inspect_text(text)
     if path.suffix == ".json":
         _json(json.loads(text))
     elif path.suffix == ".xml":
@@ -173,7 +182,7 @@ def inspect_artifacts(root: Path) -> None:
             _fail()
         for directory, dirs, files in os.walk(root, onerror=_walk_error):
             for name in [*dirs, *files]:
-                _text(name)
+                inspect_text(name)
                 if (Path(directory) / name).is_symlink():
                     _fail()
             for name in files:
@@ -249,7 +258,7 @@ def _case(suite: ET.Element, case: ET.Element, node: str, identity: str) -> None
     if props:
         prop_node = ET.SubElement(safe, "properties")
         for key, value in props:
-            _text(value)
+            inspect_text(value)
             ET.SubElement(prop_node, "property", name=key, value=value)
     for tag in ("failure", "error", "skipped"):
         if case.find(tag) is not None:
