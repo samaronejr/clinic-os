@@ -7,9 +7,16 @@ root=$1; subject=$2; tools=$3; mode=$4
 [[ $mode = --stop-before-sc5 || $mode = --release ]]
 [[ $subject =~ ^[0-9a-f]{40}$ && $tools =~ ^[0-9a-f]{40}$ ]]
 [[ $root = /* && $(realpath -m -- "$root") = "$root" && ! -e $root && ! -L $root ]]
-[[ $(git rev-parse HEAD) = "$subject" && -z $(git status --porcelain) ]]
-[[ $(git rev-parse "$tools^") = "$subject" && $(git cat-file -t "$tools") = commit ]]
+head=$(git rev-parse HEAD)
+dirty=$(git status --porcelain)
+[[ $head = "$subject" && -z $dirty ]]
 rel=.omo/evidence/clinic-ops-premium-intelligence/kek-consult/r4j-seal
+[[ $(git cat-file -t "$tools") = commit ]]
+[[ $(git rev-list --parents -n 1 "$tools") = "$tools $subject" ]]
+if ! git diff --quiet "$subject" "$tools" -- . ":(top,exclude)$rel/"; then
+  echo 'refusing a controller commit with changes outside the evidence directory' >&2
+  exit 1
+fi
 mkdir -m 700 -- "$root" "$root/controller"
 git ls-tree -z "$tools:$rel" |
   while IFS= read -r -d '' entry; do
