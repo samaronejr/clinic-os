@@ -1463,6 +1463,23 @@ def test_webhook_endpoint_needs_no_session_and_answers_the_handshake(
     )
 
 
+def _statements(sql: str, params: list[str]) -> list[tuple[str, list[str]]]:
+    """Split ``;``-joined statements, each with its own placeholder values.
+
+    Server-side binding sends one statement per bind; the statements still run
+    in order inside the caller's one transaction.
+    """
+    statements: list[tuple[str, list[str]]] = []
+    offset = 0
+    for part in sql.split(";"):
+        if part.strip():
+            count = part.count("%s")
+            statements.append((part, params[offset : offset + count]))
+            offset += count
+    assert offset == len(params)
+    return statements
+
+
 def _forge(tenant: UUID, sql: str, params: list[str], *, lock: bool = False) -> str:
     """Run one write as the runtime role (or the lock session); name its refusal."""
     alias = "locks" if lock else "default"
@@ -1474,7 +1491,8 @@ def _forge(tenant: UUID, sql: str, params: list[str], *, lock: bool = False) -> 
             )
             if not lock:
                 cursor.execute("SET LOCAL ROLE clinic_app")
-            cursor.execute(sql, params)
+            for statement, values in _statements(sql, params):
+                cursor.execute(statement, values)
     except DatabaseError as refused:
         diag = getattr(refused.__cause__, "diag", None)
         return str(
@@ -1766,7 +1784,8 @@ def _value(tenant: UUID, sql: str, params: list[str], *, lock: bool = False) -> 
         )
         if not lock:
             cursor.execute("SET LOCAL ROLE clinic_app")
-        cursor.execute(sql, params)
+        for statement, values in _statements(sql, params):
+            cursor.execute(statement, values)
         return cursor.fetchone()[0]
 
 
