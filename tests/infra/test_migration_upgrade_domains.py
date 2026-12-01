@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, cast
+from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 import psycopg
@@ -16,10 +17,9 @@ from ops.testing import migration_upgrade_stages as stages
 from ops.testing.migration_upgrade_witness import super_dsn
 from psycopg import sql
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 Node = tuple[str, str]
+# The CI upgrade gate's base (origin/main); its first-party graph is pinned.
+UPGRADE_BASE = "b39ae436590c8a9c00ad8fc93d619875d1822827"
 
 
 def _loader() -> MigrationLoader:
@@ -59,6 +59,37 @@ def test_blank_database_is_refused() -> None:
 def test_fully_migrated_base_adds_no_model() -> None:
     loader = _loader()
     assert stages.new_models(loader, loader.graph.nodes) == {}
+
+
+def test_every_model_new_since_the_upgrade_base_has_a_seed() -> None:
+    """The stager refuses a new model without an entry; find that before the gate.
+
+    The registry has no skip list: a model whose rows only product code writes
+    is covered explicitly by ``Seed(adopt=...)`` naming that writer.
+    """
+    pinned = json.loads(
+        Path(__file__)
+        .with_name("migration_sql_at_4f8d2454.json")
+        .read_text(encoding="utf-8")
+    )
+    assert pinned["schema_base"] == UPGRADE_BASE
+    legacy = set(pinned["legacy"])
+    loader = _loader()
+    base = [
+        node
+        for node in loader.graph.nodes
+        if not type(loader.graph.nodes[node]).__module__.startswith("apps.")
+        or ".".join(node) in legacy
+    ]
+    assert legacy <= {".".join(node) for node in base}
+    new = stages.new_models(loader, base)
+    assert new
+    missing = sorted(
+        label
+        for label in new
+        if label.split(".")[1] not in domains.DOMAIN_SEEDS.get(new[label], {})
+    )
+    assert missing == [], f"new models without a DOMAIN_SEEDS entry: {missing}"
 
 
 def test_every_registry_entry_names_a_concrete_leaf_model() -> None:

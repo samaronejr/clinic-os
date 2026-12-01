@@ -464,6 +464,11 @@ def _ai_call(purpose: str, name: str, method: str) -> tuple[tuple[str, Seed], ..
     )
 
 
+FINANCE_SESSION_KEY: Final = sha256(b"synthetic-upgrade-finance-session").digest()
+# billing_finance_session: the owner's step-up-verified session digest.
+FINANCE_SETTINGS: Final = (
+    ("app.current_finance_session", "=" + FINANCE_SESSION_KEY.hex()),
+)
 IMPORT_SESSION_KEY: Final = sha256(b"synthetic-upgrade-import-session").digest()
 IMPORT_SETTINGS_MAP: Final = {"app.current_import_session": IMPORT_SESSION_KEY.hex()}
 IMPORT_SETTINGS: Final = (
@@ -921,6 +926,7 @@ LOAD_ROLES: Final[dict[str, str]] = {
     "billing.PspReceipt": "clinic_app",
     "billing.Refund": "clinic_app",
     "billing.SettlementAllocation": "clinic_resolver",
+    "billing.TransferConfirmation": "clinic_resolver",
     "identity.SavedView": "clinic_app",
     "identity.TotpSecret": "clinic_resolver",
     "identity.UserPreference": "clinic_app",
@@ -3821,7 +3827,10 @@ BILLING: Final[dict[str, Seed]] = {
     "SettlementAllocation": Seed(
         _rows({"amount_minor": 5000, "repasse_minor": 0, "repasse_side": "credit"})
     ),
-    # Part of the allocated payment is refunded against that allocation.
+    # Part of the allocated payment is refunded against that allocation. A
+    # second refund is approved, sent and confirmed with the bank's transfer
+    # line under the owner's financial step-up: the guard posts its
+    # refund_confirmed entry, so billing.0015's backfill binds that line.
     "Refund": Seed(
         lambda c: (
             {
@@ -3830,8 +3839,35 @@ BILLING: Final[dict[str, Seed]] = {
                 "allocation_id": c.ref("billing.SettlementAllocation"),
                 "requested_by_id": c.owner,
             },
+            {
+                "amount_minor": 500,
+                "kind": "refund",
+                "allocation_id": c.ref("billing.SettlementAllocation"),
+                "requested_by_id": c.owner,
+            },
         ),
         after=("billing.SettlementAllocation",),
+        settings=FINANCE_SETTINGS,
+        support=(_owner_session("finance-session", FINANCE_SESSION_KEY),),
+        updates=(
+            *(
+                (
+                    "billing.Refund",
+                    _move(lambda c: c.ref("billing.Refund", 1), state=state),
+                )
+                for state in ("approved", "sending")
+            ),
+            (
+                "billing.Refund",
+                lambda c: (
+                    c.ref("billing.Refund", 1),
+                    {
+                        "state": "confirmed",
+                        "evidence_reference": c.key("refund-transfer-line"),
+                    },
+                ),
+            ),
+        ),
     ),
     "Payout": Seed(
         lambda c: (
@@ -3842,6 +3878,9 @@ BILLING: Final[dict[str, Seed]] = {
             },
         ),
         after=("billing.JournalLine",),
+    ),
+    "TransferConfirmation": Seed(
+        adopt="0015 backfills the confirmed refund's posted transfer line"
     ),
     # Opened at the front desk with the (empty) petty cash counted exactly.
     "CashSession": Seed(
