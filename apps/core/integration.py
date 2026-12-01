@@ -66,6 +66,7 @@ from django.db import (
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.ai import request_scope
 from apps.audit.events import build_integration_audit_event
 from apps.audit.services import record_event
 from apps.comms.adapters import (
@@ -1427,7 +1428,10 @@ def _prepare_with_authority(
         raise _ClinicAuthorityRevokedError
     if not _subject_eligible(scope):
         raise _SubjectIneligibleError
-    return adapter.prepare(_operation_for_prepare(scope))
+    with request_scope.preparation(
+        scope.clinic_id, scope.operation_id, inference=adapter.provider == "ai_gateway"
+    ):
+        return adapter.prepare(_operation_for_prepare(scope))
 
 
 def _send_claimed(scope: OperationScope, provider: str) -> ExecutionResult:

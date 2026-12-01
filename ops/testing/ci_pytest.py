@@ -140,6 +140,11 @@ def coverage_targets() -> tuple[str, ...]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run collect, parallel and serial phases; return the job's exit code."""
+    release_args = sys.argv[1:] if argv is None else argv
+    if release_args and release_args[0] == "--serial-census":
+        from ops.testing.ci_pytest_serial import main as serial_census  # noqa: PLC0415
+
+        return serial_census(release_args[1:])
     arguments = _parse(sys.argv[1:] if argv is None else argv)
     work_root = Path(arguments.work_root)
     if not work_root.is_absolute():

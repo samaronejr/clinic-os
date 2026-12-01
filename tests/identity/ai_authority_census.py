@@ -5,21 +5,35 @@ from __future__ import annotations
 import time
 from contextlib import contextmanager
 from functools import partial
+from hashlib import sha256
 from secrets import token_urlsafe
 from typing import TYPE_CHECKING, Protocol
 from uuid import uuid4
 
 import psycopg
+import pytest
+from apps.ai import request_scope
+from apps.ai.action_contracts import ActionAccessDeniedError
+from apps.ai.approvals import reject_action
+from apps.ai.contracts import GatewayAccessDeniedError, Purpose
+from apps.ai.models import ActionProposal, AIArtifact
+from apps.ai.pending_access import PendingReadOutsideVisibilityError, require_projection
+from apps.ai.pending_outputs import RenderSelection, ai_pending_visible, key
+from apps.ai.revenue_cycle import _reference
 from apps.identity import stepup
 from django.conf import settings
-from django.db import connections
+from django.db import connections, transaction
+from django.test import RequestFactory
+from django.urls import resolve, reverse
 from psycopg import sql
 
 from ai import (
+    source_visit_reads,
     test_agent_execution,
     test_agent_guards,
     test_brief,
     test_cancellation,
+    test_chart_consent,
     test_controls,
     test_decision_support,
     test_evaluation_authority,
@@ -28,27 +42,149 @@ from ai import (
     test_evaluation_runtime,
     test_extraction_rollout,
     test_gateway,
+    test_guide_consent,
+    test_manual_appeal,
+    test_pending_output_boundary,
     test_posture,
     test_revenue_rollout,
     test_rollout,
 )
 from ai.agent_support import agent_world
 from ai.brief_support import seeded
+from ai.chart_consent_support import accept_ai
 from ai.decision_support_helpers import enable, world_for
-from ai.revenue_support import revenue_world
-from billing.journal_support import finance_setup
+from ai.pending_display_support import withdraw
+from ai.revenue_support import request_and_collect, revenue_world
+from ai.test_revenue_cycle import proposal_for
+from billing.journal_support import finance_scope, finance_setup
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
-    import pytest
-
+    from ai.revenue_support import RevenueWorld
     from rbac_fixtures import RbacGraph
 
 
 class _ProofRecorder(Protocol):
     def run(self, label: str, oracle: Callable[[], None]) -> None: ...
+
+
+def _retained_finance_reference(world: RevenueWorld) -> None:
+    """The command cannot cite bytes it held before a committed withdrawal."""
+    setup = world.setup
+    patient, receipt = accept_ai(setup.graph, setup.appointment.enrollment_id)
+    review = request_and_collect(world)
+    assert review.output_id is not None
+    with finance_scope(setup):
+        held = AIArtifact.objects.get(pk=review.output_id)
+        citation = _reference(held)
+        assert citation["id"] == str(held.pk)
+        assert citation["content_sha256"] == sha256(held.content.encode()).hexdigest()
+        proposal = proposal_for(world, review)
+    with finance_scope(setup):
+        selector = key(proposal)
+        digest = proposal.digest
+        with transaction.atomic():
+            reject_action(
+                clinic_id=setup.clinic_id,
+                proposal_id=selector.pk,
+                expected_digest=digest,
+            )
+            with pytest.raises(PendingReadOutsideVisibilityError):
+                ActionProposal.objects.filter(pk=selector.pk, state="rejected").exists()
+
+            def rejected(batch: RenderSelection) -> bool:
+                checked = batch.get(selector)
+                return checked is not None and checked.record.state == "rejected"
+
+            assert ai_pending_visible((selector,), rejected, clinic_id=setup.clinic_id)
+            transaction.set_rollback(True)
+    withdraw(patient, receipt)
+    with finance_scope(setup):
+        assert not AIArtifact.objects.filter(pk=held.pk).exists()
+        with pytest.raises(GatewayAccessDeniedError):
+            _reference(held)
+        with pytest.raises(ActionAccessDeniedError):
+            reject_action(
+                clinic_id=setup.clinic_id,
+                proposal_id=proposal.pk,
+                expected_digest=proposal.digest,
+            )
+
+
+def _request_projection_admission() -> None:
+    clinic = uuid4()
+    request = RequestFactory().get(reverse("ai:care-coordination", args=[clinic]))
+    match = resolve(request.path_info)
+    request.resolver_match = match
+    with request_scope.restricted_scope() as unreviewed:
+        with pytest.raises(PendingReadOutsideVisibilityError):
+            require_projection()
+        assert unreviewed.refused
+    with request_scope.restricted_scope() as reviewed:
+        request_scope.bind_view(request, match.func, match.kwargs)
+        require_projection()
+        assert reviewed.clinic == clinic
+        # The matched callback admits only typed projections, not this
+        # arbitrary, unissued object, even inside the same clinic.
+        unissued = AIArtifact(pk=uuid4())
+        with pytest.raises(PendingReadOutsideVisibilityError):
+            _ = unissued.kind
+        assert reviewed.refused
+
+
+def exercise_pending_read_authority(
+    proofs: _ProofRecorder,
+    graph: Callable[[], RbacGraph],
+    patch: pytest.MonkeyPatch,
+    secret_root: Path,
+) -> None:
+    """Exercise the checked display and the independent command-side reselect."""
+    proofs.run(
+        "Request scope refuses unreviewed and unissued output",
+        _request_projection_admission,
+    )
+    with patch.context() as local:
+        local.setattr(settings, "INSURANCE_SYNTHETIC_ENABLED", True)
+        finance = finance_setup._get_wrapped_function()(graph())
+        proofs.run(
+            "Finance command cannot cite a withdrawn retained source",
+            partial(
+                _retained_finance_reference, revenue_world(finance, local, secret_root)
+            ),
+        )
+    with patch.context() as local:
+        proofs.run(
+            "Held extraction candidate cannot be projected after withdrawal",
+            partial(
+                test_pending_output_boundary.test_held_extraction_candidate_is_reselected_before_projection,
+                graph(),
+                local,
+            ),
+        )
+    with patch.context() as local:
+        proofs.run(
+            "Owned refused chart turn keeps manual fallback",
+            partial(
+                test_chart_consent.test_revocation_fences_queued_work_and_retained_output,
+                graph(),
+                local,
+                Purpose.BRIEF,
+                "retained",
+            ),
+        )
+    with patch.context() as local:
+        proofs.run(
+            "Staff preview withholds only after the care plan's own visit refuses",
+            partial(
+                source_visit_reads.care_source_visit,
+                graph(),
+                local,
+                secret_root,
+                "queue",
+            ),
+        )
 
 
 @contextmanager
@@ -86,6 +222,17 @@ def exercise_ai_authority(
     secret_root: Path,
 ) -> None:
     """Bind source candidates to executed scope, role, owner and transport checks."""
+    exercise_pending_read_authority(proofs, graph, patch, secret_root)
+    with patch.context() as local:
+        local.setattr(settings, "INSURANCE_SYNTHETIC_ENABLED", True)
+        finance = finance_setup._get_wrapped_function()(graph())
+        proofs.run(
+            "Finance guide consent: isolated bindings, withdrawal and replacement",
+            partial(
+                test_guide_consent.test_finance_guide_binding_is_one_bit_and_never_rebinds,
+                revenue_world(finance, local, secret_root),
+            ),
+        )
     with patch.context() as local:
         local.setattr(settings, "INSURANCE_SYNTHETIC_ENABLED", True)
         finance = finance_setup._get_wrapped_function()(graph())
@@ -98,6 +245,12 @@ def exercise_ai_authority(
                 local,
                 "advanced_stage",
                 native=False,
+            ),
+        )
+        proofs.run(
+            "Manual claim draft with AI off: scoped denial, idempotent, unsubmitted",
+            partial(
+                test_manual_appeal.test_manual_appeal_with_ai_off, revenue, "global"
             ),
         )
     with patch.context() as local:

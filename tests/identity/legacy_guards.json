@@ -183,16 +183,39 @@
       ]
     },
     {
-      "symbol": "apps.ai.artifacts.check_authority",
+      "symbol": "apps.ai.authorization._authorize_staff_input",
       "signals": [
         "denial",
-        "permission",
+        "permission"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.authorization._authorize_staff_input#cut1"
+      ],
+      "reason": "Current GUC actor, clinic and patient-scoped has_permission; BRIEF and DECISION_SUPPORT also recheck the pinned visit and current acceptance."
+    },
+    {
+      "symbol": "apps.ai.authorization._clinical_source",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.authorization._clinical_source#cut1"
+      ],
+      "reason": "After staff scope, the dispatcher binds the protected input to the actual visit or source plan and independently rechecks the patient's choices."
+    },
+    {
+      "symbol": "apps.ai.authorization.authorize_capability",
+      "signals": [
+        "denial",
         "scope_name"
       ],
       "kind": "direct",
       "probes": [
-        "apps.ai.artifacts.check_authority#cut1"
-      ]
+        "apps.ai.authorization.authorize_capability#cut1"
+      ],
+      "reason": "Chooses the staff permission boundary or the synthetic-only front desk message/session resolver; no caller-supplied actor or equivalent staff grant."
     },
     {
       "symbol": "apps.ai.artifacts.input_for",
@@ -206,14 +229,14 @@
       ]
     },
     {
-      "symbol": "apps.ai.artifacts.read_artifact",
+      "symbol": "apps.ai.artifacts.artifact_selector",
       "signals": [
         "actor",
         "denial"
       ],
       "kind": "direct",
       "probes": [
-        "apps.ai.artifacts.read_artifact#cut1"
+        "apps.ai.artifacts.artifact_selector#cut1"
       ]
     },
     {
@@ -239,24 +262,75 @@
       "reason": "Owner-connection benchmark lifecycle record, not a staff-role grant. The entry directly checks the executable database-role guard before any write; the owner-only refusal and that selection records never approve are covered by tests/ai/test_benchmark_report.py."
     },
     {
-      "symbol": "apps.ai.brief.display_brief",
+      "symbol": "apps.ai.brief.prepare_chart_turn",
       "signals": [
         "actor",
         "denial"
       ],
       "kind": "direct",
       "probes": [
-        "apps.ai.brief.display_brief#cut1"
+        "apps.ai.brief.prepare_chart_turn#cut1"
       ]
     },
     {
-      "symbol": "apps.ai.brief.request_brief",
+      "symbol": "apps.ai.brief._admit",
       "signals": [
         "actor"
       ],
       "kind": "direct",
       "probes": [
-        "apps.ai.brief.request_brief#cut1"
+        "apps.ai.brief._admit#cut1"
+      ]
+    },
+    {
+      "symbol": "apps.ai.brief_views._selected_visit",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.brief_views._selected_visit#cut1"
+      ]
+    },
+    {
+      "symbol": "apps.ai.chart_authority.visit_permission",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.chart_authority.visit_permission#cut1"
+      ]
+    },
+    {
+      "symbol": "apps.ai.chart_authority.recheck_chart_permission",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.chart_authority.recheck_chart_permission#cut1"
+      ]
+    },
+    {
+      "symbol": "apps.ai.manual_claims.manual_claims",
+      "signals": [
+        "decorator"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.manual_claims.manual_claims#cut1"
+      ],
+      "reason": "Privileged TOTP plus current tiss.read/tiss.manage; reads only the clinic's actual guide/glosa, writes an unsubmitted appeal through the insurance guard, and never calls AI or submits a guide."
+    },
+    {
+      "symbol": "apps.ai.authorization._authorize_message",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.authorization._authorize_message#cut1"
       ]
     },
     {
@@ -313,7 +387,7 @@
         "apps.workflows.care.access.load_plan",
         "apps.workflows.care.access.require_clinician",
         "apps.ehr.services.view_version",
-        "apps.ai.artifacts.check_authority",
+        "apps.ai.authorization.authorize_capability",
         "apps.ai.services.invoke"
       ],
       "reason": "Only the plan's clinician asks: care plan visibility, patient-scoped clinical.write, the EHR version reader and the governed gateway admission decide; the actor id only names the requester."
@@ -373,7 +447,7 @@
       "enforced_by": [
         "clinic_app.has_permission"
       ],
-      "reason": "Admits Automations staff or physicians (automation.propose_clinical) through has_permission; rows stay bounded by the care proposal policy."
+      "reason": "Admits Automations staff or physicians (automation.propose_clinical) through has_permission; pending items are rendered only from the response's visibility batch."
     },
     {
       "symbol": "apps.ai.care_views._plans",
@@ -382,9 +456,10 @@
       ],
       "kind": "delegated",
       "enforced_by": [
-        "apps.identity.current_context.current_actor_id"
+        "apps.identity.current_context.current_actor_id",
+        "clinic_app.has_permission"
       ],
-      "reason": "Lists only the actor's own active plans; care plan row security (tasks.view through has_permission) decides visibility."
+      "reason": "Lists the actor's active plans. Pending bundle visibility also calls the current patient-choice reader, whose staff permission gate delegates to has_permission. This stage returns only selectors, not pending fields."
     },
     {
       "symbol": "apps.ai.care_views.care_coordination",
@@ -453,7 +528,7 @@
       ]
     },
     {
-      "symbol": "apps.ai.decision_support.display_decision_support",
+      "symbol": "apps.ai.decision_support.prepare_decision_support",
       "signals": [
         "actor",
         "denial"
@@ -461,7 +536,7 @@
       "kind": "direct",
       "observe": true,
       "probes": [
-        "apps.ai.decision_support.display_decision_support#cut1"
+        "apps.ai.decision_support.prepare_decision_support#cut1"
       ]
     },
     {
@@ -539,9 +614,13 @@
     },
     {
       "symbol": "apps.ai.evaluation.runner.score_run",
-      "signals": ["authentication"],
+      "signals": [
+        "authentication"
+      ],
       "kind": "delegated",
-      "enforced_by": ["apps.identity.management.base.assert_owner_database_role"],
+      "enforced_by": [
+        "apps.identity.management.base.assert_owner_database_role"
+      ],
       "reason": "Only the owner database scorer can compute and commit exact observations; runtime is refused before scoring or issuing. Covered by tests/ai/test_native_score_receipts.py."
     },
     {
@@ -684,7 +763,7 @@
         "clinic_app.has_permission",
         "apps.orders.access.require_version",
         "apps.ehr.attachments.authorize_attachment_encounter",
-        "apps.ai.artifacts.read_artifact"
+        "apps.ai.artifacts.artifact_selector"
       ],
       "reason": "Collection requires current source authority and the gateway artifact reader. Parser, expiry and duplicate collection constraints never supply staff authority."
     },
@@ -727,7 +806,7 @@
         "clinic_app.has_permission",
         "apps.orders.access.require_version",
         "apps.ehr.attachments.authorize_attachment_encounter",
-        "apps.ai.artifacts.check_authority",
+        "apps.ai.authorization.authorize_capability",
         "apps.ai.services.invoke"
       ],
       "reason": "Admission uses current domain source authority and the existing patient-bound, current-human gateway admission; no new machine or role bypass is introduced."
@@ -743,8 +822,8 @@
         "clinic_app.has_permission",
         "apps.orders.access.require_version",
         "apps.ehr.attachments.authorize_attachment_encounter",
-        "apps.ai.artifacts.check_authority",
-        "apps.ai.artifacts.read_artifact",
+        "apps.ai.authorization.authorize_capability",
+        "apps.ai.artifacts.artifact_selector",
         "apps.ai.services.invoke"
       ],
       "reason": "Native actions invoke the same patient-scoped extraction commands. Posted job/candidate linkage is a domain binding and never grants staff access."
@@ -760,8 +839,8 @@
         "clinic_app.has_permission",
         "apps.orders.access.require_version",
         "apps.ehr.attachments.authorize_attachment_encounter",
-        "apps.ai.artifacts.check_authority",
-        "apps.ai.artifacts.read_artifact",
+        "apps.ai.authorization.authorize_capability",
+        "apps.ai.artifacts.artifact_selector",
         "apps.ai.services.invoke"
       ],
       "reason": "The existing TOTP decorator and the reachable clinic-scoped native command boundary enforce staff access."
@@ -865,28 +944,6 @@
         "apps.ai.effects.check_invocation#cut1"
       ],
       "reason": "Executed retained-output and gateway witnesses recheck exact clinic, current source identity, original stage authority and kill switches; native source receipts cannot give retained output a later permission."
-    },
-    {
-      "symbol": "apps.ai.front_desk._authorize",
-      "signals": [
-        "resolver"
-      ],
-      "kind": "direct",
-      "probes": [
-        "apps.ai.front_desk._authorize#cut1"
-      ],
-      "reason": "Authenticates fresh source evidence for the pinned clinic permission and transaction through the native resolver; signed inbound, portal, native refusal and kill/replay witnesses execute this boundary."
-    },
-    {
-      "symbol": "apps.ai.front_desk._enqueue",
-      "signals": [
-        "resolver"
-      ],
-      "kind": "direct",
-      "probes": [
-        "apps.ai.front_desk._enqueue#cut1"
-      ],
-      "reason": "Binds a stored inbound message to its current clinic evaluation permission through authenticated source evidence; the owning signed provider or verified portal session is rechecked in PostgreSQL."
     },
     {
       "symbol": "apps.ai.front_desk._propose",
@@ -1172,10 +1229,10 @@
       ],
       "kind": "delegated",
       "enforced_by": [
-        "apps.ai.artifacts.input_for",
-        "apps.ai.artifacts.read_artifact"
+        "apps.ai.effects.check_invocation",
+        "apps.ai.revenue_sources._guide_context"
       ],
-      "reason": "AI-06 delegates to these existing executable authority boundaries; exact-clinic finance and requester/source rechecks run before disclosure or effect."
+      "reason": "The retained-output helper verifies the invocation, checks the exact guide and original input, and returns the authorized context before _ready validates the model reply."
     },
     {
       "symbol": "apps.ai.revenue_cycle.check_revenue_sources",
@@ -1189,7 +1246,7 @@
       "reason": "AI-06 admission, approval and execution recheck the caller's exact-clinic automation.finance through require_permission; ai.0011 enforces the same rule in PostgreSQL."
     },
     {
-      "symbol": "apps.ai.revenue_cycle.collect_revenue_cycle",
+      "symbol": "apps.ai.revenue_cycle.prepare_revenue_review",
       "signals": [
         "actor",
         "denial"
@@ -1197,9 +1254,9 @@
       "kind": "delegated",
       "enforced_by": [
         "apps.insurance.access.authority",
-        "apps.ai.artifacts.read_artifact"
+        "apps.ai.revenue_sources._guide_context"
       ],
-      "reason": "AI-06 delegates to these existing executable authority boundaries; exact-clinic finance and requester/source rechecks run before disclosure or effect."
+      "reason": "The review resolves only the Finance requester's own invocation and requires the currently authorized guide and original protected input. The reply itself is projected only from the response's checked artifact."
     },
     {
       "symbol": "apps.ai.revenue_cycle.request_revenue_cycle",
@@ -1208,19 +1265,19 @@
       ],
       "kind": "delegated",
       "enforced_by": [
-        "apps.ai.artifacts.check_authority",
+        "apps.ai.authorization.authorize_capability",
         "apps.ai.services.invoke"
       ],
       "reason": "AI-06 delegates to these existing executable authority boundaries; exact-clinic finance and requester/source rechecks run before disclosure or effect."
     },
     {
-      "symbol": "apps.ai.revenue_sources.recheck_context",
+      "symbol": "apps.ai.revenue_sources.recheck_pending_context",
       "signals": [
         "denial"
       ],
       "kind": "delegated",
       "enforced_by": [
-        "apps.insurance.access.authority"
+        "apps.ai.revenue_sources._guide_context"
       ],
       "reason": "AI-06 delegates to these existing executable authority boundaries; exact-clinic finance and requester/source rechecks run before disclosure or effect."
     },
@@ -1237,16 +1294,15 @@
       "reason": "AI-06 delegates to these existing executable authority boundaries; exact-clinic finance and requester/source rechecks run before disclosure or effect."
     },
     {
-      "symbol": "apps.ai.revenue_sources.retrieve_context",
+      "symbol": "apps.ai.revenue_sources._guide_context",
       "signals": [
-        "denial"
+        "denial",
+        "resolver"
       ],
-      "kind": "delegated",
-      "enforced_by": [
-        "apps.insurance.access.authority",
-        "apps.billing.security.financial_actor"
-      ],
-      "reason": "AI-06 delegates to these existing executable authority boundaries; exact-clinic finance and requester/source rechecks run before disclosure or effect."
+      "kind": "direct",
+      "probes": [
+        "apps.ai.revenue_sources._guide_context#cut1"
+      ]
     },
     {
       "symbol": "apps.ai.revenue_views._command",
@@ -1268,9 +1324,9 @@
       ],
       "kind": "delegated",
       "enforced_by": [
-        "apps.ai.artifacts.read_artifact"
+        "apps.ai.revenue_sources._guide_context"
       ],
-      "reason": "AI-06 delegates to these existing executable authority boundaries; exact-clinic finance and requester/source rechecks run before disclosure or effect."
+      "reason": "After selecting a revenue proposal's output this preview delegates to prepare_revenue_review; the guide and original-input scope gate precedes rendering the reply."
     },
     {
       "symbol": "apps.ai.revenue_views.revenue_cycle_page",
@@ -1317,7 +1373,7 @@
       ]
     },
     {
-      "symbol": "apps.analytics.analyst.display_proposal",
+      "symbol": "apps.analytics.analyst.prepare_proposal",
       "signals": [
         "denial"
       ],
@@ -2379,8 +2435,11 @@
       "signals": [
         "denial"
       ],
-      "kind": "data_operation",
-      "reason": "Locks a proposed suggestion in the clinic; unknown, foreign and already-decided suggestions raise the shared inbox denial. Every caller then decides authority through _conversation before any write (use_suggestion through send_message, discard_suggestion directly), inside the same transaction, so the lookup grants nothing."
+      "kind": "delegated",
+      "enforced_by": [
+        "apps.ai.pending_outputs.decisions_visible"
+      ],
+      "reason": "A locked, proposed suggestion must pass the executable original-choice decision in the caller's clinic and transaction; its use or discard still requires ordinary conversation authority."
     },
     {
       "symbol": "apps.comms.views.reminders_view",
@@ -8846,6 +8905,28 @@
       "reason": "The executed census enters this actual callable on populated native coverage and verifies assigned active admission, another actor, another tenant, inactive assignment and unknown-record refusal under clinic_app. No staff-independence exemption is claimed."
     },
     {
+      "symbol": "apps.scribe.transcripts.finalize_transcript",
+      "signals": [
+        "denial"
+      ],
+      "kind": "delegated",
+      "enforced_by": [
+        "apps.scribe.authority.recording_scope"
+      ],
+      "reason": "Finalization authorizes the exact recording before locking it, then rechecks the original patient choices before any unreviewed segment can become a clinician record."
+    },
+    {
+      "symbol": "apps.scribe.transcripts.review_segment",
+      "signals": [
+        "denial"
+      ],
+      "kind": "delegated",
+      "enforced_by": [
+        "apps.scribe.authority.recording_scope"
+      ],
+      "reason": "Recording scope precedes work on a segment. A segment hidden by the read-time patient choice cannot be accepted or returned by relabel/correct."
+    },
+    {
       "symbol": "apps.scribe.views.capture_chunk",
       "signals": [
         "decorator"
@@ -10350,19 +10431,19 @@
       ]
     },
     {
-      "symbol": "apps.interop.export_builder._page",
+      "symbol": "apps.interop.export_builder._write_pages",
       "signals": [
-        "resolver",
         "tenant_boundary"
       ],
       "kind": "direct",
       "probes": [
-        "apps.interop.export_builder._page#cut1"
+        "apps.interop.export_builder._write_pages#cut1"
       ]
     },
     {
       "symbol": "apps.interop.export_builder._store",
       "signals": [
+        "resolver",
         "tenant_boundary"
       ],
       "kind": "direct",
@@ -10790,6 +10871,246 @@
       "reason": "Requester-bound exact-clinic output selection retains existing RLS and Finance authority, then delegates original permission and current governed-source authentication to check_invocation before new or idempotent proposal admission."
     },
     {
+      "symbol": "apps.ai.care_views._preview",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.care_views._preview#cut1"
+      ],
+      "reason": "A named proof drives real staff preview: once the pending set is hidden, neither a withheld nor an unknown key yields an actionable preview."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.archive_current",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.pending_outputs.archive_current#cut1"
+      ],
+      "reason": "The ordinary part download verifies the immutable archive dependency receipt through the manager-scoped SQL resolver."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs._export_page",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "direct",
+      "reason": "A fresh authorized archive exercises the set-returning function and the closed per-row consent decision before any bytes are serialized.",
+      "probes": [
+        "apps.ai.pending_outputs._export_page#cut1"
+      ]
+    },
+    {
+      "symbol": "apps.ai.pending_access._command_record",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.pending_access._command_record#cut1"
+      ],
+      "reason": "The Finance decision oracle observes the post-lock command instance refresh under its real clinic and RLS scope, rejects an independent manager read, and verifies the actual decision through the typed projection."
+    },
+    {
+      "symbol": "apps.ai.pending_access.require_projection",
+      "signals": [
+        "scope_name"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.pending_access.require_projection#cut1"
+      ],
+      "reason": "The executed request projection oracle checks an unreviewed refusal, admission by the actual resolved clinic review callback, and denial of an unissued record."
+    },
+    {
+      "symbol": "apps.ai.request_scope.restricted_scope",
+      "signals": [
+        "scope_name"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.request_scope.restricted_scope#cut1"
+      ],
+      "reason": "The executed oracle enters new real request scopes, verifies denial sticks to the affected scope, then proves independent review admission is not raw row authority."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.install_pending_access",
+      "signals": [
+        "scope_name"
+      ],
+      "kind": "data_operation",
+      "reason": "Startup registration derives descriptors and database hooks from the live model registry; it issues no query or runtime row authority. Access itself is independently exercised by the fenced mutation and command oracles."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.decisions_visible",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.pending_outputs.decisions_visible#cut1"
+      ],
+      "reason": "A real decision takes the shared clinic choice fence and rechecks the original table and row through ai_pending_visible on the acting connection before committing a vote, review or effect."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.reselect",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.pending_outputs.reselect#cut1"
+      ],
+      "reason": "An authorized Finance or care caller must re-read a retained instance under FORCE RLS before serializing its fields."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.withheld_artifact",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.pending_outputs.withheld_artifact#cut1"
+      ],
+      "reason": "An owned, refused turn is distinguished from a foreign key only after purpose, actor, current professional, visit and session checks."
+    },
+    {
+      "symbol": "apps.ai.agent_presenter.present_proposal",
+      "signals": [
+        "denial"
+      ],
+      "kind": "presentation",
+      "reason": "Rejects anything but a VisiblePending handle. Fields are read only inside the issuing frame, or after a fresh re-check under the caller's own RLS scope."
+    },
+    {
+      "symbol": "apps.ai.artifacts.artifact_content",
+      "signals": [
+        "denial"
+      ],
+      "kind": "data_operation",
+      "reason": "Rejects an expired or purged artifact issued by the current visibility frame; selection authority is artifact_selector and the frame's FORCE RLS SELECT."
+    },
+    {
+      "symbol": "apps.ai.extraction.candidate_data",
+      "signals": [
+        "denial"
+      ],
+      "kind": "delegated",
+      "enforced_by": [
+        "apps.orders.access.require_version",
+        "apps.ehr.attachments.authorize_attachment_encounter"
+      ],
+      "reason": "Resolves the job's exact source through the existing result or attachment authority, then reparses only a candidate issued by the response's visibility batch for the filing command."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.ai_pending_visible",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.ai.pending_outputs.ai_pending_visible#cut1"
+      ],
+      "reason": "Only the real actor's post-lock, RLS-scoped read can issue handles; committed or contending choice writers cannot authorize a stale projection."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.RenderSelection.__post_init__",
+      "signals": [
+        "denial"
+      ],
+      "kind": "data_operation",
+      "reason": "Refuses construction outside ai_pending_visible; it confers no authority of its own."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.RenderSelection.export_rows",
+      "signals": [
+        "denial"
+      ],
+      "kind": "data_operation",
+      "reason": "Returns the export resolver's filtered page only inside the frame that fetched it."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.RenderSelection.get",
+      "signals": [
+        "denial"
+      ],
+      "kind": "data_operation",
+      "reason": "Returns a handle only inside the frame that issued it; each row came from the frame's single FORCE RLS SELECT."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.VisibleExportRow.__init__",
+      "signals": [
+        "denial"
+      ],
+      "kind": "data_operation",
+      "reason": "Refuses construction outside ai_pending_visible; it confers no authority of its own."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.VisibleExportRow.record",
+      "signals": [
+        "denial"
+      ],
+      "kind": "data_operation",
+      "reason": "Releases an export row only while its issuing frame projects; authority is the export resolver's requester check."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.VisiblePending.__init__",
+      "signals": [
+        "denial"
+      ],
+      "kind": "data_operation",
+      "reason": "Refuses construction outside ai_pending_visible; it confers no authority of its own."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs.VisiblePending.record",
+      "signals": [
+        "denial"
+      ],
+      "kind": "data_operation",
+      "reason": "Releases fields only to the issuing frame; a retained handle cannot read them."
+    },
+    {
+      "symbol": "apps.ai.pending_outputs._fresh_records",
+      "signals": [
+        "denial"
+      ],
+      "kind": "data_operation",
+      "reason": "Refuses unregistered models; every selected row comes from one ordinary SELECT under the caller's role and FORCE RLS."
+    },
+    {
+      "symbol": "apps.scribe.draft_sources.compose_sources",
+      "signals": [
+        "denial"
+      ],
+      "kind": "delegated",
+      "enforced_by": [
+        "apps.ehr.chart_sources.read_chart"
+      ],
+      "reason": "Joins a transcript already projected by the caller's checked batch to chart sources whose clinical read authority is the executable chart boundary.",
+      "observe": true,
+      "probes": [
+        "apps.scribe.draft_sources.compose_sources#observed"
+      ]
+    },
+    {
+      "symbol": "apps.scribe.reviews.render_review",
+      "signals": [
+        "denial"
+      ],
+      "kind": "delegated",
+      "enforced_by": [
+        "apps.scribe.draft_sources.note_frame"
+      ],
+      "reason": "Rechecks the note frame and drafting consent before the response's single visibility batch; a recording denial becomes the draft review denial.",
+      "observe": true,
+      "probes": [
+        "apps.scribe.reviews.render_review#observed"
+      ]
+    },
+    {
       "symbol": "apps.comms.inbox_adapters._claim_statement",
       "signals": [
         "resolver"
@@ -10871,13 +11192,20 @@
     "apps.ai.approvals.approve_action#cut1",
     "apps.ai.approvals.reject_action#cut1",
     "apps.ai.approvals.verify_approvals#cut1",
-    "apps.ai.artifacts.check_authority#cut1",
+    "apps.ai.artifacts.artifact_selector#cut1",
     "apps.ai.artifacts.input_for#cut1",
-    "apps.ai.artifacts.read_artifact#cut1",
     "apps.ai.attestations.step_up_evidence#cut1",
-    "apps.ai.brief.display_brief#cut1",
-    "apps.ai.brief.request_brief#cut1",
+    "apps.ai.authorization._authorize_message#cut1",
+    "apps.ai.authorization._authorize_staff_input#cut1",
+    "apps.ai.authorization._clinical_source#cut1",
+    "apps.ai.authorization.authorize_capability#cut1",
+    "apps.ai.brief._admit#cut1",
+    "apps.ai.brief.prepare_chart_turn#cut1",
+    "apps.ai.brief_views._selected_visit#cut1",
     "apps.ai.brief_views.chart_assistant#cut1",
+    "apps.ai.care_views._preview#cut1",
+    "apps.ai.chart_authority.recheck_chart_permission#cut1",
+    "apps.ai.chart_authority.visit_permission#cut1",
     "apps.ai.context.recheck_context#cut1",
     "apps.ai.controls.current_policy#cut1",
     "apps.ai.controls.set_organization_policy#cut1",
@@ -10885,8 +11213,8 @@
     "apps.ai.decision_policy.authorize_decision#observed",
     "apps.ai.decision_policy.authorized_catalog#cut1",
     "apps.ai.decision_policy.authorized_catalog#observed",
-    "apps.ai.decision_support.display_decision_support#cut1",
-    "apps.ai.decision_support.display_decision_support#observed",
+    "apps.ai.decision_support.prepare_decision_support#cut1",
+    "apps.ai.decision_support.prepare_decision_support#observed",
     "apps.ai.decision_support.request_decision_support#cut1",
     "apps.ai.decision_support.request_decision_support#observed",
     "apps.ai.decision_views.decision_support#cut1",
@@ -10918,9 +11246,7 @@
     "apps.ai.front_desk._appointment_step#cut1",
     "apps.ai.front_desk._articles#cut1",
     "apps.ai.front_desk._audit_turn#cut1",
-    "apps.ai.front_desk._authorize#cut1",
     "apps.ai.front_desk._context#cut1",
-    "apps.ai.front_desk._enqueue#cut1",
     "apps.ai.front_desk._finish#cut1",
     "apps.ai.front_desk._pending#cut1",
     "apps.ai.front_desk._propose#cut1",
@@ -10940,17 +11266,28 @@
     "apps.ai.management.commands.ai_eval.Command.handle#cut1",
     "apps.ai.management.commands.ai_eval.Command.handle#observed",
     "apps.ai.management.commands.ai_gateway.Command.handle#cut1",
+    "apps.ai.manual_claims.manual_claims#cut1",
     "apps.ai.outbox.GatewayActionAdapter.send#cut1",
     "apps.ai.owner.propose_model#cut1",
     "apps.ai.owner.reset_circuit#cut1",
     "apps.ai.owner.set_global_switch#cut1",
     "apps.ai.owner.transition_model#cut1",
+    "apps.ai.pending_access._command_record#cut1",
+    "apps.ai.pending_access.require_projection#cut1",
+    "apps.ai.pending_outputs._export_page#cut1",
+    "apps.ai.pending_outputs.ai_pending_visible#cut1",
+    "apps.ai.pending_outputs.archive_current#cut1",
+    "apps.ai.pending_outputs.decisions_visible#cut1",
+    "apps.ai.pending_outputs.reselect#cut1",
+    "apps.ai.pending_outputs.withheld_artifact#cut1",
     "apps.ai.policy.check_configuration#cut1",
     "apps.ai.policy.check_configuration#observed",
     "apps.ai.policy.check_rollout_binding#cut1",
     "apps.ai.policy.organization_policy#cut1",
     "apps.ai.policy.rollout_approval#cut1",
     "apps.ai.proposals.propose_action#cut1",
+    "apps.ai.request_scope.restricted_scope#cut1",
+    "apps.ai.revenue_sources._guide_context#cut1",
     "apps.ai.services.invoke#cut1",
     "apps.ai.tasks.run_agent#cut1",
     "apps.ai.views.settings_view#cut1",
@@ -11279,8 +11616,8 @@
     "apps.interop.export_builder._attachments#cut1",
     "apps.interop.export_builder._claim#cut1",
     "apps.interop.export_builder._fail#cut1",
-    "apps.interop.export_builder._page#cut1",
     "apps.interop.export_builder._store#cut1",
+    "apps.interop.export_builder._write_pages#cut1",
     "apps.interop.management._command#cut1",
     "apps.interop.management._scope#cut1",
     "apps.interop.management.download_export_part#cut1",
@@ -11453,6 +11790,7 @@
     "apps.scribe.authority.encounter_scope#cut1",
     "apps.scribe.authority.recording_scope#cut1",
     "apps.scribe.authority.token_scope#cut1",
+    "apps.scribe.draft_sources.compose_sources#observed",
     "apps.scribe.draft_sources.drafting_consent#observed",
     "apps.scribe.draft_sources.note_frame#observed",
     "apps.scribe.draft_sources.resolve_sources#observed",
@@ -11462,6 +11800,7 @@
     "apps.scribe.outbox.MediaActionAdapter.send#cut1",
     "apps.scribe.review_views._command#observed",
     "apps.scribe.review_views.note_review#observed",
+    "apps.scribe.reviews.render_review#observed",
     "apps.scribe.reviews.review_suggestion#observed",
     "apps.scribe.storage.open_audio#cut1",
     "apps.scribe.storage.seal_audio#cut1",
@@ -12302,6 +12641,14 @@
         "test_note_scope_and_sql_readers_keep_assigned_and_current_authority"
       ],
       "discovery": {
+        "signatures": [
+          {
+            "arguments": "requested_version uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
         "migrations": [
           "apps/scribe/migrations/_draft_sql.py"
         ],
@@ -12315,16 +12662,9 @@
           "clinic_app.scribe_reviewdecision:draft_insert"
         ],
         "resolvers": [
+          "clinic_app.ai_pending_visible",
           "clinic_app.scribe_citation_allowed",
           "clinic_app.scribe_draft_guard"
-        ],
-        "signatures": [
-          {
-            "arguments": "requested_version uuid",
-            "returns": "bool",
-            "security_definer": true,
-            "set_returning": false
-          }
         ]
       }
     },
@@ -12827,20 +13167,22 @@
     },
     "clinic_app.ai_care_visible": {
       "discovery": {
+        "signatures": [
+          {
+            "arguments": "clinic uuid, enrollment uuid, audience text, state text",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
         "migrations": [
           "apps/ai/migrations/_care_sql.py"
         ],
         "policies": [
           "clinic_app.ai_careproposal:care_staff"
         ],
-        "resolvers": [],
-        "signatures": [
-          {
-            "arguments": "clinic uuid, enrollment uuid, audience text, state text",
-            "returns": "bool",
-            "security_definer": true,
-            "set_returning": false
-          }
+        "resolvers": [
+          "clinic_app.ai_pending_visible"
         ]
       },
       "kind": "domain_protocol",
@@ -12856,6 +13198,14 @@
     },
     "clinic_app.ai_extraction_job_allowed": {
       "discovery": {
+        "signatures": [
+          {
+            "arguments": "job uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
         "migrations": [
           "apps/ai/migrations/_extraction_sql.py"
         ],
@@ -12865,15 +13215,8 @@
         "resolvers": [
           "clinic_app.ai_extraction_guard",
           "clinic_app.ai_imported_observation",
+          "clinic_app.ai_pending_visible",
           "clinic_app.ai_review_extraction"
-        ],
-        "signatures": [
-          {
-            "arguments": "job uuid",
-            "returns": "bool",
-            "security_definer": true,
-            "set_returning": false
-          }
         ]
       },
       "kind": "domain_protocol",
@@ -12890,6 +13233,14 @@
     },
     "clinic_app.ai_extraction_source_allowed": {
       "discovery": {
+        "signatures": [
+          {
+            "arguments": "clinic uuid, enrollment uuid, version uuid, attachment uuid, digest text",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
         "migrations": [
           "apps/ai/migrations/_extraction_sql.py"
         ],
@@ -12898,15 +13249,8 @@
         ],
         "resolvers": [
           "clinic_app.ai_extraction_guard",
-          "clinic_app.ai_extraction_job_allowed"
-        ],
-        "signatures": [
-          {
-            "arguments": "clinic uuid, enrollment uuid, version uuid, attachment uuid, digest text",
-            "returns": "bool",
-            "security_definer": true,
-            "set_returning": false
-          }
+          "clinic_app.ai_extraction_job_allowed",
+          "clinic_app.ai_pending_visible"
         ]
       },
       "kind": "domain_protocol",
@@ -13828,6 +14172,14 @@
     },
     "clinic_app.ai_staff": {
       "discovery": {
+        "signatures": [
+          {
+            "arguments": "clinic uuid, purpose text, enrollment uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
         "migrations": [
           "apps/ai/migrations/_policy_sql.py"
         ],
@@ -13839,16 +14191,9 @@
           "clinic_app.ai_effect_allowed",
           "clinic_app.ai_effect_source",
           "clinic_app.ai_ledger_guard",
+          "clinic_app.ai_pending_visible",
           "clinic_app.ai_revenue_row",
           "clinic_app.retention_purge_visible"
-        ],
-        "signatures": [
-          {
-            "arguments": "clinic uuid, purpose text, enrollment uuid",
-            "returns": "bool",
-            "security_definer": true,
-            "set_returning": false
-          }
         ]
       },
       "kind": "domain_protocol",
@@ -16688,7 +17033,10 @@
           "clinic_app.ai_extraction_guard",
           "clinic_app.ai_extraction_source_allowed",
           "clinic_app.ai_front_desk_guard",
+          "clinic_app.ai_guide_consent",
           "clinic_app.ai_imported_observation",
+          "clinic_app.ai_pending_refusal",
+          "clinic_app.ai_pending_visible",
           "clinic_app.ai_revenue_row",
           "clinic_app.ai_review_extraction",
           "clinic_app.ai_staff",
@@ -16726,6 +17074,7 @@
           "clinic_app.insurance_appointment_guard",
           "clinic_app.insurance_booking_coverage",
           "clinic_app.insurance_guard",
+          "clinic_app.insurance_guide_read_scope",
           "clinic_app.insurance_guide_source",
           "clinic_app.insurance_link_registered_payer",
           "clinic_app.intake_duplicate_detection_guard",
@@ -18316,9 +18665,11 @@
         "policies": [],
         "resolvers": [
           "clinic_app.interop_export_rows",
+          "clinic_app.interop_finalize_export",
           "clinic_app.interop_guard",
           "clinic_app.interop_manage",
           "clinic_app.interop_manager",
+          "clinic_app.interop_partner_guard",
           "clinic_app.interop_rnds_request"
         ],
         "signatures": [
@@ -19288,6 +19639,14 @@
     },
     "clinic_app.principal_has": {
       "discovery": {
+        "signatures": [
+          {
+            "arguments": "perm text, clinic uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
         "migrations": [
           "apps/identity/migrations/_principal_sql.py"
         ],
@@ -19303,15 +19662,8 @@
         ],
         "resolvers": [
           "clinic_app.agent_audit_scope",
-          "clinic_app.agent_proposal_scope"
-        ],
-        "signatures": [
-          {
-            "arguments": "perm text, clinic uuid",
-            "returns": "bool",
-            "security_definer": true,
-            "set_returning": false
-          }
+          "clinic_app.agent_proposal_scope",
+          "clinic_app.ai_pending_visible"
         ]
       },
       "kind": "machine_principal",
@@ -19338,6 +19690,7 @@
           "clinic_app.ai_compensation:agent_machine"
         ],
         "resolvers": [
+          "clinic_app.ai_pending_visible",
           "clinic_app.principal_has"
         ],
         "signatures": [
@@ -19391,6 +19744,8 @@
           "clinic_app.ai_front_desk_finish",
           "clinic_app.ai_front_desk_turn",
           "clinic_app.ai_front_desk_verify",
+          "clinic_app.ai_guide_consent",
+          "clinic_app.ai_pending_refusal",
           "clinic_app.comms_patient_messages",
           "clinic_app.comms_patient_reply",
           "clinic_app.insurance_link_registered_payer",
@@ -22775,6 +23130,14 @@
     },
     "clinic_app.agent_staff": {
       "discovery": {
+        "signatures": [
+          {
+            "arguments": "clinic uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
         "migrations": [
           "apps/ai/migrations/_agent_access_sql.py",
           "apps/ai/migrations/_agent_staff_authority_sql.py"
@@ -22793,15 +23156,8 @@
           "clinic_app.agent_controls",
           "clinic_app.agent_record_approval",
           "clinic_app.ai_authorize_retained_proposal",
-          "clinic_app.ai_care_staff"
-        ],
-        "signatures": [
-          {
-            "arguments": "clinic uuid",
-            "returns": "bool",
-            "set_returning": false,
-            "security_definer": true
-          }
+          "clinic_app.ai_care_staff",
+          "clinic_app.ai_pending_visible"
         ]
       },
       "kind": "domain_protocol",
@@ -22911,6 +23267,14 @@
         "test_outbox_stores_only_ciphertext_and_object_keys_are_not_authority"
       ],
       "discovery": {
+        "signatures": [
+          {
+            "arguments": "requested_session uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
         "migrations": [
           "apps/scribe/migrations/_capture_sql.py"
         ],
@@ -22933,19 +23297,12 @@
           "clinic_app.scribe_transcriptversion:transcript_read"
         ],
         "resolvers": [
+          "clinic_app.ai_pending_visible",
           "clinic_app.retention_purge_visible",
           "clinic_app.scribe_asr_allowed",
           "clinic_app.scribe_guard",
           "clinic_app.scribe_transcript_coverage",
           "clinic_app.scribe_transcript_guard"
-        ],
-        "signatures": [
-          {
-            "arguments": "requested_session uuid",
-            "returns": "bool",
-            "security_definer": true,
-            "set_returning": false
-          }
         ]
       }
     },
@@ -26268,6 +26625,32 @@
       ],
       "reason": "Insurance protocol exercised with real clinic_app roles: exact clinic and patient bindings, immutable source receipts, current physician approval, synthetic payer checks and independent journal money."
     },
+    "clinic_app.insurance_guide_read_scope": {
+      "discovery": {
+        "signatures": [
+          {
+            "arguments": "org uuid, clinic uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": false
+          }
+        ],
+        "migrations": [
+          "apps/ai/migrations/_guide_read_scope_sql.py"
+        ],
+        "policies": [
+          "clinic_app.insurance_guide:insurance_scope"
+        ],
+        "resolvers": [
+          "clinic_app.ai_guide_consent"
+        ]
+      },
+      "kind": "domain_protocol",
+      "probes": [
+        "test_guide_bit_requires_the_same_staff_scope_as_the_visible_guide"
+      ],
+      "reason": "The live guide USING policy and the Finance consent definer call the same invoker predicate. A real role-context matrix compares the two under Finance authority and each enterprise channel."
+    },
     "clinic_app.insurance_guide_source": {
       "discovery": {
         "migrations": [
@@ -26424,6 +26807,7 @@
           "clinic_app.analytics_savedreport:analytics_scope"
         ],
         "resolvers": [
+          "clinic_app.ai_pending_visible",
           "clinic_app.analytics_authorization",
           "clinic_app.analytics_validate"
         ]
@@ -26555,8 +26939,38 @@
       ],
       "reason": "Governed analytics protocol: the named real-role tests execute scope, authorization-version, immutable history and workflow receipt checks."
     },
+    "clinic_app.ai_guide_consent": {
+      "discovery": {
+        "signatures": [
+          {
+            "arguments": "requested_clinic uuid, requested_guide uuid, requested_encounter uuid, retained_input uuid, kek text",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
+        "migrations": [
+          "apps/ai/migrations/_guide_consent_sql.py"
+        ],
+        "policies": [],
+        "resolvers": []
+      },
+      "kind": "domain_protocol",
+      "probes": [
+        "test_finance_guide_binding_is_one_bit_and_never_rebinds"
+      ],
+      "reason": "Finance-only, guide-and-encounter-scoped boolean predicate. The runtime-role oracle crosses two actual guides, unknown/foreign selectors and another actor, then verifies withdrawal and replacement against the immutable original input; no consent history is returned."
+    },
     "clinic_app.ai_revenue_ancestry": {
       "discovery": {
+        "signatures": [
+          {
+            "arguments": "clinic uuid, kind text, requested uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
         "migrations": [
           "apps/ai/migrations/_revenue_bound_sql.py"
         ],
@@ -26572,15 +26986,8 @@
         "resolvers": [
           "clinic_app.agent_approval_current",
           "clinic_app.agent_record_approval",
-          "clinic_app.agent_record_guard"
-        ],
-        "signatures": [
-          {
-            "arguments": "clinic uuid, kind text, requested uuid",
-            "returns": "bool",
-            "security_definer": true,
-            "set_returning": false
-          }
+          "clinic_app.agent_record_guard",
+          "clinic_app.ai_pending_visible"
         ]
       },
       "kind": "domain_protocol",
@@ -26628,7 +27035,8 @@
           "clinic_app.agent_approval_current",
           "clinic_app.agent_controls",
           "clinic_app.agent_record_approval",
-          "clinic_app.ai_authorize_retained_proposal"
+          "clinic_app.ai_authorize_retained_proposal",
+          "clinic_app.ai_pending_visible"
         ]
       },
       "kind": "domain_protocol",
@@ -27355,6 +27763,29 @@
         ]
       }
     },
+    "clinic_app.interop_finalize_export": {
+      "kind": "domain_protocol",
+      "reason": "Only the requester can seal its own building export once with the complete live-validated origin set; refusals reveal no selector.",
+      "probes": [
+        "test_finalizer_has_identical_wrong_clinic_unknown_and_repeat_denials",
+        "test_finalizer_refuses_excluded_or_subsequently_withdrawn_origin"
+      ],
+      "discovery": {
+        "migrations": [
+          "apps/interop/migrations/_export_finalize_sql.py"
+        ],
+        "policies": [],
+        "resolvers": [],
+        "signatures": [
+          {
+            "arguments": "requested_export uuid, requested_clinic uuid, issued_hash text",
+            "returns": "void",
+            "security_definer": true,
+            "set_returning": false
+          }
+        ]
+      }
+    },
     "clinic_app.interop_partner_guard": {
       "kind": "row_integrity",
       "reason": "Todo 67 retained-row trigger: refuses DELETE and TRUNCATE and admits only the closed client, secret, token, subscription and export transitions with exact revision increments.",
@@ -27405,6 +27836,14 @@
         "test_missing_foreign_and_clinic_scoped_contexts_expose_no_partner_rows"
       ],
       "discovery": {
+        "signatures": [
+          {
+            "arguments": "requested_org uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
         "migrations": [
           "apps/interop/migrations/_interop_sql.py"
         ],
@@ -27420,16 +27859,11 @@
           "clinic_app.interop_webhooksubscription:interop_manage_read"
         ],
         "resolvers": [
+          "clinic_app.ai_archive_current",
           "clinic_app.interop_export_rows",
-          "clinic_app.interop_manage"
-        ],
-        "signatures": [
-          {
-            "arguments": "requested_org uuid",
-            "returns": "bool",
-            "security_definer": true,
-            "set_returning": false
-          }
+          "clinic_app.interop_finalize_export",
+          "clinic_app.interop_manage",
+          "clinic_app.interop_partner_guard"
         ]
       }
     },
@@ -28122,6 +28556,7 @@
           "clinic_app.ai_actionproposal:agent_finance",
           "clinic_app.ai_actionproposal:agent_finance_bound",
           "clinic_app.ai_actionproposal:agent_staff",
+          "clinic_app.ai_actionproposal:pending_output_read",
           "clinic_app.ai_actionreceipt:agent_finance",
           "clinic_app.ai_actionreceipt:agent_finance_bound",
           "clinic_app.ai_actionreceipt:agent_staff",
@@ -28131,13 +28566,16 @@
           "clinic_app.ai_agentrun:agent_finance",
           "clinic_app.ai_agentrun:agent_finance_bound",
           "clinic_app.ai_agentrun:agent_staff",
+          "clinic_app.ai_agentrun:pending_output_read",
           "clinic_app.ai_aiartifact:ai_artifact_user",
+          "clinic_app.ai_aiartifact:pending_output_read",
           "clinic_app.ai_aicircuit:ai_circuit_tenant",
           "clinic_app.ai_aiinvocation:ai_invocation_user",
           "clinic_app.ai_approval:agent_finance",
           "clinic_app.ai_approval:agent_finance_bound",
           "clinic_app.ai_approval:agent_staff",
           "clinic_app.ai_careproposal:care_staff",
+          "clinic_app.ai_careproposal:pending_output_read",
           "clinic_app.ai_compensation:agent_finance",
           "clinic_app.ai_compensation:agent_finance_bound",
           "clinic_app.ai_compensation:agent_staff",
@@ -28145,15 +28583,19 @@
           "clinic_app.ai_evaluationrating:evaluation_staff",
           "clinic_app.ai_evaluationrun:evaluation_staff",
           "clinic_app.ai_extractioncandidate:extraction_staff",
+          "clinic_app.ai_extractioncandidate:pending_output_read",
           "clinic_app.ai_extractionjob:extraction_staff",
+          "clinic_app.ai_extractionjob:pending_output_read",
           "clinic_app.ai_frontdeskthread:front_desk_read",
           "clinic_app.ai_frontdeskthread:front_desk_update",
           "clinic_app.ai_frontdeskturn:front_desk_read",
+          "clinic_app.ai_frontdeskturn:pending_output_read",
           "clinic_app.ai_knowledgearticle:front_desk_insert",
           "clinic_app.ai_knowledgearticle:front_desk_read",
           "clinic_app.ai_knowledgearticle:front_desk_update",
           "clinic_app.ai_modelchangerequest:evaluation_staff",
           "clinic_app.analytics_analystreview:analytics_scope",
+          "clinic_app.analytics_analystreview:pending_output_read",
           "clinic_app.analytics_metricdefinitionversion:analytics_scope",
           "clinic_app.analytics_readmodelrefresh:analytics_scope",
           "clinic_app.analytics_savedreport:analytics_scope",
@@ -28202,6 +28644,7 @@
           "clinic_app.comms_participant:tenant_isolation",
           "clinic_app.comms_provideraccount:tenant_isolation",
           "clinic_app.comms_quickreply:tenant_isolation",
+          "clinic_app.comms_suggestedreply:pending_output_read",
           "clinic_app.comms_suggestedreply:tenant_isolation",
           "clinic_app.comms_templateversion:tenant_isolation",
           "clinic_app.consent_aiusedisclosure:consent_ai_disclosure_insert",
@@ -28389,8 +28832,10 @@
           "clinic_app.interop_importtransition:interop_read",
           "clinic_app.interop_organizationexport:interop_export_update",
           "clinic_app.interop_organizationexport:interop_manage_read",
+          "clinic_app.interop_organizationexport:interop_ready_via_finalizer",
           "clinic_app.interop_organizationexportpart:interop_manage_read",
           "clinic_app.interop_organizationexportpart:interop_part_insert",
+          "clinic_app.interop_organizationexportpart:pending_archive_read",
           "clinic_app.interop_rndssubmission:interop_rnds_read",
           "clinic_app.interop_webhookattempt:interop_manage_read",
           "clinic_app.interop_webhookdelivery:interop_manage_read",
@@ -28526,6 +28971,7 @@
           "clinic_app.scheduling_waitlistoffer:waitlist_update",
           "clinic_app.scribe_aidraft:draft_insert",
           "clinic_app.scribe_aidraft:draft_read",
+          "clinic_app.scribe_aidraft:pending_output_read",
           "clinic_app.scribe_audiochunk:capture_insert",
           "clinic_app.scribe_audiochunk:capture_read",
           "clinic_app.scribe_audiochunk:capture_update",
@@ -28536,8 +28982,10 @@
           "clinic_app.scribe_chunktranscription:transcript_read",
           "clinic_app.scribe_draftactionproposal:draft_insert",
           "clinic_app.scribe_draftactionproposal:draft_read",
+          "clinic_app.scribe_draftactionproposal:pending_output_read",
           "clinic_app.scribe_draftsectionsuggestion:draft_insert",
           "clinic_app.scribe_draftsectionsuggestion:draft_read",
+          "clinic_app.scribe_draftsectionsuggestion:pending_output_read",
           "clinic_app.scribe_recordingcommand:capture_insert",
           "clinic_app.scribe_recordingcommand:capture_read",
           "clinic_app.scribe_recordingsession:capture_insert",
@@ -28545,8 +28993,10 @@
           "clinic_app.scribe_recordingsession:capture_update",
           "clinic_app.scribe_reviewdecision:draft_insert",
           "clinic_app.scribe_reviewdecision:draft_read",
+          "clinic_app.scribe_transcriptsegment:pending_output_read",
           "clinic_app.scribe_transcriptsegment:transcript_insert",
           "clinic_app.scribe_transcriptsegment:transcript_read",
+          "clinic_app.scribe_transcriptversion:pending_output_read",
           "clinic_app.scribe_transcriptversion:transcript_insert",
           "clinic_app.scribe_transcriptversion:transcript_read",
           "clinic_app.subscriptions_entitlement:subscription_read",
@@ -28613,7 +29063,21 @@
           "clinic_app.workflows_workflowstep:workflow_read",
           "clinic_app.workflows_workflowstep:workflow_update"
         ],
-        "resolvers": []
+        "resolvers": [
+          "clinic_app.agent_record_approval",
+          "clinic_app.ai_archive_current",
+          "clinic_app.ai_care_guard",
+          "clinic_app.ai_pending_refusal",
+          "clinic_app.ai_pending_visible",
+          "clinic_app.ai_retained_proposal_guard",
+          "clinic_app.ai_review_extraction",
+          "clinic_app.ai_rollout_guard",
+          "clinic_app.insurance_guide_read_scope",
+          "clinic_app.interop_export_rows",
+          "clinic_app.interop_finalize_export",
+          "clinic_app.interop_partner_guard",
+          "clinic_app.scribe_draft_guard"
+        ]
       },
       "kind": "domain_protocol",
       "probes": [
@@ -29308,6 +29772,150 @@
         "test_retained_proposal_source_receipt_is_not_runtime_writable"
       ],
       "reason": "Authenticated current-transaction receipts bind the immutable encrypted proposal digest and cited retained source to its exact original invocation. Real Finance and care tests prove positive validation, successor/drift refusal, no omitted origin, no payload cross-wiring and no runtime receipt write."
+    },
+    "clinic_app.ai_archive_current": {
+      "discovery": {
+        "signatures": [
+          {
+            "arguments": "requested uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
+        "migrations": [
+          "apps/ai/migrations/_pending_read_sql.py"
+        ],
+        "policies": [
+          "clinic_app.interop_organizationexportpart:pending_archive_read"
+        ],
+        "resolvers": []
+      },
+      "kind": "domain_protocol",
+      "probes": [
+        "test_pending_output_reader_matrix"
+      ],
+      "reason": "Each exported row is registered on its immutable ready archive. At part download the active organization manager must still be entitled to every pending source; there is no content or row count in this decision."
+    },
+    "clinic_app.ai_pending_choice": {
+      "discovery": {
+        "signatures": [
+          {
+            "arguments": "relation_name text, requested uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
+        "migrations": [
+          "apps/ai/migrations/_pending_choice_sql.py"
+        ],
+        "policies": [],
+        "resolvers": [
+          "clinic_app.ai_archive_current",
+          "clinic_app.ai_pending_refusal",
+          "clinic_app.ai_pending_visible",
+          "clinic_app.interop_export_rows",
+          "clinic_app.interop_finalize_export",
+          "clinic_app.interop_partner_guard"
+        ]
+      },
+      "kind": "domain_protocol",
+      "probes": [
+        "test_pending_output_reader_matrix"
+      ],
+      "reason": "The private original-scope decision resolves a persisted model key under a trusted audience. All gateway purposes have native, HTMX and part-download oracles, including the two previously missed sources."
+    },
+    "clinic_app.ai_pending_refusal": {
+      "discovery": {
+        "signatures": [
+          {
+            "arguments": "clinic uuid, requested uuid, purpose_name text, enrolled uuid, visit uuid, appointment uuid, session_binding text, kek text",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
+        "migrations": [
+          "apps/ai/migrations/_pending_refusal_sql.py"
+        ],
+        "policies": [],
+        "resolvers": []
+      },
+      "kind": "domain_protocol",
+      "probes": [
+        "test_revocation_fences_queued_work_and_retained_output"
+      ],
+      "reason": "Only the original clinical requester and matching display scope can distinguish a withheld turn, allowing the manual fallback without exposing payload or other actors."
+    },
+    "clinic_app.ai_pending_subject": {
+      "discovery": {
+        "signatures": [
+          {
+            "arguments": "org uuid, clinic uuid, enrolled uuid, visit uuid, pinned uuid, issued timestamp with time zone, required boolean, scope_purpose text",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
+        "migrations": [
+          "apps/ai/migrations/_pending_choice_sql.py"
+        ],
+        "policies": [],
+        "resolvers": [
+          "clinic_app.ai_pending_choice"
+        ]
+      },
+      "kind": "domain_protocol",
+      "probes": [
+        "test_attachment_refresh_does_not_offer_refused_pending_candidate"
+      ],
+      "reason": "The private receipt evaluator authenticates enrollment, original visit and source time, including the attachment refusal with a still-valid enrollment receipt."
+    },
+    "clinic_app.ai_pending_visible": {
+      "discovery": {
+        "signatures": [
+          {
+            "arguments": "relation_name text, requested uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
+        "migrations": [
+          "apps/ai/migrations/_pending_read_sql.py"
+        ],
+        "policies": [
+          "clinic_app.ai_actionproposal:pending_output_read",
+          "clinic_app.ai_agentrun:pending_output_read",
+          "clinic_app.ai_aiartifact:pending_output_read",
+          "clinic_app.ai_careproposal:pending_output_read",
+          "clinic_app.ai_extractioncandidate:pending_output_read",
+          "clinic_app.ai_extractionjob:pending_output_read",
+          "clinic_app.ai_frontdeskturn:pending_output_read",
+          "clinic_app.analytics_analystreview:pending_output_read",
+          "clinic_app.comms_suggestedreply:pending_output_read",
+          "clinic_app.scribe_aidraft:pending_output_read",
+          "clinic_app.scribe_draftactionproposal:pending_output_read",
+          "clinic_app.scribe_draftsectionsuggestion:pending_output_read",
+          "clinic_app.scribe_transcriptsegment:pending_output_read",
+          "clinic_app.scribe_transcriptversion:pending_output_read"
+        ],
+        "resolvers": [
+          "clinic_app.agent_record_approval",
+          "clinic_app.ai_care_guard",
+          "clinic_app.ai_retained_proposal_guard",
+          "clinic_app.ai_review_extraction",
+          "clinic_app.ai_rollout_guard",
+          "clinic_app.scribe_draft_guard"
+        ]
+      },
+      "kind": "domain_protocol",
+      "probes": [
+        "test_model_derived_inventory_matches_restrictive_select_and_privileged_export",
+        "test_pending_output_reader_matrix"
+      ],
+      "reason": "Every marked model has an actual restrictive SELECT policy. The public bit checks the role-specific ordinary audience before asking the private original-scope predicate."
     },
     "clinic_app.comms_adopt_late_reference": {
       "discovery": {

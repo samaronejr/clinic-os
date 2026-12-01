@@ -432,6 +432,14 @@ it is ready. The beat sweeps (`interop-export-dispatch` every 5 minutes,
 archives, fail builds older than 6 hours or whose requester lost authority, and
 null the bytes of expired and failed parts while keeping every receipt.
 
+The portable export freezes only reviewed protected AI rows, excludes
+undecided and discarded machine content, and verifies all stored parts through
+the requester's sealed read before committing `ready`.
+
+Interop 0007 reverses only on an unused install, using 0006's definition of
+unused. On populated installs, reversing interop 0007 or AI 0024–0026 requires
+restore.
+
 `EXPORT_V4` and `EXCLUDED_V4` (`migrations/_export_v4_sql.py`) partition the
 recovery manifest's `DOMAIN_RELATIONS` exactly; `EXPORT_V3`/`EXCLUDED_V3`,
 `EXPORT_V2`/`EXCLUDED_V2` and `EXPORT_V1`/`EXCLUDED_V1` stay as their versions

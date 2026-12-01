@@ -122,6 +122,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 minversion = "8.0"
 addopts = ["-ra", "--strict-config", "--strict-markers"]
+markers = ["release_real_broker: requires the real Redis broker release phase"]
 filterwarnings = ["error"]
 pythonpath = ["."]
 testpaths = ["tests"]

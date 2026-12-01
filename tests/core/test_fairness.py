@@ -739,6 +739,7 @@ def test_deferral_log_volume_is_bounded_by_closed_labels(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_empty_bucket_refusals_skip_database_and_emit_every_metric(
     metered_broker: str,
     frozen_clock: dict[str, float],
@@ -776,6 +777,7 @@ def test_empty_bucket_refusals_skip_database_and_emit_every_metric(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_negative_preflight_does_not_rewrite_a_fresh_bucket_expiry(
     metered_broker: str,
     frozen_clock: dict[str, float],
@@ -809,6 +811,7 @@ return {redis.REDIS_VERSION_NUM or 0, ttl}
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_negative_preflight_never_refuses_when_actual_quota_admits(
     metered_broker: str,
     frozen_clock: dict[str, float],
@@ -842,6 +845,7 @@ def test_negative_preflight_never_refuses_when_actual_quota_admits(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_exhausted_bucket_observes_published_quota_increase_immediately(
     rbac_graph: RbacGraph,
     metered_broker: str,
@@ -872,6 +876,7 @@ def test_exhausted_bucket_observes_published_quota_increase_immediately(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_credited_bucket_observes_published_quota_decrease_immediately(
     rbac_graph: RbacGraph,
     metered_broker: str,
@@ -905,6 +910,7 @@ def test_credited_bucket_observes_published_quota_decrease_immediately(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_possible_credit_uses_fresh_quota_on_every_admission(
     metered_broker: str,
     frozen_clock: dict[str, float],
@@ -966,6 +972,7 @@ def test_redis_loss_after_preflight_retains_quota_and_outage_ordering(
 
 
 @GATED
+@pytest.mark.release_real_broker
 @pytest.mark.parametrize("available", [False, True])
 def test_contended_decision_rechecks_credit_without_reusing_authority(
     metered_broker: str,
@@ -1039,6 +1046,7 @@ def test_contended_decision_rechecks_credit_without_reusing_authority(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_expired_decision_slot_requires_fresh_authority(
     metered_broker: str,
     frozen_clock: dict[str, float],
@@ -1073,6 +1081,7 @@ def test_expired_decision_slot_requires_fresh_authority(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_token_bucket_enforces_per_org_quota(
     rbac_graph: RbacGraph,
     metered_broker: str,
@@ -1119,6 +1128,7 @@ def test_token_bucket_enforces_per_org_quota(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_token_bucket_refills_at_quota_rate(
     rbac_graph: RbacGraph,
     metered_broker: str,
@@ -1156,6 +1166,7 @@ def test_token_bucket_refills_at_quota_rate(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_concurrent_acquires_never_exceed_quota(
     rbac_graph: RbacGraph,
     metered_broker: str,
@@ -1195,6 +1206,7 @@ def test_concurrent_acquires_never_exceed_quota(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_malformed_stored_quota_fails_closed(
     metered_broker: str,
     frozen_clock: dict[str, float],

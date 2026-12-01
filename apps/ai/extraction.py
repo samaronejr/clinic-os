@@ -31,6 +31,15 @@ from apps.ai.models import (
     ExtractionCandidateRecord,
     ExtractionJob,
 )
+from apps.ai.pending_access import clinic_workflow
+from apps.ai.pending_choice import pending_choice_allows
+from apps.ai.pending_outputs import (
+    PendingKey,
+    ai_pending_visible,
+    decisions_visible,
+    key,
+)
+from apps.ai.pending_outputs import rows as pending_rows
 from apps.ai.services import invoke
 from apps.audit.services import record_phase1_event
 from apps.core.secrets import secret_store
@@ -46,6 +55,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from apps.ai.extraction_contracts import SourceEvidence
+    from apps.ai.pending_outputs import RenderSelection, VisiblePending
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -152,7 +162,7 @@ def start_extraction(
     )
     if admission.reason is not None or admission.invocation_id is None:
         raise GatewayRefusedError(admission.reason or "configuration_unavailable")
-    job = ExtractionJob.objects.create(
+    job = pending_rows(ExtractionJob).create(
         organization_id=source.organization_id,
         clinic_id=clinic_id,
         user_id=current_actor_id(),
@@ -171,7 +181,7 @@ def start_extraction(
 
 def authorized_job(*, clinic_id: UUID, job_id: UUID) -> ExtractionJob:
     """Recheck source authority for every display, rasterization, or review."""
-    job = ExtractionJob.objects.filter(pk=job_id, clinic_id=clinic_id).first()
+    job = pending_rows(ExtractionJob).filter(pk=job_id, clinic_id=clinic_id).first()
     if job is None:
         raise GatewayAccessDeniedError
     try:
@@ -180,6 +190,12 @@ def authorized_job(*, clinic_id: UUID, job_id: UUID) -> ExtractionJob:
         raise GatewayAccessDeniedError from None
     source = job_source(job=job, include_bytes=False)
     if source.sha256 != job.sha256 or source.enrollment_id != job.patient_enrollment_id:
+        raise GatewayAccessDeniedError
+    if not pending_choice_allows(
+        clinic_id=clinic_id,
+        enrollment_id=source.enrollment_id,
+        generated_at=job.created_at,
+    ):
         raise GatewayAccessDeniedError
     return job
 
@@ -195,6 +211,7 @@ def job_source(*, job: ExtractionJob, include_bytes: bool) -> ExtractionSource:
 
 
 @transaction.atomic
+@clinic_workflow
 def collect_extraction(*, clinic_id: UUID, job_id: UUID) -> ExtractionJob:
     """Materialize an invocation once; inference never acknowledges or files results."""
     job = authorized_job(clinic_id=clinic_id, job_id=job_id)
@@ -203,16 +220,18 @@ def collect_extraction(*, clinic_id: UUID, job_id: UUID) -> ExtractionJob:
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
             [f"ai-extraction:{job.pk}"],
         )
-    if job.candidates.exists():
+    if pending_rows(ExtractionCandidateRecord).filter(job_id=job.pk).exists():
         return job
     invocation = AIInvocation.objects.filter(pk=job.invocation_id).first()
     if invocation is None:
         raise GatewayAccessDeniedError
     if invocation.status != "succeeded":
         return job
-    artifact = AIArtifact.objects.filter(
-        invocation_id=job.invocation_id, kind="output"
-    ).first()
+    artifact = (
+        pending_rows(AIArtifact)
+        .filter(invocation_id=job.invocation_id, kind="output")
+        .first()
+    )
     if artifact is None:
         raise GatewayAccessDeniedError
     output = json.loads(read_artifact(clinic_id=clinic_id, artifact_id=artifact.pk))
@@ -220,7 +239,7 @@ def collect_extraction(*, clinic_id: UUID, job_id: UUID) -> ExtractionJob:
     regions = job_source(job=job, include_bytes=True).regions(rotations=rotations)
     candidates = parse_proposals(output["text"], rotations=rotations, regions=regions)
     for position, candidate in enumerate(candidates):
-        row = ExtractionCandidateRecord.objects.create(
+        row = pending_rows(ExtractionCandidateRecord).create(
             organization_id=job.organization_id,
             clinic_id=clinic_id,
             job=job,
@@ -236,9 +255,35 @@ def collect_extraction(*, clinic_id: UUID, job_id: UUID) -> ExtractionJob:
 
 
 def candidate_data(
-    row: ExtractionCandidateRecord, *, regions: SourceEvidence | None = None
+    selector: PendingKey[ExtractionCandidateRecord],
+    *,
+    clinic_id: UUID,
+    job_id: UUID,
 ) -> ExtractionCandidate:
-    """Reparse the encrypted draft instead of trusting its stored parsed value."""
+    """Resolve a candidate for the filing command using the same checked scope."""
+    job_key = PendingKey(ExtractionJob, job_id)
+
+    def project(batch: RenderSelection) -> ExtractionCandidate:
+        job, candidate = batch.get(job_key), batch.get(selector)
+        if job is None or candidate is None or candidate.record.job_id != job_id:
+            raise GatewayAccessDeniedError
+        rotations = tuple(job.record.rotations)
+        regions = job_source(job=job.record, include_bytes=True).regions(
+            rotations=rotations
+        )
+        return project_candidate(candidate, rotations=rotations, regions=regions)
+
+    return ai_pending_visible((selector, job_key), project, clinic_id=clinic_id)
+
+
+def project_candidate(
+    checked: VisiblePending[ExtractionCandidateRecord],
+    *,
+    rotations: tuple[int, ...],
+    regions: SourceEvidence,
+) -> ExtractionCandidate:
+    """Reparse checked ciphertext instead of trusting the stored parsed value."""
+    row = checked.record
     payload = row.payload
     proposal = {
         key: payload[key]
@@ -249,11 +294,6 @@ def candidate_data(
         bbox=payload["region"]["bbox"],
         legible=payload["reason"] != "unreadable",
     )
-    rotations = tuple(row.job.rotations)
-    if regions is None:
-        regions = job_source(job=row.job, include_bytes=True).regions(
-            rotations=rotations
-        )
     candidate = parse_proposals(
         json.dumps({"candidates": [proposal]}), rotations=rotations, regions=regions
     )[0]
@@ -272,6 +312,7 @@ def candidate_data(
 
 
 @transaction.atomic
+@clinic_workflow
 def review_extraction(
     *,
     clinic_id: UUID,
@@ -282,11 +323,12 @@ def review_extraction(
 ) -> UUID | None:
     """Recheck identity, authority, expiry, and one effect in the resolver."""
     row = (
-        ExtractionCandidateRecord.objects.select_related("job")
+        pending_rows(ExtractionCandidateRecord)
+        .select_related("job")
         .filter(pk=candidate_id, clinic_id=clinic_id)
         .first()
     )
-    if row is None:
+    if row is None or not decisions_visible((key(row),), clinic_id=clinic_id):
         raise GatewayAccessDeniedError
     job = authorized_job(clinic_id=clinic_id, job_id=row.job_id)
     actor = require_permission(
@@ -314,7 +356,7 @@ def review_extraction(
             or matched.order.enrollment_id != job.patient_enrollment_id
         ):
             raise GatewayAccessDeniedError
-        candidate = candidate_data(row)
+        candidate = candidate_data(key(row), clinic_id=clinic_id, job_id=job.pk)
         payload = filing_payload(
             candidate, confirmer=str(actor), manual_unit=manual_unit
         )

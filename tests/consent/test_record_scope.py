@@ -105,6 +105,11 @@ ORM_METHODS = frozenset(
 # Python site -> the cell deciding it, or ("equivalent", why) when another
 # binding decides it first.
 PY_SITES: dict[str, str | tuple[str, str]] = {
+    "clinic_marker:compare:callback.name == _key(clinic_id)": (
+        "equivalent",
+        "A matching transaction-local marker reuses an already-held clinic fence; "
+        "it grants no row and cannot replace the fresh RLS query.",
+    ),
     "publish_text:Clinic.get:pk": "test_writes_store_the_exact_scope",
     "publish_text:ConsentText.create:organization_id": (
         "test_writes_store_the_exact_scope"
@@ -213,6 +218,9 @@ PY_SITES: dict[str, str | tuple[str, str]] = {
     "ai_disclosure_status:AIUseDisclosure.filter:clinic_id": (
         "test_staff_reads_return_exactly_the_named_clinics_records"
     ),
+    "current_ai_acceptance:compare:consent.patient_id == disclosure.patient_id": (
+        "test_current_ai_acceptance_cannot_cross_patient_records"
+    ),
     "acknowledge_participant:ParticipantAcknowledgment.get_or_create:"
     "defaults.organization_id": "test_writes_store_the_exact_scope",
     "acknowledge_participant:ParticipantAcknowledgment.get_or_create:"
@@ -240,6 +248,10 @@ _ORGANIZATION_OF_CLINIC = (
     "organization_id read from the named clinic row (the Clinic.get:pk site)"
 )
 PY_CONTEXTS: dict[str, str] = {
+    "decision_fence:_key:statement:Return": (
+        "Names the clinic's decision/choice advisory lock. This is concurrency "
+        "metadata only: the clinic key neither selects records nor grants access."
+    ),
     **{
         f"models:{model}:statement:Assign": _DECLARATION
         for model in (
@@ -262,6 +274,9 @@ PY_CONTEXTS: dict[str, str] = {
     "services:publish_notice:statement:Assign": _ORGANIZATION_OF_CLINIC,
     "services:publish_notice:call:values_list": _ORGANIZATION_OF_CLINIC,
     "services:_lock:call:execute": "advisory-lock key",
+    "services:_lock:call:hold_subject_mutation_key": (
+        "organization key serializes permission changes with in-flight AI sends"
+    ),
     "services:_patient_lineage:call:execute": (
         "patient_alias_set resolves only the live consent-session identity; "
         "test_survivor_portal_preserves_released_history_and_original_receipts "
@@ -460,6 +475,14 @@ NON_BINDING = {
     ),
     r"has_permission\('[a-z_.]+',\s*NEW\.clinic_id": "authority argument",
     r"'consent:'\|\|(?:NEW|t)\.clinic_id": "advisory-lock key",
+    (
+        r"pg_catalog\.pg_advisory_xact_lock\(pg_catalog\.hashtextextended\("
+        r"'ai-pending-decision:'\|\|NEW\.clinic_id::text,0\)\)"
+    ): "clinic choice/decision serialization key, not a row binding",
+    (
+        r"pg_catalog\.pg_advisory_xact_lock\(pg_catalog\.hashtextextended\("
+        r"'ai-pending-export:'\|\|NEW\.organization_id::text,0\)\)"
+    ): "organization-wide pending export/choice serialization, not a record selector",
     r"SELECT s\.id,s\.organization_id,s\.clinic_id,s\.patient_id": "session projection",
     r"SELECT s\.session_id,s\.organization_id,s\.clinic_id,s\.patient_id": (
         "effective session projection from current_patient_authority()"
@@ -777,6 +800,8 @@ def test_derivation_fails_closed_on_hidden_bindings(
         sql_sites({"planted": "SELECT 1 WHERE coalesce(x.clinic_id, y) IS NULL"})
     with pytest.raises(AssertionError, match="unclassified scope token"):
         sql_sites({"planted": "(x.clinic_id IN ( SELECT s.clinic_id FROM t s))"})
+    with pytest.raises(AssertionError, match="unclassified scope token"):
+        sql_sites({"planted": "SELECT 'ai-pending-decision:'||NEW.clinic_id::text"})
     assert sql_sites(
         {
             "planted": "SELECT 1 WHERE a.clinic_id = b.clinic_id",
@@ -1056,6 +1081,41 @@ def _pks(rows: object) -> set[UUID]:
 
 # ---------------------------------------------------------------------------
 # Python cells.
+
+
+def test_current_ai_acceptance_cannot_cross_patient_records(
+    rbac_graph: RbacGraph,
+) -> None:
+    w = seed_scope_world(rbac_graph)
+    text = _publish(rbac_graph, w.clinic_a, "ai_assistance", "Sintetico IA")
+    receipt = _accept(w.session_a, text, "ai_assistance")
+    other = _session(w.clinic_a, w.other_a, w.reader, w.organization)
+    other_receipt = _accept(other, text, "ai_assistance")
+    with runtime_role(), tenant_context(rbac_graph.physician, w.organization):
+        consent.record_ai_disclosure(
+            clinic_id=w.clinic_a,
+            encounter_id=w.other_encounter_a,
+            informed=True,
+            refused=False,
+        )
+    with runtime_role(), tenant_context(w.reader, w.organization):
+        decisions = {
+            (visit, enrollment): getattr(
+                consent.current_ai_acceptance(
+                    clinic_id=w.clinic_a, encounter_id=visit, enrollment_id=enrollment
+                ),
+                "pk",
+                None,
+            )
+            for visit in (w.encounter_a, w.other_encounter_a)
+            for enrollment in (w.enrollment_a, w.other_a)
+        }
+    assert decisions == {
+        (w.encounter_a, w.enrollment_a): receipt,
+        (w.other_encounter_a, w.other_a): other_receipt,
+        (w.encounter_a, w.other_a): None,
+        (w.other_encounter_a, w.enrollment_a): None,
+    }
 
 
 def test_staff_reads_return_exactly_the_named_clinics_records(

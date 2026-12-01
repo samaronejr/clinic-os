@@ -13,15 +13,15 @@ from django.utils import timezone
 from apps.ai.artifacts import create_input
 from apps.ai.contracts import Budget, Purpose, Usage
 from apps.ai.effects import check_invocation
+from apps.ai.pending_access import clinic_workflow
 from apps.ai.services import invoke
 from apps.audit.services import record_phase1_event
-from apps.consent.services import consent_for_future_use
 from apps.identity.current_context import CurrentActorError
 from apps.scribe.asr import AudioInput, AudioReference, decode_reference, parse_batch
 from apps.scribe.authority import (
-    active_consent,
     lock_recording_consent,
     recording_scope,
+    transcription_consent,
 )
 from apps.scribe.contracts import SLICE_MS, ScribeError
 from apps.scribe.models import AudioChunk, ChunkTranscription, RecordingSession
@@ -38,6 +38,7 @@ from apps.tenancy.envelope import EnvelopeError, reveal
 
 if TYPE_CHECKING:
     from apps.ai.models import AIArtifact
+    from apps.ai.pending_outputs import VisiblePending
     from apps.consent.models import ConsentAcceptance
     from apps.ehr.attachment_storage import AttachmentStorage
 
@@ -58,6 +59,7 @@ def _consented(
     clinic_id: UUID,
     chunk_id: UUID,
     lock: bool = False,
+    source: AIArtifact | None = None,
 ) -> tuple[AudioChunk, RecordingSession, ConsentAcceptance]:
     try:
         chunk = AudioChunk.objects.filter(pk=chunk_id, state="accepted").first()
@@ -68,6 +70,13 @@ def _consented(
             session_id=chunk.session_id,
             consent_required=False,
         )
+        if recording.discarded or scope.encounter.state != "open":
+            raise TranscriptAccessDeniedError
+        if source is not None and (
+            source.user_id != recording.physician_id
+            or source.patient_enrollment_id != recording.enrollment_id
+        ):
+            raise TranscriptAccessDeniedError
         if lock:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -75,13 +84,8 @@ def _consented(
                     [f"consent:{clinic_id}:ai_assistance"],
                 )
             lock_recording_consent(clinic_id=clinic_id)
-        active_consent(scope, lock=False, acceptance_id=recording.consent_id)
-        consent = consent_for_future_use(
-            clinic_id=clinic_id,
-            enrollment_id=recording.enrollment_id,
-            purpose="ai_assistance",
-        )
-        if consent is None or recording.discarded or scope.encounter.state != "open":
+        consent = transcription_consent(recording)
+        if consent is None:
             raise TranscriptAccessDeniedError
     except (ScribeError, CurrentActorError) as error:
         raise TranscriptAccessDeniedError from error
@@ -92,16 +96,15 @@ def eligible_input(source: AIArtifact) -> bool:
     """Recheck consent, exact audio identity and assignment at the send boundary."""
     try:
         payload = decode_reference(source.content)
-        chunk, recording, consent = _consented(
+        chunk, _recording, consent = _consented(
             clinic_id=source.clinic_id,
             chunk_id=payload.chunk_id,
+            source=source,
         )
     except (TranscriptError, TranscriptAccessDeniedError):
         return False
     return (
-        source.user_id == recording.physician_id
-        and source.patient_enrollment_id == recording.enrollment_id
-        and payload.consent_id == consent.pk
+        payload.consent_id == consent.pk
         and payload.codec == chunk.codec
         and payload.duration_ms == chunk.duration_ms
     )
@@ -131,8 +134,9 @@ def _unseal_audio(*, clinic_id: UUID, chunk_id: UUID, ciphertext: bytes) -> byte
     return audio
 
 
-def materialize_input(source: AIArtifact) -> str:
+def materialize_input(checked: VisiblePending[AIArtifact]) -> str:
     """Raw audio exists only in the ephemeral, repr-hidden provider request."""
+    source = checked.record
     if not eligible_input(source):
         raise TranscriptAccessDeniedError
     payload = decode_reference(source.content)
@@ -159,6 +163,7 @@ def prepare_audio(*, clinic_id: UUID, chunk_id: UUID) -> PreparedAudio:
 
 
 @transaction.atomic
+@clinic_workflow
 def request_transcription(
     *,
     clinic_id: UUID,

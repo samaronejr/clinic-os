@@ -13,6 +13,7 @@ from apps.ai.action_validation import validate_current
 from apps.ai.approvals import verify_approvals
 from apps.ai.execution import set_execution_state
 from apps.ai.models import ActionExecution, ActionReceipt, Compensation
+from apps.ai.pending_access import clinic_workflow
 from apps.ai.proposals import transition
 from apps.audit.services import record_phase1_event
 from apps.comms import agent_reminders
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from apps.ai.models import ActionProposal, AgentPolicyVersion
 
 
+@clinic_workflow
 def reconcile_action(
     *, clinic_id: UUID, proposal_id: UUID, principal_id: UUID
 ) -> ExecutionResult:
@@ -148,6 +150,7 @@ def _cancel_or_lookup(
     return result if result.outcome != "unknown" else None
 
 
+@clinic_workflow
 def compensate_action(
     *, clinic_id: UUID, proposal_id: UUID, principal_id: UUID
 ) -> ExecutionResult:

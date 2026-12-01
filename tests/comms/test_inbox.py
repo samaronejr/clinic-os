@@ -76,6 +76,8 @@ from comms.support import (
 from ehr.longitudinal_support import chart_world
 from ehr.test_autosave import as_actor
 from identity.permission_support import owner_context
+from interop.support import org_admin
+from interop.test_org_export import _files, _jsonl, _mounted_archive
 from patient_http_support import receptionist_client
 from patient_service_support import runtime_role
 
@@ -1206,7 +1208,9 @@ def test_a_clinical_question_is_flagged_for_a_clinician_and_gets_no_draft(
     assert refused.value.code == Reason.AI_NOT_ALLOWED
 
 
-def test_a_suggestion_is_inert_until_a_human_sends_it(world: InboxWorld) -> None:
+def test_a_suggestion_is_inert_until_a_human_sends_it(
+    world: InboxWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
     graph = world.graph
     world.receive(world.message_body(text="Qual o horário de funcionamento?"))
     conversation = _only_conversation(graph)
@@ -1233,6 +1237,19 @@ def test_a_suggestion_is_inert_until_a_human_sends_it(world: InboxWorld) -> None
     with owner_context(graph.organization_a):
         used = SuggestedReply.objects.get(pk=suggestion_id)
         assert (used.state, used.used_message_id) == ("edited", receipt.message_id)
+    monkeypatch.setattr("apps.interop.tasks.build_export.apply_async", lambda **_: None)
+    _, archive = _mounted_archive(graph, org_admin(graph))
+    files = _files(archive)
+    (decision,) = _jsonl(files["data/comms_suggestedreply.jsonl"])
+    assert decision["id"] == str(suggestion_id)
+    assert decision["decided_by_id"] == str(manager_of(graph))
+    assert "body" not in decision
+    assert b"body" not in files["data/comms_suggestedreply.csv"].splitlines()[0]
+    sent = {row["id"]: row for row in _jsonl(files["data/comms_message.jsonl"])}
+    assert (
+        sent[str(receipt.message_id)]["body"]
+        == "Atendemos das 8h às 18h, de segunda a sexta."
+    )
 
 
 def test_a_drifting_draft_is_dropped_before_storage(world: InboxWorld) -> None:

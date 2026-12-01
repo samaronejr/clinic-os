@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
+    pytest.mark.release_real_broker,
     pytest.mark.skipif(
         os.environ.get("CLINIC_BROKER_GATE") != "required",
         reason="requires the dedicated real broker/PG gate",
@@ -96,6 +97,7 @@ def test_required_broker_redelivers_after_remote_effect_sigkill_without_duplicat
     }
     argv = (
         sys.executable,
+        "-B",
         "-m",
         "celery",
         "-A",
@@ -147,5 +149,12 @@ def test_required_broker_redelivers_after_remote_effect_sigkill_without_duplicat
                 == 1
             )
     finally:
-        client.close()
+        consumer = client.backend.result_consumer
+        try:
+            consumer.stop()
+            # Celery's stop closes pub/sub but leaves it attached. A result
+            # finalized after Redis stops would then try to reconnect.
+            consumer._pubsub = None
+        finally:
+            client.close()
         assert current_app.main == original_app_name

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from csv import DictReader
 from dataclasses import replace
+from io import StringIO
 from typing import TYPE_CHECKING
 
 import pytest
@@ -34,6 +36,8 @@ from ai.support import model, seed
 from analytics.test_metrics import metric_query
 from identity.lifecycle_test_support import verified_client
 from identity.permission_support import owner_context
+from interop.support import org_admin
+from interop.test_org_export import _files, _jsonl, _mounted_archive, dispatched
 from patient_service_support import runtime_role
 
 if TYPE_CHECKING:
@@ -43,6 +47,7 @@ if TYPE_CHECKING:
     from rbac_fixtures import RbacGraph
 
 pytestmark = pytest.mark.django_db(transaction=True)
+__all__ = ("dispatched",)
 
 
 @pytest.fixture
@@ -90,6 +95,65 @@ def test_question_and_model_boundaries_never_invent_scope_or_arithmetic() -> Non
         )
 
 
+@pytest.mark.usefixtures("dispatched")
+def test_portable_analyst_review_only_keeps_adopted_query(
+    analyst_world: GatewayWorld,
+) -> None:
+    world = analyst_world
+    graph = world.graph
+    reviewed = {}
+    for decision in ("accepted", "rejected"):
+        with runtime_role(), tenant_context(world.administrator, graph.organization_a):
+            proposal = request_analyst(
+                clinic_id=graph.clinic_a,
+                question="faltas",
+                query=metric_query("no_show"),
+            )
+            assert proposal.invocation_id is not None
+            invocation = AIInvocation.objects.get(pk=proposal.invocation_id)
+        operation = invocation.operation_id
+        assert operation is not None
+        with runtime_role():
+            assert execute_operation(operation_id=operation) == "succeeded"
+        with runtime_role(), tenant_context(world.administrator, graph.organization_a):
+            ready = display_proposal(
+                clinic_id=graph.clinic_a, invocation_id=invocation.pk
+            )
+            assert ready.query is not None
+            review_proposal(
+                clinic_id=graph.clinic_a,
+                invocation_id=invocation.pk,
+                query_digest=ready.query.digest,
+                authorization_version=ready.authorization_version,
+                decision=decision,
+            )
+        reviewed[decision] = str(invocation.pk)
+    _, blob = _mounted_archive(graph, org_admin(graph))
+    files = _files(blob)
+    path = "data/analytics_analystreview."
+    json_rows = {row["decision"]: row for row in _jsonl(files[path + "jsonl"])}
+    csv_rows = {
+        row["decision"]: row
+        for row in DictReader(StringIO(files[path + "csv"].decode()))
+    }
+    assert set(json_rows) == set(csv_rows) == set(reviewed)
+    for decision, identity in reviewed.items():
+        assert json_rows[decision]["id"] == csv_rows[decision]["id"]
+        assert (
+            json_rows[decision]["invocation_id"]
+            == csv_rows[decision]["invocation_id"]
+            == identity
+        )
+        for row in (json_rows[decision], csv_rows[decision]):
+            assert row["user_id"] == str(world.administrator)
+            assert row["created_at"]
+    for field in ("descriptor", "window_start", "window_end"):
+        assert json_rows["accepted"][field]
+        assert csv_rows["accepted"][field]
+        assert field not in json_rows["rejected"]
+        assert csv_rows["rejected"][field] == ""
+
+
 def test_gateway_runs_offline_and_only_human_acceptance_executes_metrics(
     analyst_world: GatewayWorld,
 ) -> None:
@@ -127,6 +191,7 @@ def test_gateway_runs_offline_and_only_human_acceptance_executes_metrics(
                 authorization_version=ready.authorization_version,
                 decision="accepted",
             )
+    with runtime_role(), tenant_context(world.administrator, graph.organization_a):
         assert AnalystReview.objects.count() == 0
         result = review_proposal(
             clinic_id=graph.clinic_a,
@@ -136,6 +201,7 @@ def test_gateway_runs_offline_and_only_human_acceptance_executes_metrics(
             decision="accepted",
         )
         assert result is not None
+    with runtime_role(), tenant_context(world.administrator, graph.organization_a):
         assert AnalystReview.objects.get(invocation=invocation).decision == "accepted"
         assert (
             review_proposal(

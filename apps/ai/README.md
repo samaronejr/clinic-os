@@ -1,5 +1,38 @@
 # Governed synthetic AI gateway
 
+### Pending display and later use
+
+An earlier lookup supplies selectors, not permission to display or act. Before
+the final batch read, the renderer takes the shared side of the clinic's choice
+lock. The fresh row-policy query is a separate statement. A writer already in
+progress causes the selection to fail closed; a writer arriving after admission
+waits until the response transaction has built the bytes. The batch shares one
+lock across all rows. Rolling back a savepoint also discards its admission.
+Organization-wide archive reads take the shared organization lock; migration
+`0025_pending_export_choice_fence` takes its exclusive counterpart in each
+source-choice writer, without changing any table or function grants. The export
+resolver still independently authenticates its requester and rechecks all origins.
+Portable organization exports include only human-decided projections from the
+decision-bearing relations, not pending output or discarded proposal text.
+
+While a frame is active its typed formatters may read its rows. Calling back
+through a handle starts a fresh scoped read; a retained handle never reuses
+formatting authority. A missing or withdrawn item yields the same result as an
+unknown selector. Staff pages serialize synchronously, never as a pending
+stream. Provider sends, broker delivery and socket transmission happen outside
+the rendering transaction.
+
+The lock alone does not authorize Django to read pending fields. While a
+consent fence is held, an independent ORM read raises
+`PendingReadOutsideVisibilityError` before it returns a row or scalar. This
+also applies to populated relation and queryset caches: a serializer method,
+custom representation or template cannot borrow an active frame to load
+another instance. A checked row belongs to its issuing frame, even if the
+caller retains the Python object past commit. Workflow commands use
+clinic-scoped queries on their acting database alias. A pre-lock command row
+must be refreshed under RLS before use, and command access is suspended while
+a projection callback runs. These checks do not grant a database privilege.
+
 ## Revenue-cycle assistant (todo 60, AI-06)
 
 Default off: `revenue_cycle` has its own organization opt-in, evaluated model
@@ -78,6 +111,11 @@ validator and todo-39 A3 approvals; no such command is authorized by AI-06.
 The native private/no-store review page is Finance > Revenue-cycle assistant.
 Selectors travel only in POST bodies with CSRF/TOTP and a manual workflow path.
 Audit/outbox/logs retain metadata only; all content remains encrypted.
+Finance > Create an administrative appeal draft is a separate, non-AI surface.
+It shows actual denied payer items under current `tiss.read` and `tiss.manage`.
+A person writes the appeal; the insurance command binds its bytes and command
+key to the denial. The only write is a draft, not approval, submission, journal
+posting or a coding change. Neither AI switch nor automation authority is needed.
 
 Migration `0010_revenue_cycle` follows AI 0009 and insurance 0001. It widens frozen
 vocabularies, adds the A1-only policy CHECK and installs exact Finance scope
@@ -146,6 +184,19 @@ creates a prescription, runs an agent tool, sends a message or affects care.
 Modification is a clinician's explicit choice to edit in the manual clinical
 record, not an automatic rewrite of the immutable model artifact. Refusals roll
 back their input, chart-read audit entries and publication callbacks.
+
+Both chart consumers (brief and decision support) also require the current
+patient `ai_assistance` acceptance **and** the exact encounter's informed,
+unrefused attestation before retrieval. Neither chart access nor clinician
+opt-in substitutes. The encrypted input pins the visit and original acceptance.
+Every input admission, dispatch recheck, direct artifact read and display uses
+that same current authority; subsequent acceptance never revives retained work.
+Unbound historical inputs are not grandfathered. A Today row binds only its
+own appointment's open encounter; the enrollment-only workspace requires
+exactly one open encounter. Neither searches for a favorable disclosure.
+If no visit can be bound, AI is unavailable and the manual chart is unchanged.
+Withdrawal and publication of replacement terms serialize with the gateway's
+final send lock. Patient-choice denials use a fixed, content-free audit reason.
 
 This is the binding contract for todo 38. All inference is offline simulation.
 No model configuration, organization opt-in, command, or test satisfies an
@@ -337,6 +388,16 @@ on the agent login may claim, start or send the execution. The HMAC attestation 
 Python check because its key never enters PostgreSQL. Votes and proposals
 recorded before 0012 lack this evidence and cannot advance; reject them and
 propose again. Reversing is supported on an empty synthetic database only.
+
+Reading or approving a proposal is not permission to act on it later. The
+review response rereads its pending rows in one scoped batch. Before a vote,
+rejection, or execution, the acting transaction checks the original row through
+`ai_pending_visible` again. It holds a shared clinic decision lock until
+commit. If a patient withdrawal or visit refusal already holds the writer
+lock, the action is refused rather than waiting with source locks held. A
+choice change that starts later waits for the admitted decision to finish.
+`0024_pending_decision_fence` enforces this ordering at the existing database
+vote, transition, and review writers without granting any new privilege.
 
 ## Care coordination (todo 53, AI-05)
 

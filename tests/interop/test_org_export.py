@@ -17,7 +17,9 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from apps.ai.care_coordination import decide_care_item
 from apps.audit.models import AuditEvent
+from apps.comms.models import IntegrationOperation
 from apps.core import integration
 from apps.core.integration import execute_operation
 from apps.ehr.attachments import scan_attachment
@@ -33,6 +35,7 @@ from apps.interop.export_registry import (
     EXCLUSION_REASONS,
     FORMAT,
     datasets,
+    portable_columns,
 )
 from apps.interop.management import (
     create_client,
@@ -67,7 +70,7 @@ from apps.interop.migrations._export_v5_sql import (
     MAC_SECRET_EXCLUSIONS,
 )
 from apps.interop.migrations._interop_sql import TABLES
-from apps.interop.models import RndsSubmission
+from apps.interop.models import OrganizationExportPart, RndsSubmission
 from apps.interop.rls import IMPORT_RLS_TABLES, RNDS_RLS_TABLES
 from apps.interop.rnds_transport import FIXTURE_TRANSPORT
 from apps.interop.services import exchange_clinical_record
@@ -76,10 +79,13 @@ from apps.subscriptions.services import cancel_subscription
 from apps.tenancy.db import tenant_context
 from django.contrib.auth.hashers import make_password
 from django.db import connection
+from django.db.models import QuerySet
 from django.test import override_settings
 from django.utils import timezone
 from ops.testing import restore_contract
 
+from ai import care_support
+from ai.chart_consent_support import accept_ai
 from auth.stepup_test_support import create_role_actor
 from ehr.test_autosave import as_actor
 from identity.enterprise_support import enterprise_setup, verified_actor_client
@@ -207,6 +213,53 @@ def _archive(graph: RbacGraph, actor: UUID, job: ExportView) -> bytes:
     return archive
 
 
+def _mounted_archive(graph: RbacGraph, actor: UUID) -> tuple[UUID, bytes]:
+    """Request, build, list, then verify all parts through the mounted action."""
+    with staff_client(actor) as http:
+        requested = _manage(
+            http, "exports.request", graph.clinic_a, command_id=str(uuid4())
+        )
+        assert requested.status_code == 202
+        export_id = UUID(requested.json()["export_id"])
+        with override_settings(INTEROP_EXPORT_PART_BYTES=16 * 1024):
+            assert (
+                build_organization_export(
+                    export_id=export_id,
+                    organization_id=graph.organization_a,
+                    requested_by_id=actor,
+                )
+                == "ready"
+            )
+        listed = _manage(http, "exports.list", graph.clinic_a).json()["exports"]
+        (job,) = [row for row in listed if row["export_id"] == str(export_id)]
+        assert job["state"] == "ready"
+        assert "pending_origins" not in job
+        assert "build_origins" not in job
+        parts = []
+        assert job["part_count"] > 1
+        for part in range(1, job["part_count"] + 1):
+            response = _manage(
+                http,
+                "exports.download",
+                graph.clinic_a,
+                export_id=str(export_id),
+                part=part,
+            )
+            assert response.status_code == 200
+            part_hash = hashlib.sha256(response.content).hexdigest()
+            assert part_hash == response.headers["X-Export-Part-Sha256"]
+            assert response.headers["X-Export-Archive-Sha256"] == job["archive_sha256"]
+            parts.append(response.content)
+    archive = b"".join(parts)
+    assert hashlib.sha256(archive).hexdigest() == job["archive_sha256"]
+    assert len(archive) == job["archive_bytes"]
+    verdict = verify_export_package(archive)
+    assert verdict.ok
+    assert verdict.manifest_digest == job["manifest_sha256"]
+    _assert_audit(graph, _receipt(graph, actor, export_id))
+    return export_id, archive
+
+
 def _files(archive: bytes) -> dict[str, bytes]:
     with zipfile.ZipFile(io.BytesIO(archive)) as package:
         return {name: package.read(name) for name in package.namelist()}
@@ -312,7 +365,10 @@ def test_export_registry_partitions_every_recovery_relation() -> None:
     assert list(by_relation) == EXPORTED
     for relation, key, _kind, omitted, scope in EXPORT_V5:
         names = {column.name for column in by_relation[relation].columns}
-        assert key in names, relation
+        if portable_columns(relation) == frozenset():
+            assert not names, relation
+        else:
+            assert key in names, relation
         assert names.isdisjoint(omitted), relation
         assert scope in {"organization", "self", "staff"}, relation
     staff = {column.name for column in by_relation["identity_user"].columns}
@@ -490,7 +546,8 @@ def _assert_audit(graph: RbacGraph, job: ExportView) -> None:
     with owner_context(graph.organization_a):
         events = list(
             AuditEvent.objects.filter(
-                event_type__startswith="interop.organization_export."
+                event_type__startswith="interop.organization_export.",
+                affected_record_id=str(job.export_id),
             ).values_list("event_type", "payload")
         )
     assert sorted(kind for kind, _payload in events) == sorted(
@@ -620,6 +677,185 @@ def test_http_management_downloads_and_refuses_foreign_exports_alike(
         )
     for refused in (beyond, unknown, foreign, crossed):
         assert (refused.status_code, refused.json()) == (403, {"code": "not_available"})
+        assert "Content-Disposition" not in refused.headers
+        assert not any(key.startswith("X-Export-") for key in refused.headers)
+
+
+def test_export_never_commits_ready_when_stored_part_bytes_drift(
+    rbac_graph: RbacGraph,
+    dispatched: list[dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    graph = rbac_graph
+    admin = org_admin(graph)
+    request = _request(graph, admin)
+    create = QuerySet.create
+
+    def substituted(query: QuerySet[Any], **fields: object) -> object:
+        # Preserve byte count and metadata; mutate only a later part's data.
+        if query.model is OrganizationExportPart and fields["part"] == 2:
+            original = fields["data"]
+            assert isinstance(original, bytes)
+            fields["data"] = bytes((original[0] ^ 1,)) + original[1:]
+        return create(query, **fields)
+
+    monkeypatch.setattr(QuerySet, "create", substituted)
+    with override_settings(INTEROP_EXPORT_PART_BYTES=48 * 1024):
+        assert _build(graph, admin, request) == "failed"
+    assert _receipt(graph, admin, request.export_id).state == "failed"
+    with staff_client(admin) as http:
+        refused = _manage(
+            http,
+            "exports.download",
+            graph.clinic_a,
+            export_id=str(request.export_id),
+            part=1,
+        )
+    assert (refused.status_code, refused.json()) == (403, {"code": "not_available"})
+
+
+@pytest.fixture
+def portable_care_world(
+    rbac_graph: RbacGraph,
+    monkeypatch: pytest.MonkeyPatch,
+    synthetic_secret_backend: Path,
+) -> care_support.CareWorld:
+    return care_support.care_world(rbac_graph, monkeypatch, synthetic_secret_backend)
+
+
+@pytest.mark.usefixtures("dispatched")
+def test_portable_readback_refuses_a_reintroduced_proposal_field(
+    portable_care_world: care_support.CareWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from apps.interop import export_builder  # noqa: PLC0415 - patch the worker seam
+
+    care = portable_care_world
+    graph = care.graph
+    accept_ai(graph, care.plan.enrollment_id)
+    item = care_support.request_and_collect(care).items[0]
+    with as_actor(graph, graph.physician):
+        decide_care_item(
+            clinic_id=graph.clinic_a,
+            item_id=item.pk,
+            decision="reject",
+            expected_revision=item.revision,
+        )
+    original = export_builder._readable
+
+    def contaminated(dataset: Dataset, row: dict[str, object]) -> dict[str, object]:
+        result = original(dataset, row)
+        if dataset.relation == "ai_careproposal":
+            assert "window_start" in row
+            result["window_start"] = row["window_start"]
+        return result
+
+    monkeypatch.setattr(export_builder, "_readable", contaminated)
+    admin = org_admin(graph)
+    job = _request(graph, admin)
+    assert _build(graph, admin, job) == "failed"
+    result = _receipt(graph, admin, job.export_id)
+    assert result.state == "failed"
+    assert result.failure_reason == "internal_error"
+    with staff_client(admin) as http:
+        refused = _manage(
+            http,
+            "exports.download",
+            graph.clinic_a,
+            export_id=str(job.export_id),
+            part=1,
+        )
+    assert (refused.status_code, refused.json()) == (403, {"code": "not_available"})
+
+
+@pytest.mark.usefixtures("attachment_root")
+def test_legacy_nonempty_origin_refusal_matches_unknown_without_audit(
+    portable_care_world: care_support.CareWorld,
+    dispatched: list[dict[str, object]],
+    caplog: pytest.LogCaptureFixture,
+    superuser_database_url: str,
+) -> None:
+    care = portable_care_world
+    graph = care.graph
+    admin = org_admin(graph)
+    with as_actor(graph, care.physician):
+        uploaded = upload(graph, care.version.document.encounter)
+        attachment = scan_attachment(
+            clinic_id=graph.clinic_a, attachment_id=uploaded.pk
+        )
+    accept_ai(graph, care.plan.enrollment_id)
+    bundle = care_support.request_and_collect(care)
+    origin = "ai_careproposal"
+    chosen, *undecided = bundle.items
+    assert len(undecided) == 2
+    assert all(item.state == "pending" for item in bundle.items)
+    with as_actor(graph, graph.physician):
+        decided = decide_care_item(
+            clinic_id=graph.clinic_a,
+            item_id=chosen.pk,
+            decision="reject",
+            expected_revision=chosen.revision,
+        )
+    assert decided.state == "rejected"
+    keys = {str(item.pk) for item in undecided}
+    export_id, archive = _mounted_archive(graph, admin)
+    files = _files(archive)
+    assert "Synthetic Booking Persona" in {
+        row["full_name"] for row in _jsonl(files["data/intake_patient.jsonl"])
+    }
+    assert files[f"attachments/{attachment.pk}.pdf"] == PDF_BYTES
+    (row,) = _jsonl(files[f"data/{origin}.jsonl"])
+    assert (row["id"], row["state"]) == (str(decided.pk), "rejected")
+    wire = b"\n".join(files.values())
+    assert all(key.encode() not in wire for key in keys)
+    key = sorted(keys)[0]
+    with staff_client(admin) as http:
+
+        def refuse(selector: UUID) -> None:
+            denied = _manage(
+                http,
+                "exports.download",
+                graph.clinic_a,
+                export_id=str(selector),
+                part=1,
+            )
+            assert denied.status_code == 403
+            assert denied.json() == {"code": "not_available"}
+            assert "Content-Disposition" not in denied.headers
+            assert not any(h.startswith("X-Export-") for h in denied.headers)
+
+        refuse(uuid4())
+        # Model pre-proof, 0006, and malformed receipts, none of which a new
+        # worker may publish. The SQL guard is restored before each request.
+        for origins in (None, json.dumps([[origin, key]]), '{"proof":"incomplete"}'):
+            with psycopg.connect(superuser_database_url) as db, db.cursor() as cur:
+                cur.execute(
+                    "ALTER TABLE clinic_app.interop_organizationexport "
+                    "DISABLE TRIGGER interop_partner_guard"
+                )
+                try:
+                    cur.execute(
+                        "UPDATE clinic_app.interop_organizationexport "
+                        "SET pending_origins=%s::jsonb WHERE id=%s",
+                        [origins, export_id],
+                    )
+                    assert cur.rowcount == 1
+                finally:
+                    cur.execute(
+                        "ALTER TABLE clinic_app.interop_organizationexport "
+                        "ENABLE TRIGGER interop_partner_guard"
+                    )
+            refuse(export_id)
+    ready = _receipt(graph, admin, export_id)
+    _assert_audit(graph, ready)  # No download event was appended by either denial.
+    with owner_context(graph.organization_a):
+        ops = list(IntegrationOperation.objects.values())
+    assert ops
+    assert all("payload" not in operation for operation in ops)
+    assert all(
+        pending not in json.dumps([ops, dispatched, caplog.text], default=str)
+        for pending in keys
+    )
 
 
 def test_export_needs_org_wide_authority_and_stops_once_it_is_lost(

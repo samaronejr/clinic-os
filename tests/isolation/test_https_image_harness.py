@@ -48,6 +48,7 @@ def test_https_application_environment_imports_production_settings(
         result = _run_process(
             (
                 sys.executable,
+                "-B",
                 "-c",
                 "import config.settings.prod as s; print(s.CLINIC_PROCESS_ROLE)",
             ),

@@ -147,6 +147,7 @@ class Worker:
         with event_process(
             (
                 sys.executable,
+                "-B",
                 "-m",
                 "celery",
                 "-A",

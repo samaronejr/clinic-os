@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 from apps.identity.models import User
-from apps.tenancy.middleware import TenantStreamingResponseError
 from apps.tenancy.models import TenantProbe
 from django.contrib.auth import BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY
 from django.db import connection
@@ -189,8 +188,10 @@ def test_streaming_rejection_clears_poisoned_session_gucs(
     _seed_session(client, tenant_graph, tenant_graph.organization_a)
 
     with _poisoned_runtime_connection():
-        with pytest.raises(TenantStreamingResponseError):
-            client.get("/stream/")
+        response = client.get("/stream/")
+        assert response.status_code == 403
+        assert not response.streaming
+        assert response.content == b""
         _assert_gucs_empty()
 
 

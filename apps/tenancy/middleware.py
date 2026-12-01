@@ -11,6 +11,8 @@ from django.http import HttpRequest
 from django.http.response import HttpResponseBase
 from django.shortcuts import render
 
+from apps.ai import request_scope
+from apps.ai.pending_access import workflow
 from apps.core.api.errors import UI_API_PREFIX, ui_api_denial_response
 from apps.core.patient_context import persist_bound_patient_context
 from apps.core.workspace import finish_clinic_selection
@@ -109,14 +111,6 @@ def _independent_prefix(path: str) -> bool:
     return is_scim_endpoint(path) or path.startswith(
         tuple(prefix for prefix in BYPASS_PREFIXES if prefix != SCIM_PREFIX)
     )
-
-
-class TenantStreamingResponseError(RuntimeError):
-    """Reject deferred tenant work after the request transaction closes."""
-
-    def __init__(self) -> None:
-        """Expose the unsupported streaming contract."""
-        super().__init__("streaming tenant responses are not supported")
 
 
 def _staff_denial(request: HttpRequest) -> HttpResponseBase:
@@ -226,23 +220,7 @@ class TenantMiddleware:
 
         try:
             with tenant_context(user_id, org_id):
-                response = self.get_response(request)
-                if response.streaming:
-                    raise TenantStreamingResponseError
-                if response.status_code >= SERVER_ERROR_STATUS:
-                    transaction.set_rollback(True)
-                elif response.status_code not in {403, 404}:
-                    persist_bound_patient_context(request)
-                    # None uses the existing no-write path for marked rejections.
-                    touch_session(
-                        session_key=(
-                            None
-                            if getattr(response, HANDLED_REJECTION_ATTR, False)
-                            else request.session.session_key
-                        ),
-                        http_status=response.status_code,
-                    )
-                return response
+                return self._staff_response(request)
         except TenantAccessDeniedError:
             # Resolve account status without opening a tenant. An inactive
             # account must still reach the existing anonymous-session cleanup
@@ -261,6 +239,29 @@ class TenantMiddleware:
                 response = _staff_denial(request)
             return response
 
+    def _staff_response(self, request: HttpRequest) -> HttpResponseBase:
+        response = self.get_response(request)
+        if response.streaming:
+            request_scope.note_denial()
+        scope = request_scope.current()
+        if response.streaming or (scope is not None and scope.refused):
+            transaction.set_rollback(True)
+            return request_scope.refusal(request)
+        if response.status_code >= SERVER_ERROR_STATUS:
+            transaction.set_rollback(True)
+        elif response.status_code not in {403, 404}:
+            persist_bound_patient_context(request)
+            # None uses the existing no-write path for marked rejections.
+            touch_session(
+                session_key=(
+                    None
+                    if getattr(response, HANDLED_REJECTION_ATTR, False)
+                    else request.session.session_key
+                ),
+                http_status=response.status_code,
+            )
+        return response
+
     def process_view(
         self,
         request: HttpRequest,
@@ -269,7 +270,17 @@ class TenantMiddleware:
         view_kwargs: dict[str, object],
     ) -> HttpResponseBase | None:
         """Apply workspace permissions inside the already-open tenant transaction."""
-        del view_func, view_args, view_kwargs
+        del view_args
+        request_scope.bind_view(request, view_func, view_kwargs)
+        scope = request_scope.current()
+        if (
+            scope is not None
+            and scope.clinic is not None
+            and scope.access in {"review", "source"}
+        ):
+            # Only typed, clinic-bound service queries enter this lease. Raw
+            # ORM/joins and unrelated cached objects remain denied on this view.
+            scope.lifetime.enter_context(workflow(scope.clinic))
         return workspace_denial(request)
 
     def _patient(self, request: HttpRequest) -> HttpResponseBase:
@@ -295,7 +306,11 @@ class TenantMiddleware:
                     return self._delegate_recovery(request, session_id)
                 response = self.get_response(request)
                 if response.streaming:
-                    raise TenantStreamingResponseError
+                    request_scope.note_denial()
+                scope = request_scope.current()
+                if response.streaming or (scope is not None and scope.refused):
+                    transaction.set_rollback(True)
+                    return request_scope.refusal(request)
                 if response.status_code >= SERVER_ERROR_STATUS:
                     transaction.set_rollback(True)
                 return response

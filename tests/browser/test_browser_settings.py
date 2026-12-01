@@ -236,7 +236,8 @@ def test_browser_settings_import_uses_only_attested_app_runtime(
         publisher = threading.Thread(target=publish)
         publisher.start()
         completed = _run_process(
-            [sys.executable, "-c", probe],
+            # The closed browser environment does not inherit PYTHONDONTWRITEBYTECODE.
+            [sys.executable, "-B", "-c", probe],
             cwd=Path.cwd(),
             env=environment,
             check=False,
