@@ -7,6 +7,11 @@ from typing import TYPE_CHECKING, ClassVar
 from django.db import migrations
 
 from apps.ai.migrations._state_batch import SchemaStateBatch
+from apps.insurance.migrations._relationship_validation_sql import (
+    RELAX_FORCE_SQL,
+    RESTORE_FORCE_SQL,
+)
+from apps.tenancy.migrations._resumable_schema import GuardedMigration
 
 from . import _insurance_sql
 from ._schema import MODELS
@@ -50,16 +55,12 @@ def finish_foreign_keys(
         message = "insurance relationship targets changed their FORCE RLS state"
         raise RuntimeError(message)
     for table in forced_targets:
-        schema_editor.execute(
-            f"ALTER TABLE clinic_app.{table} NO FORCE ROW LEVEL SECURITY"
-        )
+        schema_editor.execute(RELAX_FORCE_SQL.format(table=table))
     for statement in schema_editor.deferred_sql:
         schema_editor.execute(statement)
     schema_editor.deferred_sql.clear()
     for table in forced_targets:
-        schema_editor.execute(
-            f"ALTER TABLE clinic_app.{table} FORCE ROW LEVEL SECURITY"
-        )
+        schema_editor.execute(RESTORE_FORCE_SQL.format(table=table))
 
 
 class ProtectedSchema(SchemaStateBatch):
@@ -69,10 +70,9 @@ class ProtectedSchema(SchemaStateBatch):
     reversible = False
 
 
-class Migration(migrations.Migration):
+class Migration(GuardedMigration):
     """No plaintext conversion and no reverse operation that can destroy history."""
 
-    atomic = False
     initial = True
     dependencies: ClassVar = [
         ("identity", "0047_insurance_approval_permission"),
@@ -95,5 +95,5 @@ class Migration(migrations.Migration):
                 ),
             ],
             state_operations=MODELS,
-        )
+        ),
     ]

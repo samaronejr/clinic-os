@@ -8,6 +8,7 @@ from django.db import migrations
 
 from apps.billing.migrations._fiscal_schema import OPERATIONS
 from apps.billing.migrations._fiscal_sql import SQL
+from apps.tenancy.migrations._resumable_schema import AtomicSchemaMigration
 
 if TYPE_CHECKING:
     from django.db.backends.base.schema import BaseDatabaseSchemaEditor
@@ -39,10 +40,9 @@ class ProtectedFiscalSchema(migrations.SeparateDatabaseAndState):
             schema_editor.sql_create_inline_fk = prior
 
 
-class Migration(migrations.Migration):
+class Migration(AtomicSchemaMigration):
     """Add fiscal history without changing receipts, invoices or journal facts."""
 
-    atomic = False
     dependencies: ClassVar = [
         ("billing", "0011_operational_journal"),
     ]
@@ -50,5 +50,5 @@ class Migration(migrations.Migration):
         ProtectedFiscalSchema(
             database_operations=[*OPERATIONS, migrations.RunSQL(SQL)],
             state_operations=OPERATIONS,
-        )
+        ),
     ]

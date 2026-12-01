@@ -78,3 +78,18 @@ ALTER DEFAULT PRIVILEGES FOR ROLE clinic_owner IN SCHEMA :"app_schema"
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO clinic_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE clinic_owner IN SCHEMA :"app_schema"
     GRANT USAGE ON SEQUENCES TO clinic_app;
+
+-- BEGIN migration progress bootstrap (also used by the scratch DB factory)
+BEGIN;
+SET LOCAL ROLE clinic_owner;
+CREATE SCHEMA IF NOT EXISTS clinic_migration AUTHORIZATION clinic_owner;
+REVOKE ALL ON SCHEMA clinic_migration FROM PUBLIC, clinic_app, clinic_agent, clinic_resolver;
+CREATE TABLE IF NOT EXISTS clinic_migration.progress (
+    app text NOT NULL,
+    name text NOT NULL,
+    step integer NOT NULL CHECK (step > 0),
+    PRIMARY KEY (app, name, step)
+);
+REVOKE ALL ON clinic_migration.progress FROM PUBLIC, clinic_app, clinic_agent, clinic_resolver;
+COMMIT;
+-- END migration progress bootstrap

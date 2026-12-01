@@ -81,6 +81,21 @@ SELECT
           AND pg_get_userbyid(nspowner) = 'clinic_owner'
     )
     AND EXISTS (
+        SELECT FROM pg_namespace n JOIN pg_class c ON c.relnamespace = n.oid
+        WHERE n.nspname = 'clinic_migration'
+          AND n.nspowner = 'clinic_owner'::regrole
+          AND c.relname = 'progress' AND c.relkind = 'r'
+          AND c.relowner = 'clinic_owner'::regrole
+          AND NOT EXISTS (
+              SELECT FROM unnest(ARRAY['clinic_app','clinic_agent','clinic_resolver',
+                                       'clinic_lock']) AS r(role)
+              WHERE has_schema_privilege(r.role::name,n.oid,'USAGE,CREATE')
+                 OR has_any_column_privilege(r.role::name,c.oid,
+                                             'SELECT,INSERT,UPDATE,REFERENCES')
+                 OR has_table_privilege(r.role::name,c.oid,'DELETE,TRUNCATE,TRIGGER')
+          )
+    )
+    AND EXISTS (
         SELECT 1
         FROM pg_database
         WHERE datname = %s

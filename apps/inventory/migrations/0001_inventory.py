@@ -6,12 +6,12 @@ from django.db import migrations
 
 from apps.inventory.migrations._inventory_sql import SQL
 from apps.inventory.migrations._schema import MODELS, ProtectedSchema
+from apps.tenancy.migrations._resumable_schema import GuardedMigration
 
 
-class Migration(migrations.Migration):
+class Migration(GuardedMigration):
     """Irreversible protected schema; rollback requires a restore."""
 
-    atomic = False
     dependencies: ClassVar = [
         ("identity", "0044_inventory_permissions"),
         ("ehr", "0015_specialty_packs"),
@@ -20,5 +20,5 @@ class Migration(migrations.Migration):
         ProtectedSchema(
             database_operations=[*MODELS, migrations.RunSQL(SQL)],
             state_operations=MODELS,
-        )
+        ),
     ]

@@ -5,12 +5,12 @@ from typing import ClassVar
 from django.db import migrations, models
 
 from apps.insurance.migrations._scheduling_sql import SQL
+from apps.tenancy.migrations._resumable_schema import GuardedMigration
 
 
-class Migration(migrations.Migration):
+class Migration(GuardedMigration):
     """Repeatable, non-destructive integration; invalid old references stop upgrade."""
 
-    atomic = False
     dependencies: ClassVar = [
         ("scheduling", "0010_patient_service_booking"),
         ("intake", "0029_membership_payer"),

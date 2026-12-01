@@ -12,13 +12,12 @@ from django.db.migrations.operations.base import Operation
 
 import apps.tenancy.fields
 from apps.identity.migrations._lifecycle_sql import FORWARD_SQL
-from apps.tenancy.migration_operations import AddConstraint
+from apps.tenancy.migration_operations import AddConstraint, SeparateDatabaseAndState
+from apps.tenancy.migrations._resumable_schema import GuardedMigration
 
 
-class Migration(migrations.Migration):
+class Migration(GuardedMigration):
     """Keep protected state and authority history irreversibly."""
-
-    atomic = False
 
     dependencies: ClassVar[Sequence[tuple[str, str]]] = [
         ("comms", "0006_action_operations"),
@@ -28,7 +27,7 @@ class Migration(migrations.Migration):
         ("otp_totp", "0003_add_timestamps"),
     ]
 
-    operations: ClassVar[Sequence[Operation]] = [
+    _schema_operations: ClassVar[Sequence[Operation]] = [
         migrations.CreateModel(
             name="AuthenticatorReset",
             fields=[
@@ -471,4 +470,10 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.RunSQL(FORWARD_SQL),
+    ]
+    operations: ClassVar[Sequence[Operation]] = [
+        SeparateDatabaseAndState(
+            database_operations=_schema_operations,
+            state_operations=_schema_operations,
+        ),
     ]

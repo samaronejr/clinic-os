@@ -5,12 +5,12 @@ from typing import ClassVar
 from django.db import migrations, models
 
 from apps.insurance.migrations._membership_sql import INTAKE_SQL
+from apps.tenancy.migrations._resumable_schema import GuardedMigration
 
 
-class Migration(migrations.Migration):
+class Migration(GuardedMigration):
     """Repeatable SQL, irreversible metadata linkage; rollback is a restore."""
 
-    atomic = False
     dependencies: ClassVar = [
         ("intake", "0028_messages_operation"),
         ("insurance", "0001_revenue_cycle"),

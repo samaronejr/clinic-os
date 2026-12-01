@@ -28,6 +28,7 @@ from django.db.backends.postgresql.base import DatabaseWrapper
 from django.db.migrations.exceptions import IrreversibleError
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
+from ops.db.bootstrap_progress import migration_progress_sql
 
 from database_urls import database_url_for_name
 from tenant_key_support import issue_tenant_key_for
@@ -578,8 +579,9 @@ def _scratch_database(
             admin.execute(
                 "CREATE SCHEMA clinic_app AUTHORIZATION clinic_owner; "
                 "REVOKE ALL ON SCHEMA clinic_app FROM PUBLIC, clinic_app, "
-                "clinic_resolver; "
-                "GRANT USAGE ON SCHEMA clinic_app TO clinic_owner, clinic_app; "
+                "clinic_agent, clinic_resolver; "
+                "GRANT USAGE ON SCHEMA clinic_app "
+                "TO clinic_owner, clinic_app, clinic_agent; "
                 "GRANT USAGE, CREATE ON SCHEMA clinic_app TO clinic_resolver; "
                 "ALTER DEFAULT PRIVILEGES FOR ROLE clinic_owner "
                 "IN SCHEMA clinic_app "
@@ -587,15 +589,18 @@ def _scratch_database(
                 "ALTER DEFAULT PRIVILEGES FOR ROLE clinic_owner "
                 "IN SCHEMA clinic_app GRANT USAGE ON SEQUENCES TO clinic_app"
             )
+            # This factory bypasses make db-bootstrap. Install exactly the
+            # same owner-only migration progress store.
+            admin.execute(migration_progress_sql())
         settings_dict = connections["default"].settings_dict.copy()
         settings_dict["NAME"] = name
-        wrapper = DatabaseWrapper(settings_dict, alias="migration_scratch")
-        connections["migration_scratch"] = wrapper
+        wrapper = DatabaseWrapper(settings_dict, alias=name)
+        connections[name] = wrapper
         try:
             yield wrapper
         finally:
             wrapper.close()
-            del connections["migration_scratch"]
+            del connections[name]
     finally:
         with psycopg.connect(superuser_database_url, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')

@@ -34,18 +34,8 @@ def test_fixed_manifest_and_postgresql_commands_are_closed() -> None:
         )
         == restore_contract.TABLE_DATA
     )
-    # The Wave D catalog plus 12 journal, 5 PSP, 3 fiscal, 16 insurance, 4
-    # analytics, 7 subscription, 12 inventory, 7 CRM, 7 import and 9 partner and
-    # export tables, the RNDS submission log, identity 0050's resolver-owned TOTP
-    # seed store, identity 0051's 10 enterprise tables and identity 0052's
-    # delegate-access log plus billing 0015's transfer-line claim and comms
-    # 0019's resolver-only provider MAC secret store has 303 domain relations.
-    # The store is restored with
-    # its device so a restore never strands an authenticator, and every
-    # enterprise relation is derived from source.
-    # tests/infra/test_recovery_manifest.py independently proves completeness
-    # against the live migrated catalog.
-    assert len(restore_contract.DOMAIN_RELATIONS) == 303
+    # Completeness (including the count) is checked against PostgreSQL in
+    # tests/infra/test_recovery_manifest.py, not pinned to a second manifest.
     assert "clinic_app.billing_transferconfirmation" in restore_contract.TABLE_DATA
     assert "clinic_app.comms_providermacsecret" in restore_contract.TABLE_DATA
     assert set(ENTERPRISE_TABLES) <= set(restore_contract.DOMAIN_RELATIONS)

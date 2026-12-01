@@ -12,6 +12,7 @@ from django.db import migrations, models
 import apps.tenancy.fields
 from apps.ehr.migrations._longitudinal_operations import ProtectedSchema
 from apps.ehr.migrations._pack_sql import SQL
+from apps.tenancy.migrations._resumable_schema import GuardedMigration
 
 if TYPE_CHECKING:
     from django.db.migrations.operations.base import Operation
@@ -142,10 +143,9 @@ MODELS: list[Operation] = [
 ]
 
 
-class Migration(migrations.Migration):
+class Migration(GuardedMigration):
     """Publish the protected table and its least-privilege contract atomically."""
 
-    atomic = False
     dependencies: ClassVar = [
         ("ehr", "0014_longitudinal_record"),
         ("intake", "0015_questionnaire_branching"),
@@ -154,5 +154,5 @@ class Migration(migrations.Migration):
         ProtectedSchema(
             database_operations=[*MODELS, migrations.RunSQL(SQL)],
             state_operations=MODELS,
-        )
+        ),
     ]
