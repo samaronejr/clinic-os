@@ -43,6 +43,7 @@ import hashlib
 import os
 import re
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
 from uuid import UUID
@@ -50,8 +51,18 @@ from uuid import UUID
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
+    from django.db.backends.base.base import BaseDatabaseWrapper
+    from django.db.backends.utils import CursorWrapper
+
+import psycopg
 import rfc8785
-from django.db import DatabaseError, connection, connections, transaction
+from django.db import (
+    DatabaseError,
+    InterfaceError,
+    connection,
+    connections,
+    transaction,
+)
 from django.db.models import Q
 from django.utils import timezone
 
@@ -123,6 +134,17 @@ MAX_ATTEMPTS_BOUND: Final = 32767
 MAX_PROVIDER_LENGTH: Final = 64
 MAX_SUBJECT_TYPE_LENGTH: Final = 128
 MAX_PROVIDER_REFERENCE_LENGTH: Final = 255
+# Every lock wait on the lock session is bounded by this lock_timeout, so a
+# held row or advisory lock surfaces as 55P03 instead of an unbounded wait.
+# Deadlock (40P01), serialization (40001) and lock-timeout (55P03) failures
+# are retried by the claimant for as long as its lock session is alive and
+# still holds its subject lock: contention stalls a send at worst and never
+# holds it. No sleeps: each retry waits on the lock itself.
+LOCK_WAIT_TIMEOUT: Final = "500ms"
+_CONTENTION_SQLSTATES: Final = frozenset({"40P01", "40001", "55P03"})
+_HELD_SUBJECT_LOCK: ContextVar[str | None] = ContextVar(
+    "clinic_held_subject_lock", default=None
+)
 _PENDING = IntegrationOperation.Status.PENDING
 _IN_PROGRESS = IntegrationOperation.Status.IN_PROGRESS
 _SUCCEEDED = IntegrationOperation.Status.SUCCEEDED
@@ -141,6 +163,7 @@ _ACTION_DISPATCHERS: dict[str, Callable[[OperationScope], None]] = {}
 _ACTION_RECOVERY_ADAPTERS: dict[str, ActionRecovery] = {}
 _CALLBACK_AUTHENTICATORS: dict[str, CallbackAuthenticator] = {}
 _SUBJECT_RECHECKS: dict[str, Callable[[OperationScope], bool]] = {}
+_SUBJECT_PERMITS: dict[str, Callable[[OperationScope], bool]] = {}
 _SUBJECT_LOCK_KEYS: dict[str, Callable[[OperationScope, UUID], str | None]] = {}
 
 
@@ -277,6 +300,7 @@ def register_subject_recheck(
     recheck: Callable[[OperationScope], bool],
     *,
     lock_key: Callable[[OperationScope, UUID], str | None] | None = None,
+    permit: Callable[[OperationScope], bool] | None = None,
 ) -> None:
     """Register the send-time eligibility recheck for one subject type.
 
@@ -286,11 +310,16 @@ def register_subject_recheck(
     the subject's stable mutation-boundary lock key; when registered,
     the send boundary holds that session lock from its second recheck
     until the provider answers, and mutations hold the matching
-    transaction lock through ``hold_subject_mutation_key``.
+    transaction lock through ``hold_subject_mutation_key``. ``permit``
+    optionally takes the subject's send permit, which may wait on locks: it
+    always runs outside any default-connection transaction, after the recheck
+    admitted the send, and a refusal is treated as ineligible.
     """
     _SUBJECT_RECHECKS[subject_type] = recheck
     if lock_key is not None:
         _SUBJECT_LOCK_KEYS[subject_type] = lock_key
+    if permit is not None:
+        _SUBJECT_PERMITS[subject_type] = permit
 
 
 def clear_integration_registrations() -> None:
@@ -404,6 +433,7 @@ def _record_integration_event(
     scope: OperationScope,
     *,
     reason_code: str | None = None,
+    using: str = "default",
 ) -> int:
     """Append one fixed-vocabulary integration event in the current context."""
     append = build_integration_audit_event(
@@ -413,7 +443,7 @@ def _record_integration_event(
         operation_id=scope.operation_id,
         reason_code=reason_code,
     )
-    return record_event(append.event, payload=append.payload)
+    return record_event(append.event, payload=append.payload, using=using)
 
 
 def _request_operation(
@@ -599,6 +629,29 @@ def _operation_lock(operation_id: UUID) -> Iterator[bool]:
         lock_connection.close()
 
 
+def _return_orphan_to_pending(scope: OperationScope) -> None:
+    """Return an abandoned, provably unsent attempt to pending before the claim.
+
+    Under the operation lock an in-progress row was left by a claimant that
+    died after committing the row claim (a kill before the GUC reset, a crash,
+    a lost commit ack). If the database proves it never sent (no permit claim,
+    no provider reference, columns clinic_app cannot write), the subject's
+    recorder closes it to pending (``comms_close_unsent_attempt``) and the
+    redelivery claims it normally; otherwise it stays for the existing hold.
+    """
+
+    def lookup() -> str | None:
+        with _stored_scope_context(scope):
+            return (
+                IntegrationOperation.objects.filter(pk=scope.operation_id)
+                .values_list("status", flat=True)
+                .first()
+            )
+
+    if _default_step(lookup) == _IN_PROGRESS:
+        _claimed_outcome(scope, "retry", event_type=None, reason_code="transient_send")
+
+
 def _claim_row(scope: OperationScope) -> _ClaimDecision:
     """Claim one pending row or bound one in-progress row under lock.
 
@@ -617,8 +670,18 @@ def _claim_row(scope: OperationScope) -> _ClaimDecision:
         operation.not_before is not None and operation.not_before > timezone.now()
     ):
         return _ClaimDecision("skipped", operation.provider)
+    if (
+        operation.kind == OperationKind.COMMUNICATION
+        and operation.status == _IN_PROGRESS
+    ):
+        _mark_uncertain(operation, reclaimed=True)
+        return _ClaimDecision("reconcile", "")
     if not _actor_has_clinic_authority(scope):
         return _ClaimDecision("revoked", operation.provider)
+    return _claim_sendable(operation)
+
+
+def _claim_sendable(operation: IntegrationOperation) -> _ClaimDecision:
     if operation.attempt_count >= operation.max_attempts:
         return _ClaimDecision("exhausted", operation.provider)
     operation.attempt_count += 1
@@ -633,40 +696,82 @@ def _claim_row(scope: OperationScope) -> _ClaimDecision:
 def _action_recovery(
     scope: OperationScope,
 ) -> tuple[ActionRecovery, IntegrationOperation] | None:
-    """Elect recovery under the operation lock, before checking the send actor."""
+    """Elect recovery under the operation lock, before checking the send actor.
+
+    The election is a read from durable state, so a lost default connection
+    re-runs it like every other default-connection step of a dispatch.
+    """
     if not _ACTION_RECOVERY_ADAPTERS:
         return None
-    with transaction.atomic(durable=True), connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT pg_catalog.set_config('app.current_tenant', %s, true)",
-            [str(scope.organization_id)],
-        )
-        operation = (
-            IntegrationOperation.objects.filter(
-                pk=scope.operation_id,
-                clinic_id=scope.clinic_id,
-                kind=OperationKind.ACTION,
-                status=_IN_PROGRESS,
-                attempt_count__gt=0,
-                provider__in=_ACTION_RECOVERY_ADAPTERS,
+
+    def lookup() -> IntegrationOperation | None:
+        with transaction.atomic(durable=True), connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_catalog.set_config('app.current_tenant', %s, true)",
+                [str(scope.organization_id)],
             )
-            .filter(Q(not_before__isnull=True) | Q(not_before__lte=timezone.now()))
-            .first()
-        )
+            return (
+                IntegrationOperation.objects.filter(
+                    pk=scope.operation_id,
+                    clinic_id=scope.clinic_id,
+                    kind=OperationKind.ACTION,
+                    status=_IN_PROGRESS,
+                    attempt_count__gt=0,
+                    provider__in=_ACTION_RECOVERY_ADAPTERS,
+                )
+                .filter(Q(not_before__isnull=True) | Q(not_before__lte=timezone.now()))
+                .first()
+            )
+
+    operation = _default_step(lookup)
     if operation is None:
         return None
     recover = _ACTION_RECOVERY_ADAPTERS.get(operation.provider)
     return (recover, operation) if recover is not None else None
 
 
-def _persisted_outcome(scope: OperationScope) -> ExecutionResult:
-    """Report the stored status after a guarded completion touched no row."""
+def _mark_uncertain(operation: IntegrationOperation, *, reclaimed: bool) -> None:
+    if operation.last_error != "outcome_unknown":
+        operation.last_error = "outcome_unknown"
+        if reclaimed and operation.attempt_count < operation.max_attempts:
+            operation.attempt_count += 1
+        operation.save(update_fields=("last_error", "attempt_count", "updated_at"))
+
+
+def _hold_uncertain_communication(scope: OperationScope, *, reclaimed: bool) -> bool:
+    """Retain unknown delivery under custody, even after the sender is offboarded.
+
+    No subject, content or authority to send is loaded. A known transient refusal
+    goes back to pending instead, where its original bounded retry budget applies.
+    """
     with _stored_scope_context(scope):
-        status = (
-            IntegrationOperation.objects.filter(pk=scope.operation_id)
-            .values_list("status", flat=True)
+        operation = (
+            IntegrationOperation.objects.select_for_update()
+            .filter(
+                pk=scope.operation_id,
+                kind=OperationKind.COMMUNICATION,
+                status=_IN_PROGRESS,
+            )
             .first()
         )
+        if operation is None:
+            return False
+        _mark_uncertain(operation, reclaimed=reclaimed)
+        return True
+
+
+def _persisted_outcome(scope: OperationScope) -> ExecutionResult:
+    """Report the stored status after a guarded completion touched no row."""
+
+    def lookup() -> str | None:
+        with _stored_scope_context(scope):
+            return (
+                IntegrationOperation.objects.filter(pk=scope.operation_id)
+                .values_list("status", flat=True)
+                .first()
+            )
+
+    status = _default_step(lookup)
     if status == _FAILED:
         return "failed"
     if status == _CANCELLED:
@@ -686,8 +791,165 @@ def _operation_for_prepare(scope: OperationScope) -> IntegrationOperation:
     return operation
 
 
+_CLAIMED_OUTCOME_RECORDERS: list[
+    Callable[[UUID, str, str | None, str | None], bool | None]
+] = []
+_CLAIMED_OUTCOME_FORGETTERS: list[Callable[[UUID], None]] = []
+
+
+def is_contention(error: DatabaseError) -> bool:
+    """Whether ``error`` is lock contention: deadlock, serialization, lock wait."""
+    return getattr(error.__cause__, "sqlstate", None) in _CONTENTION_SQLSTATES
+
+
+def bound_lock_waits(cursor: CursorWrapper) -> None:
+    """Bound every lock wait of the lock session by ``LOCK_WAIT_TIMEOUT``."""
+    cursor.execute(
+        "SELECT pg_catalog.set_config('lock_timeout', %s, false)",
+        [LOCK_WAIT_TIMEOUT],
+    )
+
+
+def lock_session_holds_its_lock() -> bool:
+    """Whether the lock session is alive and still holds its subject lock.
+
+    Outside a send (no subject lock taken yet) only liveness is asked. A dead
+    session raises here, which fails the caller closed.
+    """
+    key = _HELD_SUBJECT_LOCK.get()
+    with connections["locks"].cursor() as cursor:
+        if key is None:
+            cursor.execute("SELECT true")
+        else:
+            cursor.execute(
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks l"
+                " WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1"
+                " AND l.pid = pg_catalog.pg_backend_pid()"
+                " AND l.classid::text::bigint"
+                " = (pg_catalog.hashtextextended(%s, 0) >> 32) & 4294967295"
+                " AND l.objid::text::bigint"
+                " = pg_catalog.hashtextextended(%s, 0) & 4294967295)",
+                [key, key],
+            )
+        row = cursor.fetchone()
+    return bool(row and row[0])
+
+
+def retry_contention(error: DatabaseError) -> bool:
+    """Whether to retry after ``error``: contention, with the lock still held."""
+    return is_contention(error) and lock_session_holds_its_lock()
+
+
+def _wait_for_advisory_lock(key: str) -> None:
+    """Take a session advisory lock, retrying bounded waits while it is ours."""
+    while True:
+        try:
+            with connections["locks"].cursor() as cursor:
+                bound_lock_waits(cursor)
+                cursor.execute(
+                    "SELECT pg_catalog.pg_advisory_lock("
+                    "pg_catalog.hashtextextended(%s, 0))",
+                    [key],
+                )
+        except DatabaseError as error:
+            if retry_contention(error):
+                continue
+            raise
+        return
+
+
+def register_claimed_outcome_recorder(
+    recorder: Callable[[UUID, str, str | None, str | None], bool | None],
+    *,
+    forget: Callable[[UUID], None],
+) -> None:
+    """Route the outcome of a send claimed by this worker's lock session.
+
+    ``recorder(operation_id, outcome, reference, reason)`` returns ``None`` when
+    the operation is not its subject's to record; otherwise it records
+    ``accepted``/``rejected``/``retry``/``withdrawn`` through the subject's
+    own resolver on the ``locks`` connection, the claimant session, inside
+    the transaction this module opens there. A recorder lets a deadlock or
+    serialization failure propagate and keeps its claim until that transaction
+    commits; if the lock session no longer holds its lock,
+    ``forget(operation_id)`` drops the claim so no later recheck can reuse it.
+    """
+    _CLAIMED_OUTCOME_RECORDERS.append(recorder)
+    _CLAIMED_OUTCOME_FORGETTERS.append(forget)
+
+
+def _claimed_outcome(
+    scope: OperationScope,
+    outcome: str,
+    reference: str | None = None,
+    *,
+    event_type: str | None,
+    reason_code: str | None = None,
+) -> bool | None:
+    """Record a claimed outcome and its audit event in one transaction.
+
+    Both run on the claimant's lock connection under the stored scope, so a
+    failure of either leaves neither the status change nor the event. Lock
+    contention rolls that transaction back and the claimant retries it whole,
+    under the same live claim, session and MAC, for as long as its lock
+    session still holds its lock; only a lost lock session fails closed.
+    """
+    if not _CLAIMED_OUTCOME_RECORDERS:
+        return None
+    while True:
+        try:
+            return _claimed_outcome_once(
+                scope, outcome, reference, event_type, reason_code
+            )
+        except DatabaseError as error:
+            if not is_contention(error):
+                raise
+            if not lock_session_holds_its_lock():
+                break
+    for forget in _CLAIMED_OUTCOME_FORGETTERS:
+        forget(scope.operation_id)
+    return False
+
+
+def _claimed_outcome_once(
+    scope: OperationScope,
+    outcome: str,
+    reference: str | None,
+    event_type: str | None,
+    reason_code: str | None,
+) -> bool | None:
+    locks = connections["locks"]
+    with transaction.atomic(using="locks"), locks.cursor() as cursor:
+        bound_lock_waits(cursor)
+        cursor.execute(
+            "SELECT pg_catalog.set_config('app.current_user_id', %s, true), "
+            "pg_catalog.set_config('app.current_tenant', %s, true)",
+            [str(scope.actor_id), str(scope.organization_id)],
+        )
+        # The lock session logs in as clinic_lock (no SET ROLE): only that
+        # role may record, and no clinic_app session may signal it.
+        for recorder in _CLAIMED_OUTCOME_RECORDERS:
+            recorded = recorder(scope.operation_id, outcome, reference, reason_code)
+            if recorded is None:
+                continue
+            if recorded and event_type is not None:
+                _record_integration_event(
+                    event_type, scope, reason_code=reason_code, using="locks"
+                )
+            return recorded
+    return None
+
+
 def _succeed(scope: OperationScope, provider_reference: str) -> bool:
     """Record provider acceptance once, guarded by the claimed status."""
+    recorded = _claimed_outcome(
+        scope,
+        "accepted",
+        provider_reference,
+        event_type="comms.operation.succeeded",
+    )
+    if recorded is not None:
+        return recorded
     with _stored_scope_context(scope):
         updated = IntegrationOperation.objects.filter(
             pk=scope.operation_id,
@@ -706,6 +968,12 @@ def _succeed(scope: OperationScope, provider_reference: str) -> bool:
 
 def _release_for_retry(scope: OperationScope) -> bool:
     """Return one claimed row to pending after a transient send failure."""
+    # A transient refusal is audited by no event, as on the unclaimed path.
+    recorded = _claimed_outcome(
+        scope, "retry", event_type=None, reason_code="transient_send"
+    )
+    if recorded is not None:
+        return recorded
     with _stored_scope_context(scope):
         updated = IntegrationOperation.objects.filter(
             pk=scope.operation_id,
@@ -720,6 +988,14 @@ def _release_for_retry(scope: OperationScope) -> bool:
 
 def _fail_operation(scope: OperationScope, *, reason_code: str) -> bool:
     """Fail one claimable operation once and audit the terminal transition."""
+    recorded = _claimed_outcome(
+        scope,
+        "rejected",
+        event_type="comms.operation.failed",
+        reason_code=reason_code,
+    )
+    if recorded is not None:
+        return recorded
     with _stored_scope_context(scope):
         updated = IntegrationOperation.objects.filter(
             pk=scope.operation_id,
@@ -757,6 +1033,19 @@ def _subject_eligible(scope: OperationScope) -> bool:
 def _cancel_ineligible(scope: OperationScope) -> bool:
     """Cancel one claimable operation only while its subject is ineligible."""
     with _stored_scope_context(scope):
+        eligible = _subject_eligible(scope)
+    if eligible and _take_permit(scope):
+        return False
+    # The lock session's recording may wait: no default transaction is open.
+    recorded = _claimed_outcome(
+        scope,
+        "withdrawn",
+        event_type="comms.operation.cancelled",
+        reason_code="subject_ineligible",
+    )
+    if recorded is not None:
+        return recorded
+    with _stored_scope_context(scope):
         if _subject_eligible(scope):
             return False
         updated = IntegrationOperation.objects.filter(
@@ -787,6 +1076,18 @@ def _cancel_revoked(scope: OperationScope) -> bool:
     with _stored_scope_context(scope):
         if _actor_has_clinic_authority(scope):
             return False
+    # The lock session's recording may wait: no default transaction is open.
+    recorded = _claimed_outcome(
+        scope,
+        "withdrawn",
+        event_type="comms.operation.cancelled",
+        reason_code="authority_revoked",
+    )
+    if recorded is not None:
+        return recorded
+    with _stored_scope_context(scope):
+        if _actor_has_clinic_authority(scope):
+            return False
         updated = IntegrationOperation.objects.filter(
             pk=scope.operation_id,
             status__in=_CLAIMABLE_STATUSES,
@@ -813,18 +1114,23 @@ def _claim_subject_lock(scope: OperationScope) -> str | None:
     answers; subject mutations hold the matching transaction lock, so
     their commit either precedes the recheck or follows the send.
     """
-    with _stored_scope_context(scope):
-        operation = IntegrationOperation.objects.filter(pk=scope.operation_id).first()
-        if operation is None:
-            return None
-        key = (
-            f"{_SUBJECT_LOCK_NAMESPACE}{operation.subject_type}:{operation.subject_id}"
-        )
-    with connections["locks"].cursor() as cursor:
-        cursor.execute(
-            "SELECT pg_catalog.pg_advisory_lock(pg_catalog.hashtextextended(%s, 0))",
-            [key],
-        )
+
+    def lookup() -> str | None:
+        with _stored_scope_context(scope):
+            operation = IntegrationOperation.objects.filter(
+                pk=scope.operation_id
+            ).first()
+            if operation is None:
+                return None
+            return (
+                f"{_SUBJECT_LOCK_NAMESPACE}{operation.subject_type}:"
+                f"{operation.subject_id}"
+            )
+
+    key = _default_step(lookup)
+    if key is None:
+        return None
+    _wait_for_advisory_lock(key)
     return key
 
 
@@ -846,7 +1152,93 @@ def _release_subject_lock(key: str) -> None:
 
 
 def _presend_decision(scope: OperationScope) -> _PresendDecision:
-    """Recheck status, actor authority and subject eligibility under the lock."""
+    """Recheck under the lock, take the send permit, then re-validate.
+
+    No default-connection transaction is open while the permit waits: the
+    checks run in one short transaction, the permit outside any, and the send
+    state is re-validated in a fresh transaction under the held lock. If the
+    default connection is lost before the provider call, the whole decision
+    is re-run under the held lock (the permit is not taken twice).
+    """
+    while True:
+        try:
+            decision = _presend_checks(scope)
+            if decision != "send":
+                return decision
+            if not _take_permit(scope):
+                return "ineligible"
+            return _presend_checks(scope)
+        except Exception as error:
+            if not _default_lost(error):
+                raise
+            connection.close()
+            if not lock_session_holds_its_lock():
+                raise
+
+
+def _lost(database: BaseDatabaseWrapper) -> bool:
+    """Whether a connection was lost (closed, terminated or unusable)."""
+    return database.connection is None or not database.is_usable()
+
+
+def _default_lost(error: BaseException) -> bool:
+    """Whether a default-connection failure means the connection was lost.
+
+    The whole cause/context chain is walked, so a domain error (for example
+    an ``EnvelopeError`` from ``protected_decrypt``) counts only when a
+    connection failure caused it (``_connection_failure``). A real decrypt
+    failure (wrong key, tampered envelope) has no such cause and still fails
+    closed.
+    """
+    seen: set[int] = set()
+    link: BaseException | None = error
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        if _connection_failure(link):
+            return True
+        link = link.__cause__ or link.__context__
+    return False
+
+
+def _connection_failure(link: BaseException) -> bool:
+    """Whether one exception is itself a lost-connection failure.
+
+    With a SQLSTATE: class 08 (connection exception), 57P01-57P05 (admin
+    shutdown, crash shutdown, cannot connect now, database dropped, idle
+    session timeout), 25P03 (idle in transaction) or 57014 (query canceled,
+    e.g. pg_cancel_backend or statement_timeout: the step rolled back). Without one: a
+    driver-level operational or interface error (the client lost the server)
+    or Django's "connection already closed".
+    """
+    state = str(getattr(link, "sqlstate", "") or "")
+    if state:
+        return state.startswith(("08", "57P0")) or state in {"25P03", "57014"}
+    return isinstance(
+        link, InterfaceError | psycopg.OperationalError | psycopg.InterfaceError
+    )
+
+
+def _default_step[T](step: Callable[[], T]) -> T:
+    """Run one default-connection step, re-running it after a lost connection.
+
+    Each step starts from durable state, so it is re-run whole on a fresh
+    connection (bounded by the connect timeout, no sleeps) for as long as the
+    lock session is alive and still holds its lock; anyone who keeps killing
+    the default connection stalls the send at worst.
+    """
+    while True:
+        try:
+            return step()
+        except Exception as error:
+            if not _default_lost(error):
+                raise
+            connection.close()
+            if not lock_session_holds_its_lock():
+                raise
+
+
+def _presend_checks(scope: OperationScope) -> _PresendDecision:
+    """Check status, actor authority and subject eligibility in one transaction."""
     with _stored_scope_context(scope):
         operation = IntegrationOperation.objects.filter(pk=scope.operation_id).first()
         if operation is None:
@@ -858,6 +1250,22 @@ def _presend_decision(scope: OperationScope) -> _PresendDecision:
         if not _subject_eligible(scope):
             return "ineligible"
         return "send"
+
+
+def _take_permit(scope: OperationScope) -> bool:
+    """Take the subject's send permit outside any default-connection transaction."""
+
+    def lookup() -> str | None:
+        with _stored_scope_context(scope):
+            return (
+                IntegrationOperation.objects.filter(pk=scope.operation_id)
+                .values_list("subject_type", flat=True)
+                .first()
+            )
+
+    subject_type = _default_step(lookup)
+    permit = _SUBJECT_PERMITS.get(subject_type or "")
+    return permit is None or permit(scope)
 
 
 def _decision_outcome(
@@ -881,22 +1289,25 @@ def _claim_boundary_lock(scope: OperationScope) -> str | None:
     connection outside any transaction and is held from the second
     recheck until the provider answers.
     """
-    with _stored_scope_context(scope):
-        operation = IntegrationOperation.objects.filter(pk=scope.operation_id).first()
-        if operation is None:
-            return None
-        resolver = _SUBJECT_LOCK_KEYS.get(operation.subject_type)
-        if resolver is None:
-            return None
-        lock_key = resolver(scope, operation.subject_id)
-        if lock_key is None:
-            return None
-        key = f"{_SUBJECT_LOCK_NAMESPACE}{lock_key}"
-    with connections["locks"].cursor() as cursor:
-        cursor.execute(
-            "SELECT pg_catalog.pg_advisory_lock(pg_catalog.hashtextextended(%s, 0))",
-            [key],
-        )
+
+    def lookup() -> str | None:
+        with _stored_scope_context(scope):
+            operation = IntegrationOperation.objects.filter(
+                pk=scope.operation_id
+            ).first()
+            if operation is None:
+                return None
+            resolver = _SUBJECT_LOCK_KEYS.get(operation.subject_type)
+            if resolver is None:
+                return None
+            lock_key = resolver(scope, operation.subject_id)
+            return None if lock_key is None else f"{_SUBJECT_LOCK_NAMESPACE}{lock_key}"
+
+    key = _default_step(lookup)
+    if key is None:
+        return None
+    # Bounded waits retried while the subject lock is still this session's.
+    _wait_for_advisory_lock(key)
     return key
 
 
@@ -924,20 +1335,44 @@ def _send_and_finish(
     lock_key = _claim_subject_lock(scope)
     if lock_key is None:
         return _persisted_outcome(scope)
+    held = _HELD_SUBJECT_LOCK.set(lock_key)
+    boundary_key: str | None = None
     try:
-        decision = _presend_decision(scope)
-        if decision != "send":
-            return _decision_outcome(scope, decision)
-        boundary_key = _claim_boundary_lock(scope)
         try:
             decision = _presend_decision(scope)
             if decision == "send":
-                return _deliver(scope, adapter, prepared)
-            return _decision_outcome(scope, decision)
-        finally:
-            _release_boundary_lock(boundary_key)
+                boundary_key = _claim_boundary_lock(scope)
+                decision = _presend_decision(scope)
+        except (DatabaseError, InterfaceError):
+            # Before any provider call: a lost lock session is recovered;
+            # anything else is raised unchanged.
+            if not _lost(connections["locks"]):
+                raise
+            return _recover_lost_lock_session(scope)
+        if decision == "send":
+            return _deliver(scope, adapter, prepared)
+        return _decision_outcome(scope, decision)
     finally:
+        _release_boundary_lock(boundary_key)
+        _HELD_SUBJECT_LOCK.reset(held)
         _release_subject_lock(lock_key)
+
+
+def _recover_lost_lock_session(scope: OperationScope) -> ExecutionResult:
+    """Route a send whose lock session died before any provider call.
+
+    The attempt returns to pending only when the database proves it was never
+    sent (no permit claim, no provider reference: comms_close_unsent_attempt).
+    A claim the dead session took cannot be proven unsent, so it stays visibly
+    in flight for the documented staff hold, with no automatic resend.
+    """
+    connections["locks"].close()
+    released = _HELD_SUBJECT_LOCK.set(None)
+    try:
+        recovered = _release_for_retry(scope)
+    finally:
+        _HELD_SUBJECT_LOCK.reset(released)
+    return "retry" if recovered else _persisted_outcome(scope)
 
 
 def _deliver(
@@ -951,6 +1386,7 @@ def _deliver(
         result = adapter.send(prepared, operation_id=scope.operation_id)
     except AmbiguousSendError:
         # Do not reset to pending: a remote effect may already exist.
+        _hold_uncertain_communication(scope, reclaimed=False)
         outcome = "reconcile"
     except TransientSendError:
         outcome = "retry" if _release_for_retry(scope) else _persisted_outcome(scope)
@@ -968,6 +1404,8 @@ def _deliver(
             type(provider_reference) is not str
             or not 1 <= len(provider_reference) <= MAX_PROVIDER_REFERENCE_LENGTH
         ):
+            if _hold_uncertain_communication(scope, reclaimed=False):
+                return "reconcile"
             outcome = (
                 "failed"
                 if _fail_operation(scope, reason_code="invalid_provider_reference")
@@ -994,14 +1432,28 @@ def _prepare_with_authority(
 
 def _send_claimed(scope: OperationScope, provider: str) -> ExecutionResult:
     """Prepare inside the tenant transaction, then send outside it."""
-    with _stored_scope_context(scope):
-        operation = _operation_for_prepare(scope)
-        adapters = (
-            _ACTION_ADAPTERS
-            if operation.kind == OperationKind.ACTION
-            else _SEND_ADAPTERS
-        )
-        adapter = adapters.get(provider)
+    try:
+        return _send_claimed_once(scope, provider)
+    except (DatabaseError, InterfaceError):
+        # Before the subject lock or any provider call: a lost lock session
+        # returns a provably unsent attempt to pending, never "unconfirmed".
+        if not _lost(connections["locks"]):
+            raise
+        return _recover_lost_lock_session(scope)
+
+
+def _send_claimed_once(scope: OperationScope, provider: str) -> ExecutionResult:
+    def lookup() -> SendAdapter | None:
+        with _stored_scope_context(scope):
+            operation = _operation_for_prepare(scope)
+            adapters = (
+                _ACTION_ADAPTERS
+                if operation.kind == OperationKind.ACTION
+                else _SEND_ADAPTERS
+            )
+            return adapters.get(provider)
+
+    adapter = _default_step(lookup)
     if adapter is None:
         return (
             "failed"
@@ -1009,9 +1461,13 @@ def _send_claimed(scope: OperationScope, provider: str) -> ExecutionResult:
             else _persisted_outcome(scope)
         )
     outcome: ExecutionResult
-    try:
+
+    def prepare() -> object:
         with tenant_context(scope.actor_id, scope.organization_id):
-            prepared = _prepare_with_authority(scope, adapter)
+            return _prepare_with_authority(scope, adapter)
+
+    try:
+        prepared = _default_step(prepare)
     except (TenantAccessDeniedError, _ClinicAuthorityRevokedError):
         outcome = "cancelled" if _cancel_revoked(scope) else _persisted_outcome(scope)
     except _SubjectIneligibleError:
@@ -1027,7 +1483,14 @@ def _send_claimed(scope: OperationScope, provider: str) -> ExecutionResult:
     except TransientSendError:
         outcome = "retry" if _release_for_retry(scope) else _persisted_outcome(scope)
     else:
-        outcome = _send_and_finish(scope, adapter, prepared)
+        # The permit may wait on locks: taken only after the prepare
+        # transaction has closed.
+        if _take_permit(scope):
+            outcome = _send_and_finish(scope, adapter, prepared)
+        else:
+            outcome = (
+                "cancelled" if _cancel_ineligible(scope) else _persisted_outcome(scope)
+            )
     return outcome
 
 
@@ -1052,14 +1515,21 @@ def execute_operation(operation_id: UUID) -> ExecutionResult:
     with _operation_lock(operation_id) as acquired:
         if not acquired:
             return "reconcile"
+        # Lookup-only action recovery is elected first; it never sends again.
         if (recovery := _action_recovery(scope)) is not None:
             recover, operation = recovery
             return recover(operation)
+        _return_orphan_to_pending(scope)
         try:
             with tenant_context(scope.actor_id, scope.organization_id):
                 decision = _claim_row(scope)
         except TenantAccessDeniedError:
-            decision = _ClaimDecision("revoked", "")
+            decision = _ClaimDecision(
+                "reconcile"
+                if _hold_uncertain_communication(scope, reclaimed=True)
+                else "revoked",
+                "",
+            )
         outcome: ExecutionResult
         if decision.outcome == "revoked":
             outcome = (

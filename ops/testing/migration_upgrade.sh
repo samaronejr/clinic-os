@@ -9,7 +9,8 @@
 #
 # Required environment (from ci-postgres.env):
 #   POSTGRES_CONTAINER POSTGRES_PASSWORD POSTGRES_USER POSTGRES_PORT
-#   MIGRATION_DATABASE_URL APP_DATABASE_URL GITHUB_WORKSPACE RUNNER_TEMP
+#   MIGRATION_DATABASE_URL APP_DATABASE_URL LOCKS_DATABASE_URL GITHUB_WORKSPACE
+#   RUNNER_TEMP
 # Usage: migration_upgrade.sh <base_sha>
 set -euo pipefail
 
@@ -36,11 +37,20 @@ case "$APP_DATABASE_URL" in
     *\?*) app_query="?${APP_DATABASE_URL#*\?}" ;;
 esac
 app_dsn="${app_dsn%/*}/$upgrade_db$app_query"
+# Every Django process needs its clinic_lock session DSN (no fallback);
+# children inherit it for the upgrade database.
+lock_dsn="${LOCKS_DATABASE_URL:?LOCKS_DATABASE_URL required}"
+lock_dsn="${lock_dsn%%\?*}"
+lock_query=""
+case "$LOCKS_DATABASE_URL" in
+    *\?*) lock_query="?${LOCKS_DATABASE_URL#*\?}" ;;
+esac
+export LOCKS_DATABASE_URL="${lock_dsn%/*}/$upgrade_db$lock_query"
 
 psql_super() {
     docker exec -i -e PGPASSWORD="$POSTGRES_PASSWORD" \
         -e CLINIC_OWNER_PASSWORD -e CLINIC_APP_PASSWORD \
-        -e CLINIC_SUPER_PASSWORD \
+        -e CLINIC_SUPER_PASSWORD -e CLINIC_LOCK_PASSWORD \
         "$POSTGRES_CONTAINER" \
         psql -v ON_ERROR_STOP=1 -h localhost -p "$POSTGRES_PORT" \
         -U "$POSTGRES_USER" "$@"
@@ -166,6 +176,16 @@ echo "== migrate forward with the candidate =="
     DJANGO_SETTINGS_MODULE="config.settings.base" \
     uv run --frozen --no-sync --no-env-file python manage.py migrate --no-input)
 
+# Provider MAC secrets enter the database only by COPY from the secret store.
+echo "== provision provider MAC secrets =="
+(cd "$project_root" && env \
+    APP_DATABASE_URL="$owner_dsn" \
+    CLINIC_DATA_MODE="synthetic" \
+    CLINIC_SECRET_BACKEND="synthetic-file" \
+    CLINIC_SECRET_DIR="$secret_dir" \
+    DJANGO_SETTINGS_MODULE="config.settings.base" \
+    uv run --frozen --no-sync --no-env-file python manage.py provision_comms_mac_secrets)
+
 echo "== verify preserved data, transform, and boundaries =="
 (cd "$project_root" && env \
     APP_DATABASE_URL="$owner_dsn" \
@@ -184,6 +204,10 @@ echo "== confirm no migration drift =="
     DJANGO_SETTINGS_MODULE="config.settings.base" \
     uv run --frozen --no-sync --no-env-file python manage.py makemigrations --check --dry-run)
 
-printf '{"schema_version":1,"result":"PASS","base_sha":"%s","upgrade_db":"%s"}\n' \
-    "$base_sha" "$upgrade_db" > "$work_root/verdict.json"
+# Name exactly the seeds that wrote base data, so a verdict without the AI or
+# inbox history cannot pass for one that exercised it.
+seeds="$(python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))["seeds"]))' "$seed_file")"
+printf '{"schema_version":1,"result":"PASS","base_sha":"%s","upgrade_db":"%s","seeds":"%s"}\n' \
+    "$base_sha" "$upgrade_db" "$seeds" > "$work_root/verdict.json"
+echo "migration-upgrade: seeds=$seeds"
 echo "migration-upgrade: PASS"

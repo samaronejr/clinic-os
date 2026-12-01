@@ -7,13 +7,18 @@ from config.runtime import enforce_wheel_timezone
 
 from .contracts import (
     require_data_mode,
+    require_locks_database_url,
     resolve_attachment_root,
     resolve_csp_report_only,
     resolve_synthetic_faults,
     resolve_website_contact_email,
     validate_secret_store_env,
 )
-from .database import DEFAULT_APP_DATABASE_URL, agent_database_config
+from .database import (
+    DEFAULT_APP_DATABASE_URL,
+    DEFAULT_LOCKS_DATABASE_URL,
+    agent_database_config,
+)
 from .telemetry import configure_sentry, configure_tracing
 
 enforce_wheel_timezone()
@@ -198,11 +203,9 @@ if "OPTIONS" not in DATABASES["default"]:
 DATABASES["default"]["OPTIONS"]["options"] = "-c search_path=clinic_app,public"
 DATABASES["default"]["OPTIONS"]["prepare_threshold"] = None
 DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
+# The outbox lock session logs in as clinic_lock; there is no fallback.
 DATABASES["locks"] = env.db_url_config(
-    env.str(
-        "LOCKS_DATABASE_URL",
-        default=env.str("APP_DATABASE_URL", default=DEFAULT_APP_DATABASE_URL),
-    )
+    require_locks_database_url(os.environ, default=DEFAULT_LOCKS_DATABASE_URL)
 )
 DATABASES["locks"]["ATOMIC_REQUESTS"] = False
 DATABASES["locks"].setdefault("OPTIONS", {}).update(

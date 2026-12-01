@@ -31,7 +31,7 @@ set +a
 ```
 
 Keep each `CLINIC_*_PASSWORD` synchronized with the matching password component
-in `APP_DATABASE_URL`, `MIGRATION_DATABASE_URL`, and
+in `APP_DATABASE_URL`, `MIGRATION_DATABASE_URL`, `LOCKS_DATABASE_URL`, and
 `TEST_SUPERUSER_DATABASE_URL`. Use shell-safe local values when sourcing the
 file. Compose reads `.env` itself, but Make and direct `uv` commands need the
 variables exported into the current shell as shown above.
@@ -52,10 +52,33 @@ development and pre-created test databases. `make migrate` intentionally
 substitutes `MIGRATION_DATABASE_URL` for the Django connection; never migrate
 with the `clinic_app` runtime role.
 
+`LOCKS_DATABASE_URL` is required by the serving, renewal, browser and release
+settings, with no default (development and test settings use the local
+`clinic_lock` identity when it is absent, as `APP_DATABASE_URL` has its
+default): the outbox lock session that holds the comms send permit logs in
+as `clinic_lock`, a role `clinic_app` neither is nor may signal, so no runtime
+session can terminate or cancel a live claim. A missing or non-`clinic_lock`
+value fails startup with `LOCKS_DATABASE_URL must be set and log in as
+clinic_lock`; it never falls back to `APP_DATABASE_URL`. `db-bootstrap`
+creates the role and sets its password from `CLINIC_LOCK_PASSWORD`. The lock
+DSN must be a direct/session connection, never a transaction-pooling proxy.
+
+Lost lock session before the provider call (worker crash, operator
+`pg_terminate_backend`, network loss; `clinic_app` cannot signal it): the
+worker reconnects and routes the send itself. If the attempt never took the
+send permit and has no provider reference, the database proves it unsent
+(`comms_close_unsent_attempt`) and it returns to pending for one normal retry.
+If the dead session had already taken the permit, nothing is resent
+automatically: the thread shows "Delivery order needs review". Check with the
+provider; if it accepted the send, record that attempt as current; otherwise
+record "no provider acceptance is recorded", which admits exactly one retry
+and warns that it may deliver twice.
+
 Start the web process as the runtime role:
 
 ```sh
-APP_DATABASE_URL="$APP_DATABASE_URL" uv run python manage.py runserver 127.0.0.1:8000
+APP_DATABASE_URL="$APP_DATABASE_URL" LOCKS_DATABASE_URL="$LOCKS_DATABASE_URL" \
+  uv run python manage.py runserver 127.0.0.1:8000
 ```
 
 From a second shell:
