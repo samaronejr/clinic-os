@@ -318,20 +318,31 @@ _AUDIENCES: Final = frozenset((*PINNED_ROLES, "clinic_resolver", "clinic_super")
 type _RoutineKey = tuple[str, str, str, str]
 
 
+_BUILTIN_TYPE: Final = r"[a-z][a-z0-9_]*(?: [a-z][a-z0-9_]*)*(?:\[\])*"
+
+
 def _valid_identity(signature: str, arguments: str) -> bool:
     match = re.fullmatch(r"clinic_app\.[a-z_][a-z_0-9]*\(([^()]*)\)", signature)
     if match is None:
         return False
     types = match[1].split(",") if match[1] else []
     params = arguments.split(", ") if arguments else []
-    if len(types) != len(params):
+    # PG16 lists a function's OUT parameters in its identity text but not in
+    # its regprocedure input signature; reviewed rows place them last.
+    inputs = [param for param in params if not param.startswith("OUT ")]
+    outputs = params[len(inputs) :]
+    if len(types) != len(inputs) or params != inputs + outputs:
         return False
     # The reviewed PG16 manifest uses unquoted built-in type names (including
-    # arrays and multiword names). A new spelling requires explicit review.
+    # arrays and multiword names) and clinic_app row types. A new spelling
+    # requires explicit review.
     return all(
-        re.fullmatch(r"[a-z][a-z0-9_]*(?: [a-z][a-z0-9_]*)*(?:\[\])*", typ)
+        re.fullmatch(rf"clinic_app\.[a-z_][a-z0-9_]*|{_BUILTIN_TYPE}", typ)
         and re.fullmatch(r"(?:[a-z_][a-z_0-9]* )?" + re.escape(typ), param)
-        for typ, param in zip(types, params, strict=True)
+        for typ, param in zip(types, inputs, strict=True)
+    ) and all(
+        re.fullmatch(rf"OUT [a-z_][a-z_0-9]* {_BUILTIN_TYPE}", param)
+        for param in outputs
     )
 
 

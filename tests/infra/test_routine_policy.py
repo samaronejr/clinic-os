@@ -139,6 +139,39 @@ def test_monitor_component_denied_without_its_overlapping_defaults(
         assert _safe(db)
 
 
+@pytest.mark.parametrize(
+    ("signature", "arguments", "valid"),
+    [
+        ("clinic_app.f(uuid)", "requested uuid, OUT status text, OUT n uuid", True),
+        (
+            "clinic_app.f(clinic_app.comms_integrationoperation)",
+            "attempt clinic_app.comms_integrationoperation",
+            True,
+        ),
+        ("clinic_app.f(uuid,text)", "requested uuid, OUT status text", False),
+        ("clinic_app.f(uuid)", "OUT status text, requested uuid", False),
+        ("clinic_app.f(uuid)", "requested uuid, INOUT status text", False),
+        ("clinic_app.f(uuid)", "requested uuid, OUT status clinic_app.x", False),
+        ("clinic_app.f(public.thing)", "x public.thing", False),
+        ("clinic_app.f(clinic_app.x)", "x clinic_app.y", False),
+    ],
+    ids=[
+        "trailing-out",
+        "app-row-type",
+        "out-is-no-input",
+        "out-before-input",
+        "inout-unreviewed",
+        "out-app-type-unreviewed",
+        "foreign-schema",
+        "type-mismatch",
+    ],
+)
+def test_identity_spellings_are_exact(
+    signature: str, arguments: str, *, valid: bool
+) -> None:
+    assert posture._valid_identity(signature, arguments) is valid
+
+
 def test_policy_rejects_duplicate_signature_and_unapproved_option(
     tmp_path: Path,
 ) -> None:
