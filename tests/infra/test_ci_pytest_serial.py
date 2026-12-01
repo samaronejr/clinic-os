@@ -85,6 +85,15 @@ CONTEXTS: Final = {
 
 
 @pytest.fixture
+def clean_root(tmp_path: Path) -> Path:
+    """An empty evidence root; tmp_path also holds the autouse tenant key secrets."""
+    root = tmp_path / "evidence"
+    root.mkdir()
+    inspect_artifacts(root)
+    return root
+
+
+@pytest.fixture
 def cases(tmp_path: Path) -> Path:
     tests = tmp_path / "tests"
     tests.mkdir()
@@ -377,7 +386,7 @@ def test_artifact_gate_rejects_a_planted_identifier(tmp_path: Path, sink: str) -
 @pytest.mark.parametrize("form", ["bare", "typed", "bytea"])
 @pytest.mark.parametrize("sink", ["json-value", "json-key", "filename", "junit"])
 def test_stored_identifier_shapes_are_refused(
-    tmp_path: Path, length: int, form: str, sink: str
+    clean_root: Path, length: int, form: str, sink: str
 ) -> None:
     kind, stored = (
         ("cpf", _cpf("123456789"))
@@ -396,19 +405,19 @@ def test_stored_identifier_shapes_are_refused(
     assert normalize_identifier(kind, stored) == stored
     match sink:
         case "json-value":
-            (tmp_path / "reference.json").write_text(json.dumps({"value": value}))
+            (clean_root / "reference.json").write_text(json.dumps({"value": value}))
         case "json-key":
-            (tmp_path / "reference.json").write_text(json.dumps({value: 1}))
+            (clean_root / "reference.json").write_text(json.dumps({value: 1}))
         case "filename":
-            (tmp_path / f"{value}.json").write_text("{}")
+            (clean_root / f"{value}.json").write_text("{}")
         case "junit":
             suite = ET.Element(
                 "testsuite", tests="1", errors="0", failures="0", skipped="0", time="0"
             )
             ET.SubElement(suite, "testcase", name="sha256-" + "a" * 64, time=value)
-            (tmp_path / "memory.xml").write_bytes(_junit(suite))
+            (clean_root / "memory.xml").write_bytes(_junit(suite))
     with pytest.raises(IsolationError, match="unsafe artifact"):
-        inspect_artifacts(tmp_path)
+        inspect_artifacts(clean_root)
 
 
 # The R9g review's typed inputs, each registered by the real add_identifier,
@@ -899,7 +908,7 @@ def test_clean_closed_evidence_passes_only_with_its_listing_pins(
 @pytest.mark.parametrize("form", ["bare", "typed", "bytea", "shapeless"])
 @pytest.mark.parametrize("layer", ["verify-root", "cli-log", "seal-log", "seal-union"])
 def test_closed_layers_refuse_record_content(
-    tmp_path: Path, form: str, layer: str
+    clean_root: Path, form: str, layer: str
 ) -> None:
     value = {
         "bare": "0" * 15,
@@ -907,30 +916,33 @@ def test_closed_layers_refuse_record_content(
         "bytea": "\\x" + (b"0" * 15).hex(),
         "shapeless": "not a number",
     }[form]
+    _plant_closed_layer(clean_root, layer, None)
     with pytest.raises(IsolationError, match="unsafe artifact"):
-        _plant_closed_layer(tmp_path, layer, value)
+        _plant_closed_layer(clean_root, layer, value)
 
 
-def _plant_closed_layer(tmp_path: Path, layer: str, value: str) -> None:
+def _plant_closed_layer(root: Path, layer: str, value: str | None) -> None:
+    """Write one closed layer, planted with value unless it is None, and check it."""
     if layer == "verify-root":
-        (tmp_path / "unrecognized.log").write_text(value)
-        inspect_census(tmp_path)
+        if value is not None:
+            (root / "unrecognized.log").write_text(value)
+        inspect_census(root)
     elif layer == "cli-log":
-        (tmp_path / "cohort-memory.log").write_text(
-            PHASE_LINE.format(phase="memory", status=0) + value
+        (root / "cohort-memory.log").write_text(
+            PHASE_LINE.format(phase="memory", status=0) + (value or "")
         )
-        inspect_artifacts(tmp_path)
+        inspect_artifacts(root)
     else:
         for phase in ("reference", "memory"):
-            (tmp_path / f"cohort-{phase}.log").write_text(
+            (root / f"cohort-{phase}.log").write_text(
                 PHASE_LINE.format(phase=phase, status=0)
-                + (value if layer == "seal-log" and phase == "memory" else "")
+                + ((value or "") if layer == "seal-log" and phase == "memory" else "")
             )
-        (tmp_path / "cohort-union.txt").write_text(
+        (root / "cohort-union.txt").write_text(
             UNION_LINE.format(memory=1, broker=0)
-            + (value if layer == "seal-union" else "")
+            + ((value or "") if layer == "seal-union" else "")
         )
-        verify_transcript(tmp_path, "cohort", {"memory": 1, "broker": 0})
+        verify_transcript(root, "cohort", {"memory": 1, "broker": 0})
 
 
 def test_junit_rewrite_refuses_same_count_wrong_case(tmp_path: Path) -> None:
