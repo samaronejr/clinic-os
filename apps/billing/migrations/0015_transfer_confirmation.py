@@ -4,6 +4,7 @@ from typing import ClassVar
 
 from django.db import migrations, models
 
+from apps.ai.migrations._state_batch import SchemaStateBatch
 from apps.billing.migrations._transfer_confirmation_sql import SQL
 
 
@@ -12,8 +13,9 @@ class Migration(migrations.Migration):
 
     dependencies: ClassVar = [("billing", "0014_merge_sandbox_psp_fiscal_documents")]
     operations: ClassVar = [
-        migrations.RunSQL(
-            SQL,
+        # The new model renders once instead of re-rendering the tenant graph.
+        SchemaStateBatch(
+            database_operations=[migrations.RunSQL(SQL)],
             state_operations=[
                 migrations.CreateModel(
                     name="TransferConfirmation",

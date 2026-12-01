@@ -9,10 +9,7 @@ from apps.prescription.migrations._signature_sequence_sql import (
     BACKFILL_SQL,
     COLUMN_SQL,
 )
-from apps.tenancy.migrations._protected_migration import (
-    irreversible,
-    open_table_backfill,
-)
+from apps.tenancy.migrations._protected_migration import OpenTableBackfill
 
 _STATE = [
     migrations.AddField(
@@ -31,10 +28,7 @@ class Migration(migrations.Migration):
     operations: ClassVar = [
         SchemaStateBatch(database_operations=[], state_operations=_STATE),
         migrations.RunSQL(COLUMN_SQL),
-        migrations.RunPython(
-            open_table_backfill(
-                tables=("prescription_signatureoperation",), sql=BACKFILL_SQL
-            ),
-            irreversible,
+        OpenTableBackfill(
+            tables=("prescription_signatureoperation",), sql=BACKFILL_SQL
         ),
     ]

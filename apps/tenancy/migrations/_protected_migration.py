@@ -39,13 +39,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from django.db import transaction
+from django.db import migrations, router, transaction
 from django.db.migrations.exceptions import IrreversibleError
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from django.apps.registry import Apps
     from django.db.backends.base.schema import BaseDatabaseSchemaEditor
     from django.db.backends.utils import CursorWrapper
+    from django.db.migrations.state import ProjectState
 
 # One plan is ``(new_column, purpose, legacy_columns, extra_columns, encode,
 # digest_column)``; ``encode`` maps one read row to its plaintext bytes.
@@ -351,6 +354,41 @@ def open_table_backfill(
                 _close_table(cursor, table)
 
     return run
+
+
+class OpenTableBackfill(migrations.RunPython):
+    """``RunPython(open_table_backfill(...), irreversible)`` without a registry rebuild.
+
+    Django's RunPython first clears a delayed registry and renders every model
+    of the state for its callable. The open-table backfill discards that
+    registry (``del apps``) and only runs its owner-side statement, so this
+    operation hands it the registry the state already holds. The callable,
+    routing, atomicity, irreversibility and executed SQL are RunPython's.
+    """
+
+    def __init__(self, *, tables: tuple[str, ...], sql: str) -> None:
+        """Wrap exactly one open_table_backfill callable."""
+        super().__init__(open_table_backfill(tables=tables, sql=sql), irreversible)
+        self.tables = tables
+        self.sql = sql
+
+    def deconstruct(self) -> tuple[str, Sequence[Any], dict[str, Any]]:
+        """Serialize the backfill's own arguments, not its closure."""
+        return self.__class__.__name__, [], {"tables": self.tables, "sql": self.sql}
+
+    def database_forwards(
+        self,
+        app_label: str,
+        schema_editor: BaseDatabaseSchemaEditor,
+        from_state: ProjectState,
+        to_state: ProjectState,
+    ) -> None:
+        """Run the callable as RunPython does, minus the registry rebuild."""
+        del to_state
+        if router.allow_migrate(
+            schema_editor.connection.alias, app_label, **self.hints
+        ):
+            self.code(from_state.apps, schema_editor)
 
 
 def require_backfill_complete(

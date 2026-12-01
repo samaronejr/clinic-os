@@ -6,10 +6,7 @@ from django.db import migrations, models
 
 from apps.ai.migrations._state_batch import SchemaStateBatch
 from apps.comms.migrations._attempt_sequence_sql import BACKFILL_SQL, COLUMN_SQL
-from apps.tenancy.migrations._protected_migration import (
-    irreversible,
-    open_table_backfill,
-)
+from apps.tenancy.migrations._protected_migration import OpenTableBackfill
 
 _STATE = [
     migrations.AddField(
@@ -28,16 +25,13 @@ class Migration(migrations.Migration):
     operations: ClassVar = [
         SchemaStateBatch(database_operations=[], state_operations=_STATE),
         migrations.RunSQL(COLUMN_SQL),
-        migrations.RunPython(
-            open_table_backfill(
-                tables=(
-                    "comms_integrationoperation",
-                    "comms_message",
-                    "comms_conversation",
-                    "comms_inboundevent",
-                ),
-                sql=BACKFILL_SQL,
+        OpenTableBackfill(
+            tables=(
+                "comms_integrationoperation",
+                "comms_message",
+                "comms_conversation",
+                "comms_inboundevent",
             ),
-            irreversible,
+            sql=BACKFILL_SQL,
         ),
     ]

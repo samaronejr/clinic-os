@@ -574,8 +574,11 @@ def test_journal_batch_preserves_sql_and_historical_relations() -> None:
 # emit exactly the separated form's SQL and leave exactly its model state.
 BATCHED = [
     ("ai", "0010_revenue_cycle"),
+    ("ai", "0021_evaluation_origin"),
     ("analytics", "0001_initial"),
     ("billing", "0012_sandbox_psp"),
+    ("billing", "0015_transfer_confirmation"),
+    ("billing", "0016_psp_observer"),
     ("consent", "0004_purpose_taxonomy"),
     ("crm", "0001_initial"),
     ("ehr", "0014_longitudinal_record"),
