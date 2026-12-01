@@ -675,6 +675,10 @@ def _unclassified_shell_sites(path: Path, source: str) -> list[int]:
             'readonly -a ledger=("$python_bin" "$ledger_program")'
         ):
             continue  # Explicit developer lifecycle, not certified CI.
+        if path == ROOT / "ops/testing/release_broker.sh" and line.startswith(
+            "python -c 'import os,redis; assert redis.Redis.from_url("
+        ):
+            continue  # systemd-only broker probe for the opt-in census, not CI.
         failures.append(number)
     return failures
 

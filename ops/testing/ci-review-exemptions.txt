@@ -1,5 +1,5 @@
 # Final-wave/F2/review exemption: path, frozen line, SHA-256 of stripped source.
-browser_server.sh 72 7fcda95c3dd9967ddc2ef6d579d59418b345f6e2483d46dbce925a9ab52c281a
+browser_server.sh 74 7fcda95c3dd9967ddc2ef6d579d59418b345f6e2483d46dbce925a9ab52c281a
 f2_gate.sh 39 6f39cd8bc3c9e0e9971146af43bfb32109400b71f486ed93e16b1e527472d124
 f2_gate.sh 40 cf0979ff320641f81108c57615ea5bcc97b92696e8d228ae08994fc74d6a9acc
 f2_gate.sh 41 6fbe0b78aaafd0aa02530e64b4bbf4723498afd86fe74be2b341b1b983450f18

@@ -260,9 +260,13 @@ def test_ambient_owner_dsn_cannot_override_owned_provisioning(
             return ALLOCATED_ID
         return ""
 
-    def observe_migration(_repository: Path, dsn: str, _log: Path) -> None:
+    def observe_migration(
+        _repository: Path, dsn: str, _log: Path, *, lock_dsn: str
+    ) -> None:
         assert dsn.startswith("postgresql://clinic_owner:")
         assert dsn.endswith(f"@127.0.0.1:{owned_port}/clinic")
+        assert lock_dsn.startswith("postgresql://clinic_lock:")
+        assert lock_dsn.endswith(f"@127.0.0.1:{owned_port}/clinic")
         observed.append("migrated")
 
     def observe_serving(dsn: str) -> None:
@@ -281,7 +285,7 @@ def test_ambient_owner_dsn_cannot_override_owned_provisioning(
         functools.partial(runner._provision_database, docker=fake_docker),
     )
     monkeypatch.setattr(runner, "_migrate", observe_migration)
-    monkeypatch.setattr(runner, "_seed", lambda *_: {})
+    monkeypatch.setattr(runner, "_seed", lambda *_, **__: {})
     monkeypatch.setattr(runner, "_require_app_role", observe_serving)
     assert (
         runner.main(
