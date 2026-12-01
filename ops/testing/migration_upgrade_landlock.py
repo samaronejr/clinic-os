@@ -20,14 +20,19 @@ refused by name so the caller can stop instead of running unconfined.
 This file is deliberately self-contained, with standard-library imports only,
 because the sandbox launcher embeds its source in the stub that runs inside the
 sandbox, so no file on a path the invoking user can rewrite decides the policy.
+
+It loads no native code when it is imported. ``ctypes`` is imported only when a
+process builds the real kernel interface (``Libc``): the child that confines
+itself, or a probe process that asks the kernel. A test therefore imports this
+file freely, and reaches the kernel through a subprocess that returns typed facts.
 """
 
-import ctypes
 import errno
 import os
 import stat
 import struct
 from pathlib import Path
+from typing import Protocol
 
 MIN_ABI = 6  # cross-directory rename, truncation, TCP ports, device ioctl, scopes
 UNIX_ABI = 9  # connecting to a pathname socket can be refused
@@ -78,40 +83,74 @@ class LandlockUnavailableError(OSError):
     """The kernel cannot confine this child, so it must not run."""
 
 
-class _RulesetAttr(ctypes.Structure):
-    _fields_ = (
-        ("handled_access_fs", ctypes.c_uint64),
-        ("handled_access_net", ctypes.c_uint64),
-        ("scoped", ctypes.c_uint64),
-    )
+class Kernel(Protocol):
+    """What the policy needs of the kernel: system calls, and the errno of the last."""
+
+    def syscall(self, number: int, *arguments: int | bytes | None) -> int:
+        """Make one raw system call; a negative result sets ``errno()``."""
+        ...
+
+    def prctl(self, option: int, *arguments: int) -> int:
+        """Make one ``prctl`` call."""
+        ...
+
+    def seccomp_filter(self, program: bytes) -> int:
+        """Install a classic BPF program as a seccomp filter."""
+        ...
+
+    def errno(self) -> int:
+        """Return the errno of the last failed call."""
+        ...
 
 
-class _PathBeneath(ctypes.Structure):
-    _pack_ = 1
-    _fields_ = (("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32))
+class Libc:
+    """The real kernel, through libc. ``ctypes`` loads here, not with this file."""
+
+    def __init__(self) -> None:
+        """Load libc; this is the one place native code enters this file."""
+        import ctypes  # noqa: PLC0415 - only a confining child or a probe loads native code
+
+        self._ctypes = ctypes
+        self._libc = ctypes.CDLL(None, use_errno=True)
+
+    def syscall(self, number: int, *arguments: int | bytes | None) -> int:
+        """Make one raw system call through libc."""
+        return int(self._libc.syscall(number, *arguments))
+
+    def prctl(self, option: int, *arguments: int) -> int:
+        """Make one ``prctl`` call through libc."""
+        return int(self._libc.prctl(option, *arguments))
+
+    def seccomp_filter(self, program: bytes) -> int:
+        """Install a classic BPF program; the kernel copies it before this returns."""
+        held = self._ctypes.create_string_buffer(program, len(program))
+        # struct sock_fprog: an instruction count and a pointer, natively aligned.
+        header = struct.pack("@HP", len(program) // 8, self._ctypes.addressof(held))
+        prog = self._ctypes.create_string_buffer(header, len(header))
+        return int(self._libc.prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, prog, 0, 0))
+
+    def errno(self) -> int:
+        """Return the errno of this thread's last call, as ``ctypes`` recorded it."""
+        return int(self._ctypes.get_errno())
 
 
-class _NetPort(ctypes.Structure):
-    _fields_ = (("allowed_access", ctypes.c_uint64), ("port", ctypes.c_uint64))
+def _libc() -> Kernel:
+    return Libc()
 
 
-def _libc() -> ctypes.CDLL:
-    return ctypes.CDLL(None, use_errno=True)
-
-
-def _query(libc: ctypes.CDLL) -> tuple[int, int]:
+def _query(libc: Kernel) -> tuple[int, int]:
     """Ask the kernel for its Landlock ABI; return the answer and its errno."""
     version = libc.syscall(SYS_CREATE_RULESET, None, 0, CREATE_RULESET_VERSION)
-    return int(version), ctypes.get_errno()
+    return int(version), libc.errno()
 
 
-def kernel_abi(libc: ctypes.CDLL | None = None) -> int:
+def kernel_abi(libc: Kernel | None = None) -> int:
     """Return the kernel's Landlock ABI, or 0 when it has none. Never raises."""
     version, _ = _query(libc or _libc())
     return max(version, 0)
 
 
-def abi(libc: ctypes.CDLL | None = None) -> int:
+def abi(libc: Kernel | None = None) -> int:
     """Return the kernel's Landlock ABI, or refuse by name when it is unusable."""
     version, code = _query(libc or _libc())
     if version < 0:
@@ -128,14 +167,14 @@ def _filesystem_rights(version: int) -> int:
     return rights | RESOLVE_UNIX if version >= UNIX_ABI else rights
 
 
-def _check(result: int, what: str) -> int:
+def _check(libc: Kernel, result: int, what: str) -> int:
     if result < 0:
-        code = ctypes.get_errno()
+        code = libc.errno()
         raise OSError(code, f"landlock_{what}_failed: {os.strerror(code)}")
     return result
 
 
-def _rule_path(libc: ctypes.CDLL, ruleset: int, target: int | str, access: int) -> None:
+def _rule_path(libc: Kernel, ruleset: int, target: int | str, access: int) -> None:
     """Allow ``access`` beneath one directory, or on one file, named by descriptor."""
     held = (
         os.open(target, os.O_PATH | os.O_CLOEXEC) if isinstance(target, str) else target
@@ -143,11 +182,10 @@ def _rule_path(libc: ctypes.CDLL, ruleset: int, target: int | str, access: int) 
     try:
         if not stat.S_ISDIR(os.fstat(held).st_mode):
             access &= FILE_RIGHTS
-        attribute = _PathBeneath(access, held)
+        attribute = struct.pack("<Qi", access, held)  # packed: no padding
         _check(
-            libc.syscall(
-                SYS_ADD_RULE, ruleset, RULE_PATH_BENEATH, ctypes.byref(attribute), 0
-            ),
+            libc,
+            libc.syscall(SYS_ADD_RULE, ruleset, RULE_PATH_BENEATH, attribute, 0),
             "add_rule",
         )
     finally:
@@ -155,10 +193,11 @@ def _rule_path(libc: ctypes.CDLL, ruleset: int, target: int | str, access: int) 
             os.close(held)
 
 
-def _rule_net(libc: ctypes.CDLL, ruleset: int, access: int, port: int) -> None:
-    allowed = _NetPort(access, port)
+def _rule_net(libc: Kernel, ruleset: int, access: int, port: int) -> None:
+    allowed = struct.pack("<QQ", access, port)
     _check(
-        libc.syscall(SYS_ADD_RULE, ruleset, RULE_NET_PORT, ctypes.byref(allowed), 0),
+        libc,
+        libc.syscall(SYS_ADD_RULE, ruleset, RULE_NET_PORT, allowed, 0),
         "add_net_rule",
     )
 
@@ -167,7 +206,7 @@ def apply(
     write_roots: list[int],
     read_paths: list[str],
     connect_ports: list[int] | None = None,
-    libc: ctypes.CDLL | None = None,
+    libc: Kernel | None = None,
 ) -> int:
     """Confine this process and everything it starts; return the ABI that applied.
 
@@ -185,17 +224,15 @@ def apply(
     if version >= UDP_ABI:
         net |= NET_BIND_UDP | NET_CONNECT_SEND_UDP
     scoped = SCOPE_ABSTRACT_UNIX | SCOPE_SIGNAL
-    attribute = _RulesetAttr(_filesystem_rights(version), net, scoped)
-    ruleset = found.syscall(
-        SYS_CREATE_RULESET, ctypes.byref(attribute), ctypes.sizeof(attribute), 0
-    )
-    if ruleset < 0 and ctypes.get_errno() == errno.EINVAL:
+    attribute = struct.pack("<QQQ", _filesystem_rights(version), net, scoped)
+    ruleset = found.syscall(SYS_CREATE_RULESET, attribute, len(attribute), 0)
+    if ruleset < 0 and found.errno() == errno.EINVAL:
         # An ABI newer than this table names a right this build does not know.
-        attribute.handled_access_fs &= ~RESOLVE_UNIX
-        ruleset = found.syscall(
-            SYS_CREATE_RULESET, ctypes.byref(attribute), ctypes.sizeof(attribute), 0
+        attribute = struct.pack(
+            "<QQQ", _filesystem_rights(version) & ~RESOLVE_UNIX, net, scoped
         )
-    ruleset = _check(ruleset, "create_ruleset")
+        ruleset = found.syscall(SYS_CREATE_RULESET, attribute, len(attribute), 0)
+    ruleset = _check(found, ruleset, "create_ruleset")
     try:
         everything = _filesystem_rights(version)
         for root in write_roots:
@@ -213,8 +250,8 @@ def apply(
             # automatic ephemeral source port needs BIND_UDP on port 0.
             _rule_net(found, ruleset, NET_CONNECT_SEND_UDP, DNS_PORT)
             _rule_net(found, ruleset, NET_BIND_UDP, 0)
-        _check(found.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), "no_new_privs")
-        _check(found.syscall(SYS_RESTRICT_SELF, ruleset, 0), "restrict_self")
+        _check(found, found.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), "no_new_privs")
+        _check(found, found.syscall(SYS_RESTRICT_SELF, ruleset, 0), "restrict_self")
     finally:
         os.close(ruleset)
     return version
@@ -346,21 +383,14 @@ def socket_filter(fetching: bool) -> bytes:
     return program.assemble()
 
 
-class _SockFprog(ctypes.Structure):
-    _fields_ = (("len", ctypes.c_ushort), ("filter", ctypes.c_void_p))
-
-
-def restrict_sockets(fetching: bool, libc: ctypes.CDLL | None = None) -> None:
+def restrict_sockets(fetching: bool, libc: Kernel | None = None) -> None:
     """Install the socket filter on this process and everything it starts."""
     found = libc or _libc()
     program = socket_filter(fetching)
-    held = ctypes.create_string_buffer(program, len(program))
-    prog = _SockFprog(len(program) // 8, ctypes.addressof(held))
-    for arguments in (
-        (PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0),
-        (PR_SET_SECCOMP, SECCOMP_MODE_FILTER, ctypes.byref(prog), 0, 0),
+    if (
+        found.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+        or found.seccomp_filter(program) != 0
     ):
-        if found.prctl(*arguments) != 0:
-            code = ctypes.get_errno()
-            message = f"socket_filter_failed: {errno.errorcode.get(code, code)}"
-            raise LandlockUnavailableError(code, message)
+        code = found.errno()
+        message = f"socket_filter_failed: {errno.errorcode.get(code, code)}"
+        raise LandlockUnavailableError(code, message)

@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -18,8 +19,18 @@ def _load(name: str, path: Path) -> ModuleType:
 
 
 emulation = _load(
-    "landlock_ceiling_plugin",
-    Path(__file__).resolve().with_name("landlock_ceiling_plugin.py"),
+    "landlock_emulated_kernel",
+    Path(__file__).resolve().with_name("landlock_emulated_kernel.py"),
 )
-emulation.install(int(os.environ["LANDLOCK_CEILING"]))
-_load("sandbox", Path(sys.argv[1])).main(sys.argv[2:])
+sandbox = _load("sandbox", Path(sys.argv[1]))
+load_landlock: Callable[[], ModuleType] = vars(sandbox)["_load_landlock"]
+
+
+def _emulated() -> ModuleType:
+    module = load_landlock()
+    emulation.install(module, int(os.environ["LANDLOCK_CEILING"]))
+    return module
+
+
+vars(sandbox)["_load_landlock"] = _emulated
+vars(sandbox)["main"](sys.argv[2:])

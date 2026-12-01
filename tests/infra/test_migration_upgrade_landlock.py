@@ -1,11 +1,11 @@
 """The Landlock layer confines a child by kernel policy, and refuses to be absent."""
 
-import ctypes
 import errno
 import os
 import socket
 import struct
 import subprocess
+import sys
 import textwrap
 import types
 from collections.abc import Callable
@@ -14,10 +14,13 @@ from pathlib import Path
 import pytest
 from ops.testing import migration_upgrade_landlock as landlock
 
+from infra import landlock_probe as probe
+
 MODULE = Path(landlock.__file__)
 INFRA = Path(__file__).resolve().parent
-# Asked once, without raising: an old kernel must not stop the suite collecting.
-ABI = landlock.kernel_abi()
+# Asked once, without raising, through a subprocess: an old kernel must not stop the
+# suite collecting, and the test process loads no native code (KEK's tripwire).
+ABI = probe.kernel_abi()
 requires_landlock = pytest.mark.skipif(
     ABI < landlock.MIN_ABI,
     reason=f"needs Landlock ABI {landlock.MIN_ABI} or newer; this kernel has {ABI}",
@@ -33,16 +36,17 @@ requires_udp_rights = pytest.mark.skipif(
 
 
 class _Kernel:
-    """A libc whose landlock_create_ruleset answers as a given kernel would."""
+    """A kernel whose landlock_create_ruleset answers as a given kernel would."""
 
     def __init__(self, answer: int, code: int = 0) -> None:
         self.answer = answer
         self.code = code
 
     def syscall(self, *_arguments: object) -> int:
-        if self.answer < 0:
-            ctypes.set_errno(self.code)
         return self.answer
+
+    def errno(self) -> int:
+        return self.code if self.answer < 0 else 0
 
 
 def test_a_kernel_without_landlock_is_refused_by_name() -> None:
@@ -65,7 +69,47 @@ def test_asking_for_the_abi_never_raises() -> None:
 
 @requires_landlock
 def test_this_host_enforces_a_usable_abi() -> None:
-    assert landlock.abi() >= landlock.MIN_ABI
+    assert probe.refusal() is None
+    assert probe.kernel_abi() >= landlock.MIN_ABI
+
+
+INDEPENDENT_QUERY = (
+    "import ctypes\nprint(max(int(ctypes.CDLL(None).syscall(444, None, 0, 1)), 0))\n"
+)
+
+
+def _real_abi() -> int:
+    """The kernel's own answer, by a second route that shares no code with the probe."""
+    result = subprocess.run(  # noqa: S603 - fixed interpreter and closed script
+        [sys.executable, "-I", "-c", INDEPENDENT_QUERY],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    return int(result.stdout)
+
+
+def test_the_probe_agrees_with_an_independent_kernel_query() -> None:
+    ceiling = probe.active_ceiling()
+    real = _real_abi()
+
+    assert probe.kernel_abi() == (real if ceiling is None else min(ceiling, real))
+
+
+@pytest.mark.parametrize("ceiling", [0, 3, 8])
+def test_the_probe_answers_as_a_kernel_of_the_asked_ceiling_would(ceiling: int) -> None:
+    effective = min(ceiling, _real_abi())
+
+    assert probe.kernel_abi(ceiling=ceiling) == effective
+    if ceiling == 0:
+        assert probe.refusal(ceiling=0) == "landlock_unavailable: ENOSYS"
+    elif effective >= landlock.MIN_ABI:
+        assert probe.refusal(ceiling=ceiling) is None
+    elif effective > 0:
+        assert probe.refusal(ceiling=ceiling) == (
+            f"landlock_abi_too_old: {effective} < {landlock.MIN_ABI}"
+        )
 
 
 CONFINED = textwrap.dedent(
@@ -419,10 +463,15 @@ def test_an_unsupported_machine_is_refused_by_name(
 def test_a_filter_the_kernel_will_not_install_is_refused_by_name() -> None:
     class Refusing:
         def prctl(self, option: int, *_rest: object) -> int:
-            if option == landlock.PR_SET_SECCOMP:
-                ctypes.set_errno(errno.EPERM)
-                return -1
+            assert option == landlock.PR_SET_NO_NEW_PRIVS
             return 0
+
+        def seccomp_filter(self, program: bytes) -> int:
+            assert program
+            return -1
+
+        def errno(self) -> int:
+            return errno.EPERM
 
     with pytest.raises(
         landlock.LandlockUnavailableError, match="socket_filter_failed: EPERM"
@@ -543,8 +592,8 @@ DELIVERY = textwrap.dedent(
     if ceiling:
         # A kernel of this ABI as well, with the policy the launcher applies.
         sys.path.insert(0, infra)
-        import landlock_ceiling_plugin
-        landlock_ceiling_plugin.install(ceiling)
+        import landlock_emulated_kernel
+        landlock_emulated_kernel.install(landlock, ceiling)
         readable = ["/usr", "/lib", "/lib64", "/etc", sys.prefix]
         print("ABI", landlock.apply([], readable, [database]))
     landlock.restrict_sockets(False)

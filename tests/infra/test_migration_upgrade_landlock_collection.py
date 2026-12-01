@@ -13,7 +13,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
-from ops.testing.migration_upgrade_landlock import kernel_abi
+
+from infra.landlock_probe import kernel_abi
 
 ROOT = Path(__file__).resolve().parents[2]
 INFRA = Path(__file__).resolve().parent

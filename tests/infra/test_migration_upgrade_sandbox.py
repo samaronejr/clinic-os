@@ -14,6 +14,8 @@ import pytest
 from ops.testing import migration_upgrade_landlock as landlock
 from ops.testing.migration_upgrade_custody import interpreter_prefixes
 
+from infra import landlock_probe as probe
+
 SANDBOX = (
     Path(__file__).resolve().parents[2] / "ops/testing/migration_upgrade_sandbox.py"
 )
@@ -521,7 +523,7 @@ def test_a_child_is_given_no_host_service_to_delegate_to(
     assert "ENV []" in result.stdout, result.stdout
     assert "DOCKER_SOCKET False" in result.stdout, result.stdout
     assert "FDS [0, 1, 2, 3]" in result.stdout, result.stdout
-    if landlock.kernel_abi() >= landlock.UNIX_ABI:  # ABI 9 refuses a pathname socket
+    if probe.kernel_abi() >= landlock.UNIX_ABI:  # ABI 9 refuses a pathname socket
         assert "CONNECT PermissionError" in result.stdout, result.stdout
 
 
