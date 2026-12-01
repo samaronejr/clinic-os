@@ -388,6 +388,16 @@ PAYMENT_SUITES: Final = frozenset({"billing", "end-to-end", "portal"}) | FLAGSHI
 # Browser engines a suite can run on; chromium keeps CI parity as the default.
 ENGINES: Final = ("chromium", "firefox", "webkit")
 DEFAULT_ENGINE: Final = "chromium"
+# The settings the browser pytest child names for itself. config.celery no longer
+# defaults DJANGO_SETTINGS_MODULE (R21-3-LOCKS), and pytest-django would fall back
+# to the ini value, config.settings.test, whose MD5 hasher makes fixture passwords
+# the served app cannot verify. Measured against the child's closed environment:
+# base selects the manifest static storage, so it raises on a clean checkout and
+# the primitives and locale suites, which render identity/showcase.html in-process,
+# would emit hashed URLs the server does not serve; renewal refuses to import
+# without the serving DSN. dev is the one existing module that fits, and it is what
+# this child resolved to before config.celery stopped defaulting.
+PYTEST_SETTINGS_MODULE: Final = "config.settings.dev"
 CI_GATES: Final = (
     "static",
     "migration",
@@ -1185,6 +1195,8 @@ def _pytest_environment(  # noqa: PLR0913 - closed fixture inputs.
         {
             # The suite's own settings and every worker it spawns need the
             # clinic_lock session DSN; workers get it as a fixture secret.
+            # Named here, never inherited: see PYTEST_SETTINGS_MODULE.
+            "DJANGO_SETTINGS_MODULE": PYTEST_SETTINGS_MODULE,
             "CLINIC_RENEWAL_LOCKS_DATABASE_URL": lock_dsn,
             "LOCKS_DATABASE_URL": lock_dsn,
             # Suite fixtures and worker subprocesses never reach a host Redis.

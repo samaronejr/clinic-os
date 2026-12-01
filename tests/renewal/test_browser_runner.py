@@ -2658,6 +2658,122 @@ def test_secret_runner_inputs_are_the_redacted_environment() -> None:
     } == {}
 
 
+def test_browser_pytest_child_hashes_passwords_like_the_served_app(
+    tmp_path: Path,
+) -> None:
+    # config.celery no longer defaults DJANGO_SETTINGS_MODULE, so the browser
+    # pytest child must name its settings itself. Left to the repository's ini
+    # value (config.settings.test, MD5), fixture-made staff passwords cannot
+    # sign in on the served app, which verifies with the default hashers.
+    environment = runner._pytest_environment(
+        base_url="http://127.0.0.1:1",
+        artifact_root=_private(tmp_path / "artifacts"),
+        browser="/usr/bin/true",
+        engine="chromium",
+        username="user",
+        password=fixture_secrets.new_password(),
+        secret_key=secrets.token_urlsafe(48),
+        lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
+    )
+    assert "DJANGO_SETTINGS_MODULE" in environment
+    root = _private(tmp_path / "hashing")
+    (root / "pytest.ini").write_text(
+        "[pytest]\nDJANGO_SETTINGS_MODULE = config.settings.test\n", encoding="utf-8"
+    )
+    (root / "test_hashing.py").write_text(
+        "from django.contrib.auth.hashers import make_password\n"
+        "from django.templatetags.static import static\n"
+        "def test_hash_is_one_the_served_app_verifies():\n"
+        "    assert make_password('synthetic').startswith('pbkdf2_sha256$')\n"
+        "def test_static_urls_are_the_unhashed_ones_the_server_serves():\n"
+        "    assert static('css/clinic-os.css') == '/static/css/clinic-os.css'\n",
+        encoding="utf-8",
+    )
+    completed = subprocess.run(  # noqa: S603 - fixed interpreter, closed argv.
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            str(root / "pytest.ini"),
+            "--rootdir",
+            str(root),
+            "-p",
+            "no:cacheprovider",
+            str(root / "test_hashing.py"),
+        ],
+        cwd=root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    # Only the summary line: the inner output may carry its synthetic secrets.
+    summary = (completed.stdout.strip().splitlines() or [""])[-1]
+    assert completed.returncode == 0, summary
+    assert "2 passed" in summary, summary
+
+
+def test_browser_conftest_fails_a_child_that_runs_under_unnamed_settings(
+    tmp_path: Path,
+) -> None:
+    # The real browser conftest, loaded as a plugin into a throwaway child, must
+    # accept the runner's environment and refuse a child that lost its
+    # DJANGO_SETTINGS_MODULE, which pytest-django then resolves to the ini value.
+    environment = runner._pytest_environment(
+        base_url="http://127.0.0.1:1",
+        artifact_root=_private(tmp_path / "artifacts"),
+        browser="/usr/bin/true",
+        engine="chromium",
+        username="user",
+        password=fixture_secrets.new_password(),
+        secret_key=secrets.token_urlsafe(48),
+        lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
+    )
+    environment["PYTHONPATH"] = f"{REPOSITORY / 'tests'}{os.pathsep}{REPOSITORY}"
+    root = _private(tmp_path / "guard")
+    (root / "pytest.ini").write_text(
+        "[pytest]\nDJANGO_SETTINGS_MODULE = config.settings.test\n", encoding="utf-8"
+    )
+    (root / "test_runs.py").write_text("def test_runs():\n    pass\n", encoding="utf-8")
+
+    def run(child_environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603 - fixed interpreter, closed argv.
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-c",
+                str(root / "pytest.ini"),
+                "--rootdir",
+                str(root),
+                "-p",
+                "no:cacheprovider",
+                "-p",
+                "renewal.browser.conftest",
+                str(root / "test_runs.py"),
+            ],
+            cwd=root,
+            env=child_environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
+        )
+
+    named = run(environment)
+    summary = (named.stdout.strip().splitlines() or [""])[-1]
+    assert named.returncode == 0, summary
+    assert "1 passed" in summary, summary
+    unnamed = run(
+        {k: v for k, v in environment.items() if k != "DJANGO_SETTINGS_MODULE"}
+    )
+    summary = (unnamed.stdout.strip().splitlines() or [""])[-1]
+    assert unnamed.returncode != 0, summary
+    assert "1 error" in summary, summary
+
+
 def test_server_signing_key_reaches_only_synthetic_fixture_environment(
     tmp_path: Path,
 ) -> None:

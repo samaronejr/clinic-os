@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Concatenate, cast
 
 import pytest
+from django.conf import settings
+from ops.testing.renewal_runner import PYTEST_SETTINGS_MODULE
 from playwright.sync_api import (
     Browser,
     BrowserContext,
@@ -213,6 +215,21 @@ def _screenshot_window[T, **P](
             budget.pop(key, None)
 
     return wrapped
+
+
+@pytest.fixture(scope="session", autouse=True)
+def runner_named_settings() -> None:
+    """Fail by name when the child runs under settings the runner did not name.
+
+    Without DJANGO_SETTINGS_MODULE pytest-django falls back to the ini value
+    (config.settings.test, MD5), and fixture-made staff passwords then cannot
+    sign in on the served app: one named error here, not a thousand timeouts.
+    """
+    if os.environ.get("CLINIC_RENEWAL_BASE_URL"):
+        assert settings.SETTINGS_MODULE == PYTEST_SETTINGS_MODULE, (
+            f"browser pytest child runs under {settings.SETTINGS_MODULE}, "
+            f"not {PYTEST_SETTINGS_MODULE}"
+        )
 
 
 @pytest.fixture(scope="session", autouse=True)
