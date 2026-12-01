@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-import subprocess
+import asyncio
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -9,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 from ops.testing import (
+    ci_local,
     ci_postgres_controller,
     ci_postgres_runtime,
     renewal_acceptance,
@@ -31,63 +33,54 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 def test_clinical_inbox_is_registered_and_sharded_on_each_engine() -> None:
     workflow = (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    entries, failures = renewal_acceptance._shard_entries(workflow)
+    failures, legs = renewal_acceptance._binding_failures(
+        workflow, set(renewal_runner.SUITES)
+    )
     assert not failures
     assert renewal_runner.SUITES["clinical-inbox"] == (
         "tests/renewal/browser/test_clinical_inbox.py",
     )
-    assert [
-        entry for entry in entries if entry.partition("@")[0] == "clinical-inbox"
-    ] == ["clinical-inbox", "clinical-inbox@firefox", "clinical-inbox@webkit"]
+    assert {engine for suite, engine in legs if suite == "clinical-inbox"} == {
+        "chromium",
+        "firefox",
+        "webkit",
+    }
 
 
 def test_ci_browser_contract_dispatches_image_and_renewal_suites(
-    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _ = (tmp_path / "Makefile").write_bytes((PROJECT_ROOT / "Makefile").read_bytes())
-    testing = tmp_path / "ops/testing"
-    testing.mkdir(parents=True)
-    _ = (testing / "ci-required-browser-suites.txt").write_bytes(
-        (PROJECT_ROOT / "ops/testing/ci-required-browser-suites.txt").read_bytes()
-    )
-    probe = testing / "browser_runner.sh"
-    _ = probe.write_text("#!/bin/sh\nprintf 'legacy:%s\\n' \"$@\"\n", encoding="utf-8")
-    probe.chmod(0o700)
+    calls: list[tuple[str, ...]] = []
 
-    result = subprocess.run(
+    async def run(*argv: str, extra: dict[str, str] | None = None) -> str:
+        assert extra is None
+        calls.append(argv)
+        return ""
+
+    monkeypatch.chdir(PROJECT_ROOT)
+    monkeypatch.setattr(ci_local, "_run", run)
+    asyncio.run(ci_local._browser())
+    assert calls == [
         (
-            "/usr/bin/make",
-            "--silent",
-            "--no-print-directory",
-            "ci-browser-contract",
-            "POSTGRES_CONTAINER=synthetic",
-            "UV=printf 'renewal:%s\\n'",
+            sys.executable,
+            "-m",
+            "ops.testing.browser_runner_controller",
+            "probe",
+            "--require-suite",
+            "availability",
+            "--require-suite",
+            "patient",
+            "--require-suite",
+            "scheduling",
         ),
-        cwd=tmp_path,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [
-        "legacy:probe",
-        "legacy:--require-suite",
-        "legacy:availability",
-        "legacy:--require-suite",
-        "legacy:patient",
-        "legacy:--require-suite",
-        "legacy:scheduling",
-        "renewal:run",
-        "renewal:--frozen",
-        "renewal:--no-sync",
-        "renewal:--no-env-file",
-        "renewal:python",
-        "renewal:-m",
-        "renewal:ops.testing.renewal_runner",
-        "renewal:browser",
-        "renewal:--suite",
-        "renewal:clinical-inbox",
+        (
+            sys.executable,
+            "-m",
+            "ops.testing.renewal_runner",
+            "browser",
+            "--suite",
+            "clinical-inbox",
+        ),
     ]
 
 

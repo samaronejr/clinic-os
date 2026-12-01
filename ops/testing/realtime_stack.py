@@ -163,6 +163,7 @@ class RealtimeStack:
                 [
                     sys.executable,
                     "-m",
+                    "ops.testing.ci_python_workload",
                     "uvicorn",
                     "config.asgi_realtime:application",
                     "--fd",

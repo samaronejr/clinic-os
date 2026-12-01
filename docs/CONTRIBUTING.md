@@ -49,8 +49,14 @@ uv run python manage.py check
 uv run python manage.py makemigrations --check --dry-run
 ```
 
+The Python driver refuses an unsupported interpreter before gate work. A Make
+exit status under `-i` is not evidence that the gate passed.
+
 `make ci` owns the locked sync, database bootstrap/migration/posture, Ruff,
-format, strict mypy, full test/coverage, and dependency-audit gates. Its
+format, strict mypy, full test/coverage, and dependency-audit gates. It creates
+and releases a PostgreSQL instance for this invocation, using a private lease
+and an allocated loopback port. It needs Docker, not a running Compose `db`
+or exported database URLs. Its
 image contract builds committed source, so it requires a clean Git tree.
 
 The test/coverage gate is `python -m ops.testing.ci_pytest`, shared by `make ci`,

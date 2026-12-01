@@ -108,7 +108,10 @@ make ci
 
 It performs a locked dependency sync, idempotent database bootstrap, owner
 migration, runtime posture check, Ruff lint and formatting checks, strict mypy,
-the complete test/coverage suite, and a local dependency audit. Tests use the
+the complete test/coverage suite, and a local dependency audit. This gate
+creates its own PostgreSQL on an allocated loopback port and uses a private
+invocation lease through cleanup. It never borrows the developer Compose
+service or the shell's database URLs. Tests use the
 pre-created database and explicitly exercise `clinic_app` runtime connections;
 test database creation and migration remain owner responsibilities. Local test
 runs never connect to the workstation's Redis: `config.settings.test` defaults
@@ -198,9 +201,8 @@ Prerequisites beyond the base list:
 The runner exports `CLINIC_RENEWAL_BASE_URL`, `CLINIC_RENEWAL_ARTIFACT_ROOT`,
 `CLINIC_RENEWAL_BROWSER_EXECUTABLE`, `CLINIC_RENEWAL_USERNAME` and
 `CLINIC_RENEWAL_PASSWORD` privately to its own suite processes; they are
-never written to the repository. `CLINIC_RENEWAL_APP_DATABASE_URL` may point
-serving at an existing database, but the DSN must use the `clinic_app` role
-on loopback with a non-5432 port; owner or superuser DSNs are rejected.
+never written to the repository. Serving always uses the runner's allocated
+database and its `clinic_app` role, not an existing ambient database URL.
 Cleanup removes only resources the runner created; the artifact root is
 retained as evidence.
 
@@ -244,7 +246,7 @@ re-run the same command.
 | `renewal browser suite is not registered: <name>` | 2 | Unknown suite; check `SUITES` in `ops/testing/renewal_runner.py` |
 | `renewal browser engine is not supported: <name>` / `name different engines` | 2 | Use `chromium`, `firefox` or `webkit`, and do not pass an `--engine` that contradicts `CLINIC_BROWSER_ENGINE` |
 | `renewal browser engine <name> is unavailable` | 2 | Run `uv run playwright install <name>` (plus `--with-deps` or its system packages) |
-| `renewal serving DSN must use the clinic_app role` | 2 | `CLINIC_RENEWAL_APP_DATABASE_URL` names an owner/superuser role; use the app role or unset it |
+| `renewal serving DSN must use the clinic_app role` | 2 | The allocated serving route is not the app role; do not substitute a developer DSN |
 | `current-source record is stale or drifted` | 2 | A `--record` no longer matches the working tree; re-capture the record |
 | `renewal suite failed` / `ran zero tests` / `skipped tests` | 2 | The suite itself failed or proved nothing; inspect `pytest.log` and the junit XML under the artifact root |
 | `smoke-current-source` fails inside `ci` | 1 | Usually the prior-boot ledger gate above; the `ci` report records the real exit rather than weakening the check |
@@ -544,9 +546,11 @@ messages), and exporter failures are contained and never affect requests.
 
 1. Run `docker compose ps` and confirm the `db` service is healthy.
 2. Confirm the shell exported all variables from the ignored `.env` file.
-3. Confirm `POSTGRES_CONTAINER` is either unset (auto-detected by Make) or the
-   exact container ID/name, and `POSTGRES_PORT` is the PostgreSQL port inside
-   the container.
+3. For the developer targets only, leave `POSTGRES_CONTAINER` unset to find
+   exactly one running Compose `db` labeled for this checkout, or supply the
+   exact development container ID/name. `POSTGRES_PORT` is the PostgreSQL
+   port inside the container. Export the explicit database URLs; Make no
+   longer supplies a host endpoint. This discovery is not CI ownership.
 4. Re-run `make db-bootstrap`; it is designed to be idempotent.
 5. Run `make db-posture`. Its expected summary identifies `clinic_app` as the
    runtime role, `clinic_owner` as `NOCREATEDB`, and the test database as

@@ -7,6 +7,7 @@ if TYPE_CHECKING:
 
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Final
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -36,7 +37,15 @@ def _replace_password(database_url: str, password: str) -> str:
     )
 
 
-def _run_posture(database_url: str) -> subprocess.CompletedProcess[str]:
+def _run_posture(database_url: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    launcher = tmp_path / "posture-launcher"
+    launcher.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "assert sys.argv[1:3] == ['run', 'python']\n"
+        "os.execv(sys.executable, [sys.executable, *sys.argv[3:]])\n"
+    )
+    launcher.chmod(0o700)
     environment = os.environ.copy()
     environment.update(
         {
@@ -50,7 +59,7 @@ def _run_posture(database_url: str) -> subprocess.CompletedProcess[str]:
     )
     assert MAKE_BINARY is not None
     return run_text(
-        (MAKE_BINARY, "db-posture", "DOCKER=true"),
+        (MAKE_BINARY, "db-posture", "DOCKER=true", f"UV={launcher}"),
         Command(MAKE_TIMEOUT_SECONDS, cwd=PROJECT_ROOT, env=environment),
     )
 
@@ -74,12 +83,12 @@ def _configured_url(case_name: str) -> str:
     raise AssertionError(case_name)
 
 
-def test_db_posture_authenticates_the_supplied_app_database_url() -> None:
+def test_db_posture_authenticates_the_supplied_app_database_url(tmp_path: Path) -> None:
     # Given: the configured runtime URL and deliberately unrelated Make components
     database_url = os.environ["APP_DATABASE_URL"]
 
     # When: the posture target checks the live PostgreSQL service
-    result = _run_posture(database_url)
+    result = _run_posture(database_url, tmp_path)
     output = _output(result)
 
     # Then: that exact URL authenticates as the constrained runtime role
@@ -87,11 +96,13 @@ def test_db_posture_authenticates_the_supplied_app_database_url() -> None:
     assert database_url not in output
     password = urlsplit(database_url).password
     assert password is None or password not in output
-    refused = _run_posture(_replace_password(database_url, INVALID_CREDENTIAL))
+    refused = _run_posture(
+        _replace_password(database_url, INVALID_CREDENTIAL), tmp_path
+    )
     assert refused.returncode != 0
     assert "database posture check failed" in _output(refused)
     assert INVALID_CREDENTIAL not in _output(refused)
-    assert _run_posture(database_url).returncode == 0
+    assert _run_posture(database_url, tmp_path).returncode == 0
 
 
 @pytest.mark.parametrize(
@@ -100,12 +111,13 @@ def test_db_posture_authenticates_the_supplied_app_database_url() -> None:
 )
 def test_db_posture_rejects_an_invalid_supplied_database_url(
     case_name: str,
+    tmp_path: Path,
 ) -> None:
     # Given: one invalid form of the caller-supplied runtime URL
     database_url = _configured_url(case_name)
 
     # When: the posture target checks only that URL
-    result = _run_posture(database_url)
+    result = _run_posture(database_url, tmp_path)
     output = _output(result)
 
     # Then: authentication/posture fails without echoing URL credentials

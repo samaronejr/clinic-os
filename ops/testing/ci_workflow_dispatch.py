@@ -1,0 +1,121 @@
+"""Derive and validate the hosted interpreter-selection inventory."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Final
+
+from ops.testing.validate_action_pins import SNAPSHOT
+
+_HOSTED: Final = "ops.testing.ci_hosted_gate"
+_ROOTS: Final = {
+    "actionlint": ((_HOSTED, "actionlint"),),
+    "contracts": ((_HOSTED, "contracts"),),
+    "migration-upgrade": ((_HOSTED, "migration-upgrade"),),
+    "python-coverage": (("ops.testing.ci_pytest_artifacts", ""),),
+    "renewal-acceptance": (
+        ("ops.testing.ci_pidfd_producers", ""),
+        ("ops.testing.renewal_acceptance", ""),
+    ),
+    "renewal-browser": ((_HOSTED, "renewal-browser"),),
+    "test": ((_HOSTED, "test"),),
+    "worker-integration": ((_HOSTED, "worker-integration"),),
+}
+_LEASE_JOBS: Final = {"contracts", "migration-upgrade", "test", "worker-integration"}
+_PREFLIGHT: Final = "uv run --locked python -m ops.testing.pidfd_preflight"
+_LINK = 'ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"'
+_NATIVE_PREPARATION: Final = {
+    "Bind job-owned authority and TLS identity": {
+        "install -d -m 0700 /tmp/opencode",
+        _LINK,
+        'echo "127.0.0.1 phase1a-db.qa.clinic-os.dev '
+        'phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev"'
+        " | sudo tee -a /etc/hosts",
+    },
+    "Bind task-owned evidence root": {_LINK},
+    "Install PDF inspection prerequisites": {
+        "sudo apt-get update",
+        "sudo apt-get install -y poppler-utils",
+        "command -v pdftotext",
+        "command -v pdftoppm",
+        "pdftotext -v 2>&1 | head -1",
+    },
+    "Verify browser prerequisites": {
+        "command -v google-chrome || command -v google-chrome-stable"
+        " || command -v chromium",
+        "google-chrome --version 2>/dev/null || google-chrome-stable"
+        " --version 2>/dev/null || chromium --version",
+    },
+    "Install the broker prerequisite": {
+        "sudo apt-get update",
+        "sudo apt-get install -y redis-server",
+        "command -v redis-server",
+        "redis-server --version",
+    },
+    "Collect job outcomes": {
+        """printf '%s' "$NEEDS_JSON" > "$RUNNER_TEMP/needs.json" """.strip(),
+    },
+}
+_DRIVER = re.compile(
+    r"(?:CLINIC_CI_ARTIFACT=renewal-actionlint )?uv run "
+    r"(?:--locked(?: --all-groups --no-env-file)?|--frozen --no-sync --no-env-file) "
+    r"python -m (ops\.testing\.\w+)(?: (.*))?"
+)
+_LEASE = re.compile(r' --database-lease "\$RUNNER_TEMP/[a-z-]+-lease\.json"(?: |$)')
+_SHELL_CONTROL = re.compile(r"[;&|`<>]|\$\(")
+
+
+@dataclass(frozen=True, slots=True)
+class DriverSite:
+    """One source-derived invocation of a checked hosted driver."""
+
+    module: str
+    verb: str
+
+
+def workflow_dispatches(
+    job: str, steps: list[dict[str, object]]
+) -> tuple[list[DriverSite], list[str]]:
+    """Reject unknown or additional interpreter selections and missing drivers."""
+    sites: list[DriverSite] = []
+    failures: list[str] = []
+    for step in steps:
+        run = step.get("run")
+        if not isinstance(run, str):
+            continue
+        if run in {SNAPSHOT, _PREFLIGHT}:
+            continue
+        # YAML scalar style is already resolved; fold shell continuations once.
+        for line in run.replace("\\\n", " ").splitlines():
+            command = " ".join(line.split())
+            name = step.get("name")
+            if isinstance(name, str) and command in _NATIVE_PREPARATION.get(name, ()):
+                continue
+            parsed = _DRIVER.fullmatch(command)
+            if parsed is None:
+                failures.append(f"workflow {job}: unclassified selection {command}")
+                continue
+            module, args = parsed.group(1), parsed.group(2) or ""
+            verb = args.split(maxsplit=1)[0] if args and module == _HOSTED else ""
+            if not _valid_arguments(job, step, args):
+                failures.append(f"workflow {job}: invalid checked driver arguments")
+            sites.append(DriverSite(module, verb))
+    if [(site.module, site.verb) for site in sites] != list(_ROOTS.get(job, ())):
+        failures.append(f"workflow {job}: incorrect checked driver inventory")
+    return sites, failures
+
+
+def _valid_arguments(job: str, step: dict[str, object], args: str) -> bool:
+    if job == "migration-upgrade":
+        upgrade_args = (
+            ' --base-sha "$(git merge-base origin/main HEAD)" --uv "$(command -v uv)"'
+        )
+        if not args.endswith(upgrade_args):
+            return False
+        args = args.removesuffix(upgrade_args)
+    return (
+        "if" not in step
+        and not _SHELL_CONTROL.search(args)
+        and (job not in _LEASE_JOBS or _LEASE.search(args) is not None)
+    )

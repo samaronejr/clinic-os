@@ -7,6 +7,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # Keep the frozen uv binary; its bundled CPython builds lack Linux pidfd APIs.
+  UV_PYTHON_DOWNLOADS_JSON_URL: ${{ github.workspace }}/ops/testing/ci-python-downloads.json
+  UV_PYTHON_CPYTHON_BUILD: "20260718"
+  UV_PYTHON_PREFERENCE: only-managed
+
 jobs:
   test:
     name: Python ${{ matrix.python-version }} shard ${{ matrix.shard }}/4
@@ -33,6 +39,8 @@ jobs:
         run: uv run --locked python ops/testing/isolation_ledger.py snapshot --approved-plan "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.md" --tracked-ci-sidecar "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.sha256" --foundation-sha cffbb1900ae2132560f20c27fcf1a514a1ef71aa --worktree "$GITHUB_WORKSPACE"
         env:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
+      - name: Verify Python pidfd support
+        run: uv run --locked python -m ops.testing.pidfd_preflight
       - name: Bind job-owned authority and TLS identity
         run: |
           install -d -m 0700 /tmp/opencode
@@ -46,21 +54,10 @@ jobs:
           command -v pdftoppm
           pdftotext -v 2>&1 | head -1
       - name: Run claimed database quality gates
-        run: |
-          trap 'ops/testing/ci_postgres.sh down' EXIT HUP INT TERM
-          ops/testing/ci_postgres.sh up
-          source "$RUNNER_TEMP/clinic-phase1a-ci-postgres/ci-postgres.env"
-          export CELERY_BROKER_URL="memory://"
-          rm -f "$GITHUB_WORKSPACE/.omo"
-          uv sync --locked --all-groups
-          make db-bootstrap
-          make migrate
-          make db-posture
-          uv run ruff check .
-          uv run ruff format --check .
-          uv run mypy .
-          CLINIC_PDF_TOOLS=required uv run python -m ops.testing.ci_pytest --workers 4 --work-root "$RUNNER_TEMP/clinic-ci-pytest" --shard "${{ matrix.shard }}" --artifact-root "$RUNNER_TEMP/python-shard"
-          uv run pip-audit --local
+        env:
+          CLINIC_CI_ARTIFACT: renewal-python-py${{ matrix.python-version }}-shard-${{ matrix.shard }}
+          CLINIC_PDF_TOOLS: required
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate test "$RUNNER_TEMP/python-shard" --database-lease "$RUNNER_TEMP/quality-lease.json" --shard "${{ matrix.shard }}"
       - name: Publish Python shard evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -94,18 +91,17 @@ jobs:
         run: uv run --locked python ops/testing/isolation_ledger.py snapshot --approved-plan "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.md" --tracked-ci-sidecar "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.sha256" --foundation-sha cffbb1900ae2132560f20c27fcf1a514a1ef71aa --worktree "$GITHUB_WORKSPACE"
         env:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
+      - name: Verify Python pidfd support
+        run: uv run --locked python -m ops.testing.pidfd_preflight
       - name: Download Python shard evidence
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           pattern: renewal-python-py${{ matrix.python-version }}-shard-*
           path: ${{ runner.temp }}/python-shards
       - name: Prove partition and combine coverage and detectors
-        run: |
-          uv sync --locked --all-groups
-          uv run --frozen --no-sync --no-env-file python -m ops.testing.ci_pytest_artifacts \
-            --python-version "${{ matrix.python-version }}" \
-            --artifacts "$RUNNER_TEMP/python-shards" \
-            --output "$RUNNER_TEMP/python-combined"
+        env:
+          CLINIC_CI_ARTIFACT: renewal-coverage-py${{ matrix.python-version }}
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_pytest_artifacts --python-version "${{ matrix.python-version }}" --artifacts "$RUNNER_TEMP/python-shards" --output "$RUNNER_TEMP/python-combined"
       - name: Publish machine-readable coverage
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -133,24 +129,24 @@ jobs:
         run: uv run --locked python ops/testing/isolation_ledger.py snapshot --approved-plan "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.md" --tracked-ci-sidecar "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.sha256" --foundation-sha cffbb1900ae2132560f20c27fcf1a514a1ef71aa --worktree "$GITHUB_WORKSPACE"
         env:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
+      - name: Verify Python pidfd support
+        run: uv run --locked python -m ops.testing.pidfd_preflight
       - name: Bind job-owned authority and TLS identity
         run: |
           install -d -m 0700 /tmp/opencode
           ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
           echo "127.0.0.1 phase1a-db.qa.clinic-os.dev phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev" | sudo tee -a /etc/hosts
       - name: Run claimed migration and contract gates
-        run: |
-          trap 'ops/testing/ci_postgres.sh down' EXIT HUP INT TERM
-          ops/testing/ci_postgres.sh up
-          source "$RUNNER_TEMP/clinic-phase1a-ci-postgres/ci-postgres.env"
-          uv sync --locked --all-groups
-          make db-bootstrap
-          make migrate
-          make db-posture
-          ops/testing/image_smoke.sh build --sha "$GITHUB_SHA"
-          ops/testing/browser_runner.sh probe --require-suite availability --require-suite patient --require-suite scheduling
-          uv run pytest -q --reuse-db tests/infra/test_schema_policy.py tests/audit/test_phase1_audit_migration.py tests/browser/test_browser_runner_contract.py tests/isolation/test_container_contract.py
-          ops/testing/tls_stack.sh smoke
+        env:
+          CLINIC_CI_ARTIFACT: renewal-contracts
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate contracts "$RUNNER_TEMP/contracts" --database-lease "$RUNNER_TEMP/contracts-lease.json"
+      - name: Publish contract gate evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: renewal-contracts
+          path: ${{ runner.temp }}/contracts/
+          retention-days: 3
 
   renewal-browser:
     name: Renewal browser suites ${{ matrix.shard }}
@@ -208,6 +204,8 @@ jobs:
         run: uv run --locked python ops/testing/isolation_ledger.py snapshot --approved-plan "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.md" --tracked-ci-sidecar "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.sha256" --foundation-sha cffbb1900ae2132560f20c27fcf1a514a1ef71aa --worktree "$GITHUB_WORKSPACE"
         env:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
+      - name: Verify Python pidfd support
+        run: uv run --locked python -m ops.testing.pidfd_preflight
       - name: Bind task-owned evidence root
         run: ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
       - name: Install PDF inspection prerequisites
@@ -221,33 +219,10 @@ jobs:
         run: |
           command -v google-chrome || command -v google-chrome-stable || command -v chromium
           google-chrome --version 2>/dev/null || google-chrome-stable --version 2>/dev/null || chromium --version
-      - name: Install Playwright-managed Firefox and WebKit
-        if: contains(matrix.shard, '@')
-        run: |
-          uv sync --locked --all-groups
-          uv run --frozen --no-sync --no-env-file playwright install --with-deps firefox webkit
       - name: Run renewal browser suites
         env:
-          RENEWAL_SUITES: ${{ matrix.shard }}
-        run: |
-          set -u
-          uv sync --locked --all-groups
-          uv run --frozen --no-sync --no-env-file python -m playwright install ffmpeg
-          status=0
-          for entry in ${RENEWAL_SUITES//,/ }; do
-            suite="${entry%%@*}"
-            engine=chromium
-            if [ "$entry" != "$suite" ]; then engine="${entry#*@}"; fi
-            label="$suite"
-            if [ "$engine" != chromium ]; then label="$suite@$engine"; fi
-            if ! CLINIC_BROWSER_ENGINE="$engine" uv run --frozen --no-sync --no-env-file \
-                python -m ops.testing.renewal_runner \
-                browser --suite "$suite" \
-                --artifact-root "$RUNNER_TEMP/renewal/$label"; then
-              status=1
-            fi
-          done
-          exit $status
+          CLINIC_CI_ARTIFACT: renewal-browser-${{ strategy.job-index }}
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate renewal-browser "$RUNNER_TEMP/renewal" --suites "${{ matrix.shard }}"
       - name: Publish suite evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -276,6 +251,8 @@ jobs:
         run: uv run --locked python ops/testing/isolation_ledger.py snapshot --approved-plan "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.md" --tracked-ci-sidecar "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.sha256" --foundation-sha cffbb1900ae2132560f20c27fcf1a514a1ef71aa --worktree "$GITHUB_WORKSPACE"
         env:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
+      - name: Verify Python pidfd support
+        run: uv run --locked python -m ops.testing.pidfd_preflight
       - name: Bind job-owned authority and TLS identity
         run: |
           install -d -m 0700 /tmp/opencode
@@ -288,19 +265,9 @@ jobs:
           command -v redis-server
           redis-server --version
       - name: Run broker and worker integration gate
-        run: |
-          trap 'ops/testing/ci_postgres.sh down' EXIT HUP INT TERM
-          ops/testing/ci_postgres.sh up
-          source "$RUNNER_TEMP/clinic-phase1a-ci-postgres/ci-postgres.env"
-          uv sync --locked --all-groups
-          make db-bootstrap
-          make migrate
-          rm -f "$GITHUB_WORKSPACE/.omo"
-          install -d "$RUNNER_TEMP/worker-integration"
-          CLINIC_BROKER_GATE=required uv run pytest -q --reuse-db \
-            --junitxml="$RUNNER_TEMP/worker-integration/junit.xml" \
-            tests/renewal/test_broker_delivery.py \
-            tests/resilience/test_broker_worker_death.py tests/realtime/
+        env:
+          CLINIC_CI_ARTIFACT: renewal-worker-integration
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate worker-integration "$RUNNER_TEMP/worker-integration" --database-lease "$RUNNER_TEMP/worker-lease.json"
       - name: Publish broker gate evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -329,22 +296,17 @@ jobs:
         run: uv run --locked python ops/testing/isolation_ledger.py snapshot --approved-plan "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.md" --tracked-ci-sidecar "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.sha256" --foundation-sha cffbb1900ae2132560f20c27fcf1a514a1ef71aa --worktree "$GITHUB_WORKSPACE"
         env:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
+      - name: Verify Python pidfd support
+        run: uv run --locked python -m ops.testing.pidfd_preflight
       - name: Bind job-owned authority and TLS identity
         run: |
           install -d -m 0700 /tmp/opencode
           ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
           echo "127.0.0.1 phase1a-db.qa.clinic-os.dev phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev" | sudo tee -a /etc/hosts
       - name: Run fresh install and upgrade verification
-        run: |
-          trap 'ops/testing/ci_postgres.sh down' EXIT HUP INT TERM
-          ops/testing/ci_postgres.sh up
-          source "$RUNNER_TEMP/clinic-phase1a-ci-postgres/ci-postgres.env"
-          uv sync --locked --all-groups
-          make db-bootstrap
-          make migrate
-          base_sha="$(git merge-base origin/main HEAD)"
-          echo "upgrade base: $base_sha"
-          ops/testing/migration_upgrade.sh "$base_sha"
+        env:
+          CLINIC_CI_ARTIFACT: renewal-migration-upgrade
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate migration-upgrade "$RUNNER_TEMP/migration-upgrade" --database-lease "$RUNNER_TEMP/upgrade-lease.json" --base-sha "$(git merge-base origin/main HEAD)" --uv "$(command -v uv)"
       - name: Publish upgrade evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -356,6 +318,9 @@ jobs:
   renewal-acceptance:
     name: Renewal RC acceptance
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     timeout-minutes: 10
     if: always()
     needs: [test, python-coverage, contracts, renewal-browser, worker-integration, migration-upgrade, actionlint]
@@ -375,21 +340,29 @@ jobs:
         run: uv run --locked python ops/testing/isolation_ledger.py snapshot --approved-plan "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.md" --tracked-ci-sidecar "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.sha256" --foundation-sha cffbb1900ae2132560f20c27fcf1a514a1ef71aa --worktree "$GITHUB_WORKSPACE"
         env:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
+      - name: Verify Python pidfd support
+        run: uv run --locked python -m ops.testing.pidfd_preflight
       - name: Collect job outcomes
+        id: producer-evidence
         env:
+          GH_TOKEN: ${{ github.token }}
           NEEDS_JSON: ${{ toJson(needs) }}
-        run: printf '%s' "$NEEDS_JSON" > "$RUNNER_TEMP/needs.json"
+        run: |
+          printf '%s' "$NEEDS_JSON" > "$RUNNER_TEMP/needs.json"
+          uv run --locked --all-groups --no-env-file python -m ops.testing.ci_pidfd_producers \
+            .github/workflows/ci.yml "$RUNNER_TEMP/producers.json" "$GITHUB_OUTPUT"
       - name: Download renewal evidence
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
-          pattern: renewal-*
+          artifact-ids: ${{ steps.producer-evidence.outputs.artifact-ids }}
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/renewal-artifacts
       - name: Validate the renewal release candidate
         run: |
-          uv sync --locked --all-groups
           uv run --frozen --no-sync --no-env-file python -m ops.testing.renewal_acceptance \
             --workflow .github/workflows/ci.yml \
             --needs-json "$RUNNER_TEMP/needs.json" \
+            --producers "$RUNNER_TEMP/producers.json" \
             --artifacts "$RUNNER_TEMP/renewal-artifacts"
 
   actionlint:
@@ -411,10 +384,19 @@ jobs:
         run: uv run --locked python ops/testing/isolation_ledger.py snapshot --approved-plan "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.md" --tracked-ci-sidecar "$GITHUB_WORKSPACE/docs/plans/clinic-os-phase1a-approved.sha256" --foundation-sha cffbb1900ae2132560f20c27fcf1a514a1ef71aa --worktree "$GITHUB_WORKSPACE"
         env:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
+      - name: Verify Python pidfd support
+        run: uv run --locked python -m ops.testing.pidfd_preflight
       - name: Bind job-owned authority and TLS identity
         run: |
           install -d -m 0700 /tmp/opencode
           ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
           echo "127.0.0.1 phase1a-db.qa.clinic-os.dev phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev" | sudo tee -a /etc/hosts
       - name: Validate closed action provenance
-        run: uv run --locked python ops/testing/validate_action_pins.py
+        run: CLINIC_CI_ARTIFACT=renewal-actionlint uv run --locked python -m ops.testing.ci_hosted_gate actionlint "$RUNNER_TEMP/actionlint"
+      - name: Publish action provenance gate evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: renewal-actionlint
+          path: ${{ runner.temp }}/actionlint/
+          retention-days: 3

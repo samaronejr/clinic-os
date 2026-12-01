@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final, Never, cast
 import rfc8785
 
 from ops.testing.approved_plan import ApprovedPlan, verify_plan
+from ops.testing.ci_process import close_gate_environment
 from ops.testing.image_builder import build_candidate_image
 from ops.testing.image_source import (
     REQUIRED_CONTEXT_TARGETS,
@@ -48,6 +49,7 @@ from ops.testing.isolation_ledger_store import (
     locked_stale_ledger,
 )
 from ops.testing.isolation_snapshot import LEDGER_NAME
+from ops.testing.pidfd_preflight import require_pidfd_at_startup
 from ops.testing.runtime_paths import runtime_directory
 from ops.testing.tracked_approved_plan import authenticate_tracked_plan
 
@@ -57,8 +59,8 @@ if TYPE_CHECKING:
 
     from ops.testing.isolation_ledger_store import LedgerSession
 
-GIT: Final = shutil.which("git")
-DOCKER: Final = shutil.which("docker")
+GIT: Final = shutil.which("git", path="/usr/bin:/bin")
+DOCKER: Final = shutil.which("docker", path="/usr/bin:/bin")
 SHA40: Final = re.compile(r"[0-9a-f]{40}")
 SHA64: Final = re.compile(r"[0-9a-f]{64}")
 IMAGE_ID: Final = re.compile(r"sha256:[0-9a-f]{64}")
@@ -434,6 +436,8 @@ def expected_image_labels(contract: JsonObject) -> dict[str, str]:
 def main(argv: list[str] | None = None) -> int:
     """Run the closed snapshot/build/verify command grammar."""
     arguments = sys.argv[1:] if argv is None else argv
+    if arguments[:1] == ["build"]:
+        require_pidfd_at_startup()
     try:
         _dispatch(arguments)
     except (IsolationError, OSError, ValueError) as error:
@@ -930,4 +934,6 @@ def _fail(message: str) -> Never:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["build"]:
+        close_gate_environment(Path.cwd())
     raise SystemExit(main())

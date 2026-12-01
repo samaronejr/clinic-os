@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from ops.testing.browser_runner_contract import selected_suites
 from ops.testing.candidate_pair import validate_candidate_pair
+from ops.testing.ci_process import close_gate_environment
 from ops.testing.image_builder import build_candidate_image
 from ops.testing.image_source import assemble_candidate_context
 from ops.testing.isolation_candidate_contract import candidate_desired
@@ -28,6 +29,7 @@ from ops.testing.isolation_common import (
     load_json,
     utc_now,
 )
+from ops.testing.pidfd_preflight import require_pidfd_at_startup
 from ops.testing.runtime_paths import runtime_directory
 
 CONTROLLER_ARGUMENT_COUNT = 4
@@ -35,6 +37,7 @@ CONTROLLER_ARGUMENT_COUNT = 4
 
 def main() -> None:
     """Dispatch the two closed controller forms from the shell grammar."""
+    require_pidfd_at_startup()
     if len(sys.argv) != CONTROLLER_ARGUMENT_COUNT or sys.argv[2] != "--sha":
         _fail("invalid controller invocation")
     operation, revision = sys.argv[1], sys.argv[3]
@@ -230,4 +233,5 @@ class _CandidateControllerError(RuntimeError):
 
 
 if __name__ == "__main__":
+    close_gate_environment(Path.cwd())
     main()
