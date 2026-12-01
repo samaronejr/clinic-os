@@ -13,6 +13,7 @@ _ENV: Final = frozenset(
         "CLINIC_OWNER_PASSWORD",
         "CLINIC_APP_PASSWORD",
         "CLINIC_SUPER_PASSWORD",
+        "CLINIC_LOCK_PASSWORD",
     }
 )
 _TMPFS: Final = [

@@ -30,6 +30,7 @@ from ops.testing import renewal_runner as runner
 from ops.testing.browser_server_supervisor import SupervisedMaster, start_master
 from ops.testing.ci_postgres_settings import TEST_DATABASE_SETTINGS
 from ops.testing.isolation_common import IsolationError, JsonObject
+from ops.testing.kill_domain_lease import permitted
 from ops.testing.pidfd_command import Command, run_bytes, run_text
 from playwright.sync_api import (
     ElementHandle,
@@ -2062,7 +2063,7 @@ def test_provisioned_database_uses_unique_names_and_cleans_only_its_own(
         return ALLOCATED_ID + "\n" if arguments[0] == "run" else ""
 
     with runner._provision_database(REPOSITORY, "deadbeef", docker=fake_docker) as db:
-        assert db.container == ALLOCATED_ID
+        assert db.container == "clinic_renewal_db_deadbeef"
         assert db.volume.startswith("clinic_renewal_db_deadbeef")
         assert db.app_dsn.startswith("postgresql://clinic_app:")
         assert db.owner_dsn.startswith("postgresql://clinic_owner:")
@@ -2147,7 +2148,7 @@ def test_provision_cleans_up_when_readiness_fails(tmp_path: Path) -> None:
         runner._provision_database(REPOSITORY, "cafef00d", docker=fake_docker),
     ):
         pass
-    assert ("container", "rm", "-f", ALLOCATED_ID) in calls
+    assert ("container", "rm", "-f", "clinic_renewal_db_cafef00d") in calls
     assert ("volume", "rm", "clinic_renewal_db_cafef00d_data") in calls
 
 
@@ -2186,7 +2187,7 @@ def test_provision_teardown_reports_docker_failures() -> None:
         runner._provision_database(REPOSITORY, "badteard", docker=fake_docker),
     ):
         pass
-    assert ("container", "rm", "-f", ALLOCATED_ID) in calls
+    assert ("container", "rm", "-f", "clinic_renewal_db_badteard") in calls
     assert ("volume", "rm", "clinic_renewal_db_badteard_data") in calls
 
 
@@ -2207,7 +2208,7 @@ def test_provision_teardown_failure_surfaces_over_body_error() -> None:
     ):
         raise body_error
     assert caught.value.__context__ is body_error
-    assert ("container", "rm", "-f", ALLOCATED_ID) in calls
+    assert ("container", "rm", "-f", "clinic_renewal_db_bodyfail") in calls
     assert ("volume", "rm", "clinic_renewal_db_bodyfail_data") in calls
 
 
@@ -2230,7 +2231,7 @@ def test_provision_teardown_completes_through_a_second_interrupt() -> None:
             pass
     finally:
         signal.signal(signal.SIGTERM, previous)
-    assert ("container", "rm", "-f", ALLOCATED_ID) in calls
+    assert ("container", "rm", "-f", "clinic_renewal_db_sigterm2") in calls
     assert ("volume", "rm", "clinic_renewal_db_sigterm2_data") in calls
 
 
@@ -2248,6 +2249,25 @@ def test_provision_teardown_tolerates_absent_resources() -> None:
 
     with runner._provision_database(REPOSITORY, "gonegone", docker=fake_docker):
         pass
+
+
+@pytest.mark.parametrize("memory_backed", [False, True])
+def test_provisioning_docker_calls_stay_inside_the_kill_domain_lease(
+    *, memory_backed: bool
+) -> None:
+    """The kill domain grants the daemon socket only to its lease grammar."""
+    calls: list[tuple[str, ...]] = []
+
+    def fake_docker(*arguments: str, **_options: object) -> str:
+        calls.append(arguments)
+        return ALLOCATED_ID if arguments[0] == "run" else ""
+
+    with runner._provision_database(
+        REPOSITORY, "leasegrammar", docker=fake_docker, memory_backed=memory_backed
+    ) as database:
+        runner._create_test_database(REPOSITORY, database, docker=fake_docker)
+    assert {call[0] for call in calls} == {"volume", "run", "exec", "container"}
+    assert [call for call in calls if not permitted(["/usr/bin/docker", *call])] == []
 
 
 def test_await_database_propagates_interruption() -> None:

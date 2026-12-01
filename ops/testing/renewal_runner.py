@@ -819,7 +819,7 @@ def _provision_database(
         f"clinic.renewal.run={token}",
         volume,
     )
-    container_id = ""
+    owned = ""
     try:
         container_id = docker(
             "run",
@@ -852,13 +852,15 @@ def _provision_database(
         if len(container_id) != CONTAINER_ID_LENGTH or any(
             ch not in "0123456789abcdef" for ch in container_id
         ):
-            container_id = ""
             _fail("renewal allocator did not return a full container ID")
-        _await_database(container_id, docker=docker)
+        # Only this run's full ID proves the unique name is ours; from here on
+        # address that owned name, the only form the kill-domain lease grants.
+        owned = container
+        _await_database(owned, docker=docker)
         yield ProvisionedDatabase(
             _dsn(APP_ROLE, passwords["CLINIC_APP_PASSWORD"], port, database),
             passwords["CLINIC_APP_PASSWORD"],
-            container_id,
+            owned,
             database,
             _dsn(LOCK_ROLE, passwords["CLINIC_LOCK_PASSWORD"], port, database),
             passwords["CLINIC_LOCK_PASSWORD"],
@@ -871,7 +873,7 @@ def _provision_database(
             volume,
         )
     finally:
-        _remove_owned_database(container_id, volume, docker)
+        _remove_owned_database(owned, volume, docker)
 
 
 def _remove_owned_database(
