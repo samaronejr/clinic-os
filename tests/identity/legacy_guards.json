@@ -619,9 +619,10 @@
       ],
       "kind": "delegated",
       "enforced_by": [
+        "apps.ai.evaluation.services.authorized_run",
         "apps.identity.management.base.assert_owner_database_role"
       ],
-      "reason": "Only the owner database scorer can compute and commit exact observations; runtime is refused before scoring or issuing. Covered by tests/ai/test_native_score_receipts.py."
+      "reason": "Only the owner database scorer can compute and commit exact observations; runtime is refused before scoring or issuing, and the run is re-authorized through authorized_run under its creator's scoped GUCs. Covered by tests/ai/test_native_score_receipts.py."
     },
     {
       "symbol": "apps.ai.evaluation.services.decide_change",
@@ -10450,6 +10451,14 @@
       "probes": [
         "apps.interop.export_builder._store#cut1"
       ]
+    },
+    {
+      "symbol": "apps.interop.jobs._check_profile_scope",
+      "signals": [
+        "scope_name"
+      ],
+      "kind": "data_operation",
+      "reason": "Legacy-import row accounting: compares the profiled row census with the parsed source rows. Its callers already passed import_authority (apply_mapping) or run inside the authorized import job; no staff-role decision."
     },
     {
       "symbol": "apps.interop.management._command",
