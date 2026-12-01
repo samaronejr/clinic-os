@@ -11,7 +11,7 @@ from apps.billing.psp_models import PspEvidence, PspReceipt
 from apps.billing.psp_posting import apply_psp_evidence
 
 from billing.journal_support import FinanceSetup, finance_scope, finance_setup
-from billing.test_psp_adapter import PAID
+from billing.psp_proof_facts import PAID
 from billing.test_psp_observations import _install_status
 from billing.test_psp_review import prepared_payment
 

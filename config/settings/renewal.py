@@ -19,7 +19,7 @@ from config.display import DisplayValueError, resolve_display
 
 from . import base
 from .contracts import require_locks_database_url
-from .database import agent_database_config
+from .database import agent_database_config, postgres_options
 
 env = environ.Env()
 
@@ -42,11 +42,7 @@ if (
 
 DATABASES = {"default": env.db("APP_DATABASE_URL")}
 DATABASES["default"]["ATOMIC_REQUESTS"] = False
-DATABASES["default"].setdefault("OPTIONS", {})["options"] = (
-    "-c search_path=clinic_app,public"
-)
-
-DATABASES["default"]["OPTIONS"]["prepare_threshold"] = None
+DATABASES["default"].setdefault("OPTIONS", {}).update(postgres_options())
 DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
 # The lock session is a separate clinic_lock login on the same loopback DB.
 DATABASES["locks"] = {

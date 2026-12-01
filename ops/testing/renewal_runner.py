@@ -29,13 +29,12 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, Never, cast
 from urllib.parse import quote, unquote, urlsplit
 from uuid import uuid4
 
-import psycopg
 from config.display import (
     DEFAULT_DENSITY,
     DEFAULT_THEME,
@@ -56,7 +55,6 @@ from ops.testing.browser_server_supervisor import (
     supervised_argv,
 )
 from ops.testing.ci_postgres_settings import TEST_DATABASE_SETTINGS
-from ops.testing.ci_pytest import coverage_targets
 from ops.testing.current_source_snapshot import (
     capture_current_source,
     verify_current_source_record,
@@ -72,6 +70,8 @@ from ops.testing.isolation_common import (
     utc_now,
     write_no_replace,
 )
+from ops.testing.kill_domain_client import LAUNCHER
+from ops.testing.pidfd_command import Command, run_bytes
 from ops.testing.realtime_stack import browser_endpoint, realtime_broker
 from ops.testing.runtime_paths import runtime_directory
 from ops.testing.sentinel_runtime import (
@@ -396,7 +396,16 @@ CI_GATES: Final = (
     "image-tls",
     "browser",
 )
-COVERAGE_TARGETS: Final = coverage_targets()
+# The same committed authority as the CI driver. Reading a flag file must
+# not import the CI driver's PostgreSQL client into this process.
+COVERAGE_TARGETS: Final = tuple(
+    line
+    for line in Path(__file__)
+    .with_name("coverage-targets.txt")
+    .read_text(encoding="utf-8")
+    .splitlines()
+    if line and not line.startswith("#")
+)
 POSTGRES_IMAGE: Final = "postgres:16"
 POSTGRES_CONTAINER_PORT: Final = 5432
 PROTECTED_DATABASE_PORT: Final = 5432
@@ -501,6 +510,7 @@ class ProvisionedDatabase:
     super_dsn: str
     super_password: str
     volume: str
+    posture_password: str = field(default_factory=secrets.token_urlsafe, repr=False)
 
 
 def _excluded(path: str) -> bool:
@@ -525,11 +535,9 @@ def _repository() -> Path:
     git = shutil.which("git")
     if git is None:
         _fail("git executable is unavailable")
-    completed = subprocess.run(  # noqa: S603 - fixed executable, closed argv.
+    completed = run_bytes(
         (git, "-C", str(root), "rev-parse", "--show-toplevel"),
-        check=False,
-        capture_output=True,
-        timeout=COMMAND_TIMEOUT_SECONDS,
+        Command(COMMAND_TIMEOUT_SECONDS),
     )
     if completed.returncode != 0:
         _fail("renewal runner must run inside a Git checkout")
@@ -718,36 +726,30 @@ def _override_lock_dsn() -> str:
 
 
 def _require_app_role(dsn: str) -> None:
-    """Prove the serving DSN authenticates as a non-superuser app role."""
-    try:
-        with psycopg.connect(dsn, connect_timeout=5) as connection:
-            row = connection.execute(
-                "SELECT current_user, "
-                "(SELECT rolsuper OR rolbypassrls FROM pg_roles "
-                "WHERE rolname = current_user)"
-            ).fetchone()
-    except (OSError, psycopg.Error) as error:
-        message = "renewal serving DSN cannot authenticate"
-        raise RenewalRunnerError(message) from error
-    if row != (APP_ROLE, False):
+    """Prove the real serving role without instantiating libpq or FFI in the owner."""
+    candidate = _validate_serving_dsn(dsn)
+    result = run_bytes(
+        (sys.executable, "-I", "-S", "-B", str(LAUNCHER), "--serving-role"),
+        Command(10, stdin=candidate.encode()),
+    )
+    if result.returncode == os.EX_NOPERM:
         _fail("renewal serving DSN does not resolve to the clinic_app role")
+    if result.returncode or result.stdout or result.stderr:
+        _fail("renewal serving DSN cannot authenticate")
 
 
 def _docker(
     *arguments: str,
     timeout: int = COMMAND_TIMEOUT_SECONDS,
     stdin: bytes | None = None,
+    environment: dict[str, str] | None = None,
 ) -> str:
     executable = shutil.which("docker")
     if executable is None:
         _fail("docker executable is unavailable")
     try:
-        completed = subprocess.run(  # noqa: S603 - fixed executable, closed argv.
-            (executable, *arguments),
-            check=False,
-            capture_output=True,
-            input=stdin,
-            timeout=timeout,
+        completed = run_bytes(
+            (executable, *arguments), Command(timeout, stdin=stdin, env=environment)
         )
     except subprocess.TimeoutExpired as error:
         message = "renewal docker command timed out"
@@ -961,26 +963,13 @@ def _run_bounded(
 ) -> int:
     """Run one child in its own process group with a hard wall-clock bound."""
     with log.open("wb") as stream:
-        process = subprocess.Popen(  # noqa: S603 - fixed interpreter, closed argv.
-            argv,
-            cwd=cwd,
-            env=environment,
-            start_new_session=True,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-        )
         try:
-            return process.wait(timeout=timeout)
+            result = run_bytes(
+                argv, Command(timeout, cwd=cwd, env=environment, log=stream)
+            )
         except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=COMMAND_TIMEOUT_SECONDS)
             return 124
-        except BaseException:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=COMMAND_TIMEOUT_SECONDS)
-            raise
+    return result.returncode
 
 
 def _migrate(repository: Path, owner_dsn: str, log: Path, *, lock_dsn: str) -> None:
@@ -1272,7 +1261,7 @@ def _authorized_untracked(repository: Path) -> tuple[str, ...]:
     git = shutil.which("git")
     if git is None:
         _fail("git executable is unavailable")
-    completed = subprocess.run(  # noqa: S603 - fixed executable, closed argv.
+    completed = run_bytes(
         (
             git,
             "-C",
@@ -1282,9 +1271,7 @@ def _authorized_untracked(repository: Path) -> tuple[str, ...]:
             "--exclude-standard",
             "-z",
         ),
-        check=False,
-        capture_output=True,
-        timeout=COMMAND_TIMEOUT_SECONDS,
+        Command(COMMAND_TIMEOUT_SECONDS),
     )
     if completed.returncode != 0:
         _fail("renewal untracked enumeration failed")
@@ -1639,10 +1626,15 @@ def _gate_migration(
     return [{"command": "makemigrations-check", "exit": code}]
 
 
-def _create_test_database(repository: Path, database: ProvisionedDatabase) -> None:
+def _create_test_database(
+    repository: Path,
+    database: ProvisionedDatabase,
+    *,
+    docker: Callable[..., str] = _docker,
+) -> None:
     """Mirror ``make db-bootstrap``: owner-owned test DB plus role bootstrap."""
     test_name = f"test_{database.database}"
-    _docker(
+    docker(
         "exec",
         "-i",
         "-e",
@@ -1661,7 +1653,7 @@ def _create_test_database(repository: Path, database: ProvisionedDatabase) -> No
         f"CREATE DATABASE {test_name} OWNER {OWNER_ROLE}",
     )
     bootstrap = (repository / "ops/db/bootstrap.sql").read_bytes()
-    _docker(
+    docker(
         "exec",
         "-i",
         "-e",
@@ -1674,6 +1666,8 @@ def _create_test_database(repository: Path, database: ProvisionedDatabase) -> No
         f"CLINIC_SUPER_PASSWORD={database.super_password}",
         "-e",
         f"CLINIC_LOCK_PASSWORD={database.lock_password}",
+        "-e",
+        "CLINIC_POSTURE_PASSWORD",
         database.container,
         "psql",
         "-h",
@@ -1691,6 +1685,10 @@ def _create_test_database(repository: Path, database: ProvisionedDatabase) -> No
         "-f",
         "-",
         stdin=bootstrap,
+        environment={
+            **os.environ,
+            "CLINIC_POSTURE_PASSWORD": database.posture_password,
+        },
     )
 
 
@@ -1714,6 +1712,7 @@ def _gate_coverage(
                 # As in hosted CI: the default broker is a host Redis that
                 # may belong to another project.
                 "CELERY_BROKER_URL": "memory://",
+                "CLINIC_POSTURE_PASSWORD": database.posture_password,
                 # Keep profiles out of subsequent current-source image inputs.
                 "COVERAGE_FILE": str(logs / "coverage.data"),
                 "DJANGO_SETTINGS_MODULE": "config.settings.test",

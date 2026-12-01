@@ -163,19 +163,26 @@ def active_grant(
 
 @contextmanager
 def resolver_clock(signature: str, at: datetime) -> Iterator[None]:
-    """Replace only a resolver's time source and restore the installed definition."""
+    """Replace only a resolver's time source and restore the installed definition.
+
+    The resolver must be an owner-only clock (``SELECT statement_timestamp()``);
+    its exact installed definition is restored and re-read afterwards.
+    """
+    installed = (
+        "SELECT pg_catalog.pg_get_functiondef(oid), prosrc FROM pg_catalog.pg_proc "
+        "WHERE oid = %s::regprocedure"
+    )
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT pg_catalog.pg_get_functiondef(%s::regprocedure)", [signature]
-        )
-        row: tuple[str] | None = cursor.fetchone()
-        assert row is not None
-        (definition,) = row
+        cursor.execute("SET LOCAL ROLE clinic_resolver")
+        cursor.execute(installed, [signature])
+        original: tuple[str, str] | None = cursor.fetchone()
+        assert original is not None
+        definition, source = original
+        assert source.strip() == "SELECT statement_timestamp()"
         assert definition.count("statement_timestamp()") == 1
         controlled = definition.replace(
             "statement_timestamp()", sql.Literal(at).as_string(), 1
         )
-        cursor.execute("SET LOCAL ROLE clinic_resolver")
         cursor.execute(controlled)
     try:
         yield
@@ -183,6 +190,9 @@ def resolver_clock(signature: str, at: datetime) -> Iterator[None]:
         with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("SET LOCAL ROLE clinic_resolver")
             cursor.execute(definition)
+            cursor.execute(installed, [signature])
+            assert cursor.fetchone() == original
+            cursor.execute("RESET ROLE")
 
 
 @contextmanager

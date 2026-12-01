@@ -2,18 +2,50 @@
 
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import signal
+import sys
 from pathlib import Path
 from typing import Final, Never
 
-PR_SET_PDEATHSIG: Final = 1
 START_TICKS_INDEX: Final = 19
 
 
-def run_probe_child(
+def spawn_probe_child(
+    readiness_fd: int,
+    release_fd: int,
+    acknowledgement_fd: int,
+    expected_parent_pid: int,
+    expected_cgroup_relative_path: str,
+) -> int:
+    """Create a fixed native probe with exactly the three barrier endpoints."""
+    entry = Path(__file__).with_name("kill_domain_launcher.py")
+    argv = [
+        sys.executable,
+        "-I",
+        "-S",
+        "-B",
+        str(entry),
+        "--existing-probe-child",
+        str(readiness_fd),
+        str(release_fd),
+        str(acknowledgement_fd),
+        str(expected_parent_pid),
+        expected_cgroup_relative_path,
+    ]
+    return os.posix_spawn(
+        sys.executable,
+        argv,
+        os.environ,
+        file_actions=[
+            (os.POSIX_SPAWN_DUP2, fd, fd)
+            for fd in (readiness_fd, release_fd, acknowledgement_fd)
+        ],
+    )
+
+
+def run_armed_probe(
     readiness_fd: int,
     release_fd: int,
     acknowledgement_fd: int,
@@ -22,7 +54,6 @@ def run_probe_child(
 ) -> Never:
     """Report identity, wait for migration authority, then attest membership."""
     try:
-        _set_parent_death_signal()
         if os.getppid() != expected_parent_pid:
             os._exit(71)
         os.setsid()
@@ -65,22 +96,6 @@ def process_start_ticks(pid: int) -> int:
         message = "process stat has no start ticks"
         raise RuntimeError(message)
     return int(fields[START_TICKS_INDEX])
-
-
-def _set_parent_death_signal() -> None:
-    library = ctypes.CDLL(None, use_errno=True)
-    prctl = library.prctl
-    prctl.argtypes = (
-        ctypes.c_int,
-        ctypes.c_ulong,
-        ctypes.c_ulong,
-        ctypes.c_ulong,
-        ctypes.c_ulong,
-    )
-    prctl.restype = ctypes.c_int
-    if prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
-        error_number = ctypes.get_errno()
-        raise OSError(error_number, os.strerror(error_number))
 
 
 def _current_cgroup() -> str:

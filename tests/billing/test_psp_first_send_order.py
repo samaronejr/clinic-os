@@ -20,7 +20,7 @@ from apps.core import integration
 from django.db import connections
 
 from billing.journal_support import FinanceSetup, finance_scope, finance_setup
-from billing.test_psp_adapter import PAID, SECRET
+from billing.psp_proof_facts import PAID, SECRET
 from billing.test_psp_review import prepared_payment
 from identity.permission_support import owner_context
 from patient_service_support import runtime_role

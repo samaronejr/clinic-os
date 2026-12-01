@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
@@ -13,6 +12,7 @@ import pytest
 from django.conf import settings
 from django.db import connection, connections
 from ops.db.posture import PINNED_ROLES
+from ops.testing.pidfd_command import Command, run_text
 from psycopg.conninfo import conninfo_to_dict
 
 from database_urls import database_url_for_name
@@ -25,8 +25,14 @@ if TYPE_CHECKING:
 
 # Plan-pinned runtime defaults (todo 8 item 5), written out independently of
 # ops/db/posture.py; only the pinned role names are shared with posture.
+LOG_DEFAULTS = [
+    "log_error_verbosity=terse",
+    "log_parameter_max_length=0",
+    "log_parameter_max_length_on_error=0",
+]
 RUNTIME_DEFAULTS = [
     "idle_in_transaction_session_timeout=15s",
+    *LOG_DEFAULTS,
     "search_path=clinic_app, public",
 ]
 APPLICABLE_SETTINGS = """
@@ -56,13 +62,28 @@ def test_runtime_role_defaults_are_pinned_for_transaction_pooling() -> None:
         with psycopg.connect(database_url_for_name(runtime_url, str(name))) as fresh:
             effective = fresh.execute(
                 "SELECT current_user, current_setting('search_path'), "
-                "current_setting('idle_in_transaction_session_timeout')"
+                "current_setting('idle_in_transaction_session_timeout'), "
+                "current_setting('log_error_verbosity'), "
+                "current_setting('log_parameter_max_length'), "
+                "current_setting('log_parameter_max_length_on_error')"
             ).fetchone()
             rows = fresh.execute(APPLICABLE_SETTINGS, (list(PINNED_ROLES),)).fetchall()
-        assert effective == ("clinic_app", "clinic_app, public", "15s"), name
+        assert effective == (
+            "clinic_app",
+            "clinic_app, public",
+            "15s",
+            "terse",
+            "0",
+            "0",
+        ), name
         assert sorted(
             (role, scoped, sorted(values)) for role, scoped, values in rows
-        ) == [("clinic_app", False, RUNTIME_DEFAULTS)], name
+        ) == [
+            ("clinic_agent", False, LOG_DEFAULTS),
+            ("clinic_app", False, RUNTIME_DEFAULTS),
+            ("clinic_lock", False, LOG_DEFAULTS),
+            ("clinic_owner", False, LOG_DEFAULTS),
+        ], name
 
 
 def test_runtime_aliases_disable_prepared_statements_and_implicit_transactions() -> (
@@ -75,9 +96,10 @@ def test_runtime_aliases_disable_prepared_statements_and_implicit_transactions()
         "MIGRATE": True,
         "NAME": None,
     }
-    for name in ("default", "locks"):
+    for name in ("default", "locks", "agent"):
         config = settings.DATABASES[name]
         assert config["OPTIONS"]["prepare_threshold"] is None
+        assert config["OPTIONS"]["server_side_binding"] is True
         assert config["OPTIONS"]["options"] == "-c search_path=clinic_app,public"
         assert config["ATOMIC_REQUESTS"] is False
         assert connections[name].get_connection_params()["prepare_threshold"] is None
@@ -107,25 +129,17 @@ def test_production_pooling_requires_an_explicit_session_connection(
     environment.pop("REALTIME_TOPIC_SECRET", None)
     if explicit:
         environment["LOCKS_DATABASE_URL"] = _url(ca, {"role": "clinic_lock"})
-    result = subprocess.run(
+    result = run_text(
         [sys.executable, "-c", "import config.settings.prod"],
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=15,
+        Command(15, env=environment),
     )
     assert (result.returncode == 0) is explicit
     assert database_url not in result.stderr
     if explicit:
         environment["REALTIME_TOPIC_SECRET"] = ""
-        rejected = subprocess.run(
+        rejected = run_text(
             [sys.executable, "-c", "import config.settings.prod"],
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=15,
+            Command(15, env=environment),
         )
         assert rejected.returncode != 0
         assert database_url not in rejected.stderr
@@ -141,7 +155,7 @@ def test_realtime_settings_mount_only_stream_without_tenant_middleware(
         "CELERY_BROKER_URL": "memory://",
         "CELERY_RESULT_BACKEND": "",
     }
-    result = subprocess.run(
+    result = run_text(
         [
             sys.executable,
             "-c",
@@ -152,11 +166,8 @@ def test_realtime_settings_mount_only_stream_without_tenant_middleware(
             "for x in get_resolver().url_patterns], 'middleware':s.MIDDLEWARE, "
             "'ages':[d['CONN_MAX_AGE'] for d in s.DATABASES.values()]}))",
         ],
-        env=env,
+        Command(15, env=env),
         check=True,
-        capture_output=True,
-        text=True,
-        timeout=15,
     )
     payload = json.loads(result.stdout)
     assert payload["routes"] == ["rt/stream"]

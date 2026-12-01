@@ -9,7 +9,6 @@ import os
 import re
 import secrets
 import signal
-import subprocess
 import sys
 import textwrap
 import time
@@ -28,9 +27,10 @@ from config.display import DENSITIES, THEMES, DisplayValueError, resolve_display
 from config.settings import base as base_settings
 from django.test import override_settings
 from ops.testing import renewal_runner as runner
-from ops.testing.browser_server_supervisor import SupervisedMaster
+from ops.testing.browser_server_supervisor import SupervisedMaster, start_master
 from ops.testing.ci_postgres_settings import TEST_DATABASE_SETTINGS
 from ops.testing.isolation_common import IsolationError, JsonObject
+from ops.testing.pidfd_command import Command, run_bytes, run_text
 from playwright.sync_api import (
     ElementHandle,
     Frame,
@@ -2156,7 +2156,7 @@ def test_provision_teardown_completes_through_a_second_interrupt() -> None:
     def fake_docker(*arguments: str, timeout: int = 60) -> str:
         calls.append(arguments)
         if arguments[:2] == ("container", "rm"):
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
         return ""
 
     previous = signal.signal(signal.SIGTERM, runner._interrupted)
@@ -2235,14 +2235,10 @@ def test_teardown_interrupt_is_reaped_then_propagated(
     becoming a successful run.
     """
     log = tmp_path / "teardown.log"
-    with log.open("wb") as stream:
-        process = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(120)"],
-            start_new_session=True,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-        )
-    master = SupervisedMaster(process)
+    master = start_master(
+        [sys.executable, "-c", "import signal; signal.pause()"], {}, log, owner=[]
+    )
+    process = master.process
     original = SupervisedMaster.terminate
     calls = 0
 
@@ -2250,7 +2246,7 @@ def test_teardown_interrupt_is_reaped_then_propagated(
         nonlocal calls
         calls += 1
         if calls == 1:
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
         original(self)
 
     previous = signal.signal(signal.SIGTERM, runner._interrupted)
@@ -2275,7 +2271,7 @@ def test_ci_interruption_stops_later_gates_and_exits_130(
 
     def interrupt(*args: object) -> list[JsonObject]:
         calls.append("static")
-        os.kill(os.getpid(), signal.SIGTERM)
+        signal.raise_signal(signal.SIGTERM)
         return []
 
     def gate(name: str) -> Callable[..., list[JsonObject]]:
@@ -2348,25 +2344,17 @@ def test_renewal_settings_reject_an_owner_role_dsn(tmp_path: Path) -> None:
         "PYTHONPATH": str(REPOSITORY),
         "PYTHONDONTWRITEBYTECODE": "1",
     }
-    completed = subprocess.run(
+    completed = run_bytes(
         [sys.executable, "-c", "import django; django.setup()"],
-        check=False,
-        cwd=REPOSITORY,
-        env=environment,
-        capture_output=True,
-        timeout=60,
+        Command(60, cwd=REPOSITORY, env=environment),
     )
     assert completed.returncode != 0
     environment["APP_DATABASE_URL"] = (
         "postgresql://clinic_app:pw@127.0.0.1:55432/clinic"
     )
-    completed = subprocess.run(
+    completed = run_bytes(
         [sys.executable, "-c", "import django; django.setup()"],
-        check=False,
-        cwd=REPOSITORY,
-        env=environment,
-        capture_output=True,
-        timeout=60,
+        Command(60, cwd=REPOSITORY, env=environment),
     )
     assert completed.returncode == 0, completed.stderr.decode()[-500:]
 
@@ -2378,7 +2366,7 @@ def test_renewal_passkey_challenge_uses_a_browser_valid_loopback_origin() -> Non
         "postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
     )
     # When a browser on localhost starts a ceremony at the ephemeral server port.
-    completed = subprocess.run(
+    completed = run_text(
         [
             sys.executable,
             "-c",
@@ -2395,12 +2383,7 @@ def test_renewal_passkey_challenge_uses_a_browser_valid_loopback_origin() -> Non
             "    'rp_id': challenge.rp_id, 'origin': challenge.origin\n"
             "}))\n",
         ],
-        check=False,
-        cwd=REPOSITORY,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=60,
+        Command(60, cwd=REPOSITORY, env=environment),
     )
     # Then the RP is a domain, not an IP address, and the actual port stays bound.
     assert completed.returncode == 0, completed.stderr
@@ -2528,7 +2511,7 @@ def _leaky_run(
         ),
     }
     junit = root / "junit.xml"
-    completed = subprocess.run(  # noqa: S603 - fixed interpreter, closed argv.
+    completed = run_text(
         [
             sys.executable,
             "-m",
@@ -2545,12 +2528,7 @@ def _leaky_run(
             f"--junitxml={junit}",
             str(root / "test_leaky.py"),
         ],
-        cwd=root,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=120,
+        Command(120, cwd=root, env=environment),
     )
     # Only the summary line: the inner output may carry its synthetic secrets.
     summary = (completed.stdout.strip().splitlines() or [""])[-1]

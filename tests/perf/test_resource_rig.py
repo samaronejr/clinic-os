@@ -19,6 +19,8 @@ from ops.perf import ai_load, fairness_runs, rig
 from ops.perf.children import ChildContext
 from ops.perf.runtime import PerfEnvironmentError
 
+from kek_proof_client import producer_transport
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -231,33 +233,15 @@ def test_worker_enters_budget_before_real_admission(
     assert not failed.is_set()
 
 
-def test_producer_only_transports_results_and_counts_them(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    roles: list[str] = []
-    monkeypatch.setattr(ai_load, "attach", roles.append)
-
-    def forbidden(**_kwargs: object) -> bool:
-        pytest.fail("the external producer executed business admission")
-
-    monkeypatch.setattr(fairness, "fair_acquire", forbidden)
-    spawn = multiprocessing.get_context("spawn")
-    client, server = spawn.Pipe()
-    stop, warm, failed = spawn.Event(), spawn.Event(), spawn.Event()
-    counts = spawn.Array("q", [0, 0])
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(ai_load._producer, client, stop, warm, counts, failed)
-        assert server.recv_bytes(0) == b""
-        server.send_bytes(b"1")
-        assert server.recv_bytes(0) == b""
-        stop.set()
-        server.send_bytes(b"0")
-        future.result(timeout=5)
-        server.close()
-    assert roles == ["producers"]
-    assert counts[:] == [1, 1]
-    assert warm.is_set()
-    assert not failed.is_set()
+def test_producer_only_transports_results_and_counts_them() -> None:
+    facts = producer_transport()
+    assert facts["admission_calls"] == 0
+    assert facts["requests"] == [0, 0]
+    assert facts["roles"] == ["producers"]
+    assert facts["counts"] == [1, 1]
+    assert all(type(count) is int for count in facts["counts"])
+    assert facts["warm"] is True
+    assert facts["failed"] is False
 
 
 @pytest.mark.parametrize("kind", ["ai", "bulk"])

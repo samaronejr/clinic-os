@@ -1,0 +1,6 @@
+{
+  "module": "ctypes",
+  "first_party_imports": ["ctypes", "_ctypes", "cffi", "_cffi_backend"],
+  "audit_events": ["ctypes.dlopen", "ctypes.dlsym"],
+  "unloadable_library": "/nonexistent/clinic-kek-refusal-control"
+}

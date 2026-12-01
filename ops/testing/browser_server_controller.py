@@ -15,10 +15,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Never
 
 if TYPE_CHECKING:
-    import subprocess
     from collections.abc import Callable, Iterator
+    from typing import Protocol
 
     from ops.testing.browser_server_supervisor import SupervisedMaster
+
+    class _RunningServer(Protocol):
+        def poll(self) -> int | None: ...
+
 
 from ops.testing.browser_artifact_publisher import (
     frame_suite_artifacts,
@@ -88,15 +92,13 @@ def _readiness_failure(reason: str, server_log: Path) -> Never:
     _fail(f"readiness never reached ({reason}); server log tail: {tail}")
 
 
-def _require_running(server: subprocess.Popen[bytes], server_log: Path) -> None:
+def _require_running(server: _RunningServer, server_log: Path) -> None:
     status = server.poll()
     if status is not None:
         _readiness_failure(f"server exited with status {status}", server_log)
 
 
-def wait_until_ready(
-    port: int, server_log: Path, server: subprocess.Popen[bytes]
-) -> None:
+def wait_until_ready(port: int, server_log: Path, server: _RunningServer) -> None:
     """Poll the readiness endpoint until the supervised app serves traffic."""
     deadline = time.monotonic() + READY_TIMEOUT_SECONDS
     last = "no attempt"
@@ -154,6 +156,11 @@ def start_server(
         owner=owner,
         pass_fds=(listener_fd,),
     )
+
+
+def _stop_server(master: SupervisedMaster, port: int) -> None:
+    master.terminate()
+    require_released_port(port)
 
 
 def publish(evidence_root: Path, artifacts: dict[str, bytes]) -> dict[str, str]:
@@ -239,8 +246,7 @@ def run_suite(suite_id: str, required: list[str]) -> int:
         artifacts = build_suite(suite_id, f"http://{HOST}:{port}")()
     finally:
         if spawned:
-            spawned[0].terminate()
-            require_released_port(port)
+            _stop_server(spawned[0], port)
     manifest = {
         "artifacts": export_artifacts(evidence_root, suite_id, artifacts),
         "schema_version": 1,

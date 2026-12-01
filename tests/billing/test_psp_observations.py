@@ -32,7 +32,8 @@ from billing.journal_support import (
     finance_setup,
     fresh_finance_session,
 )
-from billing.test_psp_adapter import PAID, SECRET, signed_event
+from billing.psp_proof_facts import PAID, SECRET
+from billing.test_psp_adapter import signed_event
 from billing.test_psp_review import prepared_payment
 from patient_service_support import runtime_role
 

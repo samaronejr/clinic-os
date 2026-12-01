@@ -18,6 +18,7 @@ from .database import (
     DEFAULT_APP_DATABASE_URL,
     DEFAULT_LOCKS_DATABASE_URL,
     agent_database_config,
+    postgres_options,
 )
 from .telemetry import configure_sentry, configure_tracing
 
@@ -198,19 +199,14 @@ TEMPLATES = [
 
 DATABASES = {"default": env.db("APP_DATABASE_URL", default=DEFAULT_APP_DATABASE_URL)}
 DATABASES["default"]["ATOMIC_REQUESTS"] = False
-if "OPTIONS" not in DATABASES["default"]:
-    DATABASES["default"]["OPTIONS"] = {}
-DATABASES["default"]["OPTIONS"]["options"] = "-c search_path=clinic_app,public"
-DATABASES["default"]["OPTIONS"]["prepare_threshold"] = None
+DATABASES["default"].setdefault("OPTIONS", {}).update(postgres_options())
 DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
 # The outbox lock session logs in as clinic_lock; there is no fallback.
 DATABASES["locks"] = env.db_url_config(
     require_locks_database_url(os.environ, default=DEFAULT_LOCKS_DATABASE_URL)
 )
 DATABASES["locks"]["ATOMIC_REQUESTS"] = False
-DATABASES["locks"].setdefault("OPTIONS", {}).update(
-    options="-c search_path=clinic_app,public", prepare_threshold=None
-)
+DATABASES["locks"].setdefault("OPTIONS", {}).update(postgres_options())
 
 # Display for signed-in pages of a user without a stored UserPreference row.
 # Fixed here; only config.settings.renewal takes it from the browser runner
