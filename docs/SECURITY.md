@@ -449,8 +449,10 @@ database trust boundary, not as proof against a superuser.
 - The orphan regression driver, Make/process probes, pooling helpers and
   bounded renewal commands use handle-bound deadlines as well. The KEK
   static gate (`python -m ops.testing.kek_signal_audit`) derives its Python,
-  shell and Make source census from Git history since the fixed lane base;
-  a working-tree run includes pending renames and new, non-ignored files.
+  shell and Make source census from the paths the KEK lane's own commits
+  changed, the fixed range from the lane base to the reviewed lane tip, read
+  at the audited revision; a working-tree run adds pending changes, renames
+  and new, non-ignored files. Lanes merged later are outside this census.
   It rejects numeric signal APIs, unresolved process signal methods and
   implicit `subprocess` signalling, including the untimed communication-error
   path. This is lint on exact Git blobs, not a proof of native confinement.

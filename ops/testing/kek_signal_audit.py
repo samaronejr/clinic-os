@@ -15,6 +15,10 @@ from pathlib import Path
 from .pidfd_command import Command, run_bytes
 
 BASE = "4f8d2454987ca1d083ead53a7501126d647a89bc"
+# The reviewed KEK lane tip. The census is every path the lane's own commits
+# changed (BASE..LANE_TIP), read at the audited revision; lanes merged later
+# are not this lane's audit subject.
+LANE_TIP = "6cdc62affce905f5954ba685b6446d1de09fa816"
 _NUMERIC = frozenset({"os.kill", "os.killpg", "signal.pthread_kill"})
 _METHODS = frozenset({"kill", "terminate", "send_signal"})
 _GETATTR_ARGS = 2
@@ -233,12 +237,13 @@ def _source_kind(name: str, first_line: bytes) -> str:
 
 
 def scope(repo: Path, revision: str | None = None) -> dict[str, str]:
-    """Use all changed paths since the lane base; no hand-list of entry points."""
+    """Use every path the lane's own commits changed; no hand-list of entry points."""
     head = revision or "HEAD"
     if revision is not None and not re.fullmatch("[0-9a-f]{40}", revision):
         message = "require an exact product commit"
         raise ValueError(message)
     _git(repo, "merge-base", "--is-ancestor", BASE, head)
+    _git(repo, "merge-base", "--is-ancestor", LANE_TIP, head)
     names = _paths(
         _git(
             repo,
@@ -247,11 +252,11 @@ def scope(repo: Path, revision: str | None = None) -> dict[str, str]:
             "--name-only",
             "-z",
             "--no-renames",
-            BASE + ".." + head,
+            BASE + ".." + LANE_TIP,
         )
     )
     if revision is None:
-        names |= _paths(_git(repo, "diff", "--name-only", "-z", "--no-renames", BASE))
+        names |= _paths(_git(repo, "diff", "--name-only", "-z", "--no-renames", "HEAD"))
         names |= _paths(_git(repo, "ls-files", "-z", "--others", "--exclude-standard"))
         existing = _paths(
             _git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
@@ -323,6 +328,7 @@ def main() -> int:
             {
                 "revision": args.revision,
                 "base": BASE,
+                "lane_tip": LANE_TIP,
                 "files": {
                     k: hashlib.sha256(v.encode()).hexdigest()
                     for k, v in sources.items()

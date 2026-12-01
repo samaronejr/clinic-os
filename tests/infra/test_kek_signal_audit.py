@@ -77,6 +77,7 @@ def test_census_discovers_renamed_and_untracked_harness_files(
     old.write_text("pass\n")
     git("add", "--", old.name)
     git("commit", "-qm", "introduce unrelated name in lane")
+    monkeypatch.setattr(audit, "LANE_TIP", git("rev-parse", "HEAD"))
     git("mv", old.name, "renamed.py")
     (tmp_path / "new-helper.sh").write_text('kill "$child"\n')
     (tmp_path / "new-driver").write_text(
@@ -92,3 +93,36 @@ def test_census_discovers_renamed_and_untracked_harness_files(
         "numeric-signal",
         "signal-command",
     }
+
+
+def test_census_is_the_lane_range_read_at_the_audited_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def git(*args: str) -> str:
+        return run_text(
+            ("/usr/bin/git", *args), Command(5, cwd=tmp_path), check=True
+        ).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    (tmp_path / "unchanged.py").write_text("pass\n")
+    git("add", "--", "unchanged.py")
+    git("commit", "-qm", "base")
+    monkeypatch.setattr(audit, "BASE", git("rev-parse", "HEAD"))
+    (tmp_path / "lane.py").write_text("pass\n")
+    git("add", "--", "lane.py")
+    git("commit", "-qm", "lane")
+    monkeypatch.setattr(audit, "LANE_TIP", git("rev-parse", "HEAD"))
+    # A later lane plants a signal inside the lane's range and adds its own file.
+    (tmp_path / "lane.py").write_text("import os\nos.kill(pid, sig)\n")
+    (tmp_path / "later.py").write_text("import os\nos.killpg(group, sig)\n")
+    git("add", "--", "lane.py", "later.py")
+    git("commit", "-qm", "later lane")
+    head = git("rev-parse", "HEAD")
+    for revision in (None, head):
+        sources = audit.scope(tmp_path, revision)
+        assert set(sources) == {"lane.py"}
+        assert [(f.path, f.rule) for f in audit.audit(sources)] == [
+            ("lane.py", "numeric-signal")
+        ]
