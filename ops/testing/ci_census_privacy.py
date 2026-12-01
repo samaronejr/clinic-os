@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import os
@@ -18,14 +19,21 @@ CASE: Final = re.compile(r"sha256-[a-f0-9]{64}")
 _RAW_ID: Final = re.compile(r"\btest_[A-Za-z0-9_]+\[")
 _FIXTURE_LABEL: Final = re.compile(r"(?i)\b(?:sint[eé]tic[oa]|synthetic)[-_][0-9]+\b")
 IDENTIFIER_LENGTHS: Final = frozenset({11, 15})
-_STORED_SHAPE: Final = re.compile(
-    r"(?<![A-Za-z0-9])(?:"
-    + "|".join(
-        rf"(?:[0-9][\s./-]*){{{length - 1}}}[0-9]"
-        for length in sorted(IDENTIFIER_LENGTHS)
-    )
-    + r")(?![A-Za-z0-9])"
+# The app keeps only the digits of a CPF/CNS input and drops every other code
+# point, so no separator list can describe what it accepts. A unit holding no
+# more digits than this, in any decoded form, holds no input the app stores.
+DIGIT_LIMIT: Final = min(IDENTIFIER_LENGTHS) - 1
+SHAPED_KINDS: Final = frozenset({"cpf", "cns"})
+# No digit count recognizes these kinds; only closed evidence fields exclude them.
+SHAPELESS_KINDS: Final = frozenset({"rg", "passport", "other"})
+# Only a value the seal recomputes may hold more digits, and only as a lowercase
+# SHA-1 or SHA-256 digest: bare, prefixed, or as the hash of a node id.
+_DIGEST: Final = re.compile(
+    r"(?:(?P<path>tests/[a-z0-9_/]+\.py)::sha256-|sha256[-:])?(?P<sha256>[0-9a-f]{64})"
+    r"|(?P<sha1>[0-9a-f]{40})"
 )
+_MANIFEST_LINE: Final = re.compile(r"(?P<digest>[0-9a-f]{64})  (?P<path>[^\n]+)\n")
+_PIN: Final = re.compile(r"[0-9a-f]{64}")
 _PHASE_LINE: Final = re.compile(
     r"ci-pytest census (?:reference|memory|broker): exit=[0-5]\n"
 )
@@ -38,17 +46,13 @@ CENSUS_FILES: Final = frozenset(
 )
 _SUFFIXES: Final = frozenset(
     {
-        ".args",
-        ".csv",
         ".exit",
         ".invocation",
         ".json",
         ".log",
-        ".path",
         ".sha",
         ".sha256",
         ".tree",
-        ".tsv",
         ".txt",
         ".xml",
     }
@@ -56,7 +60,8 @@ _SUFFIXES: Final = frozenset(
 _ESCAPE: Final = re.compile(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]+)")
 _COUNT_PROPERTIES: Final = frozenset({"queries", "shared_fences", "final_batches"})
 _ROUTE: Final = re.compile(r"config\.urls(?:_realtime)?:[a-zA-Z0-9_:.<>/+\-]+")
-_TIMING: Final = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+_COUNT: Final = re.compile(r"[0-9]{1,8}")
+_TIMING: Final = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,3})?")
 _XML_ATTRIBUTES: Final = {
     "testsuites": frozenset(),
     "testsuite": frozenset({"tests", "failures", "errors", "skipped", "time"}),
@@ -77,15 +82,35 @@ def _fail() -> Never:
     raise IsolationError(message)
 
 
+def digit_count(value: str) -> int:
+    """Count every character that an app CPF/CNS codec could read as a digit."""
+    return sum(map(str.isdigit, value))
+
+
 def inspect_text(value: str) -> None:
-    """Scan complete evidence text and each of its decoded forms."""
+    """Refuse one evidence unit unless no decoded form could hold an identifier."""
+    digest = _DIGEST.fullmatch(value)
+    if digest is None:
+        _inspect_free(value)
+        return
+    if _holds_whole_identifier(value, digest["sha256"] or digest["sha1"]):
+        _fail()
+    _inspect_free(digest["path"] or "")
+
+
+def _holds_whole_identifier(unit: str, digest: str) -> bool:
+    # The seal recomputes every digest; before it, refuse one the app would
+    # accept whole: exactly 11 or 15 digits in the unit or in its digest.
+    return bool({digit_count(unit), digit_count(digest)} & IDENTIFIER_LENGTHS)
+
+
+def _inspect_free(value: str) -> None:
+    # The raw form and every decoded form are each one unit under the limit.
     for _ in range(10):
-        # Search from every numeric boundary, not just the start of the
-        # maximal chain: a nearby number or decimal point is not a shield.
         if (
-            _RAW_ID.search(value)
+            digit_count(value) > DIGIT_LIMIT
+            or _RAW_ID.search(value)
             or _FIXTURE_LABEL.search(value)
-            or _STORED_SHAPE.search(value)
         ):
             _fail()
         decoded = _ESCAPE.sub(_unescape, html.unescape(unquote(value)))
@@ -102,17 +127,38 @@ def _unescape(match: re.Match[str]) -> str:
     payload = token[2:]
     if len(payload) % 2:
         return token
-    decoded = bytes.fromhex(payload).decode("utf-8", errors="replace")
-    # A bytea marker is itself a boundary, even when the next decoded pass
-    # joins the digits directly to adjacent label text.
-    if _STORED_SHAPE.search(decoded):
+    return bytes.fromhex(payload).decode("utf-8", errors="replace")
+
+
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    # A repeated key would hide its first value from every later reader.
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
         _fail()
-    return decoded
+    return fields
+
+
+def _refuse_number(_: str) -> Never:
+    # A float, NaN or infinity can spell an identifier's digits.
+    _fail()
+
+
+def _load_json(text: str) -> object:
+    return json.loads(
+        text,
+        object_pairs_hook=_unique,
+        parse_float=_refuse_number,
+        parse_constant=_refuse_number,
+    )
 
 
 def _json(value: object) -> None:
     if isinstance(value, str):
         inspect_text(value)
+    elif isinstance(value, bool) or value is None:
+        return
+    elif isinstance(value, int):
+        _inspect_free(str(value))
     elif isinstance(value, dict):
         for key, field in value.items():
             inspect_text(key)
@@ -120,6 +166,8 @@ def _json(value: object) -> None:
     elif isinstance(value, list):
         for field in value:
             _json(field)
+    else:
+        _fail()
 
 
 def _xml(text: str) -> ET.Element:
@@ -128,9 +176,15 @@ def _xml(text: str) -> ET.Element:
     return ET.fromstring(text)  # noqa: S314 - reject declarations above
 
 
-def _inspect_xml(text: str) -> None:
+def _inspect_xml(text: str, wire: bytes) -> None:
     doc = _xml(text)
-    if doc.tag not in ("testsuite", "testsuites") or not list(doc.iter("testsuite")):
+    # ElementTree drops comments and processing instructions, so only its own
+    # serialization proves that every retained byte was parsed and inspected.
+    if (
+        ET.tostring(doc, encoding="utf-8", xml_declaration=True) != wire
+        or doc.tag not in ("testsuite", "testsuites")
+        or not list(doc.iter("testsuite"))
+    ):
         _fail()
     for node in doc.iter():
         if (
@@ -143,7 +197,7 @@ def _inspect_xml(text: str) -> None:
         if "time" in node.attrib and not _TIMING.fullmatch(node.attrib["time"]):
             _fail()
         if node.tag == "testsuite" and not all(
-            re.fullmatch(r"[0-9]+", node.attrib[k])
+            _COUNT.fullmatch(node.attrib[k])
             for k in ("tests", "failures", "errors", "skipped")
         ):
             _fail()
@@ -151,42 +205,71 @@ def _inspect_xml(text: str) -> None:
             _fail()
         for key, value in node.attrib.items():
             inspect_text(key)
-            inspect_text(value)
+            # A property value is inspected unit by unit as its declared type.
+            if node.tag != "property" or key != "value":
+                inspect_text(value)
         if node.tag == "property" and not _property_is_safe(
             node.attrib["name"], node.attrib["value"]
         ):
             _fail()
 
 
-def _inspect_file(path: Path) -> None:
-    if not path.is_file() or path.suffix not in _SUFFIXES:
+def _inspect_lines(text: str, wire: bytes, pins: frozenset[str]) -> None:
+    # The caller recomputes a pinned file byte for byte before it seals.
+    if hashlib.sha256(wire).hexdigest() in pins:
+        return
+    lines = text.splitlines(keepends=True)
+    entries = [_MANIFEST_LINE.fullmatch(line) for line in lines]
+    if lines and all(entries):
+        for line, entry in zip(lines, entries, strict=True):
+            if entry is None or _holds_whole_identifier(line, entry["digest"]):
+                _fail()
+            _inspect_free(entry["path"])
+        return
+    # Any other text file is one unit: a status, a digest line or a listing.
+    inspect_text(text.removesuffix("\n"))
+
+
+def inspect_wire(name: str, wire: bytes, *, pins: frozenset[str] = frozenset()) -> None:
+    """Inspect one evidence file's bytes, including bytes a seal will write."""
+    try:
+        suffix = Path(name).suffix
+        text = wire.decode("utf-8")
+        if suffix not in _SUFFIXES or "\0" in text:
+            _fail()
+        if suffix == ".json":
+            _json(_load_json(text))
+        elif suffix == ".xml":
+            _inspect_xml(text, wire)
+        elif suffix == ".log":
+            if not _PHASE_LINE.fullmatch(text):
+                _fail()
+            inspect_text(text.removesuffix("\n"))
+        else:
+            _inspect_lines(text, wire, pins)
+    except (ValueError, ET.ParseError, RecursionError):
         _fail()
-    text = path.read_bytes().decode("utf-8")
-    if "\0" in text or (path.suffix == ".log" and not _PHASE_LINE.fullmatch(text)):
-        _fail()
-    inspect_text(text)
-    if path.suffix == ".json":
-        _json(json.loads(text))
-    elif path.suffix == ".xml":
-        _inspect_xml(text)
 
 
 def _walk_error(_: OSError) -> Never:
     _fail()
 
 
-def inspect_artifacts(root: Path) -> None:
+def inspect_artifacts(root: Path, pins: frozenset[str] = frozenset()) -> None:
     """Require inspectable UTF-8 artifacts; require hash-only JUnit case names."""
     try:
         if not root.is_dir() or root.resolve() != root.absolute():
             _fail()
         for directory, dirs, files in os.walk(root, onerror=_walk_error):
             for name in [*dirs, *files]:
-                inspect_text(name)
+                _inspect_free(name)
                 if (Path(directory) / name).is_symlink():
                     _fail()
             for name in files:
-                _inspect_file(Path(directory) / name)
+                path = Path(directory) / name
+                if not path.is_file():
+                    _fail()
+                inspect_wire(name, path.read_bytes(), pins=pins)
     except (OSError, ValueError, ET.ParseError, RecursionError):
         _fail()
 
@@ -221,15 +304,17 @@ def verify_transcript(root: Path, name: str, counts: dict[str, int]) -> None:
 
 def _property_is_safe(name: str, value: str) -> bool:
     if name in _COUNT_PROPERTIES:
-        return bool(re.fullmatch(r"[0-9]{1,8}", value))
+        return bool(_COUNT.fullmatch(value))
     if name != "resolved_requests":
         return False
-    reached = json.loads(value)
+    reached = _load_json(value)
     if not isinstance(reached, dict) or not all(
         _ROUTE.fullmatch(route) and type(code) is int and _HTTP_MIN <= code <= _HTTP_MAX
         for route, code in reached.items()
     ):
         _fail()
+    for route in reached:
+        inspect_text(route)
     return True
 
 
@@ -258,7 +343,6 @@ def _case(suite: ET.Element, case: ET.Element, node: str, identity: str) -> None
     if props:
         prop_node = ET.SubElement(safe, "properties")
         for key, value in props:
-            inspect_text(value)
             ET.SubElement(prop_node, "property", name=key, value=value)
     for tag in ("failure", "error", "skipped"):
         if case.find(tag) is not None:
@@ -308,10 +392,16 @@ def verify_junit(path: Path, public: list[str]) -> None:
 
 
 def main() -> int:
-    """Run the same read-only privacy gate immediately before a release seal."""
+    """Run the same read-only privacy gate immediately before a release seal.
+
+    Arguments: the evidence root, then the SHA-256 of each listing the caller
+    recomputes byte for byte before it seals.
+    """
     try:
-        (root,) = sys.argv[1:]
-        inspect_artifacts(Path(root))
+        root, *pins = sys.argv[1:]
+        if not all(_PIN.fullmatch(pin) for pin in pins):
+            _fail()
+        inspect_artifacts(Path(root), frozenset(pins))
     except (ValueError, IsolationError):
         sys.stderr.write("census privacy: refused\n")
         return 2

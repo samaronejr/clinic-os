@@ -45,7 +45,8 @@ POPULATIONS: Final[tuple[Population, ...]] = ("memory", "broker")
 REPORTS: Final = ["setup:passed", "call:passed", "teardown:passed"]
 REDIS_FIXTURES: Final = frozenset({"real_redis", "redis_url", "metered_broker"})
 REPOSITORY: Final = Path(__file__).resolve().parents[2]
-NODE_ID: Final = re.compile(r"tests/[^:\n]+::sha256-[a-f0-9]{64}")
+NODE_ID: Final = re.compile(r"tests/[a-z0-9_/]+\.py::sha256-[a-f0-9]{64}")
+PID_MAX: Final = 4_194_304  # Linux PID_MAX_LIMIT
 
 
 def _fail(message: str) -> Never:
@@ -128,7 +129,7 @@ def _receipt(root: Path, phase: Phase, selector_hash: str) -> JsonObject:
         or value["exit"] != 0
         or not isinstance(value["pid"], int)
         or isinstance(value["pid"], bool)
-        or value["pid"] <= 0
+        or not 0 < value["pid"] <= PID_MAX
     ):
         _fail(f"{phase} census receipt is incomplete, mismatched, or red")
     source = value["source"]
