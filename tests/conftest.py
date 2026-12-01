@@ -41,6 +41,11 @@ RECEPTION_TABLES = (
     "scheduling_cliniciandelay",
     "scheduling_displaydevice",
 )
+# Raw-SQL migrations create tables with no Django model, so the flush that ends a
+# transactional test never empties them. Whatever a test provisions there would
+# reach the next test on the worker, and the upgrade-seed replay fixture refuses
+# a database that holds any row.
+UNFLUSHED_TABLES = ("comms_providermacsecret",)
 TRUNCATE_GUARDS = (
     *(
         (table, "interop_no_truncate")
@@ -476,6 +481,20 @@ def _test_superuser_database_url() -> str:
     )
 
 
+def _empty_unflushed_tables(database_url: str) -> None:
+    with psycopg.connect(database_url) as raw_connection:
+        for table in UNFLUSHED_TABLES:
+            present = raw_connection.execute(
+                "SELECT to_regclass(%s) IS NOT NULL", ["clinic_app." + table]
+            ).fetchone()
+            if present == (True,):
+                raw_connection.execute(
+                    psycopg.sql.SQL("DELETE FROM clinic_app.{}").format(
+                        psycopg.sql.Identifier(table)
+                    )
+                )
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_teardown(
     item: pytest.Item,
@@ -551,6 +570,7 @@ def pytest_runtest_teardown(
     try:
         yield
     finally:
+        _empty_unflushed_tables(database_url)
         with psycopg.connect(database_url) as raw_connection:
             for table, trigger, started in truncate_triggers:
                 raw_connection.execute(

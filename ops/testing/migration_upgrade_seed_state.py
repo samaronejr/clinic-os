@@ -23,8 +23,8 @@ class _BaseObservation(TypedDict):
     required: list[str]
 
 
-def _partial() -> Never:
-    message = "partial seed: rebuild database"
+def _partial(detail: str = "") -> Never:
+    message = f"partial seed: rebuild database{detail}"
     raise RuntimeError(message)
 
 
@@ -83,13 +83,15 @@ def _pristine(*, claim: bool) -> None:
         if cursor.fetchone() != (True,):
             _partial()
         read_rows = cast(
-            "Callable[[Cursor[tuple[object, ...]]], object]",
+            "Callable[[Cursor[tuple[object, ...]]], dict[str, dict[str, object]]]",
             run_path(str(Path(__file__).with_name("migration_upgrade_rows.py")))[
                 "read_rows"
             ],
         )
-        if read_rows(cursor):
-            _partial()
+        held = read_rows(cursor)
+        if held:
+            table, rows = next(iter(held.items()))
+            _partial(f" ({table} holds {len(rows)} committed rows)")
         if claim:
             cursor.execute("CREATE SCHEMA upgrade_rehearsal AUTHORIZATION clinic_owner")
 
