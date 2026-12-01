@@ -14,7 +14,6 @@ import pytest
 from infra.test_production_settings import VALID_HOSTS, VALID_RUNTIME_TOKEN
 
 ROOT = Path(__file__).resolve().parents[2]
-_run = subprocess.run
 
 
 def test_the_build_stage_can_collect_static_files_without_any_environment(
@@ -33,7 +32,7 @@ def test_the_build_stage_can_collect_static_files_without_any_environment(
         (tmp_path / name).symlink_to(ROOT / name)
 
     command = commands[0].replace("/app/.venv/bin/python", shlex.quote(sys.executable))
-    result = _run(
+    result = subprocess.run(  # noqa: S603 - fixed /bin/sh, command from the Dockerfile
         ["/bin/sh", "-ec", command],
         cwd=tmp_path,
         env={},
@@ -97,7 +96,7 @@ def test_default_web_entrypoint_refuses_invalid_settings(
         )
         environment.update(ALLOWED_HOSTS=VALID_HOSTS, SECRET_KEY=VALID_RUNTIME_TOKEN)
 
-    result = _run(
+    result = subprocess.run(  # noqa: S603 - fixed /bin/sh and gunicorn, closed argv
         [
             "/bin/sh",
             entrypoint[0].removeprefix("/app/"),

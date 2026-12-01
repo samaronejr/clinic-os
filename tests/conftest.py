@@ -4,7 +4,7 @@ import json
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import TYPE_CHECKING, Any, Final, Protocol, cast
 from uuid import UUID, uuid4
 
 import psycopg
@@ -42,10 +42,14 @@ RECEPTION_TABLES = (
     "scheduling_displaydevice",
 )
 # Raw-SQL migrations create tables with no Django model, so the flush that ends a
-# transactional test never empties them. Whatever a test provisions there would
+# transactional test never empties them. Whatever a test commits there would
 # reach the next test on the worker, and the upgrade-seed replay fixture refuses
-# a database that holds any row.
-UNFLUSHED_TABLES = ("comms_providermacsecret",)
+# a database that holds any row. tests/infra/test_unflushed_tables_census.py
+# derives the set from the live catalog and fails when this tuple is incomplete.
+UNFLUSHED_TABLES = ("comms_providermacsecret", "ehr_discarded_content")
+# Model-less tables the teardown deliberately leaves alone: Django's own migration
+# recorder, which no test writes and the replay fixture treats as reference data.
+RECORDER_TABLES = ("django_migrations",)
 TRUNCATE_GUARDS = (
     *(
         (table, "interop_no_truncate")
@@ -481,18 +485,17 @@ def _test_superuser_database_url() -> str:
     )
 
 
-def _empty_unflushed_tables(database_url: str) -> None:
-    with psycopg.connect(database_url) as raw_connection:
-        for table in UNFLUSHED_TABLES:
-            present = raw_connection.execute(
-                "SELECT to_regclass(%s) IS NOT NULL", ["clinic_app." + table]
-            ).fetchone()
-            if present == (True,):
-                raw_connection.execute(
-                    psycopg.sql.SQL("DELETE FROM clinic_app.{}").format(
-                        psycopg.sql.Identifier(table)
-                    )
+def _empty_unflushed_tables(raw_connection: psycopg.Connection[Any]) -> None:
+    for table in UNFLUSHED_TABLES:
+        present = raw_connection.execute(
+            "SELECT to_regclass(%s) IS NOT NULL", ["clinic_app." + table]
+        ).fetchone()
+        if present == (True,):
+            raw_connection.execute(
+                psycopg.sql.SQL("DELETE FROM clinic_app.{}").format(
+                    psycopg.sql.Identifier(table)
                 )
+            )
 
 
 @pytest.hookimpl(wrapper=True)
@@ -570,8 +573,8 @@ def pytest_runtest_teardown(
     try:
         yield
     finally:
-        _empty_unflushed_tables(database_url)
         with psycopg.connect(database_url) as raw_connection:
+            _empty_unflushed_tables(raw_connection)
             for table, trigger, started in truncate_triggers:
                 raw_connection.execute(
                     psycopg.sql.SQL(
