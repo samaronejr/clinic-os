@@ -14,6 +14,9 @@ upgraded database. Reads ``UPGRADE_SEED_FILE`` markers written by
 * grants on the new comms tables remain narrow;
 * seeded inbox histories keep their causal attempt order, and unordered ones
   hold every send until staff reconcile them;
+* the populated fixture's S1-S6 byte and audit-chain witnesses still hold;
+* every model the candidate adds has a staged row that reads back with its
+  seeded values, encrypted columns still envelopes of the seeded plaintext;
 * ``makemigrations --check --dry-run`` reports no drift (run separately).
 
 The script exits non-zero with named failures when any check fails.
@@ -34,6 +37,8 @@ from django.db import connection
 
 from ops.testing.migration_upgrade_ai_verify import verify_ai
 from ops.testing.migration_upgrade_inbox_verify import verify_inbox
+from ops.testing.migration_upgrade_stages import verify_stages
+from ops.testing.migration_upgrade_witness import compare_witness
 
 failures: list[str] = []
 
@@ -168,6 +173,8 @@ else:
 
 failures.extend(verify_ai(markers))
 failures.extend(verify_inbox(markers))
+failures.extend(compare_witness(markers))
+failures.extend(verify_stages(Path(os.environ["UPGRADE_DOMAIN_SEED_FILE"])))
 
 if failures:
     for name in failures:

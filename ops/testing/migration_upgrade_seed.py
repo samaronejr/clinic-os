@@ -7,7 +7,9 @@ and clinic role, one patient + enrollment, one availability block, one
 appointment, and two hash-chained audit events — the representative
 patient/scheduling/role/audit state the candidate upgrade must preserve.
 A base that ships the staff inbox also writes its retry histories through
-``migration_upgrade_inbox_seed.py``.
+``migration_upgrade_inbox_seed.py``. It then loads the base's populated
+Phase 1A fixture into a second tenant and records its byte/audit-chain
+witnesses (``migration_upgrade_witness``).
 
 Marker values are exported to ``$UPGRADE_SEED_FILE`` as JSON so the
 post-migration verifier can bind to exactly these rows.
@@ -185,6 +187,10 @@ markers["ai_present"] = _present("ai_aiinvocation")
 if markers["ai_present"]:
     markers["ai"] = _helper("migration_upgrade_ai_seed.py", "seed_ai")(markers)
     seeds.append("ai")
+# The populated Phase 1A fixture in a second tenant carries the S1-S6 byte
+# and audit-chain witnesses, and is the legacy graph new domains build on.
+markers["witness"] = _helper("migration_upgrade_witness.py", "seed_witness")(markers)
+seeds.append("witness")
 markers["seeds"] = seeds
 seed_path = os.environ.get("UPGRADE_SEED_FILE", "")
 if seed_path:
