@@ -26,6 +26,7 @@ from apps.identity.preferences import (
 from config.display import DENSITIES, THEMES, DisplayValueError, resolve_display
 from config.settings import base as base_settings
 from django.test import override_settings
+from ops.testing import ci_database_dispatch as dispatch
 from ops.testing import renewal_runner as runner
 from ops.testing.browser_server_supervisor import SupervisedMaster, start_master
 from ops.testing.ci_postgres_settings import TEST_DATABASE_SETTINGS
@@ -1819,7 +1820,8 @@ def test_gate_coverage_binds_the_pytest_child_to_the_memory_broker(
     database = runner.ProvisionedDatabase(
         app_dsn="postgresql://clinic_app:pw@127.0.0.1:55432/clinic",
         app_password="pw",  # noqa: S106 - synthetic fixture value.
-        container="clinic_renewal_db_covpin",
+        container=ALLOCATED_ID,
+        container_name="clinic_renewal_db_covpin",
         database="clinic",
         lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
         lock_password="pw",  # noqa: S106 - synthetic fixture value.
@@ -1926,6 +1928,7 @@ def test_signing_suites_export_the_app_worker_dsn(
         app_dsn="postgresql://clinic_app:synthetic@127.0.0.1:55432/clinic",
         app_password="",
         container="unused",
+        container_name="unused",
         database="clinic",
         lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
         lock_password="pw",  # noqa: S106 - synthetic fixture value.
@@ -2063,7 +2066,8 @@ def test_provisioned_database_uses_unique_names_and_cleans_only_its_own(
         return ALLOCATED_ID + "\n" if arguments[0] == "run" else ""
 
     with runner._provision_database(REPOSITORY, "deadbeef", docker=fake_docker) as db:
-        assert db.container == "clinic_renewal_db_deadbeef"
+        assert db.container == ALLOCATED_ID
+        assert db.container_name == "clinic_renewal_db_deadbeef"
         assert db.volume.startswith("clinic_renewal_db_deadbeef")
         assert db.app_dsn.startswith("postgresql://clinic_app:")
         assert db.owner_dsn.startswith("postgresql://clinic_owner:")
@@ -2082,7 +2086,7 @@ def test_provisioned_database_uses_unique_names_and_cleans_only_its_own(
     assert started[started.index("--name") + 1] == "clinic_renewal_db_deadbeef"
     assert "--memory" not in started
     assert started[started.index(runner.POSTGRES_IMAGE) + 1 :] == TEST_DATABASE_SETTINGS
-    assert removed == [("container", "rm", "-f", db.container)]
+    assert removed == [("container", "rm", "-f", db.container_name)]
     assert volumes == [("volume", "rm", db.volume)]
     assert all("app_mei" not in " ".join(call) for call in calls)
 
@@ -2129,7 +2133,7 @@ def test_coverage_database_bounds_memory_and_retains_durability_defaults() -> No
             or "full_page_writes=" in arg
             for arg in started
         )
-    assert ("container", "rm", "-f", database.container) in calls
+    assert ("container", "rm", "-f", database.container_name) in calls
     assert ("volume", "rm", database.volume) in calls
 
 
@@ -2268,6 +2272,50 @@ def test_provisioning_docker_calls_stay_inside_the_kill_domain_lease(
         runner._create_test_database(REPOSITORY, database, docker=fake_docker)
     assert {call[0] for call in calls} == {"volume", "run", "exec", "container"}
     assert [call for call in calls if not permitted(["/usr/bin/docker", *call])] == []
+
+
+def test_provisioned_database_satisfies_the_dispatch_lease(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ci-pidfd's lease checks the creation ID the provisioner's run returned."""
+
+    def fake_docker(*arguments: str, **_options: object) -> str:
+        return ALLOCATED_ID if arguments[0] == "run" else ""
+
+    inspected: list[tuple[str, ...]] = []
+    with runner._provision_database(
+        REPOSITORY, "seamcheck", docker=fake_docker
+    ) as database:
+        binding = {"HostIp": "127.0.0.1", "HostPort": str(database.port)}
+        mount = {
+            "Type": "volume",
+            "Name": database.volume,
+            "RW": True,
+            "Destination": "/var/lib/postgresql/data",
+        }
+
+        def fake_inspect(arguments: tuple[str, ...], **_options: object) -> str:
+            inspected.append(arguments)
+            return json.dumps(
+                [
+                    {
+                        "Id": ALLOCATED_ID,
+                        "State": {"Running": True},
+                        "Config": {"Labels": {"clinic.renewal.run": "seamcheck"}},
+                        "NetworkSettings": {
+                            "Ports": {"5432/tcp": [binding]},
+                            "Networks": {"bridge": {}},
+                        },
+                        "Mounts": [mount],
+                    }
+                ]
+            )
+
+        monkeypatch.setattr(dispatch, "run_docker_command", fake_inspect)
+        dispatch.verify_live(dispatch.local_target(database, "seamcheck"))
+        assert database.container == ALLOCATED_ID
+        assert database.container_name == "clinic_renewal_db_seamcheck"
+    assert inspected == [("container", "inspect", ALLOCATED_ID)]
 
 
 def test_await_database_propagates_interruption() -> None:

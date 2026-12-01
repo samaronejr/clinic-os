@@ -506,7 +506,11 @@ class ProvisionedDatabase:
 
     app_dsn: str
     app_password: str
+    # The full ID this run's allocation returned: ci-pidfd's lease identity.
     container: str
+    # The owned clinic_renewal_db_* name: the only container reference the
+    # kill-domain lease grants a Docker command.
+    container_name: str
     database: str
     lock_dsn: str
     lock_password: str
@@ -853,13 +857,14 @@ def _provision_database(
             ch not in "0123456789abcdef" for ch in container_id
         ):
             _fail("renewal allocator did not return a full container ID")
-        # Only this run's full ID proves the unique name is ours; from here on
-        # address that owned name, the only form the kill-domain lease grants.
+        # Only this run's full ID proves the unique name is ours. Lease-governed
+        # Docker commands address that owned name; the ID stays the identity.
         owned = container
         _await_database(owned, docker=docker)
         yield ProvisionedDatabase(
             _dsn(APP_ROLE, passwords["CLINIC_APP_PASSWORD"], port, database),
             passwords["CLINIC_APP_PASSWORD"],
+            container_id,
             owned,
             database,
             _dsn(LOCK_ROLE, passwords["CLINIC_LOCK_PASSWORD"], port, database),
@@ -1632,7 +1637,7 @@ def _create_test_database(
         "-i",
         "-e",
         f"PGPASSWORD={database.postgres_password}",
-        database.container,
+        database.container_name,
         "psql",
         "-h",
         "127.0.0.1",
@@ -1661,7 +1666,7 @@ def _create_test_database(
         f"CLINIC_LOCK_PASSWORD={database.lock_password}",
         "-e",
         "CLINIC_POSTURE_PASSWORD",
-        database.container,
+        database.container_name,
         "psql",
         "-h",
         "127.0.0.1",

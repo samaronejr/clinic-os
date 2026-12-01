@@ -894,7 +894,8 @@ def test_hosted_job_make_ci_and_runner_run_the_shared_driver(
         yield runner.ProvisionedDatabase(
             app_dsn="postgresql://clinic_app:pw@127.0.0.1:55432/clinic",
             app_password="pw",  # noqa: S106 - synthetic fixture value.
-            container="clinic_renewal_db_drv",
+            container="a" * 64,
+            container_name="clinic_renewal_db_drv",
             database="clinic",
             lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
             lock_password="pw",  # noqa: S106 - synthetic fixture value.
