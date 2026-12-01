@@ -523,11 +523,20 @@ def test_operator_index_is_refused_then_retry_succeeds(
 def test_approved_base_vacuum_full_does_not_refuse_forward_plan(plan: Plan) -> None:
     # The SQL-layout fixture already enumerates the exact first-party baseline.
     source = Path(__file__).with_name("migration_sql_at_4f8d2454.json")
-    added = json.loads(source.read_text(encoding="utf-8"))["added"]
+    pinned = json.loads(source.read_text(encoding="utf-8"))
+    legacy = set(pinned["legacy"])
+    first_party = {name.split(".", 1)[0] for name in (*legacy, *pinned["added"])}
     with _scratch_database(plan.admin_url) as db, _default_connection(db):
         executor = MigrationExecutor(db)
         loader = executor.loader
-        nodes = {key for key in loader.graph.nodes if ".".join(key) not in added}
+        # The approved base: its legacy first-party graph plus every third-party
+        # node. Later lanes add first-party nodes that are neither legacy nor in
+        # the fixture's added list, so they cannot count as the base.
+        nodes = {
+            key
+            for key in loader.graph.nodes
+            if key[0] not in first_party or ".".join(key) in legacy
+        }
         targets = sorted(
             key
             for key in nodes

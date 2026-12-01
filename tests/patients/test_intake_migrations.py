@@ -579,9 +579,9 @@ def _scratch_database(
             admin.execute(
                 "CREATE SCHEMA clinic_app AUTHORIZATION clinic_owner; "
                 "REVOKE ALL ON SCHEMA clinic_app FROM PUBLIC, clinic_app, "
-                "clinic_agent, clinic_resolver; "
+                "clinic_agent, clinic_resolver, clinic_lock; "
                 "GRANT USAGE ON SCHEMA clinic_app "
-                "TO clinic_owner, clinic_app, clinic_agent; "
+                "TO clinic_owner, clinic_app, clinic_agent, clinic_lock; "
                 "GRANT USAGE, CREATE ON SCHEMA clinic_app TO clinic_resolver; "
                 "ALTER DEFAULT PRIVILEGES FOR ROLE clinic_owner "
                 "IN SCHEMA clinic_app "

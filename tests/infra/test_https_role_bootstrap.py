@@ -52,7 +52,7 @@ def test_https_bootstrap_installs_migration_roles_with_closed_authority(
             "source",
         )
     )
-    roles = ("owner", "app", "resolver", "super", "agent")
+    roles = ("owner", "app", "resolver", "super", "agent", "lock")
     with (
         psycopg.connect(superuser_database_url) as connection,
         connection.transaction(force_rollback=True),
@@ -76,7 +76,7 @@ def test_https_bootstrap_installs_migration_roles_with_closed_authority(
             assert actions[::2] == ("-c", "-c")
             for action in actions[1::2]:
                 statement = re.sub(
-                    r"\bclinic_(owner|app|resolver|super|agent|migration)\b",
+                    r"\bclinic_(owner|app|resolver|super|agent|lock|migration)\b",
                     lambda match: prefix + match[0],
                     action,
                 ).strip()
@@ -114,12 +114,13 @@ def test_https_bootstrap_installs_migration_roles_with_closed_authority(
             (f"{prefix}clinic_resolver", False, False, True, True),
             (f"{prefix}clinic_super", True, True, False, True),
             (f"{prefix}clinic_agent", True, False, False, False),
+            (f"{prefix}clinic_lock", True, False, False, False),
         }
         logging_defaults = connection.execute(
             "SELECT rolname, rolconfig FROM pg_roles WHERE rolname = ANY(%s)",
-            ([f"{prefix}clinic_{role}" for role in ("app", "agent", "owner")],),
+            ([f"{prefix}clinic_{role}" for role in ("app", "agent", "lock", "owner")],),
         ).fetchall()
-        assert len(logging_defaults) == 3
+        assert len(logging_defaults) == 4
         for _, values in logging_defaults:
             assert set(values) == {
                 "log_error_verbosity=terse",
