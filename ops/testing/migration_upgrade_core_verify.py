@@ -24,6 +24,7 @@ from ops.testing.migration_upgrade_core_fixture import (
     PRACTITIONER_USERNAME,
 )
 from ops.testing.migration_upgrade_oracle_db import oracle_cursor
+from ops.testing.restore_fixture import ORGANIZATION_ID as WITNESS_ORGANIZATION
 
 if TYPE_CHECKING:
     from psycopg import Connection, Cursor
@@ -117,7 +118,13 @@ def verify_core_fixture(
     """Use seed literals and natural keys, not observed names or receipt IDs."""
     failures = []
     with oracle_cursor(database) as (_, cursor):
-        cursor.execute("SELECT count(*) FROM clinic_app.identity_organization")
+        # The gate's Phase 1A witness tenant (the base restore fixture, matched by
+        # its own literal id) is the only other tenant a seeded database holds;
+        # any other organization or clinic is undeclared.
+        cursor.execute(
+            "SELECT count(*) FROM clinic_app.identity_organization WHERE id <> %s",
+            [str(WITNESS_ORGANIZATION)],
+        )
         if cursor.fetchone() != (1,):
             failures.append("core fixture mismatch: identity_organization row count")
         organization = _organization(cursor)
@@ -126,7 +133,11 @@ def verify_core_fixture(
         _patient(cursor, organization)
         if not _patient_index(cursor, organization):
             failures.append("core fixture mismatch: intake_patient.full_name_index")
-        cursor.execute("SELECT count(*) FROM clinic_app.identity_clinic")
+        cursor.execute(
+            "SELECT count(*) FROM clinic_app.identity_clinic "
+            "WHERE organization_id <> %s",
+            [str(WITNESS_ORGANIZATION)],
+        )
         if cursor.fetchone() != (1,):
             failures.append("core fixture mismatch: identity_clinic row count")
         cursor.execute(
