@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 import psycopg
@@ -20,9 +19,12 @@ from ops.testing.migration_upgrade_inbox_seed import write_account_key
 from ops.testing.migration_upgrade_witness import super_dsn
 from psycopg import sql
 
+from infra.upgrade_base_support import upgrade_base_nodes
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
 Node = tuple[str, str]
-# The CI upgrade gate's base (origin/main); its first-party graph is pinned.
-UPGRADE_BASE = "b39ae436590c8a9c00ad8fc93d619875d1822827"
 
 
 def _loader() -> MigrationLoader:
@@ -70,22 +72,8 @@ def test_every_model_new_since_the_upgrade_base_has_a_seed() -> None:
     The registry has no skip list: a model whose rows only product code writes
     is covered explicitly by ``Seed(adopt=...)`` naming that writer.
     """
-    pinned = json.loads(
-        Path(__file__)
-        .with_name("migration_sql_at_4f8d2454.json")
-        .read_text(encoding="utf-8")
-    )
-    assert pinned["schema_base"] == UPGRADE_BASE
-    legacy = set(pinned["legacy"])
     loader = _loader()
-    base = [
-        node
-        for node in loader.graph.nodes
-        if not type(loader.graph.nodes[node]).__module__.startswith("apps.")
-        or ".".join(node) in legacy
-    ]
-    assert legacy <= {".".join(node) for node in base}
-    new = stages.new_models(loader, base)
+    new = stages.new_models(loader, upgrade_base_nodes(loader))
     assert new
     missing = sorted(
         label

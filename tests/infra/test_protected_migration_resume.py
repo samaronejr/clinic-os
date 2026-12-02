@@ -10,7 +10,6 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import date, timedelta
 from hashlib import sha256
-from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -31,6 +30,7 @@ from django.utils import timezone
 from psycopg import sql
 
 from database_urls import database_url_for_name
+from infra.upgrade_base_support import upgrade_base_nodes
 from patients.test_intake_migrations import (
     _default_connection,
     _scratch_database,
@@ -521,22 +521,10 @@ def test_operator_index_is_refused_then_retry_succeeds(
 
 
 def test_approved_base_vacuum_full_does_not_refuse_forward_plan(plan: Plan) -> None:
-    # The SQL-layout fixture already enumerates the exact first-party baseline.
-    source = Path(__file__).with_name("migration_sql_at_4f8d2454.json")
-    pinned = json.loads(source.read_text(encoding="utf-8"))
-    legacy = set(pinned["legacy"])
-    first_party = {name.split(".", 1)[0] for name in (*legacy, *pinned["added"])}
     with _scratch_database(plan.admin_url) as db, _default_connection(db):
         executor = MigrationExecutor(db)
         loader = executor.loader
-        # The approved base: its legacy first-party graph plus every third-party
-        # node. Later lanes add first-party nodes that are neither legacy nor in
-        # the fixture's added list, so they cannot count as the base.
-        nodes = {
-            key
-            for key in loader.graph.nodes
-            if key[0] not in first_party or ".".join(key) in legacy
-        }
+        nodes = upgrade_base_nodes(loader)
         targets = sorted(
             key
             for key in nodes
