@@ -4,10 +4,13 @@ import asyncio
 import os
 import re
 import shlex
+import signal
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
+from ops.testing import ci_local
 from ops.testing.renewal_acceptance import _workflow_guard_failures
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,13 +49,19 @@ async def _run(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
+    handle = ci_local._pin_child(process.pid)
     try:
         async with asyncio.timeout(60):
             stdout, stderr = await process.communicate(stdin.encode())
     except TimeoutError:
-        process.kill()
+        if handle is not None:
+            with suppress(ProcessLookupError):
+                signal.pidfd_send_signal(handle, signal.SIGKILL)
         await process.wait()
         raise
+    finally:
+        if handle is not None:
+            os.close(handle)
     return process.returncode, stdout.decode(), stderr.decode()
 
 
@@ -353,3 +362,104 @@ def test_dry_run_detects_forced_recipe_mutation(tmp_path: Path, forced: str) -> 
     assert (tmp_path / "uv-dispatched").exists(), (status, stderr)
     with pytest.raises(AssertionError, match="unguarded Make target: ci"):
         _assert_make_guards(makefile)
+
+
+# The leader starts a group member that inherits stdout, names both, then waits
+# for SIGUSR1 so it cannot exit before ci_local has pinned it.
+LEADER = """
+import os, signal, subprocess
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
+member = subprocess.Popen(["sleep", "600"])
+print(os.getpid(), member.pid, flush=True)
+signal.sigwait({signal.SIGUSR1})
+"""
+
+
+class _Lines:
+    """A sys.stdout stand-in that hands each teed line to the test."""
+
+    def __init__(self) -> None:
+        self.buffer = self
+        self.lines: asyncio.Queue[bytes] = asyncio.Queue()
+
+    def write(self, line: bytes) -> int:
+        self.lines.put_nowait(line)
+        return len(line)
+
+    def flush(self) -> None:
+        return None
+
+
+async def _exited(handle: int) -> None:
+    loop = asyncio.get_running_loop()
+    exited: asyncio.Future[None] = loop.create_future()
+
+    def ready() -> None:
+        if not exited.done():
+            exited.set_result(None)
+
+    loop.add_reader(handle, ready)
+    try:
+        async with asyncio.timeout(30):
+            await exited
+    finally:
+        loop.remove_reader(handle)
+
+
+def test_cancelled_gate_command_stops_its_group_after_the_leader_exits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The member is reached through the pinned leader, never by group number."""
+
+    def numeric(*_args: object) -> None:
+        message = "numeric process-group signal"
+        raise AssertionError(message)
+
+    monkeypatch.setattr(os, "killpg", numeric)
+    out = _Lines()
+    monkeypatch.setattr(sys, "stdout", out)
+
+    async def scenario() -> None:
+        run = asyncio.create_task(
+            ci_local._run(sys.executable, "-I", "-c", LEADER, tee=True)
+        )
+        async with asyncio.timeout(30):
+            leader, member = map(int, (await out.lines.get()).split())
+        held = os.pidfd_open(member)
+        try:
+            # The leader exits; its member keeps the pipe, so the run stays open.
+            handle = os.pidfd_open(leader)
+            signal.pidfd_send_signal(handle, signal.SIGUSR1)
+            await _exited(handle)
+            os.close(handle)
+            run.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                async with asyncio.timeout(30):
+                    await run
+            await _exited(held)
+        finally:
+            with suppress(ProcessLookupError):
+                signal.pidfd_send_signal(held, signal.SIGKILL)
+            os.close(held)
+
+    asyncio.run(scenario())
+
+
+def test_gate_command_refuses_a_kernel_without_group_pidfds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = os.uname_result(("Linux", "host", "6.8.0-1-generic", "#1", "x86_64"))
+    monkeypatch.setattr(os, "uname", lambda: old)
+
+    async def spawn(*_argv: str, **_options: object) -> None:
+        message = "spawned without a pinned group signal"
+        raise AssertionError(message)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    with pytest.raises(SystemExit, match=r"Linux >= 6\.9"):
+        asyncio.run(ci_local._run("true"))
+
+
+def test_pin_refuses_a_process_that_is_not_our_child() -> None:
+    # A reused number would name such a process; it is never signalled.
+    assert ci_local._pin_child(os.getpid()) is None

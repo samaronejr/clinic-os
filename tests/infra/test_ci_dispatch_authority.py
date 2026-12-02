@@ -221,6 +221,7 @@ def test_checked_process_projects_environment_and_python_children(
 
     class Process:
         returncode = 0
+        pid = os.getpid()  # Not our child: the pidfd pin refuses it.
 
         @staticmethod
         async def communicate() -> tuple[bytes, None]:

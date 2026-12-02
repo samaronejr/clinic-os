@@ -9,12 +9,15 @@ import os
 import secrets
 import signal
 import sys
-from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ops.testing.ci_process import close_gate_environment, gate_signals
-from ops.testing.pidfd_preflight import require_pidfd_at_startup
+from ops.testing.pidfd_preflight import (
+    group_signal_api,
+    require_pidfd_at_startup,
+    signal_group,
+)
 
 if TYPE_CHECKING:
     from ops.testing.ci_database_dispatch import DatabaseTarget
@@ -24,6 +27,24 @@ BROWSER_SUITES_DIGEST = (
 )
 
 
+def _pin_child(pid: int) -> int | None:
+    """Hold a child by pidfd while it is provably still ours, else return None.
+
+    A child already reaped (its number free, or reused by a process we did not
+    spawn) yields no handle, so nothing is signalled through a stale number.
+    """
+    try:
+        handle = os.pidfd_open(pid)
+    except OSError:
+        return None
+    try:
+        os.waitid(os.P_PIDFD, handle, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    except ChildProcessError:
+        os.close(handle)
+        return None
+    return handle
+
+
 async def _run(
     *argv: str,
     capture: bool = False,
@@ -31,12 +52,16 @@ async def _run(
     extra: dict[str, str] | None = None,
 ) -> str:
     """Run one child; ``tee`` streams its stdout live and also returns it."""
+    if not group_signal_api():
+        message = "ci-local: stopping a gate command needs Linux >= 6.9 group pidfds"
+        raise SystemExit(message)
     process = await asyncio.create_subprocess_exec(
         *argv,
         env={**os.environ, **(extra or {})},
         start_new_session=True,
         stdout=asyncio.subprocess.PIPE if capture or tee else None,
     )
+    leader = _pin_child(process.pid)
     try:
         if tee and process.stdout is not None:
             chunks = []
@@ -49,16 +74,19 @@ async def _run(
         else:
             stdout, _ = await process.communicate()
     except asyncio.CancelledError:
-        with suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGTERM)
+        if leader is not None:
+            signal_group(leader, signal.SIGTERM)
         try:
             async with asyncio.timeout(10):
                 await process.wait()
         except TimeoutError:
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+            if leader is not None:
+                signal_group(leader, signal.SIGKILL)
             await process.wait()
         raise
+    finally:
+        if leader is not None:
+            os.close(leader)
     if process.returncode:
         code = process.returncode
         raise SystemExit(code if code > 0 else 128 - code)

@@ -7,7 +7,6 @@ import fcntl
 import importlib
 import math
 import os
-import re
 import select
 import signal
 import socket
@@ -39,6 +38,11 @@ from ops.testing.kill_domain_cgroup import Domain, DomainError, private_domain
 from ops.testing.kill_domain_fds import validate
 from ops.testing.kill_domain_observation import DeadlineCut, private_sink
 from ops.testing.kill_domain_payload import prepare
+from ops.testing.pidfd_preflight import (
+    PIDFD_SIGNAL_PROCESS_GROUP,
+    group_signal_api,
+    signal_group,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -56,8 +60,6 @@ _RENAME_ARGS: Final = 4
 _PRIVATE_CHANNELS: Final = 3
 _DSN_LIMIT: Final = 8192
 _DATABASE_PORT: Final = 5432
-_PIDFD_SIGNAL_PROCESS_GROUP: Final = 1 << 2  # Linux 6.9 UAPI, linux/pidfd.h.
-_GROUP_FLOOR: Final = (6, 9)
 
 
 class _Attributes(c.Structure):
@@ -371,21 +373,10 @@ def _record_timeout(req: Request, handle: int) -> None:
 
 def _group_capable(handle: int) -> bool:
     try:
-        signal.pidfd_send_signal(handle, 0, None, _PIDFD_SIGNAL_PROCESS_GROUP)
+        signal.pidfd_send_signal(handle, 0, None, PIDFD_SIGNAL_PROCESS_GROUP)
     except (AttributeError, OSError):
         return False
     return True
-
-
-def _group_api() -> bool:
-    version = re.match(r"^(\d+)\.(\d+)", os.uname().release)
-    return (
-        version is not None
-        and tuple(map(int, version.groups())) >= _GROUP_FLOOR
-        and callable(getattr(signal, "pidfd_send_signal", None))
-        and callable(getattr(os, "pidfd_open", None))
-        and hasattr(os, "P_PIDFD")
-    )
 
 
 def _start_stoppable(
@@ -453,7 +444,7 @@ def _finish_work(
                 return wire.EMPTY, -int(signal.SIGKILL)
             if msg != wire.STOP or not req.stoppable or stopped:
                 return wire.REFUSED, -int(signal.SIGKILL)
-            _stop_group(handle)
+            signal_group(handle, signal.SIGTERM)
             stopped = True
         if handle in arrived:
             code = _leader_exit(handle)
@@ -470,13 +461,6 @@ def _leader_exit(handle: int) -> int:
         message = "missing workload exit status"
         raise DomainError(message)
     return _code(observed)
-
-
-def _stop_group(handle: int) -> None:
-    with suppress(ProcessLookupError):
-        signal.pidfd_send_signal(
-            handle, signal.SIGTERM, None, _PIDFD_SIGNAL_PROCESS_GROUP
-        )
 
 
 def _launch(
@@ -712,7 +696,7 @@ def main() -> int:
     if fixed is not None:
         return fixed
     req = Request.read(sys.argv[1:])
-    if req.stoppable and not _group_api():
+    if req.stoppable and not group_signal_api():
         wire.notify(req.status, wire.REFUSED, errno.EOPNOTSUPP)
         return 125
     lib = _library()

@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import runpy
 import signal
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import Final
 
@@ -19,6 +21,8 @@ CAPABILITIES: Final = (
 )
 RECORD_NAME: Final = "pidfd-preflight.json"
 RECORD_SCHEMA: Final = 2
+PIDFD_SIGNAL_PROCESS_GROUP: Final = 1 << 2  # Linux 6.9 UAPI, linux/pidfd.h.
+GROUP_SIGNAL_FLOOR: Final = (6, 9)
 
 
 class PidfdUnavailableError(RuntimeError):
@@ -68,6 +72,28 @@ def require_pidfd_at_startup() -> dict[str, bool]:
     except PidfdUnavailableError as error:
         sys.stderr.write(f"pidfd preflight: {error}\n")
         raise SystemExit(1) from None
+
+
+def group_signal_api() -> bool:
+    """Whether this kernel and interpreter can signal a pidfd's process group."""
+    version = re.match(r"^(\d+)\.(\d+)", os.uname().release)
+    return (
+        version is not None
+        and tuple(map(int, version.groups())) >= GROUP_SIGNAL_FLOOR
+        and callable(getattr(signal, "pidfd_send_signal", None))
+        and callable(getattr(os, "pidfd_open", None))
+        and hasattr(os, "P_PIDFD")
+    )
+
+
+def signal_group(handle: int, signum: int) -> None:
+    """Signal the process group a pidfd's process leads, never a bare number.
+
+    The handle pins the leader's identity: its surviving members are reached
+    after it is reaped, and a later process reusing its number never is.
+    """
+    with suppress(ProcessLookupError):
+        signal.pidfd_send_signal(handle, signum, None, PIDFD_SIGNAL_PROCESS_GROUP)
 
 
 def write_hosted_record(
