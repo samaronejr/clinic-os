@@ -576,11 +576,14 @@ if [ "${UPGRADE_REUSE_ENVIRONMENT:-0}" = 1 ]; then
 else
     (cd "$base_worktree" && UPGRADE_SANDBOX_NETWORK=open sandboxed "$uv_bin" sync --no-config --locked --all-groups --no-python-downloads --python "$(realpath "$checked_python")" --quiet)
 fi
-(cd "$base_worktree" && sandboxed env -u PYTHONPATH .venv/bin/python "$guard")
 
 # The KEK dir must live outside work_root: the workflow publishes work_root
 # as an artifact and key material must never land in retained evidence.
 write_private_key "$secret_dir"
+# The synced interpreter passes the pidfd preflight before any base workload;
+# like every launch from the run tree, it runs only after the census.
+guard_private_tree
+(cd "$base_worktree" && sandboxed env -u PYTHONPATH .venv/bin/python "$guard")
 
 readonly seed_state="$project_root/ops/testing/migration_upgrade_seed_state.py"
 export UPGRADE_BASE_SHA="$base_sha"
