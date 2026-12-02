@@ -14,6 +14,7 @@ from django.apps import apps
 from django.db import migrations, models
 from ops.testing import migration_upgrade_ai_recipe as seed
 from ops.testing import migration_upgrade_ai_verify as upgrade
+from ops.testing import migration_upgrade_leaks as leaks
 from ops.testing import migration_upgrade_rewrite_graph as rewrite_graph
 from ops.testing import migration_upgrade_verdict as publisher
 from ops.testing.migration_upgrade_verdict import completed_seeds
@@ -83,6 +84,69 @@ def test_removing_real_seed_write_is_detected() -> None:
     assert upgrade.coverage_failures(
         {table: {"count": 1} for table in _seed_tables(mutated)}
     ) == ["AI upgrade seed missing populated table: ai_approval"]
+
+
+def _declared_secrets(source: str) -> set[tuple[str, str, bytes]]:
+    """Every literal the fixture writes into a column the leak scan reads."""
+    scanned = {(table, column) for _label, table, column in leaks.SECRET_SOURCES}
+    found: set[tuple[str, str, bytes]] = set()
+    for node in ast.walk(ast.parse(source)):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "make"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            continue
+        table = apps.get_model(node.args[0].value)._meta.db_table
+        for keyword in node.keywords:
+            value = keyword.value
+            if (
+                keyword.arg is not None
+                and (table, keyword.arg) in scanned
+                and isinstance(value, ast.Constant)
+                and isinstance(value.value, bytes)
+            ):
+                found.add((table, keyword.arg, value.value))
+    return found
+
+
+def _published_collisions(source: str) -> set[tuple[str, str, str]]:
+    """Declared secrets the leak scan would find in a published catalog name."""
+    installed = apps.get_models()
+    names = {model._meta.db_table for model in installed} | {
+        field.column
+        for model in installed
+        for field in model._meta.concrete_fields
+        if field.column is not None
+    }
+    return {
+        (table, column, name)
+        for table, column, value in _declared_secrets(source)
+        for form in leaks.encodings(value)
+        for name in names
+        if form.decode("latin-1") in name
+    }
+
+
+def test_no_seeded_secret_spells_a_name_the_differential_publishes() -> None:
+    # The leak scan fails the gate when a scanned column's value, in any encoding,
+    # is in a published file, and the Wave H differential publishes every table
+    # and column name: a placeholder secret must not spell one.
+    source = inspect.getsource(seed)
+    assert _declared_secrets(source)
+    assert not _published_collisions(source)
+
+
+def test_a_placeholder_secret_that_spells_a_column_name_is_detected() -> None:
+    source = inspect.getsource(seed)
+    mutated = source.replace('b"synthetic-ai-audio-wrapped-key"', 'b"synthetic"')
+    assert mutated != source
+    assert ("scribe_audiochunk", "wrapped_key", "synthetic") in _published_collisions(
+        mutated
+    )
 
 
 def test_recreated_guard_finds_existing_nested_trigger(

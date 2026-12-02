@@ -252,7 +252,9 @@ def _transcription(
         codec="audio/webm;codecs=opus",
         size_bytes=1,
         storage_key=fixtures.uuid().hex,
-        wrapped_key=b"synthetic",
+        # The leak scan treats every wrapped key as live key material, so the
+        # placeholder must not be a word that published evidence also contains.
+        wrapped_key=b"synthetic-ai-audio-wrapped-key",
         encrypted_data=b"synthetic",
         expires_at=future,
         state="accepted",
