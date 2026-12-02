@@ -9,8 +9,9 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from apps.interop.migrations import _import_sql
 from django.apps import apps
-from django.db import connection
+from django.db import connection, migrations
 from django.db.migrations.loader import MigrationLoader
 from ops.testing import migration_upgrade_domains as domains
 from ops.testing import migration_upgrade_stages as stages
@@ -90,6 +91,44 @@ def test_every_model_new_since_the_upgrade_base_has_a_seed() -> None:
         if label.split(".")[1] not in domains.DOMAIN_SEEDS.get(new[label], {})
     )
     assert missing == [], f"new models without a DOMAIN_SEEDS entry: {missing}"
+
+
+def _creators(loader: MigrationLoader, app: str, model: str) -> list[Node]:
+    """Migrations whose state operations create ``app.model``."""
+
+    def creates(operations: object) -> bool:
+        for operation in cast("list[object]", operations):
+            if (
+                isinstance(operation, migrations.CreateModel)
+                and operation.name_lower == model
+            ) or creates(getattr(operation, "state_operations", [])):
+                return True
+        return False
+
+    return sorted(
+        key
+        for key in loader.graph.nodes
+        if key[0] == app and creates(loader.graph.nodes[key].operations)
+    )
+
+
+def test_rollback_resolver_relations_precede_the_import_schema() -> None:
+    """The stager calls interop_hide_reversible in interop.0001's own state.
+
+    That plpgsql resolver reads every enrollment-activity table when it runs,
+    so each table's creating migration must be ordered before interop.0001 by
+    dependency, never by the plan's traversal order.
+    """
+    loader = _loader()
+    before = set(loader.graph.forwards_plan(("interop", "0001_import_framework")))
+    tables = {model._meta.db_table: model for model in apps.get_models()}
+    unordered = []
+    for table, _column in _import_sql.ENROLLMENT_ACTIVITY:
+        app, model = tables[table]._meta.label_lower.split(".")
+        (creator,) = _creators(loader, app, model)
+        if creator not in before:
+            unordered.append(".".join(creator))
+    assert sorted(set(unordered)) == []
 
 
 def test_every_registry_entry_names_a_concrete_leaf_model() -> None:
