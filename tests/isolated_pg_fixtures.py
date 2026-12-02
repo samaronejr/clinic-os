@@ -64,5 +64,8 @@ def set_cluster_environment(
         ("TEST_SUPERUSER_DATABASE_URL", db.super_dsn),
         ("TEST_DATABASE_NAME", f"test_{db.database}"),
         ("CLINIC_POSTURE_PASSWORD", db.posture_password),
+        # make's db-* targets refuse to guess a container (db_inputs); name the
+        # lease's own, the one reference its kill-domain lease grants Docker.
+        ("POSTGRES_CONTAINER", db.container_name),
     ):
         monkeypatch.setenv(name, value)
