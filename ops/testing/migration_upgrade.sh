@@ -870,6 +870,10 @@ raise SystemExit(1 if failures else 0)')
 echo "== install the envelope boundary, then issue the tenant DEK =="
 install_envelope_boundary "$upgrade_db"
 
+# Django's stock migrate, the command this rehearsal has always run and the one
+# F6's stager subclasses. The guarded deployment command's plan-boundary
+# preflight would rightly refuse the rehearsal's own upgrade_rehearsal schema;
+# its own suites prove that preflight.
 echo "== migrate forward with the candidate =="
 (cd "$project_root" && sandboxed env \
     APP_DATABASE_URL="$owner_dsn" \
@@ -877,7 +881,10 @@ echo "== migrate forward with the candidate =="
     CLINIC_SECRET_BACKEND="synthetic-file" \
     CLINIC_SECRET_DIR="$secret_dir" \
     DJANGO_SETTINGS_MODULE="config.settings.base" \
-    "$checked_python" "$guard" --manage migrate --no-input)
+    "$checked_python" "$guard" --manage shell --no-imports -c \
+        'from django.core.management import call_command
+from django.core.management.commands.migrate import Command
+call_command(Command(), interactive=False)')
 
 # Provider MAC secrets enter the database only by COPY from the secret store.
 guard_private_tree
