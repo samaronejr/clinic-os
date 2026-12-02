@@ -126,3 +126,10 @@ def test_census_is_the_lane_range_read_at_the_audited_revision(
         assert [(f.path, f.rule) for f in audit.audit(sources)] == [
             ("lane.py", "numeric-signal")
         ]
+    # A later rename moves the lane file out of the pinned range: the census
+    # refuses instead of silently auditing nothing for it.
+    git("mv", "--", "lane.py", "moved.py")
+    git("commit", "-qm", "rename")
+    for revision in (None, git("rev-parse", "HEAD")):
+        with pytest.raises(ValueError, match=r"lane file absent .*: lane\.py$"):
+            audit.scope(tmp_path, revision)

@@ -452,7 +452,9 @@ database trust boundary, not as proof against a superuser.
   shell and Make source census from the paths the KEK lane's own commits
   changed, the fixed range from the lane base to the reviewed lane tip, read
   at the audited revision; a working-tree run adds pending changes, renames
-  and new, non-ignored files. Lanes merged later are outside this census.
+  and new, non-ignored files. Lanes merged later are outside this census. A
+  lane file renamed, moved or deleted after that tip fails the audit instead
+  of leaving the census silently.
   It rejects numeric signal APIs, unresolved process signal methods and
   implicit `subprocess` signalling, including the untimed communication-error
   path. This is lint on exact Git blobs, not a proof of native confinement.

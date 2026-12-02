@@ -244,7 +244,7 @@ def scope(repo: Path, revision: str | None = None) -> dict[str, str]:
         raise ValueError(message)
     _git(repo, "merge-base", "--is-ancestor", BASE, head)
     _git(repo, "merge-base", "--is-ancestor", LANE_TIP, head)
-    names = _paths(
+    lane = _paths(
         _git(
             repo,
             "log",
@@ -255,14 +255,32 @@ def scope(repo: Path, revision: str | None = None) -> dict[str, str]:
             BASE + ".." + LANE_TIP,
         )
     )
+    names = set(lane)
+    pending: set[str] = set()
     if revision is None:
-        names |= _paths(_git(repo, "diff", "--name-only", "-z", "--no-renames", "HEAD"))
+        pending = _paths(
+            _git(repo, "diff", "--name-only", "-z", "--no-renames", "HEAD")
+        )
+        names |= pending
         names |= _paths(_git(repo, "ls-files", "-z", "--others", "--exclude-standard"))
         existing = _paths(
             _git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
         )
     else:
         existing = _paths(_git(repo, "ls-tree", "-r", "-z", "--name-only", head))
+    # A lane file renamed, moved or deleted after the reviewed tip must not leave
+    # the census silently. A pending working-tree change names both paths and is
+    # audited as one; a committed one is named nowhere, so it refuses until the
+    # pinned range is reviewed again.
+    tip = _paths(_git(repo, "ls-tree", "-r", "-z", "--name-only", LANE_TIP))
+    missing = sorted(
+        name
+        for name in (lane & tip) - pending
+        if name not in existing or (revision is None and not (repo / name).is_file())
+    )
+    if missing:
+        message = "lane file absent from the audited revision: " + ", ".join(missing)
+        raise ValueError(message)
     sources: dict[str, str] = {}
     for name in sorted(names & existing):
         path = repo / name
