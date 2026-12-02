@@ -1013,6 +1013,8 @@ def test_hosted_upgrade_accepts_only_its_own_confined_pass(
         ({}, [UPGRADE_NONCE, "f" * 32], "does not belong"),
         ({"landlock_abi": 5}, [UPGRADE_NONCE], "no usable Landlock ABI"),
         ({"landlock_abi": None}, [UPGRADE_NONCE], "no usable Landlock ABI"),
+        # The opt-in Wave H differential skips F6's domain rehearsal.
+        ({"differential": {"result": "PASS"}}, [UPGRADE_NONCE], "opt-in differential"),
     ],
 )
 def test_hosted_upgrade_refuses_a_verdict_it_did_not_produce(

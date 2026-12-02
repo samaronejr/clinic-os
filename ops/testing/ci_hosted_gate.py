@@ -91,7 +91,9 @@ def require_upgrade_verdict(path: Path, output: str, run_id: str, commit: str) -
     """Accept only this invocation's PASS, produced under kernel confinement.
 
     The wrapper announces one run nonce and binds its verdict to the attempt and
-    commit it was given; a stale, planted or concurrent verdict fails here.
+    commit it was given; a stale, planted or concurrent verdict fails here. A
+    verdict from the opt-in Wave H differential, which skips F6's domain
+    rehearsal, is never this gate's PASS.
     """
     verdict = json.loads(path.read_text(encoding="utf-8"))
     if _RUN_NONCE.findall(output) != [verdict.get("run_nonce")] or (
@@ -100,6 +102,9 @@ def require_upgrade_verdict(path: Path, output: str, run_id: str, commit: str) -
         verdict.get("commit_sha"),
     ) != ("PASS", run_id, commit):
         message = "upgrade verdict does not belong to this invocation"
+        raise SystemExit(message)
+    if "differential" in verdict:
+        message = "upgrade verdict comes from the opt-in differential path"
         raise SystemExit(message)
     abi = verdict.get("landlock_abi")
     if not isinstance(abi, int) or abi < _MIN_LANDLOCK_ABI:
