@@ -734,7 +734,7 @@ base_manage shell -c 'import os,runpy; runpy.run_path(os.environ["UPGRADE_ROWS_H
 # Bases that already ship tenancy.0003 install the boundary during the base
 # migrate, and the seed already issued a DEK through the owner boundary; only
 # pre-envelope bases need the dedicated install + issue. Each rehearsal calls
-# this for its own database ($1) with its own owner DSN and seed file.
+# this for its own database ($1) and seed file ($2), with its own owner DSN.
 install_envelope_boundary() {
     if ! psql_super "$1" -tAc \
         "SELECT 1 FROM clinic_app.django_migrations WHERE app='tenancy' AND name LIKE '0003%'" \
@@ -753,7 +753,7 @@ install_envelope_boundary() {
             CLINIC_SECRET_BACKEND="synthetic-file" \
             CLINIC_SECRET_DIR="$secret_dir" \
             DJANGO_SETTINGS_MODULE="config.settings.base" \
-            UPGRADE_SEED_FILE="$seed_file" \
+            UPGRADE_SEED_FILE="$2" \
             "$checked_python" "$guard" --manage shell <<'PYEOF'
 import json
 import os
@@ -803,7 +803,7 @@ rehearse_domains() {
     local -x UPGRADE_SEED_WRITES="$domains_dir/seed-writes.json"
     local -x EHR_ATTACHMENT_ROOT="$domain_attachments"
     local -x UPGRADE_WITNESS_FILE="$domains_dir/witness-before.json"
-    local seed_file="$domains_dir/seed.json"
+    local domains_seed="$domains_dir/seed.json"
     local domain_seed_file="$domains_dir/domain-seed.json"
     echo "== domains: create upgrade database $domains_db =="
     psql_super -d postgres -qc "CREATE DATABASE $domains_db TEMPLATE template0"
@@ -816,10 +816,10 @@ rehearse_domains() {
     base_manage shell -c 'import os,runpy; runpy.run_path(os.environ["UPGRADE_SEED_STATE"])["observe_base"]()'
     base_manage shell -c 'import os,runpy; runpy.run_path(os.environ["UPGRADE_ROWS_HELPER"])["capture_base_counts"]()'
     echo "== domains: seed the base fixture and its Phase 1A witness tenant =="
-    UPGRADE_SEED_FILE="$seed_file" UPGRADE_HELPER_ROOT="$project_root" \
+    UPGRADE_SEED_FILE="$domains_seed" UPGRADE_HELPER_ROOT="$project_root" \
         UPGRADE_SANDBOX_STDIN=pipe base_manage shell < "$helpers/migration_upgrade_seed.py"
     echo "== domains: install the envelope boundary, then issue the tenant DEK =="
-    install_envelope_boundary "$domains_db"
+    install_envelope_boundary "$domains_db" "$domains_seed"
     echo "== domains: migrate forward with the candidate, staging every new domain =="
     guard_private_tree
     (cd "$project_root" && sandboxed env \
@@ -829,7 +829,7 @@ rehearse_domains() {
         CLINIC_SECRET_BACKEND="synthetic-file" \
         CLINIC_SECRET_DIR="$secret_dir" \
         DJANGO_SETTINGS_MODULE="config.settings.base" \
-        UPGRADE_SEED_FILE="$seed_file" \
+        UPGRADE_SEED_FILE="$domains_seed" \
         UPGRADE_DOMAIN_SEED_FILE="$domain_seed_file" \
         "$checked_python" "$guard" --manage shell --no-imports -c \
             'from ops.testing.migration_upgrade_stages import main; raise SystemExit(main())')
@@ -851,7 +851,7 @@ rehearse_domains() {
         CLINIC_SECRET_BACKEND="synthetic-file" \
         CLINIC_SECRET_DIR="$secret_dir" \
         DJANGO_SETTINGS_MODULE="config.settings.base" \
-        UPGRADE_SEED_FILE="$seed_file" \
+        UPGRADE_SEED_FILE="$domains_seed" \
         UPGRADE_DOMAIN_SEED_FILE="$domain_seed_file" \
         "$checked_python" "$guard" --manage shell --no-imports -c \
             'import json, os; from pathlib import Path
@@ -868,7 +868,7 @@ raise SystemExit(1 if failures else 0)')
 }
 
 echo "== install the envelope boundary, then issue the tenant DEK =="
-install_envelope_boundary "$upgrade_db"
+install_envelope_boundary "$upgrade_db" "$seed_file"
 
 # Django's stock migrate, the command this rehearsal has always run and the one
 # F6's stager subclasses. The guarded deployment command's plan-boundary
