@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Base-to-candidate migration upgrade gate.
 #
-# Two rehearsals on disposable databases of the job's claimed PostgreSQL, both
-# required for PASS. The fixture rehearsal migrates a database with the *base*
-# revision, seeds representative data through base service entrypoints,
-# migrates it forward with the candidate, then verifies exact preservation,
+# Two rehearsals on disposable databases of the job's claimed PostgreSQL. The
+# gate's own run needs both for PASS; the opt-in Wave H differential
+# (UPGRADE_WAVE_H_DIFFERENTIAL, set by no CI, make or release path) skips the
+# domain rehearsal, and the CI verdict check refuses its verdict. The fixture
+# rehearsal migrates a database with the *base* revision, seeds representative
+# data through base service entrypoints, migrates it forward with the
+# candidate, then verifies exact preservation,
 # protected-field transformation, FORCE RLS, tenant denial, audit integrity,
 # grants and migration drift. The domain rehearsal seeds a second database
 # with the base's populated Phase 1A fixture (byte/audit-chain witnesses) and
@@ -786,7 +789,8 @@ PYEOF
 # every staged row back and check that tenant's S1-S6 witnesses. The stager
 # writes while it migrates and the witness is a second tenant, so neither may
 # share the fixture database whose exact preservation the clean verification
-# proves. PASS requires both rehearsals.
+# proves. The gate's own run needs both rehearsals for PASS; the opt-in
+# differential skips this one (see the header).
 rehearse_domains() {
     differential_stage=domain_staging
     local domains_dir domain_attachments owner_dsn app_dsn agent_dsn
