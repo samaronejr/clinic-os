@@ -67,18 +67,24 @@ def _wrapper_env(
     }
 
 
-def _wrapper_argv(base: str, tmp_path: Path, bin_dir: Path | None = None) -> list[str]:
+def _wrapper_argv(
+    base: str,
+    tmp_path: Path,
+    bin_dir: Path | None = None,
+    python: Path | None = None,
+) -> list[str]:
     """The checked driver's arguments: base, checked Python, absolute uv, artifact.
 
     With stand-in tools the run's uv is the stand-in directory's own, present or
-    not: exactly the uv a PATH lookup there would have found.
+    not: exactly the uv a PATH lookup there would have found. A staged stand-in
+    interpreter replaces this test's own as the checked Python.
     """
     uv = str(bin_dir / "uv") if bin_dir is not None else shutil.which("uv")
     assert uv is not None
     return [
         str(ROOT / "ops/testing/migration_upgrade.sh"),
         base,
-        sys.executable,
+        str(python) if python is not None else sys.executable,
         uv,
         str(tmp_path / "migration-upgrade"),
     ]
@@ -91,12 +97,16 @@ def _nonce(output: str) -> list[str]:
 
 
 def _run_wrapper(
-    base: str, tmp_path: Path, *, bin_dir: Path | None = None
+    base: str,
+    tmp_path: Path,
+    *,
+    bin_dir: Path | None = None,
+    python: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     run_id = uuid4().hex
     env = _wrapper_env(base, tmp_path, bin_dir, run_id)
     result = subprocess.run(  # noqa: S603 - fixed repository harness and pinned base
-        _wrapper_argv(base, tmp_path, bin_dir),
+        _wrapper_argv(base, tmp_path, bin_dir, python),
         cwd=ROOT,
         env=env,
         stdout=subprocess.PIPE,
@@ -782,11 +792,14 @@ def test_environment_link_never_follows_a_planted_name(
     monkeypatch.setenv("UPGRADE_REUSE_ENVIRONMENT", "1")
     directory, marker, before = _foreign(tmp_path)
     bin_dir = _tools(tmp_path)
+    # Reuse needs the base's lock to equal the checkout's. ci-pidfd's lock no
+    # longer equals BASE's, so the stand-in plants and then reports them equal:
+    # the link the reuse step makes is what is under test, not the comparison.
     _plant_shim(
         bin_dir,
         "cmp",
         '-d "$UPGRADE_PRIVATE_RUN_DIR/base"',
-        'ln -s -- "$FOREIGN_DIR" "$RUN/base/.venv"',
+        'ln -s -- "$FOREIGN_DIR" "$RUN/base/.venv"; exit 0',
         tmp_path,
     )
 
@@ -865,18 +878,16 @@ def _plant_commands(
 
 
 def _mid_run_shim(
-    bin_dir: Path,
-    tool: str,
+    shim: Path,
     plant: tuple[str, tuple[tuple[str, str], ...]],
     scratch: Path,
     options: ShimOptions,
 ) -> None:
     """Plant links when the trigger holds, then write through them like a follower."""
     trigger, links = plant
-    real = shutil.which(tool)
-    assert real is not None
-    shim = bin_dir / tool
-    shim.unlink()
+    real = shutil.which(shim.name) if options.passthrough else None
+    assert real is not None or not options.passthrough
+    shim.unlink(missing_ok=True)
     shim.write_text(
         "#!/bin/bash\n"
         'RUN="$UPGRADE_PRIVATE_RUN_DIR"\n'
@@ -887,7 +898,7 @@ def _mid_run_shim(
         f'FOREIGN_PYTHON="{scratch / "python3"}"\n'
         f"if [[ {trigger} ]]; then\n"
         f"{_plant_commands(links, options)}"
-        "fi\n" + (f'exec {real} "$@"\n' if options.passthrough else "exit 0\n"),
+        "fi\n" + (f'exec {real} "$@"\n' if real is not None else "exit 0\n"),
         encoding="utf-8",
     )
     shim.chmod(0o700)
@@ -903,7 +914,9 @@ PLANT_BASES = {
 DIRECTORY_PLANTS = (".venv", "interpreter-v4", "simple-v19", "wheels-v6")
 # The reviewer's plant points, each with its siblings: the wave-commit writers
 # open native/seed.json and native/ai-assertions.json, uv opens its cache's
-# interpreter-v4 directory and lock file.
+# interpreter-v4 directory and lock file. Under the checked-driver contract the
+# verifier and the wave writers are launched by the checked interpreter (or an
+# environment linked to it), never through uv, so the interpreter plants there.
 NATIVE_WRITERS = '"${UPGRADE_WAVE_H_PROBE_CASES##*/}" == probes.json'
 NATIVE_PLANTS = (
     ("native", "seed.json"),
@@ -919,7 +932,7 @@ MID_RUN_PLANTS = {
         (("cache", ".lock"), ("cache", "interpreter-v4"), ("run", "base/.venv")),
     ),
     "verifier": (
-        "uv",
+        "python",
         '"$*" == *wave_h_entry_differential.py*',
         (
             ("run", "verified.json"),
@@ -938,7 +951,7 @@ MID_RUN_PLANTS = {
             ("run", "native/environment.json"),
         ),
     ),
-    "native_writers": ("uv", NATIVE_WRITERS, NATIVE_PLANTS),
+    "native_writers": ("python", NATIVE_WRITERS, NATIVE_PLANTS),
 }
 # One link and nothing else, named for what the census used to trust.
 PYTHON_PLANT = ("uv", '"$1" == sync', (("cache", "interpreter-v4"),))
@@ -963,27 +976,47 @@ def _database_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(key, value)
 
 
+# uv sync links the environment's interpreter to the one --python names, as uv
+# does; the census admits that link by the checked interpreter's identity.
+SYNC_STAND_IN = """#!/bin/bash
+if [[ "$1" == sync ]]; then
+    while [[ $# -gt 1 && "$1" != --python ]]; do shift; done
+    [[ "$1" == --python ]] && mkdir -p .venv/bin && ln -s -- "$2" .venv/bin/python
+fi
+exit 0
+"""
+
+
 def _stage_tools(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     plant: tuple[str, str, tuple[tuple[str, str], ...]],
     options: ShimOptions | None = None,
-) -> Path:
-    """Tools whose stand-in for ``plant``'s tool plants links at its trigger."""
+) -> tuple[Path, Path]:
+    """Tools and a checked interpreter; ``plant``'s tool plants at its trigger.
+
+    The interpreter runs nothing, as the old ``uv run`` stand-in did, so every
+    launch succeeds and the run walks on to the stage under test.
+    """
     monkeypatch.delenv("UPGRADE_REUSE_ENVIRONMENT", raising=False)
     _database_environment(monkeypatch)
     tool, trigger, links = plant
     bin_dir = _tools(tmp_path)
     (bin_dir / "docker").unlink()
     (bin_dir / "docker").symlink_to("/bin/true")
+    python = tmp_path / "interpreter" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+    python.chmod(0o700)
     if tool != "uv":
         stand_in = bin_dir / "uv"
         stand_in.unlink()
-        stand_in.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+        stand_in.write_text(SYNC_STAND_IN, encoding="utf-8")
         stand_in.chmod(0o700)
     chosen = replace(options or ShimOptions(), passthrough=tool == "git")
-    _mid_run_shim(bin_dir, tool, (trigger, links), tmp_path, chosen)
-    return bin_dir
+    shim = python if tool == "python" else bin_dir / tool
+    _mid_run_shim(shim, (trigger, links), tmp_path, chosen)
+    return bin_dir, python
 
 
 def _not_a_pass(tmp_path: Path) -> None:
@@ -998,9 +1031,9 @@ def test_links_planted_mid_run_never_reach_a_foreign_inode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
     directory, marker, before = _foreign(tmp_path)
-    bin_dir = _stage_tools(tmp_path, monkeypatch, MID_RUN_PLANTS[stage])
+    bin_dir, python = _stage_tools(tmp_path, monkeypatch, MID_RUN_PLANTS[stage])
 
-    result = _run_wrapper(BASE, tmp_path, bin_dir=bin_dir)
+    result = _run_wrapper(BASE, tmp_path, bin_dir=bin_dir, python=python)
 
     assert result.returncode != 0, result.stdout
     _assert_untouched(directory, marker, before)
@@ -1018,11 +1051,11 @@ def test_a_link_named_for_the_interpreter_is_refused_when_it_resolves_elsewhere(
 ) -> None:
     """The census judges the inode a link resolves to, not what it is called."""
     directory, marker, before = _foreign(tmp_path)
-    bin_dir = _stage_tools(
+    bin_dir, python = _stage_tools(
         tmp_path, monkeypatch, PYTHON_PLANT, ShimOptions(python_named=True)
     )
 
-    result = _run_wrapper(BASE, tmp_path, bin_dir=bin_dir)
+    result = _run_wrapper(BASE, tmp_path, bin_dir=bin_dir, python=python)
 
     assert result.returncode != 0, result.stdout
     _assert_untouched(directory, marker, before)
@@ -1035,7 +1068,7 @@ def test_a_link_named_for_the_interpreter_is_refused_when_it_resolves_elsewhere(
 
 
 def _run_with_host_stdio(
-    tmp_path: Path, bin_dir: Path
+    tmp_path: Path, bin_dir: Path, python: Path | None = None
 ) -> tuple[subprocess.CompletedProcess[bytes], Path, Path, bytes]:
     """Run the wrapper with host files as stdin and stdout, and return them."""
     prefix = b"HOST-FILE\n"
@@ -1045,7 +1078,7 @@ def _run_with_host_stdio(
     env = _wrapper_env(BASE, tmp_path, bin_dir, uuid4().hex)
     with host_in.open("rb") as stdin, host_out.open("ab") as stdout:
         result = subprocess.run(  # noqa: S603 - fixed repository harness
-            _wrapper_argv(BASE, tmp_path, bin_dir),
+            _wrapper_argv(BASE, tmp_path, bin_dir, python),
             cwd=ROOT,
             env=env,
             stdin=stdin,
@@ -1060,11 +1093,11 @@ def _run_with_host_stdio(
 def test_stdio_links_planted_mid_run_never_reach_the_wrappers_host_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
-    bin_dir = _stage_tools(
+    bin_dir, python = _stage_tools(
         tmp_path, monkeypatch, MID_RUN_PLANTS[stage], ShimOptions(stdio=True)
     )
 
-    result, host_in, host_out, prefix = _run_with_host_stdio(tmp_path, bin_dir)
+    result, host_in, host_out, prefix = _run_with_host_stdio(tmp_path, bin_dir, python)
 
     output = host_out.read_bytes()
     assert result.returncode != 0
@@ -1083,7 +1116,7 @@ def test_the_real_seed_writer_never_reopens_the_wrappers_stdout(
     bin_dir = _tools(tmp_path)
     options = ShimOptions(passthrough=True, writer=True)
     _mid_run_shim(
-        bin_dir, "uv", (NATIVE_WRITERS, (("native", "seed.json"),)), tmp_path, options
+        bin_dir / "uv", (NATIVE_WRITERS, (("native", "seed.json"),)), tmp_path, options
     )
 
     result, host_in, host_out, prefix = _run_with_host_stdio(tmp_path, bin_dir)
@@ -1103,7 +1136,7 @@ def test_a_pinned_wave_writer_run_with_the_real_uv_never_writes_a_planted_link(
     directory, marker, before = _foreign(tmp_path)
     bin_dir = _tools(tmp_path)
     options = ShimOptions(passthrough=True)
-    _mid_run_shim(bin_dir, "uv", (NATIVE_WRITERS, NATIVE_PLANTS), tmp_path, options)
+    _mid_run_shim(bin_dir / "uv", (NATIVE_WRITERS, NATIVE_PLANTS), tmp_path, options)
 
     result = _run_wrapper(BASE, tmp_path, bin_dir=bin_dir)
 
