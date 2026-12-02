@@ -415,8 +415,10 @@ def _final_encounter(c: SeedContext) -> object:
 
 # The WhatsApp provider proves each inbound delivery with this synthetic
 # secret; its account stores only the SHA-256. It is hex, like every adapter
-# key, because comms.0019 copies its bytes from the secret store as the
-# account's MAC secret (apps/comms/mac_secrets.py).
+# key, because provision_comms_mac_secrets (apps/comms/mac_secrets.py) decodes
+# it from the secret store with bytes.fromhex into comms_providermacsecret,
+# the resolver-only table comms.0019 creates; a key that is not hex leaves the
+# account without a MAC secret, and its webhooks are refused.
 INBOUND_PROOF: Final = sha256(b"synthetic-upgrade-inbound-proof").hexdigest()
 
 
