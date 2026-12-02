@@ -19,7 +19,8 @@ class Migration(GuardedMigration):
     # node (its enrollment and duplicate-candidate tables get the restrictive
     # visibility policies and its contact tables resolver grants) and comms
     # participants (resolver grant). The rollback activity check is plpgsql and
-    # reads every ENROLLMENT_ACTIVITY table when it runs, so the creators of
+    # reads every activity relation when it runs (the PATIENT_ACTIVITY and
+    # ENROLLMENT_ACTIVITY tables and three intake tables), so the creators of
     # those tables that nothing else orders first are named too (ai 0007 care
     # and front desk, crm 0001, workflows 0008): the resolver is callable in
     # this migration's own state, whatever order the rest of the graph takes.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import cast
 from uuid import UUID
@@ -112,23 +113,66 @@ def _creators(loader: MigrationLoader, app: str, model: str) -> list[Node]:
     )
 
 
-def test_rollback_resolver_relations_precede_the_import_schema() -> None:
-    """The stager calls interop_hide_reversible in interop.0001's own state.
+IMPORT_SCHEMA: Node = ("interop", "0001_import_framework")
 
-    That plpgsql resolver reads every enrollment-activity table when it runs,
-    so each table's creating migration must be ordered before interop.0001 by
-    dependency, never by the plan's traversal order.
-    """
+
+def _resolver_relations() -> set[str]:
+    """Every relation interop_hide_reversible's activity predicate reads."""
+    predicate = _import_sql.activity_predicate("candidate")
+    return set(re.findall(r"\bclinic_app\.(\w+)", predicate))
+
+
+def _unordered_creators() -> list[str]:
+    """Creators of the resolver's relations that interop.0001 does not follow."""
     loader = _loader()
-    before = set(loader.graph.forwards_plan(("interop", "0001_import_framework")))
+    before = set(loader.graph.forwards_plan(IMPORT_SCHEMA))
     tables = {model._meta.db_table: model for model in apps.get_models()}
-    unordered = []
-    for table, _column in _import_sql.ENROLLMENT_ACTIVITY:
+    unordered = set()
+    for table in sorted(_resolver_relations()):
         app, model = tables[table]._meta.label_lower.split(".")
         (creator,) = _creators(loader, app, model)
         if creator not in before:
-            unordered.append(".".join(creator))
-    assert sorted(set(unordered)) == []
+            unordered.add(".".join(creator))
+    return sorted(unordered)
+
+
+def test_rollback_resolver_relations_precede_the_import_schema() -> None:
+    """The stager calls interop_hide_reversible in interop.0001's own state.
+
+    That plpgsql resolver reads every activity relation (patient, enrollment and
+    intake) when it runs, so each one's creating migration must be ordered
+    before interop.0001 by dependency, never by the plan's traversal order.
+    """
+    relations = _resolver_relations()
+    activity = (*_import_sql.PATIENT_ACTIVITY, *_import_sql.ENROLLMENT_ACTIVITY)
+    assert {table for table, _column in activity} <= relations
+    assert {
+        "intake_patientclinicenrollment",
+        "intake_patientdemographics",
+        "intake_patientidentifier",
+    } <= relations
+    assert _unordered_creators() == []
+
+
+def test_ordering_names_a_creator_whose_dependency_is_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    migration = type(_loader().graph.nodes[IMPORT_SCHEMA])
+    kept = [dep for dep in migration.dependencies if dep != ("crm", "0001_initial")]
+    monkeypatch.setattr(migration, "dependencies", kept)
+    assert _unordered_creators() == ["crm.0001_initial"]
+
+
+def test_ordering_covers_patient_activity_relations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A later lane's patient-activity table whose creator follows interop.0001.
+    later = (
+        *_import_sql.PATIENT_ACTIVITY,
+        ("interop_organizationexport", "patient_id"),
+    )
+    monkeypatch.setattr(_import_sql, "PATIENT_ACTIVITY", later)
+    assert _unordered_creators() == ["interop.0002_external_api_export"]
 
 
 def test_every_registry_entry_names_a_concrete_leaf_model() -> None:
