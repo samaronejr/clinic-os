@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Base-to-candidate migration upgrade gate.
 #
-# Builds a disposable database on the job's claimed PostgreSQL, migrates it
-# with the *base* revision, seeds representative data through base service
-# entrypoints plus the base's populated Phase 1A fixture (byte/audit-chain
-# witnesses), migrates it forward with the candidate while staging one
-# representative synthetic row graph into every model the candidate adds
-# (each at the first migration state where it exists, through historical
-# models), then verifies data preservation, protected-field transformation,
-# FORCE RLS, tenant denial, audit integrity, grants, every staged row's
-# readback and encrypted round trip, and migration drift.
+# Two rehearsals on disposable databases of the job's claimed PostgreSQL, both
+# required for PASS. The fixture rehearsal migrates a database with the *base*
+# revision, seeds representative data through base service entrypoints,
+# migrates it forward with the candidate, then verifies exact preservation,
+# protected-field transformation, FORCE RLS, tenant denial, audit integrity,
+# grants and migration drift. The domain rehearsal seeds a second database
+# with the base's populated Phase 1A fixture (byte/audit-chain witnesses) and
+# migrates it forward while staging one representative synthetic row graph into
+# every model the candidate adds (each at the first migration state where it
+# exists, through historical models), then reads every staged row back with its
+# encrypted round trip and checks the witnesses.
 #
 # Database inputs are passed by the checked driver from its live grant:
 # POSTGRES_CONTAINER, POSTGRES_PASSWORD, the CLINIC_*_PASSWORD role secrets and
@@ -82,6 +84,9 @@ run_name=""
 run_fd=""
 run_identity=""
 wave_db_created=0
+domains_db_created=0
+domains_db=""
+domains_owner_dsn=""
 wave_db="${upgrade_db}_wave"
 wave_tree=""
 differential_stage=setup
@@ -321,6 +326,9 @@ cleanup() {
     if [ "$wave_db_created" = 1 ]; then
         psql_super -d postgres -qc "DROP DATABASE IF EXISTS $wave_db" || true
     fi
+    if [ "$domains_db_created" = 1 ]; then
+        psql_super -d postgres -qc "DROP DATABASE IF EXISTS $domains_db" || true
+    fi
     # The run-local clinic_agent password must not outlive the run: clear it
     # and prove the role holds no password, on success and on failure.
     if [ "$agent_password_generated" = 1 ]; then
@@ -523,12 +531,6 @@ export UPGRADE_SANDBOX_READ_ONLY="$sandbox_read_only"
 make_private_dir tmp tmp_dir
 make_private_dir uv-cache cache_dir
 export TMPDIR="$tmp_dir" UV_CACHE_DIR="$cache_dir"
-# Witness attachment objects, the before/after witnesses and the staged
-# domain rows stay in the private run directory with every other fixture.
-make_private_dir attachments attachment_root
-export EHR_ATTACHMENT_ROOT="$attachment_root"
-export UPGRADE_WITNESS_FILE="$secret_dir/witness-before.json"
-readonly domain_seed_file="$secret_dir/domain-seed.json"
 # Service principals authenticate as the clinic_agent login (session_user is
 # their registered identity); the stager writes their records over it, as
 # service_principal_context does. An unset password gets a run-local one.
@@ -719,12 +721,9 @@ else
     db_created=0
     upgrade_db="${upgrade_db}_retry"
     for retried in "$UPGRADE_BASE_OBSERVATION" "$UPGRADE_SEED_COUNTS" \
-        "$seed_file" "$secret_dir/seed.pending" "$secret_dir/lane-probes.json" \
-        "$UPGRADE_WITNESS_FILE" "$secret_dir/witness-probe.json"; do
+        "$seed_file" "$secret_dir/seed.pending" "$secret_dir/lane-probes.json"; do
         unlink_private_child "${retried##*/}" 1
     done
-    /usr/bin/python3 -B -I "$helpers/migration_upgrade_custody.py" \
-        empty "$attachment_root" "${run_entries[attachments]}"
     export UPGRADE_DATABASE_RECREATED=1
     create_and_migrate_base
     seed_base
@@ -732,29 +731,30 @@ fi
 differential_stage=forward_rehearsal
 base_manage shell -c 'import os,runpy; runpy.run_path(os.environ["UPGRADE_ROWS_HELPER"])["verify_seed_inventory"]()'
 
-echo "== install the envelope boundary, then issue the tenant DEK =="
-# Bases that already ship tenancy.0003 install the boundary during the
-# base migrate, and the seed already issued a DEK through the owner
-# boundary; only pre-envelope bases need the dedicated install + issue.
-if ! psql_super "$upgrade_db" -tAc \
-    "SELECT 1 FROM clinic_app.django_migrations WHERE app='tenancy' AND name LIKE '0003%'" \
-    | grep -q 1; then
-    (cd "$project_root" && sandboxed env \
-        APP_DATABASE_URL="$owner_dsn" \
-        CLINIC_DATA_MODE="synthetic" \
-        DJANGO_SETTINGS_MODULE="config.settings.base" \
-        "$checked_python" "$guard" --manage migrate tenancy 0003 --no-input)
-    # A tenant DEK must exist before the protected-field backfill can
-    # encrypt existing plaintext rows; issue it through the supported
-    # owner boundary.
-    (cd "$project_root" && UPGRADE_SANDBOX_STDIN=pipe sandboxed env \
-        APP_DATABASE_URL="$owner_dsn" \
-        CLINIC_DATA_MODE="synthetic" \
-        CLINIC_SECRET_BACKEND="synthetic-file" \
-        CLINIC_SECRET_DIR="$secret_dir" \
-        DJANGO_SETTINGS_MODULE="config.settings.base" \
-        UPGRADE_SEED_FILE="$seed_file" \
-        "$checked_python" "$guard" --manage shell <<'PYEOF'
+# Bases that already ship tenancy.0003 install the boundary during the base
+# migrate, and the seed already issued a DEK through the owner boundary; only
+# pre-envelope bases need the dedicated install + issue. Each rehearsal calls
+# this for its own database ($1) with its own owner DSN and seed file.
+install_envelope_boundary() {
+    if ! psql_super "$1" -tAc \
+        "SELECT 1 FROM clinic_app.django_migrations WHERE app='tenancy' AND name LIKE '0003%'" \
+        | grep -q 1; then
+        (cd "$project_root" && sandboxed env \
+            APP_DATABASE_URL="$owner_dsn" \
+            CLINIC_DATA_MODE="synthetic" \
+            DJANGO_SETTINGS_MODULE="config.settings.base" \
+            "$checked_python" "$guard" --manage migrate tenancy 0003 --no-input)
+        # A tenant DEK must exist before the protected-field backfill can
+        # encrypt existing plaintext rows; issue it through the supported
+        # owner boundary.
+        (cd "$project_root" && UPGRADE_SANDBOX_STDIN=pipe sandboxed env \
+            APP_DATABASE_URL="$owner_dsn" \
+            CLINIC_DATA_MODE="synthetic" \
+            CLINIC_SECRET_BACKEND="synthetic-file" \
+            CLINIC_SECRET_DIR="$secret_dir" \
+            DJANGO_SETTINGS_MODULE="config.settings.base" \
+            UPGRADE_SEED_FILE="$seed_file" \
+            "$checked_python" "$guard" --manage shell <<'PYEOF'
 import json
 import os
 from uuid import UUID
@@ -774,20 +774,110 @@ with transaction.atomic(), connection.cursor() as cursor:
 print(f"tenant DEK issued for {organization_id}: version {issued}")
 PYEOF
 )
-fi
+    fi
+}
 
-echo "== migrate forward with the candidate, staging every new domain =="
+# F6's experiment runs on its own database: stage one representative row graph
+# into every model the candidate adds, each at the first migration state where
+# it exists, on the base's populated Phase 1A tenant (the witness), then read
+# every staged row back and check that tenant's S1-S6 witnesses. The stager
+# writes while it migrates and the witness is a second tenant, so neither may
+# share the fixture database whose exact preservation the clean verification
+# proves. PASS requires both rehearsals.
+rehearse_domains() {
+    differential_stage=domain_staging
+    local domains_dir domain_attachments owner_dsn app_dsn agent_dsn
+    make_private_dir domains domains_dir
+    make_private_dir domain-attachments domain_attachments
+    domains_db="${upgrade_db}_domains"
+    owner_dsn="$(upgrade_dsn "$MIGRATION_DATABASE_URL" "$domains_db")"
+    app_dsn="$(upgrade_dsn "$APP_DATABASE_URL" "$domains_db")"
+    agent_dsn="postgresql://clinic_agent:$CLINIC_AGENT_PASSWORD@${owner_dsn#*@}"
+    domains_owner_dsn="$owner_dsn"
+    local -x LOCKS_DATABASE_URL UPGRADE_ADMIN_DATABASE_URL UPGRADE_APP_DATABASE_URL
+    LOCKS_DATABASE_URL="$(upgrade_dsn "$lock_source_dsn" "$domains_db")"
+    UPGRADE_ADMIN_DATABASE_URL="$(upgrade_dsn "$TEST_SUPERUSER_DATABASE_URL" "$domains_db")"
+    UPGRADE_APP_DATABASE_URL="$app_dsn"
+    local -x UPGRADE_BASE_OBSERVATION="$domains_dir/base.json"
+    local -x UPGRADE_SEED_COUNTS="$domains_dir/base-counts.json"
+    local -x UPGRADE_SEED_WRITES="$domains_dir/seed-writes.json"
+    local -x EHR_ATTACHMENT_ROOT="$domain_attachments"
+    local -x UPGRADE_WITNESS_FILE="$domains_dir/witness-before.json"
+    local seed_file="$domains_dir/seed.json"
+    local domain_seed_file="$domains_dir/domain-seed.json"
+    echo "== domains: create upgrade database $domains_db =="
+    psql_super -d postgres -qc "CREATE DATABASE $domains_db TEMPLATE template0"
+    domains_db_created=1
+    UPGRADE_SANDBOX_STDIN=pipe psql_super -d "$domains_db" \
+        -v database_name="$domains_db" -v app_schema="clinic_app" \
+        -f - < "$sealed_root/ops/db/bootstrap.sql"
+    echo "== domains: migrate at base revision =="
+    base_manage migrate --no-input
+    base_manage shell -c 'import os,runpy; runpy.run_path(os.environ["UPGRADE_SEED_STATE"])["observe_base"]()'
+    base_manage shell -c 'import os,runpy; runpy.run_path(os.environ["UPGRADE_ROWS_HELPER"])["capture_base_counts"]()'
+    echo "== domains: seed the base fixture and its Phase 1A witness tenant =="
+    UPGRADE_SEED_FILE="$seed_file" UPGRADE_HELPER_ROOT="$project_root" \
+        UPGRADE_SANDBOX_STDIN=pipe base_manage shell < "$helpers/migration_upgrade_seed.py"
+    echo "== domains: install the envelope boundary, then issue the tenant DEK =="
+    install_envelope_boundary "$domains_db"
+    echo "== domains: migrate forward with the candidate, staging every new domain =="
+    guard_private_tree
+    (cd "$project_root" && sandboxed env \
+        AGENT_DATABASE_URL="$agent_dsn" \
+        APP_DATABASE_URL="$owner_dsn" \
+        CLINIC_DATA_MODE="synthetic" \
+        CLINIC_SECRET_BACKEND="synthetic-file" \
+        CLINIC_SECRET_DIR="$secret_dir" \
+        DJANGO_SETTINGS_MODULE="config.settings.base" \
+        UPGRADE_SEED_FILE="$seed_file" \
+        UPGRADE_DOMAIN_SEED_FILE="$domain_seed_file" \
+        "$checked_python" "$guard" --manage shell --no-imports -c \
+            'from ops.testing.migration_upgrade_stages import main; raise SystemExit(main())')
+    # Provider MAC secrets enter the database only by COPY from the secret store.
+    guard_private_tree
+    echo "== domains: provision provider MAC secrets =="
+    (cd "$project_root" && sandboxed env \
+        APP_DATABASE_URL="$owner_dsn" \
+        CLINIC_DATA_MODE="synthetic" \
+        CLINIC_SECRET_BACKEND="synthetic-file" \
+        CLINIC_SECRET_DIR="$secret_dir" \
+        DJANGO_SETTINGS_MODULE="config.settings.base" \
+        "$checked_python" "$guard" --manage provision_comms_mac_secrets)
+    guard_private_tree
+    echo "== domains: verify staged rows and the Phase 1A witnesses =="
+    (cd "$project_root" && sandboxed env \
+        APP_DATABASE_URL="$owner_dsn" \
+        CLINIC_DATA_MODE="synthetic" \
+        CLINIC_SECRET_BACKEND="synthetic-file" \
+        CLINIC_SECRET_DIR="$secret_dir" \
+        DJANGO_SETTINGS_MODULE="config.settings.base" \
+        UPGRADE_SEED_FILE="$seed_file" \
+        UPGRADE_DOMAIN_SEED_FILE="$domain_seed_file" \
+        "$checked_python" "$guard" --manage shell --no-imports -c \
+            'import json, os; from pathlib import Path
+from ops.testing.migration_upgrade_stages import verify_stages
+from ops.testing.migration_upgrade_witness import compare_witness
+markers = json.loads(Path(os.environ["UPGRADE_SEED_FILE"]).read_text("utf-8"))
+failures = [
+    *compare_witness(markers),
+    *verify_stages(Path(os.environ["UPGRADE_DOMAIN_SEED_FILE"])),
+]
+for failure in failures:
+    print(f"upgrade-domains FAILED: {failure}")
+raise SystemExit(1 if failures else 0)')
+}
+
+echo "== install the envelope boundary, then issue the tenant DEK =="
+install_envelope_boundary "$upgrade_db"
+
+echo "== migrate forward with the candidate =="
 (cd "$project_root" && sandboxed env \
-    AGENT_DATABASE_URL="$agent_dsn" \
     APP_DATABASE_URL="$owner_dsn" \
     CLINIC_DATA_MODE="synthetic" \
     CLINIC_SECRET_BACKEND="synthetic-file" \
     CLINIC_SECRET_DIR="$secret_dir" \
     DJANGO_SETTINGS_MODULE="config.settings.base" \
-    UPGRADE_SEED_FILE="$seed_file" \
-    UPGRADE_DOMAIN_SEED_FILE="$domain_seed_file" \
-    "$checked_python" "$guard" --manage shell --no-imports -c \
-        'from ops.testing.migration_upgrade_stages import main; raise SystemExit(main())')
+    "$checked_python" "$guard" --manage migrate --no-input)
 
 # Provider MAC secrets enter the database only by COPY from the secret store.
 guard_private_tree
@@ -856,10 +946,12 @@ differential_stage=clean_forward_verification
     UPGRADE_BASE_SHA="$base_sha" \
     UPGRADE_VERIFIED_FILE="$secret_dir/verified.json" \
     UPGRADE_SEED_FILE="$seed_file" \
-    UPGRADE_DOMAIN_SEED_FILE="$domain_seed_file" \
     "$checked_python" "$guard" --manage shell \
         < "$helpers/migration_upgrade_verify.py")
 capture_attestation verified.json held_verified || { setup_detail=attestation_unreadable; exit 1; }
+
+rehearse_domains
+differential_stage=clean_forward_verification
 
 echo "== confirm no migration drift =="
 (cd "$project_root" && sandboxed env \
@@ -878,21 +970,23 @@ if [[ "$held_verdict" != "$held_verified" ]]; then
     exit 1
 fi
 # The published verdict is built from exactly these held files: none may carry
-# any form of the run's live secrets.
+# any form of either rehearsal's live secrets.
 echo "== scan published files for live secrets =="
 published=("$secret_dir/verdict.json")
 if [[ -n "$held_differential" ]]; then
     published+=("$differential_report")
 fi
-(cd "$project_root" && sandboxed env \
-    APP_DATABASE_URL="$owner_dsn" \
-    CLINIC_DATA_MODE="synthetic" \
-    CLINIC_SECRET_BACKEND="synthetic-file" \
-    CLINIC_SECRET_DIR="$secret_dir" \
-    DJANGO_SETTINGS_MODULE="config.settings.base" \
-    UPGRADE_PUBLISHED="${published[*]}" \
-    "$checked_python" "$guard" --manage shell --no-imports -c \
-        'import os, sys; sys.argv = ["migration_upgrade_leaks", *os.environ["UPGRADE_PUBLISHED"].split()]; from ops.testing.migration_upgrade_leaks import main; raise SystemExit(main())')
+for scanned_dsn in "$owner_dsn" "$domains_owner_dsn"; do
+    (cd "$project_root" && sandboxed env \
+        APP_DATABASE_URL="$scanned_dsn" \
+        CLINIC_DATA_MODE="synthetic" \
+        CLINIC_SECRET_BACKEND="synthetic-file" \
+        CLINIC_SECRET_DIR="$secret_dir" \
+        DJANGO_SETTINGS_MODULE="config.settings.base" \
+        UPGRADE_PUBLISHED="${published[*]}" \
+        "$checked_python" "$guard" --manage shell --no-imports -c \
+            'import os, sys; sys.argv = ["migration_upgrade_leaks", *os.environ["UPGRADE_PUBLISHED"].split()]; from ops.testing.migration_upgrade_leaks import main; raise SystemExit(main())')
+done
 verify_sealed_tree
 guard_private_tree
 verify_sealed_helpers

@@ -233,10 +233,11 @@ if markers["ai_present"]:
     markers["ai"] = _helper("migration_upgrade_ai_seed.py", "seed_ai")(markers)
     seeds.append("ai")
 # The populated Phase 1A fixture in a second tenant carries the S1-S6 byte
-# and audit-chain witnesses, and is the legacy graph new domains build on. A
-# gate run names its witness file; the verifier and the domain stager both
-# require the witness, so a run without it fails closed there. It is not one
-# of the base histories the seed receipt declares.
+# and audit-chain witnesses, and is the legacy graph new domains build on. Only
+# the domain rehearsal names a witness file; its verifier and stager require
+# the witness, so that rehearsal fails closed without it. The fixture
+# rehearsal seeds none, and the witness is not one of the base histories the
+# seed receipt declares.
 if os.environ.get("UPGRADE_WITNESS_FILE"):
     markers["witness"] = _helper("migration_upgrade_witness.py", "seed_witness")(
         markers
