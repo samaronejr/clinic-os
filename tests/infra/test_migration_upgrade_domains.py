@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from apps.interop.migrations import _import_sql
 from django.apps import apps
 from django.db import connection, migrations
 from django.db.migrations.loader import MigrationLoader
+from django.test import override_settings
 from ops.testing import migration_upgrade_domains as domains
 from ops.testing import migration_upgrade_stages as stages
 from ops.testing.migration_upgrade_inbox_seed import write_account_key
@@ -188,6 +190,47 @@ def test_account_keys_are_created_exclusively_and_owner_only(tmp_path: Path) -> 
     with pytest.raises(FileExistsError):
         write_account_key(store, account, "cd" * 32)
     assert not (tmp_path / "elsewhere").exists()
+
+
+def test_the_whatsapp_account_seed_stores_its_key_through_the_shared_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        domains, "write_account_key", lambda *args: written.append(args)
+    )
+
+    def unused(*_args: object) -> object:
+        message = "storing the account key reads no seeded row"
+        raise AssertionError(message)
+
+    context = domains.SeedContext(
+        organization=UUID(int=1),
+        clinic=UUID(int=2),
+        owner=UUID(int=3),
+        physician=UUID(int=4),
+        patient=UUID(int=5),
+        enrollment=UUID(int=6),
+        companion_patient=UUID(int=7),
+        companion_enrollment=UUID(int=8),
+        open_encounter=UUID(int=9),
+        live_session=UUID(int=10),
+        patient_session=UUID(int=11),
+        signed_document=UUID(int=12),
+        signed_operation=UUID(int=13),
+        now=datetime(2026, 12, 2, tzinfo=UTC),
+        seeded={},
+        legacy=unused,
+        fetch=unused,
+        call=unused,
+    )
+    with override_settings(CLINIC_SECRET_DIR=tmp_path):
+        for call in domains.DOMAIN_SEEDS["comms"]["ProviderAccount"].calls:
+            call(context)
+
+    assert written == [
+        (tmp_path, context.key("whatsapp-account"), domains.INBOUND_PROOF)
+    ]
 
 
 def test_every_registry_entry_names_a_concrete_leaf_model() -> None:
