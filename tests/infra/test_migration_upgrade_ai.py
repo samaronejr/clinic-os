@@ -1,14 +1,22 @@
 """Historical AI coverage cannot silently regress to an empty-table upgrade."""
 
+from __future__ import annotations
+
 import ast
 import inspect
+import json
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from django.apps import apps
 from django.db import migrations, models
-from ops.testing import migration_upgrade_ai_seed as seed
+from ops.testing import migration_upgrade_ai_recipe as seed
 from ops.testing import migration_upgrade_ai_verify as upgrade
+from ops.testing import migration_upgrade_rewrite_graph as rewrite_graph
+from ops.testing import migration_upgrade_verdict as publisher
+from ops.testing.migration_upgrade_verdict import completed_seeds
 
 
 def test_upgrade_requires_every_changed_model_and_sql_trigger_table() -> None:
@@ -142,10 +150,160 @@ def test_new_affected_model_requires_new_populated_seed(
 
 
 def test_present_historical_ai_schema_requires_seed_markers() -> None:
-    assert upgrade.verify_ai({"ai_present": True}) == [
+    assert upgrade.verify_ai({"ai_present": False}, required=True) == [
         "AI historical schema was present but seed markers are absent"
     ]
 
 
 def test_pre_ai_foundation_is_not_claimed_as_populated_ai_history() -> None:
-    assert upgrade.verify_ai({"ai_present": False}) == []
+    assert upgrade.verify_ai({"ai_present": False}, required=False) == []
+
+
+def test_forward_verifier_uses_read_only_receipt_reader() -> None:
+    source = inspect.getsourcefile(upgrade)
+    assert source is not None
+    entry = Path(source).with_name("migration_upgrade_verify.py")
+    imports = {
+        node.module
+        for node in ast.walk(ast.parse(entry.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ImportFrom)
+    }
+    assert "ops.testing.migration_upgrade_receipt_reader" in imports
+    assert "ops.testing.migration_upgrade_seed_state" not in imports
+
+
+def test_inbox_verifier_does_not_import_fixture_writer_or_migration_graph() -> None:
+    source = inspect.getsourcefile(upgrade)
+    assert source is not None
+    inbox = Path(source).with_name("migration_upgrade_inbox_verify.py")
+    # The behavior verifier is supplied by the F7 integration.
+    if not inbox.is_file():
+        return
+    tree = ast.parse(inbox.read_text(encoding="utf-8"))
+    imported = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module is not None
+    } | {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    assert "ops.testing.migration_upgrade_inbox_payload" in imported
+    assert all(
+        "migration_upgrade_inbox_seed" not in name and ".migrations" not in name
+        for name in imported
+    )
+    assert not any(
+        isinstance(node, ast.Name)
+        and node.id in {"MigrationLoader", "MigrationExecutor", "import_module"}
+        for node in ast.walk(tree)
+    )
+
+
+def test_ai_verifier_uses_external_coverage_without_loading_migrations(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    coverage = tmp_path / "coverage.json"
+    coverage.write_text('["ai_approval"]', encoding="utf-8")
+    monkeypatch.setenv("UPGRADE_AI_COVERAGE", str(coverage))
+    observed = []
+
+    class StopAfterCoverageError(Exception):
+        pass
+
+    def record_coverage(_tables: object, required: object = None) -> list[str]:
+        observed.append(required)
+        raise StopAfterCoverageError
+
+    def reject_graph(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("the forward verifier loaded the project migration graph")
+
+    monkeypatch.setattr(upgrade, "MigrationLoader", reject_graph)
+    monkeypatch.setattr(upgrade, "declared_ai_tables", lambda: {"ai_approval": 1})
+    monkeypatch.setattr(upgrade, "coverage_failures", record_coverage)
+    with pytest.raises(StopAfterCoverageError):
+        upgrade.verify_ai(
+            {"ai": {"retained": {}, "tables": {"ai_approval": {"count": 1}}}},
+            required=True,
+        )
+    assert observed == [["ai_approval"]]
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "failure"),
+    [
+        ("flag", True, "wrong fixture SQL default declaration"),
+        ("unused_flag", False, "unused fixture default declaration"),
+    ],
+)
+def test_declared_sql_defaults_reject_wrong_value_or_unused_column(
+    monkeypatch: pytest.MonkeyPatch, column: str, value: bool, failure: str
+) -> None:
+    key = ("identity", "0036_passkey_sessions")
+    migration = SimpleNamespace(
+        operations=[
+            migrations.AddField(
+                model_name="organization",
+                name="flag",
+                field=models.BooleanField(default=False, db_default=False),
+            )
+        ]
+    )
+    monkeypatch.setattr(
+        rewrite_graph,
+        "MigrationLoader",
+        lambda *_a, **_kw: SimpleNamespace(
+            migrated_apps={"identity"}, disk_migrations={key: migration}
+        ),
+    )
+    monkeypatch.setattr(
+        rewrite_graph,
+        "declared_defaults",
+        lambda: {key: {"identity_organization": {column: value}}},
+    )
+    with pytest.raises(RuntimeError, match=failure):
+        rewrite_graph.validate_default_declarations()
+
+
+@pytest.mark.parametrize(
+    ("histories", "seeds"),
+    [
+        ({}, ["core"]),
+        ({"ai": {"tables": {}}}, ["core", "ai"]),
+        ({"inbox": {"cases": {}}, "ai": {"tables": {}}}, ["core", "inbox", "ai"]),
+    ],
+)
+def test_verdict_records_completed_histories(
+    histories: dict[str, object], seeds: list[str]
+) -> None:
+    assert completed_seeds(histories) == seeds
+    assert completed_seeds({**histories, "seeds": seeds}) == seeds
+
+
+def test_verdict_rejects_declared_history_that_did_not_run() -> None:
+    with pytest.raises(ValueError, match="disagree with completed histories"):
+        completed_seeds({"seeds": ["core", "ai"]})
+
+
+def test_verdict_cli_preserves_verified_seed_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_path = tmp_path / "seed.json"
+    seed_path.write_text('{"ai":{"tables":{"ai_aiinvocation":{"count":14}}}}')
+    verified = tmp_path / "verified.json"
+    verified.write_text(
+        '{"schema_version":1,"result":"PASS","base_sha":"base",'
+        '"upgrade_db":"upgrade_rc_123","seeds":["core","ai"],'
+        '"database_recreated":false}'
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["verdict", str(seed_path), "base", "upgrade_rc_123", str(verified), "0"],
+    )
+    publisher.main()
+    assert json.loads((tmp_path / "verdict.json").read_text()) == json.loads(
+        verified.read_text()
+    )

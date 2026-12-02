@@ -131,6 +131,15 @@ ALLOWED = Counter(
         ("renewal/test_runtime_paths.py", "setattr with dynamic name"): 1,
         ("renewal/test_browser_runner.py", "setattr with dynamic name"): 1,
         ("renewal/browser/test_workspace.py", "setattr with dynamic target"): 1,
+        # Landlock and user-namespace probes for the rehearsal sandbox replace a
+        # stub or the policy module's kernel in a throwaway subprocess, and one of
+        # them calls the kernel through ctypes; none of them reaches the refusal
+        # guard or the request handlers. No test module or pytest plugin loads
+        # ctypes: KEK's native tripwire refuses that in a test process.
+        ("infra/landlock_emulated_kernel.py", "mutates vars()"): 1,
+        ("infra/sandbox_emulated_kernel_helper.py", "mutates vars()"): 1,
+        ("infra/sandbox_userns_escape_helper.py", "uses ctypes"): 3,
+        ("infra/sandbox_without_landlock_helper.py", "mutates vars()"): 1,
     }
 )
 

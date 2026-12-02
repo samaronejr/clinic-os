@@ -32,6 +32,13 @@ _NATIVE_PREPARATION: Final = {
         'echo "127.0.0.1 phase1a-db.qa.clinic-os.dev '
         'phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev"'
         " | sudo tee -a /etc/hosts",
+        # The upgrade rehearsal's sandbox launcher needs an unprivileged user
+        # namespace, which Ubuntu's AppArmor policy withholds by default.
+        "if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then",
+        "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
+        "if [ -e /etc/apparmor.d/bwrap-userns-restrict ]; then",
+        "sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict",
+        "fi",
     },
     "Bind task-owned evidence root": {_LINK},
     "Install PDF inspection prerequisites": {

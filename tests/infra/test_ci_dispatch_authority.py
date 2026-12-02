@@ -645,6 +645,16 @@ SHELL_SELECTION = re.compile(
 )
 
 
+# The upgrade gate's supervisor starts only sealed custody helpers: on the
+# absolute system Python in isolated mode, or read from stdin inside its
+# sandbox. It names the tools it needs in inventory loops. None is a workload;
+# every workload it starts goes through "$guard" on a checked interpreter.
+UPGRADE_SUPERVISOR = re.compile(
+    r"/usr/bin/python3 -(?:B -)?I\b|\bsandboxed python3 - "
+    r"|\bfor (?:required|sandbox_tool) in "
+)
+
+
 def _unclassified_shell_sites(path: Path, source: str) -> list[int]:
     exemptions = _exemptions()
     failures = []
@@ -664,7 +674,10 @@ def _unclassified_shell_sites(path: Path, source: str) -> list[int]:
         ):
             continue
         if path.name == "migration_upgrade.sh" and (
-            '"$guard"' in line or '"$uv_bin" --no-config sync' in line
+            '"$guard"' in line
+            or '"$uv_bin" sync --no-config' in line
+            or '"$uv_bin" --no-config python dir' in line
+            or UPGRADE_SUPERVISOR.search(line)
         ):
             continue
         if path == ROOT / "ops/container/release.sh" and line.startswith(
@@ -949,3 +962,53 @@ def test_checked_driver_has_no_raw_selection_even_in_imported_helper(
         for name, tree in mutated.items()
         if (raw := _raw_python_launches(tree))
     } == {helper: [unchecked]}
+
+
+UPGRADE_NONCE = "0123456789abcdef0123456789abcdef"
+UPGRADE_COMMIT = "c" * 40
+
+
+def _upgrade_verdict(tmp_path: Path, **changes: object) -> Path:
+    verdict = {
+        "result": "PASS",
+        "run_id": "ci-1-1",
+        "commit_sha": UPGRADE_COMMIT,
+        "run_nonce": UPGRADE_NONCE,
+        "landlock_abi": 6,
+        **changes,
+    }
+    path = tmp_path / "verdict.json"
+    path.write_text(json.dumps(verdict), encoding="utf-8")
+    return path
+
+
+def test_hosted_upgrade_accepts_only_its_own_confined_pass(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = f"migration-upgrade: run_nonce={UPGRADE_NONCE}\nmigration-upgrade: PASS\n"
+    ci_hosted_gate.require_upgrade_verdict(
+        _upgrade_verdict(tmp_path), output, "ci-1-1", UPGRADE_COMMIT
+    )
+    assert capsys.readouterr().out == "upgrade verdict: landlock_abi 6\n"
+
+
+@pytest.mark.parametrize(
+    ("changes", "announced", "message"),
+    [
+        ({"result": "FAIL"}, [UPGRADE_NONCE], "does not belong"),
+        ({"run_id": "ci-1-2"}, [UPGRADE_NONCE], "does not belong"),
+        ({"commit_sha": "d" * 40}, [UPGRADE_NONCE], "does not belong"),
+        ({}, ["f" * 32], "does not belong"),
+        ({}, [UPGRADE_NONCE, "f" * 32], "does not belong"),
+        ({"landlock_abi": 5}, [UPGRADE_NONCE], "no usable Landlock ABI"),
+        ({"landlock_abi": None}, [UPGRADE_NONCE], "no usable Landlock ABI"),
+    ],
+)
+def test_hosted_upgrade_refuses_a_verdict_it_did_not_produce(
+    tmp_path: Path, changes: dict[str, object], announced: list[str], message: str
+) -> None:
+    output = "".join(f"migration-upgrade: run_nonce={nonce}\n" for nonce in announced)
+    with pytest.raises(SystemExit, match=message):
+        ci_hosted_gate.require_upgrade_verdict(
+            _upgrade_verdict(tmp_path, **changes), output, "ci-1-1", UPGRADE_COMMIT
+        )

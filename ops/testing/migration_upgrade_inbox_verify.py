@@ -46,13 +46,13 @@ from apps.core.integration import (
     enqueue_operation,
     execute_operation,
 )
-from apps.tenancy.db import tenant_context
+from apps.tenancy.db import clear_connection_tenant_gucs, tenant_context
 from django.conf import settings
 from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test import override_settings
 from django.utils import timezone
 
-from ops.testing.migration_upgrade_inbox_seed import status_body
+from ops.testing.migration_upgrade_inbox_payload import status_body
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -645,7 +645,11 @@ def _r7_inflight(world: _World, ids: dict[str, str], failures: list[str]) -> Non
     """Forge outcomes from another session after the provider accepted."""
     message, attempt = UUID(ids["message"]), UUID(ids["a"])
     with world.owner():
-        provider = IntegrationOperation.objects.get(pk=attempt).provider
+        operation = IntegrationOperation.objects.get(pk=attempt)
+        if operation.status != "pending":
+            failures.append("r7_inflight_precondition: expected pending attempt")
+            return
+        provider = operation.provider
     adapter = integration._SEND_ADAPTERS[provider]  # noqa: SLF001
     original, calls = adapter.send, []
     accepted, release = Event(), Event()
@@ -815,6 +819,9 @@ def verify_inbox(markers: dict[str, object]) -> list[str]:
     if not isinstance(inbox, dict):
         return []
     world = _World(markers, inbox)
+    # The harness holds staff GUCs at session scope; the inbound resolver
+    # refuses any session that carries a staff actor, as production never does.
+    clear_connection_tenant_gucs()
     failures: list[str] = []
     cases = inbox["cases"]
     if set(cases) != set(_CASES):

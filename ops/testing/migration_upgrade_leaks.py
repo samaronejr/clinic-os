@@ -1,12 +1,13 @@
 """Fail the upgrade gate when a live secret value reaches a published file.
 
-``python -m ops.testing.migration_upgrade_leaks <work_root>`` runs after the
+``python -m ops.testing.migration_upgrade_leaks <published>...`` runs after the
 leaf verifier, while the upgrade database still exists. It reads every live
 secret the run holds - TOTP seeds (in ``identity_totpsecret`` and any device
 key a migration has not cleared), static recovery tokens, wrapped data keys,
 the gate KEK and the run's role passwords - and scans every file the gate
-publishes from ``work_root`` (the base checkout excepted) for each value in
-raw, hex, base64, base64url and base32 form. Any match fails the gate.
+publishes (each named file, or every file under a named directory, the base
+checkout excepted) for each value in raw, hex, base64, base64url and base32
+form. Any match fails the gate.
 """
 
 from __future__ import annotations
@@ -134,10 +135,13 @@ def published_files(work_root: Path) -> list[Path]:
 
 def main() -> int:
     """Scan the published files for the run's live secrets."""
-    work_root = Path(sys.argv[1])
+    files = [
+        found
+        for path in map(Path, sys.argv[1:])
+        for found in (published_files(path) if path.is_dir() else [path])
+    ]
     with psycopg.connect(super_dsn()) as connection:
         secrets = live_secrets(connection)
-    files = published_files(work_root)
     failures = leak_failures(files, secrets)
     for failure in failures:
         print(f"upgrade-leaks FAILED: {failure}")  # noqa: T201 - gate transcript

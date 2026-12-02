@@ -108,5 +108,11 @@ if __name__ == "__main__":
         sys.argv = ["manage.py", *sys.argv[2:]]
         sys.path.insert(0, str(Path.cwd()))
         runpy.run_path("manage.py", run_name="__main__")
+    elif sys.argv[1:2] == ["--script"] and sys.argv[2:3]:
+        # A workload script, run exactly as ``python <script> <args>`` runs it.
+        require_pidfd_at_startup()
+        sys.argv = sys.argv[2:]
+        sys.path.insert(0, str(Path(sys.argv[0]).resolve().parent))
+        runpy.run_path(sys.argv[0], run_name="__main__")
     else:
         raise SystemExit(main())

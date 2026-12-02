@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import re
+import secrets
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -81,14 +83,43 @@ async def _run_job(args: argparse.Namespace, database: DatabaseTarget) -> None:
             await _upgrade(args, database)
 
 
+_RUN_NONCE = re.compile(r"^migration-upgrade: run_nonce=([0-9a-f]{32})$", re.MULTILINE)
+_MIN_LANDLOCK_ABI = 6
+
+
+def require_upgrade_verdict(path: Path, output: str, run_id: str, commit: str) -> None:
+    """Accept only this invocation's PASS, produced under kernel confinement.
+
+    The wrapper announces one run nonce and binds its verdict to the attempt and
+    commit it was given; a stale, planted or concurrent verdict fails here.
+    """
+    verdict = json.loads(path.read_text(encoding="utf-8"))
+    if _RUN_NONCE.findall(output) != [verdict.get("run_nonce")] or (
+        verdict.get("result"),
+        verdict.get("run_id"),
+        verdict.get("commit_sha"),
+    ) != ("PASS", run_id, commit):
+        message = "upgrade verdict does not belong to this invocation"
+        raise SystemExit(message)
+    abi = verdict.get("landlock_abi")
+    if not isinstance(abi, int) or abi < _MIN_LANDLOCK_ABI:
+        message = "upgrade verdict records no usable Landlock ABI"
+        raise SystemExit(message)
+    print(f"upgrade verdict: landlock_abi {abi}")  # noqa: T201 - gate transcript
+
+
 async def _upgrade(args: argparse.Namespace, database: DatabaseTarget) -> None:
-    await _run(
+    attempt = (os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_RUN_ATTEMPT"))
+    run_id = f"ci-{attempt[0]}-{attempt[1]}" if all(attempt) else secrets.token_hex(16)
+    commit = await _run("/usr/bin/git", "rev-parse", "HEAD", capture=True)
+    output = await _run(
         "/usr/bin/bash",
         "ops/testing/migration_upgrade.sh",
         args.base_sha,
         sys.executable,
         str(args.uv),
         str(args.artifact),
+        tee=True,
         extra={
             **database.environment(),
             "POSTGRES_CONTAINER": database.container,
@@ -97,8 +128,11 @@ async def _upgrade(args: argparse.Namespace, database: DatabaseTarget) -> None:
             "CLINIC_OWNER_PASSWORD": database.owner_password,
             "CLINIC_SUPER_PASSWORD": database.super_password,
             "CLINIC_LOCK_PASSWORD": database.lock_password,
+            "UPGRADE_RUN_ID": run_id,
+            "UPGRADE_COMMIT_SHA": commit,
         },
     )
+    require_upgrade_verdict(args.artifact / "verdict.json", output, run_id, commit)
 
 
 async def _browser_shard(suites: str, artifact: Path) -> int:

@@ -25,16 +25,29 @@ BROWSER_SUITES_DIGEST = (
 
 
 async def _run(
-    *argv: str, capture: bool = False, extra: dict[str, str] | None = None
+    *argv: str,
+    capture: bool = False,
+    tee: bool = False,
+    extra: dict[str, str] | None = None,
 ) -> str:
+    """Run one child; ``tee`` streams its stdout live and also returns it."""
     process = await asyncio.create_subprocess_exec(
         *argv,
         env={**os.environ, **(extra or {})},
         start_new_session=True,
-        stdout=asyncio.subprocess.PIPE if capture else None,
+        stdout=asyncio.subprocess.PIPE if capture or tee else None,
     )
     try:
-        stdout, _ = await process.communicate()
+        if tee and process.stdout is not None:
+            chunks = []
+            while line := await process.stdout.readline():
+                sys.stdout.buffer.write(line)
+                sys.stdout.flush()
+                chunks.append(line)
+            await process.wait()
+            stdout = b"".join(chunks)
+        else:
+            stdout, _ = await process.communicate()
     except asyncio.CancelledError:
         with suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGTERM)
@@ -49,7 +62,7 @@ async def _run(
     if process.returncode:
         code = process.returncode
         raise SystemExit(code if code > 0 else 128 - code)
-    return stdout.decode().strip() if capture else ""
+    return stdout.decode().strip() if capture or tee else ""
 
 
 async def run_python(

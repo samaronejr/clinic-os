@@ -42,6 +42,23 @@ def _write(
     return reason is None
 
 
+def _first_fence(guard: str, invocation: str) -> str:
+    """Return the refusal the installed guard raises first for retained output.
+
+    Where the original-scope decision fence is installed (ai.0024), it refuses
+    every decision on pending output whose source predates consent binding
+    before the F7 invocation fence is reached; elsewhere the F7 fence refuses.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_catalog.strpos(prosrc, 'pending decision not available') > 0 "
+            "FROM pg_catalog.pg_proc WHERE oid = %s::regproc",
+            [f"clinic_app.{guard}"],
+        )
+        row = cursor.fetchone()
+    return "pending decision not available" if row and row[0] else invocation
+
+
 def retained_checks(history: Mapping[str, str], *, upgraded: bool) -> dict[str, bool]:
     """Exercise AI-01, AI-03, AI-05 and AI-07 with restored native guards."""
     results: dict[str, bool] = {}
@@ -70,7 +87,9 @@ def retained_checks(history: Mapping[str, str], *, upgraded: bool) -> dict[str, 
             "expected_revision,result_revision,result_sha256,%s,capability_snapshot,"
             "statement_timestamp() FROM clinic_app.scribe_reviewdecision WHERE id=%s",
             [history["pending_suggestion"], applied, history["review_decision"]],
-            "draft invocation permission required" if upgraded else None,
+            _first_fence("scribe_draft_guard", "draft invocation permission required")
+            if upgraded
+            else None,
         )
         results["retained_extraction_confirmation"] = _write(
             "SELECT * FROM clinic_app.ai_review_extraction(%s,%s,'confirmed',%s,%s)",
@@ -108,7 +127,9 @@ def retained_checks(history: Mapping[str, str], *, upgraded: bool) -> dict[str, 
             "revision=revision+1,"
             "decided_by_id=%s,care_action_id=%s WHERE id=%s",
             [history["physician"], history["care_action"], history["care_proposal"]],
-            "care invocation permission required" if upgraded else None,
+            _first_fence("ai_care_guard", "care invocation permission required")
+            if upgraded
+            else None,
         )
         cursor.execute(
             "SELECT set_config('app.current_user_id',%s,true)", [history["owner"]]

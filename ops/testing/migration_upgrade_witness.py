@@ -502,7 +502,7 @@ def _write_once(path: Path, value: object) -> None:
 
 def seed_witness(markers: Mapping[str, object]) -> dict[str, str]:
     """Load the base fixture and record its S1-S6 witnesses (base revision)."""
-    probe_path = Path(os.environ["UPGRADE_PRIVATE_DIR"]) / "witness-probe.json"
+    probe_path = Path(os.environ["UPGRADE_PRIVATE_RUN_DIR"]) / "witness-probe.json"
     _load_fixture(probe_path)
     probe = cast("dict[str, str]", json.loads(probe_path.read_bytes()))
     tenant = _companion(probe)
@@ -767,7 +767,7 @@ def _inventory_failures(before: JsonMap, after: JsonMap) -> list[str]:
 
 def compare_witness(markers: Mapping[str, object]) -> list[str]:
     """Candidate leaf: every S1-S6 witness must still hold."""
-    private = Path(os.environ["UPGRADE_PRIVATE_DIR"]) / "witness-probe.json"
+    private = Path(os.environ["UPGRADE_PRIVATE_RUN_DIR"]) / "witness-probe.json"
     probe = cast("dict[str, str]", _private_json(str(private)))
     before = _private_json(os.environ["UPGRADE_WITNESS_FILE"])
     after = snapshot(before)

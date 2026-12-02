@@ -41,11 +41,19 @@ jobs:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
       - name: Verify Python pidfd support
         run: uv run --locked python -m ops.testing.pidfd_preflight
+      # Ubuntu limits unprivileged user namespaces with AppArmor, and the
+      # rehearsal's sandbox launcher needs one. This runner is single-use.
       - name: Bind job-owned authority and TLS identity
         run: |
           install -d -m 0700 /tmp/opencode
           ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
           echo "127.0.0.1 phase1a-db.qa.clinic-os.dev phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev" | sudo tee -a /etc/hosts
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if [ -e /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          fi
       - name: Install PDF inspection prerequisites
         run: |
           sudo apt-get update
@@ -298,11 +306,19 @@ jobs:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
       - name: Verify Python pidfd support
         run: uv run --locked python -m ops.testing.pidfd_preflight
+      # Ubuntu limits unprivileged user namespaces with AppArmor, and the
+      # rehearsal's sandbox launcher needs one. This runner is single-use.
       - name: Bind job-owned authority and TLS identity
         run: |
           install -d -m 0700 /tmp/opencode
           ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
           echo "127.0.0.1 phase1a-db.qa.clinic-os.dev phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev" | sudo tee -a /etc/hosts
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if [ -e /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          fi
       - name: Run fresh install and upgrade verification
         env:
           CLINIC_CI_ARTIFACT: renewal-migration-upgrade
