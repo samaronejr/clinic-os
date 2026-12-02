@@ -50,11 +50,17 @@ def _wrapper_env(
         [git, "rev-parse", "HEAD"], cwd=ROOT, text=True
     ).strip()
     # The real tools a shim execs by absolute path must be reachable inside the
-    # sandbox, where only named paths exist.
+    # sandbox, where only named paths exist; so must any a caller already named
+    # (a PostgreSQL client installed outside the system paths).
     real_tools = os.pathsep.join(
-        str(Path(found).resolve().parent)
-        for found in (shutil.which("uv"), shutil.which("git"))
-        if found
+        [
+            *filter(None, [os.environ.get("UPGRADE_SANDBOX_READ_ONLY")]),
+            *(
+                str(Path(found).resolve().parent)
+                for found in (shutil.which("uv"), shutil.which("git"))
+                if found
+            ),
+        ]
     )
     return {
         **env,
@@ -237,13 +243,15 @@ def _tools(tmp_path: Path, *, missing: str = "") -> Path:
         "sha256sum",
         "grep",
         "env",
+        # The guarded migrate's child refuses without a PostgreSQL 16 client.
+        "pg_dump",
     ):
         if name == missing:
             continue
         source = SYSTEM_PYTHON if name == "python3" else shutil.which(name)
         if source is None:
-            # These tests stop before invoking Docker/uv.
-            assert name in {"docker", "uv"}
+            # These tests stop before invoking Docker, uv or a migration.
+            assert name in {"docker", "uv", "pg_dump"}
             source = "/bin/false"
         (bin_dir / name).symlink_to(source)
     if missing != "python3":
@@ -890,6 +898,7 @@ def _mid_run_shim(
     shim.unlink(missing_ok=True)
     shim.write_text(
         "#!/bin/bash\n"
+        f"{_launcher_prologue(shim.name)}"
         'RUN="$UPGRADE_PRIVATE_RUN_DIR"\n'
         'NATIVE="${UPGRADE_WAVE_H_PROBE_CASES%/*}"\n'
         'CACHE="$UV_CACHE_DIR"\n'
@@ -918,6 +927,34 @@ DIRECTORY_PLANTS = (".venv", "interpreter-v4", "simple-v19", "wheels-v6")
 # verifier and the wave writers are launched by the checked interpreter (or an
 # environment linked to it), never through uv, so the interpreter plants there.
 NATIVE_WRITERS = '"${UPGRADE_WAVE_H_PROBE_CASES##*/}" == probes.json'
+# Under the checked-driver contract every stage starts its interpreter through
+# `env` inside the sandbox, where the old `uv run` stood. sandboxed() itself
+# calls `env` on the host first, with the broker setting as its first word.
+INNER_LAUNCH = '"$1" != CELERY_BROKER_URL=*'
+MAKEMIGRATIONS = '"$*" == *"--manage makemigrations"*'
+
+
+def _launcher_prologue(tool: str) -> str:
+    """Let a stand-in for ``env`` see the environment the real tool will run with.
+
+    The stage's variables reach ``env`` as its leading NAME=VALUE arguments, which
+    the old ``uv`` stand-in only ever saw applied; apply them (skipping ``-u
+    NAME``) before the trigger and the plants read them.
+    """
+    if tool != "env":
+        return ""
+    return (
+        'args=("$@"); i=0\n'
+        "while (( i < ${#args[@]} )); do\n"
+        '    case "${args[i]}" in\n'
+        "        -u) i=$((i + 2)) ;;\n"
+        '        *=*) export "${args[i]}"; i=$((i + 1)) ;;\n'
+        "        *) break ;;\n"
+        "    esac\n"
+        "done\n"
+    )
+
+
 NATIVE_PLANTS = (
     ("native", "seed.json"),
     ("native", "ai-assertions.json"),
@@ -1115,28 +1152,30 @@ def test_the_real_seed_writer_never_reopens_the_wrappers_stdout(
     """The pinned seed writer, opening a link to its stdout, spares the host file."""
     bin_dir = _tools(tmp_path)
     options = ShimOptions(passthrough=True, writer=True)
+    trigger = f"{INNER_LAUNCH} && {NATIVE_WRITERS}"
     _mid_run_shim(
-        bin_dir / "uv", (NATIVE_WRITERS, (("native", "seed.json"),)), tmp_path, options
+        bin_dir / "env", (trigger, (("native", "seed.json"),)), tmp_path, options
     )
 
     result, host_in, host_out, prefix = _run_with_host_stdio(tmp_path, bin_dir)
 
     output = host_out.read_bytes()
     assert result.returncode != 0
-    assert b"PLANTED native/seed.json" in output, output[-3000:]
     assert host_in.read_bytes() == prefix
     assert output.startswith(prefix), output[:200]
+    assert b"PLANTED native/seed.json" in output, output[-3000:]
 
 
 @requires_postgres
 def test_a_pinned_wave_writer_run_with_the_real_uv_never_writes_a_planted_link(
     tmp_path: Path,
 ) -> None:
-    """The pinned wave-commit writers and the real uv meet the planted links."""
+    """The pinned wave writers, started by their real launcher, meet the links."""
     directory, marker, before = _foreign(tmp_path)
     bin_dir = _tools(tmp_path)
     options = ShimOptions(passthrough=True)
-    _mid_run_shim(bin_dir / "uv", (NATIVE_WRITERS, NATIVE_PLANTS), tmp_path, options)
+    trigger = f"{INNER_LAUNCH} && {NATIVE_WRITERS}"
+    _mid_run_shim(bin_dir / "env", (trigger, NATIVE_PLANTS), tmp_path, options)
 
     result = _run_wrapper(BASE, tmp_path, bin_dir=bin_dir)
 
@@ -1152,35 +1191,48 @@ def test_a_pinned_wave_writer_run_with_the_real_uv_never_writes_a_planted_link(
 
 
 # The reviewer's plant points, each driven by the real tool that opens it: the
-# census-approved interpreter link under the real makemigrations, the pinned seed
-# writer, and the pinned native verifier. Each link names a late host mount.
-# The pinned native verifier publishes with ``write_text``, which follows a link,
-# so every case here is a write through a planted link that must not land.
+# census-approved interpreter link under uv's real interpreter resolution, the
+# pinned seed writer, and the pinned native verifier. Each link names a late
+# host mount. The pinned native verifier publishes with ``write_text``, which
+# follows a link, so every case here is a write through a planted link that must
+# not land. Under the checked-driver contract the writers start through the
+# sandbox's `env`, and uv resolves interpreters through its cache only when it
+# syncs an environment, so that is where its case plants.
 LATE_MOUNT_CASES = {
     "interpreter_cache": (
-        '"$*" == *"manage.py makemigrations"*',
+        "uv",
+        '"$1" == sync',
         ("cache", "interpreter-v4", "python3"),
     ),
-    "seed_writer": (NATIVE_WRITERS, ("native", "seed.json", "target")),
+    "seed_writer": (
+        "env",
+        f"{INNER_LAUNCH} && {NATIVE_WRITERS}",
+        ("native", "seed.json", "target"),
+    ),
     "native_verifier": (
-        '"$*" == *wave_h_entry_differential.py*',
+        "env",
+        f'{INNER_LAUNCH} && "$*" == *wave_h_entry_differential.py*',
         ("native", "ai-assertions.json", "target"),
     ),
 }
 
 
 def _late_mount_shim(
-    bin_dir: Path, fifo: Path, mount_dir: Path, case: tuple[str, tuple[str, str, str]]
+    bin_dir: Path,
+    fifo: Path,
+    mount_dir: Path,
+    case: tuple[str, str, tuple[str, str, str]],
 ) -> None:
-    """Stand in for uv: announce, wait for the mount, plant, run the real uv."""
-    trigger, (base, name, kind) = case
+    """Stand in for the stage's launcher: announce, wait, plant, run the real one."""
+    tool, trigger, (base, name, kind) = case
     variable, label = PLANT_BASES[base]
-    real = shutil.which("uv")
+    real = shutil.which(tool)
     assert real is not None
-    shim = bin_dir / "uv"
+    shim = bin_dir / tool
     shim.unlink()
     shim.write_text(
         "#!/bin/bash\n"
+        f"{_launcher_prologue(tool)}"
         'RUN="$UPGRADE_PRIVATE_RUN_DIR"\n'
         # The differential's probe file is the lane's, in the run directory; the
         # native directory is where the pinned writers' environment file lives.
@@ -1471,10 +1523,10 @@ def test_a_rewrite_after_the_supervisor_read_a_file_never_reaches_the_verdict(
 
     def shims(fifo: Path) -> dict[str, str]:
         return {
-            "uv": _gate(
-                _tool("uv"),
+            "env": _gate(
+                _tool("env"),
                 fifo,
-                '"$*" == *"manage.py makemigrations"*',
+                f"{INNER_LAUNCH} && {MAKEMIGRATIONS}",
                 _rewrite_attestations(forge),
             )
         }
@@ -1535,8 +1587,8 @@ def test_an_edit_of_the_launcher_and_census_in_the_checkout_never_runs(
     )
 
     def shims(fifo: Path) -> dict[str, str]:
-        gate = _gate(_tool("uv"), fifo, '"$*" == *"manage.py makemigrations"*')
-        return {"uv": gate}
+        gate = _gate(_tool("env"), fifo, f"{INNER_LAUNCH} && {MAKEMIGRATIONS}")
+        return {"env": gate}
 
     outcome, published = _peer_run(tmp_path, shims, edit=edited)
     output = str(outcome["output"])
