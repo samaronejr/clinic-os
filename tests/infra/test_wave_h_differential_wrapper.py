@@ -1694,3 +1694,50 @@ def test_the_supervisor_runs_only_the_system_python() -> None:
     ]
 
     assert stray == []
+
+
+def _after(real: str, fifo: Path, trigger: str, action: str) -> str:
+    """A stand-in tool: at the trigger run the real one, then act and wait."""
+    return (
+        "#!/bin/bash\n"
+        f"if [[ {trigger} ]]; then\n"
+        f'    {real} "$@"\n'
+        "    rc=$?\n"
+        f"{action}"
+        "    echo MOUNT_NOW >&2\n"
+        f'    read -r -t 300 _ < "{fifo}"\n'
+        "    exit $rc\n"
+        "fi\n"
+        f'exec {real} "$@"\n'
+    )
+
+
+@requires_postgres
+def test_a_verdict_rewritten_after_its_writer_ran_never_reaches_the_verdict(
+    tmp_path: Path,
+) -> None:
+    """The published verdict is what the attestation the supervisor held allows.
+
+    The verdict writer runs to completion; then the child rewrites the verdict
+    file it left, before the supervisor reads it. Only the supervisor's
+    comparison of what it read with the attestation it already held sees this:
+    the writer's own check ran before the rewrite, and the sealed-tree check
+    admits the verdict file by name.
+    """
+
+    def shims(fifo: Path) -> dict[str, str]:
+        rewrite = _rewrite_attestations(("verdict.json",))
+        rewrite += "    echo REWROTE verdict.json >&2\n"
+        return {
+            "python3": _after(SYSTEM_PYTHON, fifo, '"$*" == *verified.json*', rewrite)
+        }
+
+    outcome, published = _peer_run(tmp_path, shims)
+
+    assert "REWROTE verdict.json" in str(outcome["output"]), (
+        f"ATTACK_DID_NOT_RUN {str(outcome['output'])[-1500:]}"
+    )
+    assert "forged" not in published, f"FORGED_PUBLISHED {published}"
+    assert outcome["seals"] == [], outcome["seals"]
+    result = json.loads(published)["result"]
+    assert result != "PASS", f"FORGED_CERTIFIED {published[-800:]}"
