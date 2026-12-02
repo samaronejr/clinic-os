@@ -85,8 +85,12 @@ def _wrapper_argv(
     not: exactly the uv a PATH lookup there would have found. A staged stand-in
     interpreter replaces this test's own as the checked Python.
     """
+    # A gate environment's pinned PATH has no uv. The real-tool runs then stop
+    # at the destination or staging checks: at or before the wrapper's only
+    # check of uv (an executable absolute path), before any uv call. A run that
+    # did reach uv would fail on /bin/false, never pass.
     uv = str(bin_dir / "uv") if bin_dir is not None else shutil.which("uv")
-    assert uv is not None
+    uv = uv or "/bin/false"
     return [
         str(ROOT / "ops/testing/migration_upgrade.sh"),
         base,
@@ -249,9 +253,24 @@ def _tools(tmp_path: Path, *, missing: str = "") -> Path:
         if name == missing:
             continue
         source = SYSTEM_PYTHON if name == "python3" else shutil.which(name)
+        if source is None and name == "uv":
+            # Setup asks uv only to list its managed interpreters (`uv python
+            # dir`) before these tests stop; a gate environment's pinned PATH
+            # has no uv, so a stand-in answers that and refuses all else.
+            managed = tmp_path / "uv-python"
+            managed.mkdir()
+            stand_in = bin_dir / name
+            stand_in.write_text(
+                "#!/bin/bash\n"
+                f'[[ "$*" == *"python dir"* ]] && {{ echo "{managed}"; exit 0; }}\n'
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            stand_in.chmod(0o700)
+            continue
         if source is None:
-            # These tests stop before invoking Docker, uv or a migration.
-            assert name in {"docker", "uv", "pg_dump"}
+            # These tests stop before invoking Docker or a migration.
+            assert name in {"docker", "pg_dump"}
             source = "/bin/false"
         (bin_dir / name).symlink_to(source)
     if missing != "python3":
