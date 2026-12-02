@@ -654,6 +654,12 @@ UPGRADE_SUPERVISOR = re.compile(
     r"/usr/bin/python3 -(?:B -)?I\b|\bsandboxed python3 - "
     r"|\bfor (?:required|sandbox_tool) in "
 )
+# The systemd-only broker probe for the opt-in census, exempted as one exact line.
+BROKER_PROBE = (
+    "python -c 'import os,redis; assert redis.Redis.from_url("
+    'os.environ["CLINIC_WORKER_GATE_BROKER_URL"],'
+    "socket_connect_timeout=3,socket_timeout=3).ping()'"
+)
 
 
 def _unclassified_shell_sites(path: Path, source: str) -> list[int]:
@@ -689,9 +695,7 @@ def _unclassified_shell_sites(path: Path, source: str) -> list[int]:
             'readonly -a ledger=("$python_bin" "$ledger_program")'
         ):
             continue  # Explicit developer lifecycle, not certified CI.
-        if path == ROOT / "ops/testing/release_broker.sh" and line.startswith(
-            "python -c 'import os,redis; assert redis.Redis.from_url("
-        ):
+        if path == ROOT / "ops/testing/release_broker.sh" and line == BROKER_PROBE:
             continue  # systemd-only broker probe for the opt-in census, not CI.
         failures.append(number)
     return failures
@@ -703,6 +707,12 @@ def test_shell_selection_inventory_and_unknown_launch_mutation() -> None:
     path = ROOT / "ops/testing/image_smoke.sh"
     source = path.read_text() + "\nuv run python manage.py migrate\n"
     assert _unclassified_shell_sites(path, source) == [len(source.splitlines())]
+    # The broker probe is exempt only as itself: anything appended is a launch.
+    path = ROOT / "ops/testing/release_broker.sh"
+    lines = path.read_text().splitlines()
+    probe = lines.index(BROKER_PROBE) + 1
+    lines[probe - 1] += " && python -m pytest"
+    assert _unclassified_shell_sites(path, "\n".join(lines)) == [probe]
 
 
 LOCAL_DRIVERS = {
