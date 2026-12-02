@@ -21,9 +21,12 @@ import json
 from dataclasses import dataclass, field, replace
 from datetime import date, time, timedelta
 from hashlib import sha256
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 from uuid import UUID, uuid4, uuid5
 
+from apps.comms.inbox_inbound import secret_name
+from django.conf import settings
 from django.db.models import F
 from django.db.models.expressions import RawSQL
 
@@ -105,9 +108,11 @@ class Seed:
     state, each with its own ``updates``; ``prepare`` moves earlier rows through
     product transitions before the model's rows (a staff opt-in the guard
     checks); ``calls`` then invokes the product resolver functions whose own
-    inserts write the model's rows; ``adopt`` names why the model's rows come
-    from such a call or from the creating migration's backfill, which the stage
-    records instead of inserting; ``after`` names same-stage models whose rows a
+    inserts write the model's rows, or places the synthetic adapter
+    configuration a row relies on (an account's key in the secret store);
+    ``adopt`` names why the model's rows come from such a call or from the
+    creating migration's backfill, which the stage records instead of
+    inserting; ``after`` names same-stage models whose rows a
     value refers to without a foreign key, so they load first; ``updates``
     moves the rows through their product transitions in order, each as the
     row's recorded writer and its model's load role (``_actor`` and ``_role``
@@ -409,8 +414,23 @@ def _final_encounter(c: SeedContext) -> object:
 
 
 # The WhatsApp provider proves each inbound delivery with this synthetic
-# secret; its account stores only the SHA-256.
-INBOUND_PROOF: Final = "synthetic-upgrade-inbound-proof"
+# secret; its account stores only the SHA-256. It is hex, like every adapter
+# key, because comms.0019 copies its bytes from the secret store as the
+# account's MAC secret (apps/comms/mac_secrets.py).
+INBOUND_PROOF: Final = sha256(b"synthetic-upgrade-inbound-proof").hexdigest()
+
+
+def _store_inbound_proof(c: SeedContext) -> None:
+    """Keep the WhatsApp account's key in the run's secret store, owner-only.
+
+    Its adapter reads the key there, as the inbox seed's accounts do, and
+    provision_comms_mac_secrets copies it into the database after comms.0019.
+    """
+    path = Path(str(settings.CLINIC_SECRET_DIR)) / (
+        f"{secret_name(c.key('whatsapp-account'))}.secret"
+    )
+    path.write_text(INBOUND_PROOF)
+    path.chmod(0o600)
 
 
 def _ai_call(purpose: str, name: str, method: str) -> tuple[tuple[str, Seed], ...]:
@@ -2552,10 +2572,12 @@ WORKFLOWS: Final[dict[str, Seed]] = {
 }
 
 COMMS: Final[dict[str, Seed]] = {
-    # The clinic's WhatsApp account, bound to its messaging-ingest principal.
+    # The clinic's WhatsApp account, bound to its messaging-ingest principal;
+    # its key sits in the run's secret store (_store_inbound_proof).
     "ProviderAccount": Seed(
         lambda c: (
             {
+                "id": c.key("whatsapp-account"),
                 "channel": "whatsapp",
                 "provider": "whatsapp-cloud-v1",
                 "external_account_id": "synthetic-account",
@@ -2578,6 +2600,7 @@ COMMS: Final[dict[str, Seed]] = {
                 ),
             ),
         ),
+        calls=(_store_inbound_proof,),
     ),
     # A portal care thread and a separate WhatsApp marketing thread.
     "Conversation": Seed(
