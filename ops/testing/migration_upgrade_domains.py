@@ -101,8 +101,10 @@ class Seed:
     records instead of inserting; ``after`` names same-stage models whose rows a
     value refers to without a foreign key, so they load first; ``updates``
     moves the rows through their product transitions in order, each as the
-    row's recorded writer, and re-records them; ``settings`` sets request GUCs
-    from the row's columns or literals, as the writing request would.
+    row's recorded writer and its model's load role (``_actor`` and ``_role``
+    name another where the product uses one), and re-records them;
+    ``settings`` sets request GUCs from the row's columns or literals, as the
+    writing request would.
 
     No trigger is ever disabled: every row is written in an initial state and
     moved only through legal transitions, so each guard runs. To seed a model
@@ -4814,7 +4816,29 @@ INTEROP: Final[dict[str, Seed]] = {
         ),
     ),
     "OrganizationExportPart": Seed(
-        _rows({"part": 1, "sha256": DIGEST, "size_bytes": 1, "data": b"synthetic"})
+        _rows({"part": 1, "sha256": DIGEST, "size_bytes": 1, "data": b"synthetic"}),
+        # The build stores its part, then the worker finishes the export as the
+        # runtime role, whose grant its build columns are. No build is in flight
+        # at an upgrade: no supported entry ledger holds this table before the
+        # migrate that creates it, and writes stay gated until that migrate
+        # completes, so interop.0007's in-progress refusal never meets one.
+        updates=(
+            (
+                "interop.OrganizationExport",
+                lambda c: (
+                    c.ref("interop.OrganizationExport"),
+                    {
+                        "_role": "clinic_app",
+                        "state": "ready",
+                        "revision": F("revision") + 1,
+                        "part_count": 1,
+                        "archive_bytes": 1,
+                        "archive_sha256": DIGEST,
+                        "manifest_sha256": DIGEST,
+                    },
+                ),
+            ),
+        ),
     ),
     "RndsSubmission": Seed(
         _rows(

@@ -501,9 +501,13 @@ class Stager:
         names = [field.attname for field in model._meta.concrete_fields]
         seed = _seed_for(label)
         # A transition is made by the row's own writer, unless the product
-        # reserves it for another actor (an appointment's practitioner).
+        # reserves it for another actor (an appointment's practitioner), and as
+        # the model's load role, unless the product makes it as another write
+        # role (an export's build columns are the runtime role's, while only
+        # resolvers insert the export).
         changes = dict(changes)
         named = changes.pop("_actor", None)
+        load_role = str(changes.pop("_role", LOAD_ROLES.get(label, "")))
         writer = (
             str(named)
             if named
@@ -517,7 +521,7 @@ class Stager:
             )
         )
         actor = self._actor(writer)
-        with _scope(self.organization, actor, LOAD_ROLES.get(label, "")) as cursor:
+        with _scope(self.organization, actor, load_role) as cursor:
             for name, column in seed.settings if seed else ():
                 if column.startswith("="):
                     value: object = column[1:]
@@ -531,7 +535,7 @@ class Stager:
                 cursor.execute(
                     "SELECT pg_catalog.set_config(%s, %s, true)", [name, str(value)]
                 )
-            role = LOAD_ROLES.get(label, "") or OWNER_ROLE
+            role = load_role or OWNER_ROLE
             columns = sorted(model._meta.get_field(name).column for name in changes)
             if model._base_manager.filter(pk=key).update(**changes) != 1:
                 message = f"{label} transition matched no seeded row"
