@@ -960,7 +960,14 @@ differential_stage=clean_forward_verification
         < "$helpers/migration_upgrade_verify.py")
 capture_attestation verified.json held_verified || { setup_detail=attestation_unreadable; exit 1; }
 
-rehearse_domains
+if [ -n "$differential" ]; then
+    # The opt-in Wave H differential starts from a Wave G base (UAS-F7's wrapper
+    # cases); F6's domain rehearsal is defined for the gate's own base, which
+    # the CI gate always rehearses, never with the differential.
+    echo "== domains: not rehearsed in the opt-in Wave H differential =="
+else
+    rehearse_domains
+fi
 differential_stage=clean_forward_verification
 
 echo "== confirm no migration drift =="
@@ -986,7 +993,8 @@ published=("$secret_dir/verdict.json")
 if [[ -n "$held_differential" ]]; then
     published+=("$differential_report")
 fi
-for scanned_dsn in "$owner_dsn" "$domains_owner_dsn"; do
+# The domain rehearsal's database, whenever that rehearsal ran.
+for scanned_dsn in "$owner_dsn" ${domains_owner_dsn:+"$domains_owner_dsn"}; do
     (cd "$project_root" && sandboxed env \
         APP_DATABASE_URL="$scanned_dsn" \
         CLINIC_DATA_MODE="synthetic" \
