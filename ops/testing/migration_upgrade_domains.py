@@ -79,10 +79,12 @@ class SeedContext:
 
     @property
     def past(self) -> datetime:
-        """A day before the stage time: a past date in every clinic timezone.
+        """A day before the stage time, for dates a guard keeps out of the future.
 
         The stage time is UTC; a clinic west of UTC is still on the previous
         date for part of each day, so its guards refuse ``now``'s date there.
+        ``past.date()`` is never after the clinic's local date for any offset
+        from UTC-12 to UTC+14; in the far west it can be that date itself.
         """
         return self.now - timedelta(days=1)
 
