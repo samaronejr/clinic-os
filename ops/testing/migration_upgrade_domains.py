@@ -73,6 +73,15 @@ class SeedContext:
         """A month after the stage time."""
         return self.now + timedelta(days=30)
 
+    @property
+    def past(self) -> datetime:
+        """A day before the stage time: a past date in every clinic timezone.
+
+        The stage time is UTC; a clinic west of UTC is still on the previous
+        date for part of each day, so its guards refuse ``now``'s date there.
+        """
+        return self.now - timedelta(days=1)
+
     def ref(self, label: str, index: int = 0, /, **filters: object) -> object:
         """Primary key of a seeded new-domain row, else of a base row."""
         rows = self.seeded.get(label)
@@ -4386,8 +4395,8 @@ INVENTORY: Final[dict[str, Seed]] = {
     "Calibration": Seed(
         lambda c: (
             {
-                "performed_on": c.now.date(),
-                "due_on": (c.now + timedelta(days=365)).date(),
+                "performed_on": c.past.date(),
+                "due_on": (c.past + timedelta(days=365)).date(),
                 "outcome": "passed",
             },
         )
@@ -4395,8 +4404,8 @@ INVENTORY: Final[dict[str, Seed]] = {
     "Maintenance": Seed(
         lambda c: (
             {
-                "performed_on": c.now.date(),
-                "due_on": (c.now + timedelta(days=180)).date(),
+                "performed_on": c.past.date(),
+                "due_on": (c.past + timedelta(days=180)).date(),
                 "outcome": "completed",
             },
         )
