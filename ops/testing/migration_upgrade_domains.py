@@ -25,10 +25,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 from uuid import UUID, uuid4, uuid5
 
-from apps.comms.inbox_inbound import secret_name
 from django.conf import settings
 from django.db.models import F
 from django.db.models.expressions import RawSQL
+
+from ops.testing.migration_upgrade_inbox_seed import write_account_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -428,11 +429,9 @@ def _store_inbound_proof(c: SeedContext) -> None:
     Its adapter reads the key there, as the inbox seed's accounts do, and
     provision_comms_mac_secrets copies it into the database after comms.0019.
     """
-    path = Path(str(settings.CLINIC_SECRET_DIR)) / (
-        f"{secret_name(c.key('whatsapp-account'))}.secret"
+    write_account_key(
+        Path(str(settings.CLINIC_SECRET_DIR)), c.key("whatsapp-account"), INBOUND_PROOF
     )
-    path.write_text(INBOUND_PROOF)
-    path.chmod(0o600)
 
 
 def _ai_call(purpose: str, name: str, method: str) -> tuple[tuple[str, Seed], ...]:

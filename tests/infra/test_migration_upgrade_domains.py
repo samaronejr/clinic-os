@@ -16,6 +16,7 @@ from django.db import connection, migrations
 from django.db.migrations.loader import MigrationLoader
 from ops.testing import migration_upgrade_domains as domains
 from ops.testing import migration_upgrade_stages as stages
+from ops.testing.migration_upgrade_inbox_seed import write_account_key
 from ops.testing.migration_upgrade_witness import super_dsn
 from psycopg import sql
 
@@ -173,6 +174,23 @@ def test_ordering_covers_patient_activity_relations(
     )
     monkeypatch.setattr(_import_sql, "PATIENT_ACTIVITY", later)
     assert _unordered_creators() == ["interop.0002_external_api_export"]
+
+
+def test_account_keys_are_created_exclusively_and_owner_only(tmp_path: Path) -> None:
+    account = UUID("50000000-0000-4000-8000-000000000020")
+    store = tmp_path / "secrets"
+    store.mkdir(mode=0o700)
+    write_account_key(store, account, "ab" * 32)
+    (path,) = store.iterdir()
+    assert (path.stat().st_mode & 0o777, path.read_text()) == (0o600, "ab" * 32)
+    # Neither a second writer nor a planted link is adopted.
+    with pytest.raises(FileExistsError):
+        write_account_key(store, account, "cd" * 32)
+    path.unlink()
+    path.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(FileExistsError):
+        write_account_key(store, account, "cd" * 32)
+    assert not (tmp_path / "elsewhere").exists()
 
 
 def test_every_registry_entry_names_a_concrete_leaf_model() -> None:

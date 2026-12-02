@@ -370,11 +370,9 @@ class _Seed:
                     ).hexdigest(),
                 )
                 self.accounts[channel] = account.pk
+        directory = _private_inbox_directory()
         for channel, account_id in self.accounts.items():
-            path = _private_inbox_directory() / f"{secret_name(account_id)}.secret"
-            with path.open("x", encoding="utf-8") as output:
-                os.fchmod(output.fileno(), 0o600)
-                output.write(self.keys[channel])
+            write_account_key(directory, account_id, self.keys[channel])
 
     def receive(self, channel: str, body: bytes) -> None:
         signature = sign(secret=bytes.fromhex(self.keys[channel]), body=body)
@@ -532,6 +530,21 @@ class _History:
             "base_state": str(self.seed.staff(base_state)),
             **{label: str(op.pk) for label, op in self.labels.items()},
         }
+
+
+def write_account_key(directory: Path, account_id: UUID, key: str) -> None:
+    """Create one account's signing key in the secret store, owner-only.
+
+    Exclusive and 0600 from creation, like the tenant KEK writer: a
+    preexisting or linked pathname is never adopted or briefly exposed.
+    """
+    descriptor = os.open(
+        directory / f"{secret_name(account_id)}.secret",
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+        0o600,
+    )
+    with os.fdopen(descriptor, "w", encoding="ascii") as output:
+        output.write(key)
 
 
 def _private_inbox_directory() -> Path:
