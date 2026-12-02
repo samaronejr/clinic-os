@@ -22,7 +22,10 @@ from psycopg import sql
 from infra.upgrade_base_support import upgrade_base_nodes
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
+
+    from django.db.migrations.operations.base import Operation
 
 Node = tuple[str, str]
 
@@ -86,14 +89,17 @@ def test_every_model_new_since_the_upgrade_base_has_a_seed() -> None:
 def _creators(loader: MigrationLoader, app: str, model: str) -> list[Node]:
     """Migrations whose state operations create ``app.model``."""
 
-    def creates(operations: object) -> bool:
-        for operation in cast("list[object]", operations):
-            if (
+    def creates(operations: Sequence[Operation]) -> bool:
+        # Only these operations carry state operations of their own.
+        nested = (migrations.SeparateDatabaseAndState, migrations.RunSQL)
+        return any(
+            (
                 isinstance(operation, migrations.CreateModel)
                 and operation.name_lower == model
-            ) or creates(getattr(operation, "state_operations", [])):
-                return True
-        return False
+            )
+            or (isinstance(operation, nested) and creates(operation.state_operations))
+            for operation in operations
+        )
 
     return sorted(
         key
@@ -119,7 +125,9 @@ def _unordered_creators() -> list[str]:
     unordered = set()
     for table in sorted(_resolver_relations()):
         app, model = tables[table]._meta.label_lower.split(".")
-        (creator,) = _creators(loader, app, model)
+        creators = _creators(loader, app, model)
+        assert len(creators) == 1, f"{table}: one creating migration, not {creators}"
+        (creator,) = creators
         if creator not in before:
             unordered.add(".".join(creator))
     return sorted(unordered)
@@ -140,7 +148,8 @@ def test_rollback_resolver_relations_precede_the_import_schema() -> None:
         "intake_patientdemographics",
         "intake_patientidentifier",
     } <= relations
-    assert _unordered_creators() == []
+    unordered = _unordered_creators()
+    assert not unordered, f"interop.0001 does not follow their creators: {unordered}"
 
 
 def test_ordering_names_a_creator_whose_dependency_is_removed(
