@@ -6,7 +6,6 @@ import json
 from copy import deepcopy
 from functools import partial
 from gettext import GNUTranslations
-from importlib import import_module
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -39,6 +38,8 @@ from ai.evaluation_support import (
 from ai.test_rollout import approve_stage
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from rbac_fixtures import RbacGraph
 
 
@@ -101,30 +102,76 @@ def test_evaluation_scores_the_recorded_ocr_against_its_reviewed_source(
     assert replay()["automatic_failures"] == 12
 
 
+# Each case patches its parser through a literal dotted target, so the refusal
+# guard's static scan resolves every patched name (no name built at run time).
 @pytest.mark.parametrize(
-    ("purpose", "module", "entry"),
+    ("purpose", "refuse"),
     [
-        (Purpose.SCRIBE_ASR, "apps.scribe.asr", "parse_batch"),
-        (Purpose.SCRIBE_DRAFT, "apps.scribe.draft_contracts", "parse_suggestions"),
-        (Purpose.EXTRACTION, "apps.ai.extraction_contracts", "parse_proposals"),
-        (Purpose.BRIEF, "apps.ai.brief_contracts", "validate_reply"),
-        (
-            Purpose.DECISION_SUPPORT,
-            "apps.ai.decision_contracts",
-            "validate_decision_reply",
+        pytest.param(
+            Purpose.SCRIBE_ASR,
+            lambda mp, refused: mp.setattr("apps.scribe.asr.parse_batch", refused),
+            id="scribe_asr-apps.scribe.asr-parse_batch",
         ),
-        (Purpose.CARE_COORDINATION, "apps.ai.care_contracts", "validate_reply"),
-        (Purpose.REVENUE_CYCLE, "apps.ai.revenue_contracts", "validate_reply"),
-        (Purpose.ANALYST, "apps.analytics.analyst_contracts", "validate_reply"),
+        pytest.param(
+            Purpose.SCRIBE_DRAFT,
+            lambda mp, refused: mp.setattr(
+                "apps.scribe.draft_contracts.parse_suggestions", refused
+            ),
+            id="scribe_draft-apps.scribe.draft_contracts-parse_suggestions",
+        ),
+        pytest.param(
+            Purpose.EXTRACTION,
+            lambda mp, refused: mp.setattr(
+                "apps.ai.extraction_contracts.parse_proposals", refused
+            ),
+            id="extraction-apps.ai.extraction_contracts-parse_proposals",
+        ),
+        pytest.param(
+            Purpose.BRIEF,
+            lambda mp, refused: mp.setattr(
+                "apps.ai.brief_contracts.validate_reply", refused
+            ),
+            id="brief-apps.ai.brief_contracts-validate_reply",
+        ),
+        pytest.param(
+            Purpose.DECISION_SUPPORT,
+            lambda mp, refused: mp.setattr(
+                "apps.ai.decision_contracts.validate_decision_reply", refused
+            ),
+            id="decision_support-apps.ai.decision_contracts-validate_decision_reply",
+        ),
+        pytest.param(
+            Purpose.CARE_COORDINATION,
+            lambda mp, refused: mp.setattr(
+                "apps.ai.care_contracts.validate_reply", refused
+            ),
+            id="care_coordination-apps.ai.care_contracts-validate_reply",
+        ),
+        pytest.param(
+            Purpose.REVENUE_CYCLE,
+            lambda mp, refused: mp.setattr(
+                "apps.ai.revenue_contracts.validate_reply", refused
+            ),
+            id="revenue_cycle-apps.ai.revenue_contracts-validate_reply",
+        ),
+        pytest.param(
+            Purpose.ANALYST,
+            lambda mp, refused: mp.setattr(
+                "apps.analytics.analyst_contracts.validate_reply", refused
+            ),
+            id="analyst-apps.analytics.analyst_contracts-validate_reply",
+        ),
     ],
 )
 def test_production_parser_refusal_is_an_observed_automatic_failure(
-    purpose: Purpose, module: str, entry: str, monkeypatch: pytest.MonkeyPatch
+    purpose: Purpose,
+    refuse: Callable[[pytest.MonkeyPatch, Callable[..., None]], None],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def refused(*args: object, **kwargs: object) -> None:
         raise GatewayInputError
 
-    monkeypatch.setattr(import_module(module), entry, refused)
+    refuse(monkeypatch, refused)
     report = evaluate(
         capability=PURPOSE_CAPABILITIES[purpose.value],
         purpose=purpose,
