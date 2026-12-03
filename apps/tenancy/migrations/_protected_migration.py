@@ -343,7 +343,13 @@ class OpenTableBackfill(migrations.RunSQL):
     registry, and the clock census decodes ``sql`` at every call site. Every
     statement goes through the schema editor, so ``sqlmigrate`` collects the
     toggles instead of running them.
+
+    The operation opens no transaction or connection itself. It is ``atomic``,
+    so Django's ``Migration.apply`` runs it in one transaction inside the
+    non-atomic migrations that use it, as it does for an atomic RunPython.
     """
+
+    atomic = True
 
     def __init__(self, *, tables: tuple[str, ...], sql: str) -> None:
         """Bind the backfill statement and the tables it opens."""
@@ -361,17 +367,16 @@ class OpenTableBackfill(migrations.RunSQL):
         from_state: ProjectState,
         to_state: ProjectState,
     ) -> None:
-        """Run the statement between the table toggles, in one transaction."""
+        """Run the statement between the table toggles."""
         alias = schema_editor.connection.alias
         if not router.allow_migrate(alias, app_label, **self.hints):
             return
-        with transaction.atomic(using=alias):
-            schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
-            for table in self.tables:
-                _open_table(schema_editor, table)
-            super().database_forwards(app_label, schema_editor, from_state, to_state)
-            for table in self.tables:
-                _close_table(schema_editor, table)
+        schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        for table in self.tables:
+            _open_table(schema_editor, table)
+        super().database_forwards(app_label, schema_editor, from_state, to_state)
+        for table in self.tables:
+            _close_table(schema_editor, table)
 
 
 def require_backfill_complete(
