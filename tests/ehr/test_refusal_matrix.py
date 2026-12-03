@@ -238,6 +238,9 @@ SCRIPT_TARGETS = {
 THIRD_PARTY_SCRIPTS = "vendor/"
 URL_TAG = re.compile(r"\{%\s*url\s+'(?P<name>[^']+)'(?P<args>[^%]*)%\}")
 URL_VARIABLE = re.compile(r"\{\{\s*(?P<name>\w+)\s*\}\}")
+# A literal fragment after a target stays in the browser; the form still posts
+# to the target's route.
+FRAGMENT = re.compile(r"#[A-Za-z][\w-]*\Z")
 SPECIMEN_TARGET = re.compile(
     r"\{%\s*if specimen\s*%\}#\{%\s*else\s*%\}"
     r"(?P<live>.+)\{%\s*endif\s*%\}"
@@ -439,6 +442,7 @@ def target_views(target: str) -> set[object]:
     """Resolve literal targets and the patient banner's finite registry."""
     if match := SPECIMEN_TARGET.fullmatch(target):
         target = match["live"]
+    target = FRAGMENT.sub("", target)
     if target == DEVICE_ACTION_TARGET:
         # The shared device component is included with staff_url for physicians.
         return {
