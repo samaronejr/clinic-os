@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ops.testing.ci_process import close_gate_environment, gate_signals
+from ops.testing.ci_process import close_gate_environment, gate_signals, pinned_uv
 from ops.testing.pidfd_preflight import (
     group_signal_api,
     require_pidfd_at_startup,
@@ -161,8 +161,14 @@ async def prepare_database(
 async def run_quality(
     database: DatabaseTarget,
     *pytest_options: str,
+    uv: Path,
 ) -> None:
-    """Run lint, types, protected pytest phases, and dependency audit."""
+    """Run lint, types, protected pytest phases, and dependency audit.
+
+    ``uv`` is the verified pinned uv (``ci_process.pinned_uv``). Only the pytest
+    stage receives it, as ``UV``: the posture handoff's ``make db-posture``
+    runs ``$(UV)``. No stage gains an executable search path.
+    """
     from ops.testing.ci_database_dispatch import verify_live  # noqa: PLC0415
 
     await run_python("ruff", "check", ".", workload=True)
@@ -172,12 +178,16 @@ async def run_quality(
     await run_python(
         "ops.testing.ci_pytest",
         *pytest_options,
-        extra={**database.environment(), "CELERY_BROKER_URL": "memory://"},
+        extra={
+            **database.environment(),
+            "CELERY_BROKER_URL": "memory://",
+            "UV": str(uv),
+        },
     )
     await run_python("pip_audit", "--local", workload=True)
 
 
-async def _quality(workers: str) -> None:
+async def _quality(workers: str, uv: Path) -> None:
     from ops.testing.ci_database_dispatch import (  # noqa: PLC0415
         leased,
         local_target,
@@ -200,7 +210,7 @@ async def _quality(workers: str) -> None:
         database = leased(lease, repository, target)
         await prepare_database(database, initialize_main=False, posture=True)
         await run_quality(
-            database, "--workers", workers, "--work-root", str(work / "pytest")
+            database, "--workers", workers, "--work-root", str(work / "pytest"), uv=uv
         )
     await _image()
     await _browser()
@@ -215,6 +225,7 @@ def main() -> None:
     gates.add_parser("image")
     quality = gates.add_parser("quality")
     quality.add_argument("--workers", required=True)
+    quality.add_argument("--uv", type=Path)
     args = parser.parse_args()
     with gate_signals():
         if args.gate == "browser":
@@ -222,7 +233,9 @@ def main() -> None:
         elif args.gate == "image":
             asyncio.run(_image())
         else:
-            asyncio.run(_quality(args.workers))
+            # Verified before any lease, database or workload is started.
+            uv = pinned_uv(args.uv)
+            asyncio.run(_quality(args.workers, uv))
 
 
 if __name__ == "__main__":

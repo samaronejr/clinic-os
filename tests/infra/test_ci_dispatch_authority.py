@@ -465,7 +465,8 @@ def test_hosted_jobs_prepare_only_their_grant_before_any_workload(
         assert initialize_main
         calls.append(("prepare", database, posture))
 
-    async def quality(database: DatabaseTarget, *_: str) -> None:
+    async def quality(database: DatabaseTarget, *_: str, uv: Path) -> None:
+        assert uv == tmp_path / "verified-uv"
         calls.append(("quality", database, None))
 
     async def contracts(database: DatabaseTarget) -> None:
@@ -487,7 +488,11 @@ def test_hosted_jobs_prepare_only_their_grant_before_any_workload(
     monkeypatch.setattr(ci_hosted_gate, "run_python", python)
     monkeypatch.setattr(ci_hosted_gate, "_upgrade", upgrade)
     arguments = argparse.Namespace(
-        job=job, shard="1", database_lease=tmp_path / "lease", artifact=tmp_path
+        job=job,
+        shard="1",
+        database_lease=tmp_path / "lease",
+        artifact=tmp_path,
+        uv=tmp_path / "verified-uv",
     )
     asyncio.run(ci_hosted_gate._run_job(arguments, target))
     assert calls == [("prepare", target, posture), (next_step, target, None)]

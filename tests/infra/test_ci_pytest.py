@@ -45,7 +45,7 @@ DRIVER = (
     "uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate "
     'test "$RUNNER_TEMP/python-shard" '
     '--database-lease "$RUNNER_TEMP/quality-lease.json" '
-    '--shard "${{ matrix.shard }}"'
+    '--shard "${{ matrix.shard }}" --uv "$(command -v uv)"'
 )
 # Cross-check only: the guard derives its set from pg_class.relisshared.
 EXPECTED_SHARED = {
@@ -871,6 +871,7 @@ def test_hosted_job_make_ci_and_runner_run_the_shared_driver(
     assert "-m pytest" not in recipe
     local_calls: list[tuple[str, ...]] = []
     local_environment: dict[str, str] = {}
+    uv_stages: list[tuple[str, ...]] = []
 
     async def local_run(
         *argv: str, capture: bool = False, extra: dict[str, str] | None = None
@@ -878,6 +879,8 @@ def test_hosted_job_make_ci_and_runner_run_the_shared_driver(
         local_calls.append(argv)
         if extra is not None:
             local_environment.update(extra)
+            if "UV" in extra:
+                uv_stages.append(argv)
         return "1" * 40 if capture else ""
 
     captured: list[list[str]] = []
@@ -914,17 +917,28 @@ def test_hosted_job_make_ci_and_runner_run_the_shared_driver(
     monkeypatch.setattr(ci_database_dispatch, "verify_live", lambda _: None)
     monkeypatch.setenv("DJANGO_SETTINGS_MODULE", "config.settings.dev")
     asyncio.run(
-        ci_local.run_quality(target, "--workers", "4", "--work-root", str(tmp_path))
+        ci_local.run_quality(
+            target,
+            "--workers",
+            "4",
+            "--work-root",
+            str(tmp_path),
+            uv=tmp_path / "verified-uv",
+        )
     )
-    assert (
-        sys.executable,
-        "-m",
-        "ops.testing.ci_pytest",
-        "--workers",
-        "4",
-        "--work-root",
-        str(tmp_path),
-    ) in local_calls
+    # Only the pytest stage, whose posture handoff runs make, receives uv.
+    assert uv_stages == [
+        (
+            sys.executable,
+            "-m",
+            "ops.testing.ci_pytest",
+            "--workers",
+            "4",
+            "--work-root",
+            str(tmp_path),
+        )
+    ]
+    assert local_environment["UV"] == str(tmp_path / "verified-uv")
     assert local_environment["DJANGO_SETTINGS_MODULE"] == "config.settings.test"
     assert local_environment["APP_DATABASE_URL"] == target.app_dsn
     assert all(call[0] == sys.executable for call in local_calls)

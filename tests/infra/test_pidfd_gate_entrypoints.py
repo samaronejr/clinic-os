@@ -232,7 +232,7 @@ GATE_RECIPE = re.compile(
     r"\$\(UV\) run (?:--frozen --no-sync --no-env-file python -m "
     r"ops\.testing\.ci_local (?:browser|image)|--locked --all-groups python -m "
     r"ops\.testing\.ci_local quality "
-    r'--workers "\$\(CI_PYTEST_WORKERS\)")'
+    r'--workers "\$\(CI_PYTEST_WORKERS\)" --uv "\$\$\(command -v \$\(UV\)\)")'
 )
 WORKLOAD = re.compile(r"\bpytest\b|\bops(?:\.testing\.|/testing/)")
 

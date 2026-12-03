@@ -113,14 +113,21 @@ def workflow_dispatches(
     return sites, failures
 
 
+# The jobs that run uv take it as the gate's explicit --uv input.
+_UV_ARGUMENT: Final = ' --uv "$(command -v uv)"'
+_FIXED_SUFFIXES: Final = {
+    "migration-upgrade": ' --base-sha "$(git merge-base origin/main HEAD)"'
+    + _UV_ARGUMENT,
+    "test": _UV_ARGUMENT,
+}
+
+
 def _valid_arguments(job: str, step: dict[str, object], args: str) -> bool:
-    if job == "migration-upgrade":
-        upgrade_args = (
-            ' --base-sha "$(git merge-base origin/main HEAD)" --uv "$(command -v uv)"'
-        )
-        if not args.endswith(upgrade_args):
+    suffix = _FIXED_SUFFIXES.get(job)
+    if suffix is not None:
+        if not args.endswith(suffix):
             return False
-        args = args.removesuffix(upgrade_args)
+        args = args.removesuffix(suffix)
     return (
         "if" not in step
         and not _SHELL_CONTROL.search(args)

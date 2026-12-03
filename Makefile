@@ -242,4 +242,4 @@ current-source-snapshot:
 			"$${@}"
 
 ci:
-	$(UV) run --locked --all-groups python -m ops.testing.ci_local quality --workers "$(CI_PYTEST_WORKERS)"
+	$(UV) run --locked --all-groups python -m ops.testing.ci_local quality --workers "$(CI_PYTEST_WORKERS)" --uv "$$(command -v $(UV))"

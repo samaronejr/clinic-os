@@ -52,6 +52,13 @@ uv run python manage.py makemigrations --check --dry-run
 The Python driver refuses an unsupported interpreter before gate work. A Make
 exit status under `-i` is not evidence that the gate passed.
 
+The gate also takes `uv` as an explicit input: `make ci` passes the uv that
+runs it (`--uv`), and the driver refuses any binary but the release that
+`.github/workflows/ci.yml` installs (version and SHA-256 pinned in
+`ops/testing/ci_process.py`). Only the test stage receives it, for the
+posture handoff's `make db-posture`; no gate process finds a tool on your
+`PATH`.
+
 `make ci` owns the locked sync, database bootstrap/migration/posture, Ruff,
 format, strict mypy, full test/coverage, and dependency-audit gates. It creates
 and releases a PostgreSQL instance for this invocation, using a private lease

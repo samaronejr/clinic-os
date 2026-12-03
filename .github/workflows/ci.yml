@@ -65,7 +65,7 @@ jobs:
         env:
           CLINIC_CI_ARTIFACT: renewal-python-py${{ matrix.python-version }}-shard-${{ matrix.shard }}
           CLINIC_PDF_TOOLS: required
-        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate test "$RUNNER_TEMP/python-shard" --database-lease "$RUNNER_TEMP/quality-lease.json" --shard "${{ matrix.shard }}"
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate test "$RUNNER_TEMP/python-shard" --database-lease "$RUNNER_TEMP/quality-lease.json" --shard "${{ matrix.shard }}" --uv "$(command -v uv)"
       - name: Publish Python shard evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

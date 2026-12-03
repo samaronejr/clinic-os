@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ops.testing.ci_local import _run, prepare_database, run_python, run_quality
-from ops.testing.ci_process import close_gate_environment, gate_signals
+from ops.testing.ci_process import close_gate_environment, gate_signals, pinned_uv
 from ops.testing.pidfd_preflight import require_pidfd_at_startup, write_hosted_record
 
 if TYPE_CHECKING:
@@ -64,6 +64,7 @@ async def _run_job(args: argparse.Namespace, database: DatabaseTarget) -> None:
                 args.shard,
                 "--artifact-root",
                 str(args.artifact),
+                uv=args.uv,
             )
         case "contracts":
             await _contracts(database)
@@ -246,13 +247,13 @@ def main() -> int:
         parser.error("database lease must not already exist")
     if args.job == "test" and args.shard is None:
         parser.error("test requires --shard")
-    if args.job == "migration-upgrade" and (
-        not re.fullmatch(r"[0-9a-f]{40}", args.base_sha or "")
-        or args.uv is None
-        or not args.uv.is_absolute()
-        or not args.uv.is_file()
+    if args.job == "migration-upgrade" and not re.fullmatch(
+        r"[0-9a-f]{40}", args.base_sha or ""
     ):
-        parser.error("migration-upgrade requires a full --base-sha and absolute --uv")
+        parser.error("migration-upgrade requires a full --base-sha")
+    if args.job in {"test", "migration-upgrade"}:
+        # Verified before any record, lease or workload is started.
+        args.uv = pinned_uv(args.uv)
     if args.job != "test":
         write_hosted_record(args.artifact, args.job, capabilities)
     with gate_signals():
