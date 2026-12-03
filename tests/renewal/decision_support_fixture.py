@@ -17,6 +17,7 @@ from apps.ai.decision_policy import GATE_CAPABILITIES
 from apps.ai.policy import organization_policy
 from apps.consent.services import record_ai_disclosure
 from apps.core.integration import execute_operation
+from apps.ehr.chart_sources import chart_enrollment
 from apps.ehr.models import Encounter
 from apps.identity.clinic_configuration import latest_configuration
 from apps.identity.models import (
@@ -38,6 +39,7 @@ from apps.tenancy.db import tenant_context
 from django.db import connection, transaction
 from django.utils import timezone
 
+from ai.chart_consent_support import ConsentActors, choose_ai
 from ai.support import model
 from identity.permission_support import owner_context
 from patient_service_support import runtime_role
@@ -158,7 +160,7 @@ def main() -> None:
     """Use the runner's fixture connection, assuming clinic_app before any work."""
     mode = sys.argv[1]
     if mode == "seed":
-        actor, physician, clinic, organization, encounter = (
+        actor, physician, clinic, organization, encounter, inviter = (
             UUID(item) for item in sys.argv[2:]
         )
         seed(
@@ -168,6 +170,12 @@ def main() -> None:
             organization=organization,
             encounter=encounter,
         )
+        # The disclosure is not consent: chart AI also needs the patient's own
+        # AI-assistance choice (current_ai_acceptance), recorded here as the
+        # chart-brief fixture records it.
+        with runtime_role(), tenant_context(physician, organization):
+            enrollment = chart_enrollment(clinic_id=clinic, encounter_id=encounter)
+        choose_ai(ConsentActors(organization, clinic, actor, inviter), enrollment)
         status = "seeded"
     elif mode in {"execute", "fabricate"}:
         original = SyntheticProvider.complete

@@ -369,6 +369,7 @@ def test_decision_support_native_opt_in_sources_refusal_and_fabricated_citation(
                 staff["clinic_a"],
                 staff["organization"],
                 encounter,
+                staff["receptionist_id"],
             )["status"]
             == "seeded"
         )
