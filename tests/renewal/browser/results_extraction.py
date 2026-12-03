@@ -32,7 +32,7 @@ SENTINEL = "SINTETICO-EXTRACTION-INJECTION"
 
 
 def fixture(
-    staff: dict[str, str], action: str, *, job_id: str = ""
+    staff: dict[str, str], action: str, *, job_id: str = "", **extra: str
 ) -> dict[str, object]:
     environment = {
         **os.environ,
@@ -63,7 +63,7 @@ def fixture(
         ],
         input=json.dumps(
             {key: staff[key] for key in ("organization", "clinic_a", "physician_a_id")}
-            | {"action": action, "job_id": job_id, "sentinel": SENTINEL}
+            | {"action": action, "job_id": job_id, "sentinel": SENTINEL, **extra}
         ),
         env=environment,
         check=False,
@@ -172,6 +172,14 @@ def test_document_extraction_five_values_unreadable_and_injection(
     staff = availability_staff
     fixture(staff, "configure")
     identity = seed_result_patient(staff, "2041-06-13" if javascript else "2041-06-12")
+    # Where an earlier flow of the run published AI-assistance terms,
+    # extraction needs this patient's acceptance of the current version.
+    fixture(
+        staff,
+        "accept-ai",
+        enrollment=identity["enrollment"],
+        inviter=staff["receptionist_id"],
+    )
     _sign_in_physician(renewal_page, renewal_base_url, staff)
     browser = renewal_page.context.browser
     assert browser is not None

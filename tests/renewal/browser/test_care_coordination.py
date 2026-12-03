@@ -183,7 +183,9 @@ def _submit_with_keyboard(page: Page, button: Locator) -> None:
 
 def _requested(page: Page, staff: dict[str, str], base: str, text: str) -> str:
     """The physician asks for suggestions; the worker runs the synthetic model."""
-    plan = fixture(staff, "plan", text=text)["plan_id"]
+    plan = fixture(staff, "plan", text=text, inviter=staff["receptionist_id"])[
+        "plan_id"
+    ]
     response = goto_settled(page, _url(staff, base))
     assert response is not None
     assert response.status == OK

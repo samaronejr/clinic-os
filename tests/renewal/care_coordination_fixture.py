@@ -63,6 +63,7 @@ from ai.support import model
 from identity.permission_support import owner_context
 from otp_test_support import get_totp_device
 from patient_service_support import runtime_role
+from renewal.ai_choice_fixture import accept_current_ai
 
 BUDGET = 10_000_000
 
@@ -158,7 +159,9 @@ def _verified(physician: UUID) -> HttpRequest:
     return request
 
 
-def plan(*, organization: UUID, clinic: UUID, physician: UUID, text: str) -> UUID:
+def plan(
+    *, organization: UUID, clinic: UUID, physician: UUID, inviter: UUID, text: str
+) -> UUID:
     """One finalized note of the physician whose plan section is ``text``."""
     now = timezone.now()
     with owner_context(organization):
@@ -207,6 +210,14 @@ def plan(*, organization: UUID, clinic: UUID, physician: UUID, text: str) -> UUI
             unscheduled_reason="documentation_only",
         )
         template = SpecialtyTemplate.objects.filter(clinic_id=clinic).latest("version")
+    # Where an earlier flow published AI-assistance terms, the suggestions
+    # this plan requests need the new patient's acceptance.
+    accept_current_ai(
+        organization=organization,
+        clinic=clinic,
+        inviter=inviter,
+        enrollment=enrollment.pk,
+    )
     request = _verified(physician)
     with runtime_role(), tenant_context(physician, organization):
         draft = create_draft(
@@ -306,6 +317,7 @@ def main() -> None:
                     organization=organization,
                     clinic=clinic,
                     physician=UUID(data["physician_a_id"]),
+                    inviter=UUID(data["inviter"]),
                     text=data["text"],
                 )
             )
