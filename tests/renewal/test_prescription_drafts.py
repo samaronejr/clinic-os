@@ -487,6 +487,9 @@ def test_database_binding_rls_and_terminal_discard(rbac_graph: RbacGraph) -> Non
                     "signed_digest",
                     "failure_reason",
                     "completed_at",
+                    # The worker's dispatch boundary; the signature guard
+                    # admits only prepared and not yet started -> started.
+                    "dispatch_started",
                 )
             } | {("prescription_medicationfavorite", "active")} | {
                 ("prescription_prescriptiondocumentrelease", column)
