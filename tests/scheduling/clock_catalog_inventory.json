@@ -668,13 +668,18 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "default:comms_integrationoperation.kind",
       "default:comms_integrationoperation.payload_digest",
+      "index:comms_operation_send_permit_uniq",
       "policy:comms_integrationoperation.tenant_isolation",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -2074,6 +2079,7 @@
       "constraint:comms_message.comms_message_template_id_98fbc003_fk_comms_templateversion_id",
       "policy:comms_message.tenant_isolation",
       "trigger:comms_message.comms_message_guard",
+      "trigger:comms_message.comms_message_projection_guard",
       "trigger:comms_message.crm_neutral_marketing",
       "trigger:comms_message.subscription_message_usage"
     ]
@@ -2122,6 +2128,7 @@
       "constraint:comms_message.comms_message_template_id_98fbc003_fk_comms_templateversion_id",
       "policy:comms_message.tenant_isolation",
       "trigger:comms_message.comms_message_guard",
+      "trigger:comms_message.comms_message_projection_guard",
       "trigger:comms_message.crm_neutral_marketing",
       "trigger:comms_message.subscription_message_usage"
     ]
@@ -3471,6 +3478,37 @@
       "function:pg_catalog.int84ge(bigint, integer)"
     ]
   },
+  "constraint:billing_transferconfirmation.billing_transferconfirmation_book_id_fkey": {
+    "direct": {},
+    "via": [
+      "constraint:billing_journalbook.billing_journalbook_clinic_id_17e93038_fk_identity_clinic_id",
+      "constraint:billing_journalbook.billing_journalbook_organization_id_ed78cc7d_fk_identity_",
+      "policy:billing_journalbook.billing_journal_scope",
+      "trigger:billing_journalbook.billing_journal_guard",
+      "trigger:billing_journalbook.billing_seed_chart"
+    ]
+  },
+  "constraint:billing_transferconfirmation.billing_transferconfirmation_entry_id_fkey": {
+    "direct": {},
+    "via": [
+      "constraint:billing_journalentry.billing_journalentry_book_id_8d1abd34_fk_billing_journalbook_id",
+      "constraint:billing_journalentry.billing_journalentry_organization_id_07c00cd0_fk_identity_",
+      "policy:billing_journalentry.billing_journal_scope",
+      "trigger:billing_journalentry.billing_entry_balanced",
+      "trigger:billing_journalentry.billing_journal_guard"
+    ]
+  },
+  "constraint:billing_transferconfirmation.billing_transferconfirmation_organization_id_fkey": {
+    "direct": {},
+    "via": [
+      "constraint:identity_organization.identity_organization_status",
+      "constraint:identity_organization.identity_pending_capture_protected",
+      "policy:identity_organization.active_organization_runtime",
+      "policy:identity_organization.tenant_isolation",
+      "trigger:identity_organization.pending_organization_guard",
+      "trigger:identity_organization.subscription_organization_created"
+    ]
+  },
   "constraint:comms_appointmentreminder.comms_appointmentrem_appointment_id_99e0768f_fk_schedulin": {
     "direct": {},
     "via": [
@@ -3537,13 +3575,18 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "default:comms_integrationoperation.kind",
       "default:comms_integrationoperation.payload_digest",
+      "index:comms_operation_send_permit_uniq",
       "policy:comms_integrationoperation.tenant_isolation",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -3689,6 +3732,66 @@
       "function:pg_catalog.int4ge(integer, integer)"
     ]
   },
+  "constraint:comms_inboundevent.comms_inbound_attempt_status": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.texteq(text, text)"
+    ]
+  },
+  "constraint:comms_inboundevent.comms_inbound_event_kind": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.texteq(text, text)"
+    ]
+  },
+  "constraint:comms_inboundevent.comms_inboundevent_operation_id_c3a35011_fk_comms_int": {
+    "direct": {},
+    "via": [
+      "constraint:comms_integrationoperation.comms_integrationope_actor_id_2efcba8f_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationope_clinic_id_abf522e0_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
+      "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
+      "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
+      "constraint:comms_integrationoperation.comms_operation_kind_contract",
+      "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
+      "constraint:comms_integrationoperation.comms_operation_status_check",
+      "default:comms_integrationoperation.kind",
+      "default:comms_integrationoperation.payload_digest",
+      "index:comms_operation_send_permit_uniq",
+      "policy:comms_integrationoperation.tenant_isolation",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
+      "trigger:comms_integrationoperation.identity_reset_delivered_clock",
+      "trigger:comms_integrationoperation.interop_rnds_undelivered",
+      "trigger:comms_integrationoperation.interop_webhook_backoff",
+      "trigger:comms_integrationoperation.workflows_release_outcome"
+    ]
+  },
+  "constraint:comms_inboundevent.comms_inboundevent_organization_id_d1684a97_fk_identity_": {
+    "direct": {},
+    "via": [
+      "constraint:identity_organization.identity_organization_status",
+      "constraint:identity_organization.identity_pending_capture_protected",
+      "policy:identity_organization.active_organization_runtime",
+      "policy:identity_organization.tenant_isolation",
+      "trigger:identity_organization.pending_organization_guard",
+      "trigger:identity_organization.subscription_organization_created"
+    ]
+  },
+  "constraint:comms_inboundevent.comms_inboundevent_provider_account_id_32461cc7_fk_comms_pro": {
+    "direct": {},
+    "via": [
+      "constraint:comms_provideraccount.comms_account_contract",
+      "constraint:comms_provideraccount.comms_provideraccoun_organization_id_33b6926f_fk_identity_",
+      "constraint:comms_provideraccount.comms_provideraccoun_principal_id_4ff7b33d_fk_identity_",
+      "constraint:comms_provideraccount.comms_provideraccount_clinic_id_56c8c1b8_fk_identity_clinic_id",
+      "constraint:comms_provideraccount.comms_provideraccount_org_clinic_fk",
+      "policy:comms_provideraccount.tenant_isolation"
+    ]
+  },
   "constraint:comms_integrationoperation.comms_integrationope_actor_id_2efcba8f_fk_identity_": {
     "direct": {},
     "via": [
@@ -3728,6 +3831,12 @@
       "function:pg_catalog.int24ge(smallint, integer)"
     ]
   },
+  "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.texteq(text, text)"
+    ]
+  },
   "constraint:comms_integrationoperation.comms_operation_attempts_bounded": {
     "direct": {},
     "via": [
@@ -3747,6 +3856,18 @@
       "constraint:identity_clinic.identity_clinic_organization_id_f645cafc_fk_identity_",
       "constraint:identity_clinic.identity_clinic_timezone_nonblank",
       "policy:identity_clinic.tenant_isolation"
+    ]
+  },
+  "constraint:comms_integrationoperation.comms_operation_send_permit_check": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.texteq(text, text)"
+    ]
+  },
+  "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.texteq(text, text)"
     ]
   },
   "constraint:comms_integrationoperation.comms_operation_status_check": {
@@ -3860,6 +3981,20 @@
       "policy:identity_clinic.tenant_isolation"
     ]
   },
+  "constraint:comms_providermacsecret.comms_providermacsecret_secret_check": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.int4ge(integer, integer)",
+      "function:pg_catalog.length(bit)",
+      "function:pg_catalog.length(bytea)",
+      "function:pg_catalog.length(bytea, name)",
+      "function:pg_catalog.length(character)",
+      "function:pg_catalog.length(lseg)",
+      "function:pg_catalog.length(path)",
+      "function:pg_catalog.length(text)",
+      "function:pg_catalog.length(tsvector)"
+    ]
+  },
   "constraint:comms_suggestedreply.comms_suggestedreply_conversation_id_d8f05a2a_fk_comms_con": {
     "direct": {},
     "via": [
@@ -3897,6 +4032,7 @@
       "constraint:comms_message.comms_message_template_id_98fbc003_fk_comms_templateversion_id",
       "policy:comms_message.tenant_isolation",
       "trigger:comms_message.comms_message_guard",
+      "trigger:comms_message.comms_message_projection_guard",
       "trigger:comms_message.crm_neutral_marketing",
       "trigger:comms_message.subscription_message_usage"
     ]
@@ -3922,6 +4058,7 @@
       "constraint:comms_message.comms_message_template_id_98fbc003_fk_comms_templateversion_id",
       "policy:comms_message.tenant_isolation",
       "trigger:comms_message.comms_message_guard",
+      "trigger:comms_message.comms_message_projection_guard",
       "trigger:comms_message.crm_neutral_marketing",
       "trigger:comms_message.subscription_message_usage"
     ]
@@ -5391,13 +5528,18 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "default:comms_integrationoperation.kind",
       "default:comms_integrationoperation.payload_digest",
+      "index:comms_operation_send_permit_uniq",
       "policy:comms_integrationoperation.tenant_isolation",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -10731,6 +10873,12 @@
       "function:pg_catalog.texteq(text, text)"
     ]
   },
+  "constraint:prescription_signatureoperation.prescription_signature_sequence_assigned": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.int84gt(bigint, integer)"
+    ]
+  },
   "constraint:prescription_signatureoperation.prescription_signature_signed_digest": {
     "direct": {},
     "via": [
@@ -12916,13 +13064,18 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "default:comms_integrationoperation.kind",
       "default:comms_integrationoperation.payload_digest",
+      "index:comms_operation_send_permit_uniq",
       "policy:comms_integrationoperation.tenant_isolation",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -13817,13 +13970,18 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "default:comms_integrationoperation.kind",
       "default:comms_integrationoperation.payload_digest",
+      "index:comms_operation_send_permit_uniq",
       "policy:comms_integrationoperation.tenant_isolation",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -14805,6 +14963,7 @@
       "constraint:comms_message.comms_message_template_id_98fbc003_fk_comms_templateversion_id",
       "policy:comms_message.tenant_isolation",
       "trigger:comms_message.comms_message_guard",
+      "trigger:comms_message.comms_message_projection_guard",
       "trigger:comms_message.crm_neutral_marketing",
       "trigger:comms_message.subscription_message_usage"
     ]
@@ -15339,13 +15498,18 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "default:comms_integrationoperation.kind",
       "default:comms_integrationoperation.payload_digest",
+      "index:comms_operation_send_permit_uniq",
       "policy:comms_integrationoperation.tenant_isolation",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -15410,6 +15574,12 @@
       "function:pg_catalog.int24ge(smallint, integer)"
     ]
   },
+  "default:comms_inboundevent.delivery_state": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.varchar(character varying, integer, boolean)"
+    ]
+  },
   "default:comms_integrationoperation.kind": {
     "direct": {},
     "via": [
@@ -15421,6 +15591,12 @@
     "via": [
       "function:pg_catalog.varchar(character varying, integer, boolean)"
     ]
+  },
+  "default:comms_providermacsecret.created_at": {
+    "direct": {
+      "pg_catalog.statement_timestamp()": 1
+    },
+    "via": []
   },
   "default:ehr_discarded_content.archived_at": {
     "direct": {
@@ -15444,6 +15620,12 @@
     "direct": {},
     "via": [
       "function:pg_catalog.int2(integer)"
+    ]
+  },
+  "default:prescription_signatureoperation.attempt_sequence": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.int8(integer)"
     ]
   },
   "default:scheduling_appointment.authorization_reference": {
@@ -16319,7 +16501,7 @@
     "direct": {
       "pg_catalog.interval_pl_timestamptz(interval, timestamp with time zone)": 1,
       "pg_catalog.statement_timestamp()": 3,
-      "pg_catalog.timestamptz_mi_interval(timestamp with time zone, interval)": 8,
+      "pg_catalog.timestamptz_mi_interval(timestamp with time zone, interval)": 10,
       "pg_catalog.timestamptz_pl_interval(timestamp with time zone, interval)": 1
     },
     "via": [
@@ -17018,6 +17200,7 @@
       "function:pg_catalog.to_jsonb(anyelement)",
       "policy:comms_message.tenant_isolation",
       "trigger:comms_message.comms_message_guard",
+      "trigger:comms_message.comms_message_projection_guard",
       "trigger:comms_message.crm_neutral_marketing",
       "trigger:comms_message.subscription_message_usage"
     ]
@@ -17155,9 +17338,12 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "default:comms_integrationoperation.kind",
       "default:comms_integrationoperation.payload_digest",
@@ -17210,6 +17396,7 @@
       "function:pg_catalog.to_jsonb(anyelement)",
       "function:pg_catalog.version()",
       "index:ai_configuration_primary_uniq",
+      "index:comms_operation_send_permit_uniq",
       "policy:ai_aiartifact.ai_artifact_user",
       "policy:ai_aiartifact.ai_owner",
       "policy:ai_aiartifact.pending_output_read",
@@ -17230,6 +17417,7 @@
       "trigger:ai_modelconfiguration.agent_send_mutation",
       "trigger:ai_modelconfiguration.ai_eval_model_gate",
       "trigger:ai_modelconfiguration.ai_model_guard",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -18972,6 +19160,7 @@
       "trigger:billing_invoiceterms.billing_journal_guard",
       "trigger:billing_journalsettlement.billing_journal_guard",
       "trigger:billing_practitionerpayoutrule.billing_journal_guard",
+      "trigger:billing_refund.billing_bind_transfer",
       "trigger:billing_refund.billing_journal_guard",
       "trigger:billing_settlement.billing_settlement_guard",
       "trigger:billing_settlement.billing_settlement_receipt",
@@ -19027,6 +19216,19 @@
       "trigger:billing_invoiceterms.billing_journal_guard",
       "trigger:billing_settlementallocation.billing_allocation_paid",
       "trigger:billing_settlementallocation.billing_journal_guard"
+    ]
+  },
+  "function:clinic_app.billing_bind_transfer()": {
+    "direct": {},
+    "via": [
+      "constraint:billing_journalentry.billing_journalentry_book_id_8d1abd34_fk_billing_journalbook_id",
+      "constraint:billing_journalentry.billing_journalentry_organization_id_07c00cd0_fk_identity_",
+      "constraint:billing_transferconfirmation.billing_transferconfirmation_book_id_fkey",
+      "constraint:billing_transferconfirmation.billing_transferconfirmation_entry_id_fkey",
+      "constraint:billing_transferconfirmation.billing_transferconfirmation_organization_id_fkey",
+      "policy:billing_journalentry.billing_journal_scope",
+      "trigger:billing_journalentry.billing_entry_balanced",
+      "trigger:billing_journalentry.billing_journal_guard"
     ]
   },
   "function:clinic_app.billing_book_access(uuid, text)": {
@@ -19116,7 +19318,9 @@
       "trigger:billing_journalline.billing_entry_balanced",
       "trigger:billing_journalline.billing_journal_guard",
       "trigger:billing_journalsettlement.billing_journal_guard",
+      "trigger:billing_payout.billing_bind_transfer",
       "trigger:billing_payout.billing_journal_guard",
+      "trigger:billing_refund.billing_bind_transfer",
       "trigger:billing_refund.billing_journal_guard"
     ]
   },
@@ -19686,6 +19890,7 @@
       "trigger:billing_journalentry.billing_journal_guard",
       "trigger:billing_journalline.billing_entry_balanced",
       "trigger:billing_journalline.billing_journal_guard",
+      "trigger:billing_payout.billing_bind_transfer",
       "trigger:billing_payout.billing_journal_guard"
     ]
   },
@@ -19840,6 +20045,7 @@
       "trigger:billing_journalline.billing_journal_guard",
       "trigger:billing_journalsettlement.billing_journal_guard",
       "trigger:billing_practitionerpayoutrule.billing_journal_guard",
+      "trigger:billing_refund.billing_bind_transfer",
       "trigger:billing_refund.billing_journal_guard",
       "trigger:billing_settlementallocation.billing_allocation_paid",
       "trigger:billing_settlementallocation.billing_journal_guard"
@@ -19885,6 +20091,7 @@
       "trigger:billing_account.billing_journal_guard",
       "trigger:billing_journalline.billing_entry_balanced",
       "trigger:billing_journalline.billing_journal_guard",
+      "trigger:billing_refund.billing_bind_transfer",
       "trigger:billing_refund.billing_journal_guard",
       "trigger:billing_settlementallocation.billing_allocation_paid",
       "trigger:billing_settlementallocation.billing_journal_guard"
@@ -20071,6 +20278,40 @@
       "trigger:billing_invoice.zz_intake_survivor_binding"
     ]
   },
+  "function:clinic_app.comms_attempt_refuted(comms_integrationoperation)": {
+    "direct": {},
+    "via": [
+      "constraint:comms_inboundevent.comms_inbound_attempt_status",
+      "constraint:comms_inboundevent.comms_inbound_event_kind",
+      "constraint:comms_inboundevent.comms_inboundevent_operation_id_c3a35011_fk_comms_int",
+      "constraint:comms_inboundevent.comms_inboundevent_organization_id_d1684a97_fk_identity_",
+      "constraint:comms_inboundevent.comms_inboundevent_provider_account_id_32461cc7_fk_comms_pro",
+      "constraint:comms_integrationoperation.comms_integrationope_actor_id_2efcba8f_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationope_clinic_id_abf522e0_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
+      "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
+      "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
+      "constraint:comms_integrationoperation.comms_operation_kind_contract",
+      "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
+      "constraint:comms_integrationoperation.comms_operation_status_check",
+      "default:comms_inboundevent.delivery_state",
+      "default:comms_integrationoperation.kind",
+      "default:comms_integrationoperation.payload_digest",
+      "index:comms_operation_send_permit_uniq",
+      "policy:comms_inboundevent.tenant_isolation",
+      "policy:comms_integrationoperation.tenant_isolation",
+      "trigger:comms_inboundevent.comms_status_attempt_guard",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
+      "trigger:comms_integrationoperation.identity_reset_delivered_clock",
+      "trigger:comms_integrationoperation.interop_rnds_undelivered",
+      "trigger:comms_integrationoperation.interop_webhook_backoff",
+      "trigger:comms_integrationoperation.workflows_release_outcome"
+    ]
+  },
   "function:clinic_app.comms_conversation_guard_v1()": {
     "direct": {},
     "via": [
@@ -20090,15 +20331,91 @@
       "constraint:identity_serviceprincipal.identity_serviceprin_clinic_id_806c6da3_fk_identity_",
       "constraint:identity_serviceprincipal.identity_serviceprin_organization_id_7b3141a5_fk_identity_",
       "constraint:identity_serviceprincipal.identity_serviceprincipal_grant_set_version_check",
-      "function:clinic_app.digest(bytea, text)",
-      "function:clinic_app.digest(text, text)",
+      "function:clinic_app.comms_mac_ok(uuid, text, text)",
       "function:pg_catalog.current_setting(text)",
       "function:pg_catalog.current_setting(text, boolean)",
-      "function:pg_catalog.encode(bytea, text)",
+      "function:pg_catalog.pg_current_xact_id()",
       "policy:comms_provideraccount.tenant_isolation",
       "policy:identity_serviceprincipal.principal_provision",
       "trigger:identity_serviceprincipal.agent_send_mutation",
       "trigger:identity_serviceprincipal.principal_immutable"
+    ]
+  },
+  "function:clinic_app.comms_mac_ok(uuid, text, text)": {
+    "direct": {
+      "unanalysed-plpgsql:unanalysed-for-source": 1
+    },
+    "via": [
+      "constraint:comms_providermacsecret.comms_providermacsecret_secret_check",
+      "default:comms_providermacsecret.created_at",
+      "function:clinic_app.hmac(bytea, bytea, text)",
+      "function:clinic_app.hmac(text, text, text)",
+      "function:pg_catalog.convert_to(text, name)",
+      "function:pg_catalog.decode(text, text)",
+      "function:pg_catalog.get_byte(bytea, integer)"
+    ]
+  },
+  "function:clinic_app.comms_message_attempt_guard()": {
+    "direct": {
+      "pg_catalog.interval_pl_timestamptz(interval, timestamp with time zone)": 1,
+      "pg_catalog.timestamptz_pl_interval(timestamp with time zone, interval)": 1
+    },
+    "via": [
+      "constraint:comms_integrationoperation.comms_integrationope_actor_id_2efcba8f_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationope_clinic_id_abf522e0_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
+      "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
+      "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
+      "constraint:comms_integrationoperation.comms_operation_kind_contract",
+      "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
+      "constraint:comms_integrationoperation.comms_operation_status_check",
+      "constraint:comms_message.comms_message_contract",
+      "constraint:comms_message.comms_message_conversation_id_2ee130cc_fk_comms_conversation_id",
+      "constraint:comms_message.comms_message_organization_id_9225a8d5_fk_identity_",
+      "constraint:comms_message.comms_message_sent_by_id_797314ec_fk_identity_user_id",
+      "constraint:comms_message.comms_message_template_id_98fbc003_fk_comms_templateversion_id",
+      "default:comms_integrationoperation.kind",
+      "default:comms_integrationoperation.payload_digest",
+      "function:clinic_app.comms_attempt_refuted(comms_integrationoperation)",
+      "function:pg_catalog.current_user()",
+      "function:pg_catalog.max(anyarray)",
+      "function:pg_catalog.max(anyenum)",
+      "function:pg_catalog.max(bigint)",
+      "function:pg_catalog.max(character)",
+      "function:pg_catalog.max(date)",
+      "function:pg_catalog.max(double precision)",
+      "function:pg_catalog.max(inet)",
+      "function:pg_catalog.max(integer)",
+      "function:pg_catalog.max(interval)",
+      "function:pg_catalog.max(money)",
+      "function:pg_catalog.max(numeric)",
+      "function:pg_catalog.max(oid)",
+      "function:pg_catalog.max(pg_lsn)",
+      "function:pg_catalog.max(real)",
+      "function:pg_catalog.max(smallint)",
+      "function:pg_catalog.max(text)",
+      "function:pg_catalog.max(tid)",
+      "function:pg_catalog.max(time with time zone)",
+      "function:pg_catalog.max(time without time zone)",
+      "function:pg_catalog.max(timestamp with time zone)",
+      "function:pg_catalog.max(timestamp without time zone)",
+      "function:pg_catalog.max(xid8)",
+      "index:comms_operation_send_permit_uniq",
+      "policy:comms_integrationoperation.tenant_isolation",
+      "policy:comms_message.tenant_isolation",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
+      "trigger:comms_integrationoperation.identity_reset_delivered_clock",
+      "trigger:comms_integrationoperation.interop_rnds_undelivered",
+      "trigger:comms_integrationoperation.interop_webhook_backoff",
+      "trigger:comms_integrationoperation.workflows_release_outcome",
+      "trigger:comms_message.comms_message_guard",
+      "trigger:comms_message.comms_message_projection_guard",
+      "trigger:comms_message.crm_neutral_marketing",
+      "trigger:comms_message.subscription_message_usage"
     ]
   },
   "function:clinic_app.comms_message_guard_v1()": {
@@ -20189,6 +20506,27 @@
       "trigger:comms_templateversion.comms_template_guard"
     ]
   },
+  "function:clinic_app.comms_message_projection_guard()": {
+    "direct": {},
+    "via": [
+      "constraint:comms_conversation.comms_conversation_account_fk",
+      "constraint:comms_conversation.comms_conversation_assignee_id_7af2831e_fk_identity_user_id",
+      "constraint:comms_conversation.comms_conversation_clinic_id_47c32555_fk_identity_clinic_id",
+      "constraint:comms_conversation.comms_conversation_contract",
+      "constraint:comms_conversation.comms_conversation_enrollment_fk",
+      "constraint:comms_conversation.comms_conversation_enrollment_id_025c6fdb_fk_intake_pa",
+      "constraint:comms_conversation.comms_conversation_org_clinic_fk",
+      "constraint:comms_conversation.comms_conversation_organization_id_338471cc_fk_identity_",
+      "constraint:comms_conversation.comms_conversation_provider_account_id_0e848ea0_fk_comms_pro",
+      "constraint:comms_conversation.comms_conversation_revision_check",
+      "function:clinic_app.comms_ingest_account(uuid, text)",
+      "function:pg_catalog.current_user()",
+      "index:comms_conversation_live_uniq",
+      "policy:comms_conversation.tenant_isolation",
+      "trigger:comms_conversation.comms_conversation_guard",
+      "trigger:comms_conversation.crm_marketing_boundary"
+    ]
+  },
   "function:clinic_app.comms_open_window(uuid)": {
     "direct": {
       "pg_catalog.statement_timestamp()": 2,
@@ -20234,9 +20572,12 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "constraint:identity_clinic.identity_clinic_organization_id_f645cafc_fk_identity_",
       "constraint:identity_clinic.identity_clinic_timezone_nonblank",
@@ -20295,6 +20636,7 @@
       "function:pg_catalog.timezone(text, timestamp with time zone)",
       "function:pg_catalog.timezone(text, timestamp without time zone)",
       "function:pg_catalog.version()",
+      "index:comms_operation_send_permit_uniq",
       "policy:comms_appointmentreminder.tenant_isolation",
       "policy:comms_integrationoperation.tenant_isolation",
       "policy:identity_clinic.tenant_isolation",
@@ -20303,6 +20645,7 @@
       "policy:identity_clinicconfiguration.setup_tenant",
       "policy:intake_patientchannelpreference.tenant_isolation",
       "policy:intake_patientcontact.tenant_isolation",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -20311,6 +20654,57 @@
       "trigger:identity_clinicconfiguration.configuration_immutable",
       "trigger:identity_clinicconfiguration.configuration_plain_text",
       "trigger:intake_patientcontact.crm_marketing_boundary"
+    ]
+  },
+  "function:clinic_app.comms_status_attempt_guard()": {
+    "direct": {},
+    "via": [
+      "constraint:comms_conversation.comms_conversation_account_fk",
+      "constraint:comms_conversation.comms_conversation_assignee_id_7af2831e_fk_identity_user_id",
+      "constraint:comms_conversation.comms_conversation_clinic_id_47c32555_fk_identity_clinic_id",
+      "constraint:comms_conversation.comms_conversation_contract",
+      "constraint:comms_conversation.comms_conversation_enrollment_fk",
+      "constraint:comms_conversation.comms_conversation_enrollment_id_025c6fdb_fk_intake_pa",
+      "constraint:comms_conversation.comms_conversation_org_clinic_fk",
+      "constraint:comms_conversation.comms_conversation_organization_id_338471cc_fk_identity_",
+      "constraint:comms_conversation.comms_conversation_provider_account_id_0e848ea0_fk_comms_pro",
+      "constraint:comms_conversation.comms_conversation_revision_check",
+      "constraint:comms_integrationoperation.comms_integrationope_actor_id_2efcba8f_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationope_clinic_id_abf522e0_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
+      "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
+      "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
+      "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
+      "constraint:comms_integrationoperation.comms_operation_kind_contract",
+      "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
+      "constraint:comms_integrationoperation.comms_operation_status_check",
+      "constraint:comms_message.comms_message_contract",
+      "constraint:comms_message.comms_message_conversation_id_2ee130cc_fk_comms_conversation_id",
+      "constraint:comms_message.comms_message_organization_id_9225a8d5_fk_identity_",
+      "constraint:comms_message.comms_message_sent_by_id_797314ec_fk_identity_user_id",
+      "constraint:comms_message.comms_message_template_id_98fbc003_fk_comms_templateversion_id",
+      "default:comms_integrationoperation.kind",
+      "default:comms_integrationoperation.payload_digest",
+      "function:clinic_app.comms_ingest_account(uuid, text)",
+      "index:comms_conversation_live_uniq",
+      "index:comms_operation_send_permit_uniq",
+      "policy:comms_conversation.tenant_isolation",
+      "policy:comms_integrationoperation.tenant_isolation",
+      "policy:comms_message.tenant_isolation",
+      "trigger:comms_conversation.comms_conversation_guard",
+      "trigger:comms_conversation.crm_marketing_boundary",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
+      "trigger:comms_integrationoperation.identity_reset_delivered_clock",
+      "trigger:comms_integrationoperation.interop_rnds_undelivered",
+      "trigger:comms_integrationoperation.interop_webhook_backoff",
+      "trigger:comms_integrationoperation.workflows_release_outcome",
+      "trigger:comms_message.comms_message_guard",
+      "trigger:comms_message.comms_message_projection_guard",
+      "trigger:comms_message.crm_neutral_marketing",
+      "trigger:comms_message.subscription_message_usage"
     ]
   },
   "function:clinic_app.comms_template_guard_v1()": {
@@ -22783,6 +23177,18 @@
       "function:pg_catalog.current_setting(text, boolean)"
     ]
   },
+  "function:clinic_app.hmac(bytea, bytea, text)": {
+    "direct": {
+      "opaque:reviewed:clinic_app.hmac(bytea, bytea, text)": 1
+    },
+    "via": []
+  },
+  "function:clinic_app.hmac(text, text, text)": {
+    "direct": {
+      "opaque:reviewed:clinic_app.hmac(text, text, text)": 1
+    },
+    "via": []
+  },
   "function:clinic_app.identity_actor_permission(text, uuid, uuid, uuid, uuid)": {
     "direct": {
       "pg_catalog.statement_timestamp()": 1,
@@ -23046,9 +23452,12 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "default:comms_integrationoperation.kind",
       "default:comms_integrationoperation.payload_digest",
@@ -23058,7 +23467,9 @@
       "function:pg_catalog.current_user()",
       "function:pg_catalog.interval(interval, integer)",
       "function:pg_catalog.interval(time without time zone)",
+      "index:comms_operation_send_permit_uniq",
       "policy:comms_integrationoperation.tenant_isolation",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -24404,9 +24815,12 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "constraint:interop_apiclient.interop_apiclient_approved_by_id_2b69a426_fk_identity_user_id",
       "constraint:interop_apiclient.interop_apiclient_clinic_id_b365bab0_fk_identity_clinic_id",
@@ -24437,10 +24851,12 @@
       "function:pg_catalog.text(inet)",
       "function:pg_catalog.text(name)",
       "function:pg_catalog.text(xml)",
+      "index:comms_operation_send_permit_uniq",
       "policy:comms_integrationoperation.tenant_isolation",
       "policy:interop_apiclient.interop_manage_read",
       "policy:interop_webhookdelivery.interop_manage_read",
       "policy:interop_webhooksubscription.interop_manage_read",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -24463,9 +24879,12 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "constraint:interop_apiclient.interop_apiclient_approved_by_id_2b69a426_fk_identity_user_id",
       "constraint:interop_apiclient.interop_apiclient_clinic_id_b365bab0_fk_identity_clinic_id",
@@ -24496,10 +24915,12 @@
       "function:pg_catalog.text(inet)",
       "function:pg_catalog.text(name)",
       "function:pg_catalog.text(xml)",
+      "index:comms_operation_send_permit_uniq",
       "policy:comms_integrationoperation.tenant_isolation",
       "policy:interop_apiclient.interop_manage_read",
       "policy:interop_webhookdelivery.interop_manage_read",
       "policy:interop_webhooksubscription.interop_manage_read",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -24756,9 +25177,12 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "constraint:comms_suggestedreply.comms_suggestedreply_conversation_id_d8f05a2a_fk_comms_con",
       "constraint:comms_suggestedreply.comms_suggestedreply_decided_by_id_6652d570_fk_identity_user_id",
@@ -24835,6 +25259,7 @@
       "function:pg_catalog.unnest(anyarray)",
       "function:pg_catalog.unnest(anymultirange)",
       "function:pg_catalog.unnest(tsvector)",
+      "index:comms_operation_send_permit_uniq",
       "index:comms_suggestion_live_uniq",
       "policy:ai_careproposal.care_owner",
       "policy:ai_careproposal.care_staff",
@@ -24868,6 +25293,7 @@
       "trigger:ai_extractioncandidate.extraction_no_truncate",
       "trigger:analytics_analystreview.analytics_immutable",
       "trigger:analytics_analystreview.analytics_insert",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -26067,9 +26493,11 @@
       "constraint:prescription_signatureoperation.prescription_signature_content_digest",
       "constraint:prescription_signatureoperation.prescription_signature_failed_fields",
       "constraint:prescription_signatureoperation.prescription_signature_operation_id_state",
+      "constraint:prescription_signatureoperation.prescription_signature_sequence_assigned",
       "constraint:prescription_signatureoperation.prescription_signature_signed_digest",
       "constraint:prescription_signatureoperation.prescription_signature_state",
       "constraint:prescription_signatureoperation.prescription_signature_unverified_fields",
+      "default:prescription_signatureoperation.attempt_sequence",
       "function:clinic_app.ehr_care(uuid)",
       "function:pg_catalog.hashtextextended(text, bigint)",
       "function:pg_catalog.pg_advisory_xact_lock(bigint)",
@@ -26084,6 +26512,7 @@
       "index:ehr_encounter_one_open_unscheduled",
       "index:prescription_signature_live_unique",
       "index:prescription_signature_operation_id_unique",
+      "index:prescription_signature_settled_unique",
       "policy:ehr_encounter.clinical_insert",
       "policy:ehr_encounter.clinical_lock",
       "policy:ehr_encounter.clinical_read",
@@ -26113,7 +26542,8 @@
       "trigger:prescription_prescriptiondraft.prescription_draft_binding",
       "trigger:prescription_signatureoperation.prescription_current_signature",
       "trigger:prescription_signatureoperation.prescription_signature_class_guard",
-      "trigger:prescription_signatureoperation.prescription_signature_guard"
+      "trigger:prescription_signatureoperation.prescription_signature_guard",
+      "trigger:prescription_signatureoperation.prescription_signature_sequence"
     ]
   },
   "function:clinic_app.prescription_revocation_guard()": {
@@ -26142,11 +26572,14 @@
       "constraint:prescription_signatureoperation.prescription_signature_content_digest",
       "constraint:prescription_signatureoperation.prescription_signature_failed_fields",
       "constraint:prescription_signatureoperation.prescription_signature_operation_id_state",
+      "constraint:prescription_signatureoperation.prescription_signature_sequence_assigned",
       "constraint:prescription_signatureoperation.prescription_signature_signed_digest",
       "constraint:prescription_signatureoperation.prescription_signature_state",
       "constraint:prescription_signatureoperation.prescription_signature_unverified_fields",
+      "default:prescription_signatureoperation.attempt_sequence",
       "index:prescription_signature_live_unique",
       "index:prescription_signature_operation_id_unique",
+      "index:prescription_signature_settled_unique",
       "policy:prescription_prescriptiondocument.document_insert",
       "policy:prescription_prescriptiondocument.document_read",
       "policy:prescription_prescriptiondocument.setup_tenant",
@@ -26157,7 +26590,8 @@
       "trigger:prescription_prescriptiondocument.prescription_document_binding",
       "trigger:prescription_signatureoperation.prescription_current_signature",
       "trigger:prescription_signatureoperation.prescription_signature_class_guard",
-      "trigger:prescription_signatureoperation.prescription_signature_guard"
+      "trigger:prescription_signatureoperation.prescription_signature_guard",
+      "trigger:prescription_signatureoperation.prescription_signature_sequence"
     ]
   },
   "function:clinic_app.prescription_signature_class_guard()": {
@@ -26204,7 +26638,9 @@
     ]
   },
   "function:clinic_app.prescription_signature_guard()": {
-    "direct": {},
+    "direct": {
+      "pg_catalog.timestamptz_mi_interval(timestamp with time zone, interval)": 2
+    },
     "via": [
       "constraint:prescription_prescriptiondocument.prescription_document_digests",
       "constraint:prescription_prescriptiondocument.prescription_document_handle_shape",
@@ -26221,10 +26657,69 @@
       "function:pg_catalog.btrim(text)",
       "function:pg_catalog.btrim(text, text)",
       "function:pg_catalog.jsonb_typeof(jsonb)",
+      "function:pg_catalog.to_jsonb(anyelement)",
       "policy:prescription_prescriptiondocument.document_insert",
       "policy:prescription_prescriptiondocument.document_read",
       "policy:prescription_prescriptiondocument.setup_tenant",
       "trigger:prescription_prescriptiondocument.prescription_document_binding"
+    ]
+  },
+  "function:clinic_app.prescription_signature_sequence()": {
+    "direct": {
+      "pg_catalog.interval_pl_timestamptz(interval, timestamp with time zone)": 1,
+      "pg_catalog.timestamptz_pl_interval(timestamp with time zone, interval)": 1
+    },
+    "via": [
+      "constraint:prescription_signatureoperation.prescription_issued_class_required",
+      "constraint:prescription_signatureoperation.prescription_signatu_clinic_id_b9790618_fk_identity_",
+      "constraint:prescription_signatureoperation.prescription_signatu_document_id_4a576636_fk_prescript",
+      "constraint:prescription_signatureoperation.prescription_signatu_encounter_id_9325c288_fk_ehr_encou",
+      "constraint:prescription_signatureoperation.prescription_signatu_evidence_id_28249780_fk_identity_",
+      "constraint:prescription_signatureoperation.prescription_signatu_issuer_id_14873ca1_fk_identity_",
+      "constraint:prescription_signatureoperation.prescription_signatu_organization_id_95ebea6a_fk_identity_",
+      "constraint:prescription_signatureoperation.prescription_signatu_patient_id_75138d45_fk_intake_pa",
+      "constraint:prescription_signatureoperation.prescription_signature_class",
+      "constraint:prescription_signatureoperation.prescription_signature_content_digest",
+      "constraint:prescription_signatureoperation.prescription_signature_failed_fields",
+      "constraint:prescription_signatureoperation.prescription_signature_operation_id_state",
+      "constraint:prescription_signatureoperation.prescription_signature_sequence_assigned",
+      "constraint:prescription_signatureoperation.prescription_signature_signed_digest",
+      "constraint:prescription_signatureoperation.prescription_signature_state",
+      "constraint:prescription_signatureoperation.prescription_signature_unverified_fields",
+      "default:prescription_signatureoperation.attempt_sequence",
+      "function:pg_catalog.max(anyarray)",
+      "function:pg_catalog.max(anyenum)",
+      "function:pg_catalog.max(bigint)",
+      "function:pg_catalog.max(character)",
+      "function:pg_catalog.max(date)",
+      "function:pg_catalog.max(double precision)",
+      "function:pg_catalog.max(inet)",
+      "function:pg_catalog.max(integer)",
+      "function:pg_catalog.max(interval)",
+      "function:pg_catalog.max(money)",
+      "function:pg_catalog.max(numeric)",
+      "function:pg_catalog.max(oid)",
+      "function:pg_catalog.max(pg_lsn)",
+      "function:pg_catalog.max(real)",
+      "function:pg_catalog.max(smallint)",
+      "function:pg_catalog.max(text)",
+      "function:pg_catalog.max(tid)",
+      "function:pg_catalog.max(time with time zone)",
+      "function:pg_catalog.max(time without time zone)",
+      "function:pg_catalog.max(timestamp with time zone)",
+      "function:pg_catalog.max(timestamp without time zone)",
+      "function:pg_catalog.max(xid8)",
+      "index:prescription_signature_live_unique",
+      "index:prescription_signature_operation_id_unique",
+      "index:prescription_signature_settled_unique",
+      "policy:prescription_signatureoperation.setup_tenant",
+      "policy:prescription_signatureoperation.signature_insert",
+      "policy:prescription_signatureoperation.signature_read",
+      "policy:prescription_signatureoperation.signature_update",
+      "trigger:prescription_signatureoperation.prescription_current_signature",
+      "trigger:prescription_signatureoperation.prescription_signature_class_guard",
+      "trigger:prescription_signatureoperation.prescription_signature_guard",
+      "trigger:prescription_signatureoperation.prescription_signature_sequence"
     ]
   },
   "function:clinic_app.principal_has(text, uuid)": {
@@ -29190,9 +29685,12 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "constraint:ehr_encounter.ehr_encounter_appointment_id_976adfe1_fk_schedulin",
       "constraint:ehr_encounter.ehr_encounter_binding_shape",
@@ -29277,6 +29775,7 @@
       "function:pg_catalog.text(name)",
       "function:pg_catalog.text(xml)",
       "function:pg_catalog.to_jsonb(anyelement)",
+      "index:comms_operation_send_permit_uniq",
       "index:ehr_encounter_one_open_unscheduled",
       "index:scribe_one_live_recording",
       "policy:comms_integrationoperation.tenant_isolation",
@@ -29294,6 +29793,7 @@
       "policy:scribe_recordingsession.capture_read",
       "policy:scribe_recordingsession.capture_update",
       "policy:scribe_recordingsession.setup_tenant",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -30063,9 +30563,12 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "constraint:consent_consentacceptance.consent_authority_check",
       "constraint:consent_consentacceptance.consent_consentaccep_clinic_id_c51861d0_fk_identity_",
@@ -30127,6 +30630,7 @@
       "function:pg_catalog.text(name)",
       "function:pg_catalog.text(xml)",
       "function:pg_catalog.version()",
+      "index:comms_operation_send_permit_uniq",
       "index:ehr_encounter_one_open_unscheduled",
       "policy:comms_integrationoperation.tenant_isolation",
       "policy:consent_consentacceptance.consent_acceptance_insert",
@@ -30151,6 +30655,7 @@
       "policy:teleconsult_teleconsultsession.teleconsult_session_insert",
       "policy:teleconsult_teleconsultsession.teleconsult_session_read",
       "policy:teleconsult_teleconsultsession.teleconsult_session_update",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -30740,6 +31245,7 @@
       "trigger:comms_conversation.comms_conversation_guard",
       "trigger:comms_conversation.crm_marketing_boundary",
       "trigger:comms_message.comms_message_guard",
+      "trigger:comms_message.comms_message_projection_guard",
       "trigger:comms_message.crm_neutral_marketing",
       "trigger:comms_message.subscription_message_usage",
       "trigger:orders_order.orders_binding",
@@ -30763,9 +31269,12 @@
       "constraint:comms_integrationoperation.comms_integrationope_organization_id_7cc6f40b_fk_identity_",
       "constraint:comms_integrationoperation.comms_integrationoperation_attempt_count_check",
       "constraint:comms_integrationoperation.comms_integrationoperation_max_attempts_check",
+      "constraint:comms_integrationoperation.comms_operation_attempt_sequence_scope",
       "constraint:comms_integrationoperation.comms_operation_attempts_bounded",
       "constraint:comms_integrationoperation.comms_operation_kind_contract",
       "constraint:comms_integrationoperation.comms_operation_org_clinic_fk",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_check",
+      "constraint:comms_integrationoperation.comms_operation_send_permit_claim_check",
       "constraint:comms_integrationoperation.comms_operation_status_check",
       "constraint:identity_clinic.identity_clinic_organization_id_f645cafc_fk_identity_",
       "constraint:identity_clinic.identity_clinic_timezone_nonblank",
@@ -30872,6 +31381,7 @@
       "function:pg_catalog.text(xml)",
       "function:pg_catalog.to_jsonb(anyelement)",
       "function:pg_catalog.version()",
+      "index:comms_operation_send_permit_uniq",
       "policy:comms_integrationoperation.tenant_isolation",
       "policy:identity_clinic.tenant_isolation",
       "policy:workflows_task.workflow_insert",
@@ -30890,6 +31400,7 @@
       "policy:workflows_workflowstep.workflow_owner",
       "policy:workflows_workflowstep.workflow_read",
       "policy:workflows_workflowstep.workflow_update",
+      "trigger:comms_integrationoperation.comms_message_attempt_guard",
       "trigger:comms_integrationoperation.identity_reset_delivered_clock",
       "trigger:comms_integrationoperation.interop_rnds_undelivered",
       "trigger:comms_integrationoperation.interop_webhook_backoff",
@@ -31504,6 +32015,12 @@
   "function:pg_catalog.generate_series(timestamp without time zone, timestamp without time zone, interval)": {
     "direct": {
       "opaque:reviewed:pg_catalog.generate_series(timestamp without time zone, timestamp without time zone, interval)": 1
+    },
+    "via": []
+  },
+  "function:pg_catalog.get_byte(bytea, integer)": {
+    "direct": {
+      "opaque:reviewed:pg_catalog.get_byte(bytea, integer)": 1
     },
     "via": []
   },
@@ -32936,6 +33453,12 @@
       "function:pg_catalog.texteq(text, text)"
     ]
   },
+  "index:comms_operation_send_permit_uniq": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.texteq(text, text)"
+    ]
+  },
   "index:comms_suggestion_live_uniq": {
     "direct": {},
     "via": [
@@ -32991,6 +33514,12 @@
     ]
   },
   "index:prescription_signature_operation_id_unique": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.texteq(text, text)"
+    ]
+  },
+  "index:prescription_signature_settled_unique": {
     "direct": {},
     "via": [
       "function:pg_catalog.texteq(text, text)"
@@ -33974,6 +34503,16 @@
     ]
   },
   "policy:comms_conversation.tenant_isolation": {
+    "direct": {},
+    "via": [
+      "function:clinic_app.enterprise_staff_context()",
+      "function:pg_catalog.current_setting(text)",
+      "function:pg_catalog.current_setting(text, boolean)",
+      "function:pg_catalog.texteq(text, text)",
+      "function:pg_catalog.uuid_eq(uuid, uuid)"
+    ]
+  },
+  "policy:comms_inboundevent.tenant_isolation": {
     "direct": {},
     "via": [
       "function:clinic_app.enterprise_staff_context()",
@@ -39105,6 +39644,13 @@
       "function:clinic_app.billing_settlement_journal_guard()"
     ]
   },
+  "trigger:billing_payout.billing_bind_transfer": {
+    "direct": {},
+    "via": [
+      "function:clinic_app.billing_bind_transfer()",
+      "function:pg_catalog.texteq(text, text)"
+    ]
+  },
   "trigger:billing_payout.billing_journal_guard": {
     "direct": {},
     "via": [
@@ -39115,6 +39661,13 @@
     "direct": {},
     "via": [
       "function:clinic_app.billing_definition_guard()"
+    ]
+  },
+  "trigger:billing_refund.billing_bind_transfer": {
+    "direct": {},
+    "via": [
+      "function:clinic_app.billing_bind_transfer()",
+      "function:pg_catalog.texteq(text, text)"
     ]
   },
   "trigger:billing_refund.billing_journal_guard": {
@@ -39159,6 +39712,18 @@
       "function:clinic_app.crm_marketing_lock()"
     ]
   },
+  "trigger:comms_inboundevent.comms_status_attempt_guard": {
+    "direct": {},
+    "via": [
+      "function:clinic_app.comms_status_attempt_guard()"
+    ]
+  },
+  "trigger:comms_integrationoperation.comms_message_attempt_guard": {
+    "direct": {},
+    "via": [
+      "function:clinic_app.comms_message_attempt_guard()"
+    ]
+  },
   "trigger:comms_integrationoperation.identity_reset_delivered_clock": {
     "direct": {},
     "via": [
@@ -39190,6 +39755,12 @@
     "direct": {},
     "via": [
       "function:clinic_app.comms_message_guard_v1()"
+    ]
+  },
+  "trigger:comms_message.comms_message_projection_guard": {
+    "direct": {},
+    "via": [
+      "function:clinic_app.comms_message_projection_guard()"
     ]
   },
   "trigger:comms_message.crm_neutral_marketing": {
@@ -40277,6 +40848,12 @@
     "direct": {},
     "via": [
       "function:clinic_app.prescription_signature_guard()"
+    ]
+  },
+  "trigger:prescription_signatureoperation.prescription_signature_sequence": {
+    "direct": {},
+    "via": [
+      "function:clinic_app.prescription_signature_sequence()"
     ]
   },
   "trigger:providers_capabilityversion.agent_send_mutation": {
