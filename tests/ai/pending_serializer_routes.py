@@ -432,9 +432,9 @@ def _at_route(
             for bound in _kwargs(defaults):
                 view = cls(**kwargs)
                 _bind_action(view, action, actions)
-                vars(view).update(
-                    request=_MethodOnly(method.upper()), format_kwarg=None, kwargs=bound
-                )
+                view.request = _MethodOnly(method.upper())
+                view.format_kwarg = None
+                view.kwargs = bound
                 for issue in sorted(_audit(view, action, method)):
                     yield f"{label}: {issue}"
     except Exception as exc:

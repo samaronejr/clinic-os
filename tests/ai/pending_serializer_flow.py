@@ -145,9 +145,15 @@ def pure_method(method: Callable[..., object]) -> bool:
     return simple_projection(_definition(inspect.unwrap(method)))
 
 
+def _module_names(fn: object) -> dict[str, object]:
+    """Read the defining module's names, never the function's own state."""
+    module = inspect.getmodule(fn)
+    return dict(vars(module)) if module is not None else {}
+
+
 def _environment(fn: Callable[..., object]) -> dict[str, object]:
     refs = inspect.getclosurevars(fn)
-    return {**getattr(fn, "__globals__", {}), **refs.globals, **refs.nonlocals}
+    return {**_module_names(fn), **refs.globals, **refs.nonlocals}
 
 
 def _symbol(expr: ast.expr, env: Mapping[str, object]) -> object:
@@ -183,7 +189,7 @@ def _return_type(fn: object) -> object:
         return None
     value = inspect.signature(fn).return_annotation
     if isinstance(value, str) and value.isidentifier():
-        local = fn.__globals__.get(value)
+        local = _module_names(fn).get(value)
         if local is not None:
             return local
         module = inspect.getmodule(fn)
