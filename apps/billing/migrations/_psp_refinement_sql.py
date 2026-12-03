@@ -6,7 +6,8 @@ from apps.billing.migrations._psp_observer_sql import GUARD, OBSERVER_FINISH
 def _refine(definition: str, *, prior: str, current: str) -> str:
     """Retain the original definition except for the equal-version predicate."""
     old = f"({prior}.version={current}.version AND"
-    if definition.count(old) != 1:
+    # Split, not str.count: the clock census decodes only plain string steps.
+    if len(definition.split(old)) - 1 != 1:
         msg = "unexpected frozen PSP version fence"
         raise ValueError(msg)
     return definition.replace(old, f"{old} {prior}.status<>'unknown' AND")

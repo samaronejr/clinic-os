@@ -163,7 +163,7 @@ def _pending_predicate(plans: tuple[ProtectedPlan, ...]) -> str:
     )
 
 
-def _open_table(cursor: CursorWrapper, table: str) -> None:
+def _open_table(cursor: CursorWrapper | BaseDatabaseSchemaEditor, table: str) -> None:
     """Suspend RLS and user triggers for this transaction's own scan.
 
     Both catalog changes are transactional: concurrent sessions keep
@@ -177,7 +177,7 @@ def _open_table(cursor: CursorWrapper, table: str) -> None:
     cursor.execute(f"ALTER TABLE {_CLINIC_SCHEMA}.{table} DISABLE TRIGGER USER")
 
 
-def _close_table(cursor: CursorWrapper, table: str) -> None:
+def _close_table(cursor: CursorWrapper | BaseDatabaseSchemaEditor, table: str) -> None:
     """Restore ENABLE + FORCE RLS and user triggers before commit."""
     cursor.execute(f"ALTER TABLE {_CLINIC_SCHEMA}.{table} ENABLE TRIGGER USER")
     cursor.execute(f"ALTER TABLE {_CLINIC_SCHEMA}.{table} ENABLE ROW LEVEL SECURITY")
@@ -330,50 +330,28 @@ def encrypt_backfill(
     return run
 
 
-def open_table_backfill(
-    *, tables: tuple[str, ...], sql: str
-) -> Callable[[Apps, BaseDatabaseSchemaEditor], None]:
-    """Return a RunPython callable running one owner-side backfill statement.
+class OpenTableBackfill(migrations.RunSQL):
+    """One owner-side backfill statement on tables opened only for it.
 
     The same isolation contract as the encryption passes: one transaction,
     RLS and user triggers suspended only for its own statement on the tables
     it reads or writes, so runtime roles never observe them open and a
     failure rolls the toggles back with the data. ``sql`` must touch only
     rows still pending, so a re-run resumes where an interrupted one stopped.
-    """
 
-    def run(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-        del apps
-        connection = schema_editor.connection
-        with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
-            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
-            for table in tables:
-                _open_table(cursor, table)
-            cursor.execute(sql)
-            for table in tables:
-                _close_table(cursor, table)
-
-    return run
-
-
-class OpenTableBackfill(migrations.RunPython):
-    """``RunPython(open_table_backfill(...), irreversible)`` without a registry rebuild.
-
-    Django's RunPython first clears a delayed registry and renders every model
-    of the state for its callable. The open-table backfill discards that
-    registry (``del apps``) and only runs its owner-side statement, so this
-    operation hands it the registry the state already holds. The callable,
-    routing, atomicity, irreversibility and executed SQL are RunPython's.
+    It is a RunSQL without ``reverse_sql``: irreversible, it renders no model
+    registry, and the clock census decodes ``sql`` at every call site. Every
+    statement goes through the schema editor, so ``sqlmigrate`` collects the
+    toggles instead of running them.
     """
 
     def __init__(self, *, tables: tuple[str, ...], sql: str) -> None:
-        """Wrap exactly one open_table_backfill callable."""
-        super().__init__(open_table_backfill(tables=tables, sql=sql), irreversible)
+        """Bind the backfill statement and the tables it opens."""
+        super().__init__(sql)
         self.tables = tables
-        self.sql = sql
 
     def deconstruct(self) -> tuple[str, Sequence[Any], dict[str, Any]]:
-        """Serialize the backfill's own arguments, not its closure."""
+        """Serialize the backfill's own arguments."""
         return self.__class__.__name__, [], {"tables": self.tables, "sql": self.sql}
 
     def database_forwards(
@@ -383,12 +361,17 @@ class OpenTableBackfill(migrations.RunPython):
         from_state: ProjectState,
         to_state: ProjectState,
     ) -> None:
-        """Run the callable as RunPython does, minus the registry rebuild."""
-        del to_state
-        if router.allow_migrate(
-            schema_editor.connection.alias, app_label, **self.hints
-        ):
-            self.code(from_state.apps, schema_editor)
+        """Run the statement between the table toggles, in one transaction."""
+        alias = schema_editor.connection.alias
+        if not router.allow_migrate(alias, app_label, **self.hints):
+            return
+        with transaction.atomic(using=alias):
+            schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            for table in self.tables:
+                _open_table(schema_editor, table)
+            super().database_forwards(app_label, schema_editor, from_state, to_state)
+            for table in self.tables:
+                _close_table(schema_editor, table)
 
 
 def require_backfill_complete(

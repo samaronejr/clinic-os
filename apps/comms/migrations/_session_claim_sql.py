@@ -2,8 +2,10 @@
 
 The claim is taken on the worker's lock connection, by the session that holds
 the subject's advisory lock. It generates a nonce inside the database, keeps it
-only in that session's own setting (no other session can read it, and it is
-never sent as a query literal) and stores ``sha256(pid:nonce)``. An outcome is
+only in that session's own fixed setting with the attempt it claims (no other
+session can read it, and it is never sent as a query literal) and stores
+``sha256(pid:attempt:nonce)``. The setting name is a literal, so the clock
+census can resolve it. An outcome is
 accepted only from the session whose pid and setting reproduce that digest and
 which still holds the lock. A cancelled session cannot hand its claim over; a
 dead one leaves it abandoned and visibly in flight, closed only by provider
@@ -15,7 +17,7 @@ status, so they are closed only by provider evidence or the staff hold.
 """
 
 # Owner-side and in the migration's one transaction: RLS and user triggers
-# are suspended only for this statement, as ``open_table_backfill`` does,
+# are suspended only for this statement, as ``OpenTableBackfill`` does,
 # and restored (ENABLE + FORCE) before commit.
 LEGACY_IN_FLIGHT_SQL = """
 SET CONSTRAINTS ALL IMMEDIATE;
@@ -117,21 +119,23 @@ BEGIN
  RETURN NEW;
 END $f$;
 
+-- The claim's nonce lives in one fixed setting of the claimant session:
+-- '<attempt>:<nonce>'; a worker session holds one claim at a time.
 CREATE FUNCTION clinic_app.comms_session_claim(requested uuid, fresh boolean)
 RETURNS bytea LANGUAGE plpgsql VOLATILE
 SET search_path = pg_catalog, clinic_app, pg_temp AS $f$
-DECLARE setting text := 'clinic_comms.claim_' || replace(requested::text, '-', '');
-DECLARE nonce text;
+DECLARE held text;
 BEGIN
  IF fresh THEN
-  PERFORM pg_catalog.set_config(setting, pg_catalog.gen_random_uuid()::text, false);
+  PERFORM pg_catalog.set_config('clinic_comms.claim_nonce',
+    requested::text || ':' || pg_catalog.gen_random_uuid()::text, false);
  END IF;
- nonce := NULLIF(pg_catalog.current_setting(setting, true), '');
- IF nonce IS NULL THEN
+ held := NULLIF(pg_catalog.current_setting('clinic_comms.claim_nonce', true), '');
+ IF held IS NULL OR pg_catalog.split_part(held, ':', 1) <> requested::text THEN
   RETURN NULL;
  END IF;
  RETURN pg_catalog.sha256(pg_catalog.convert_to(
-   pg_catalog.pg_backend_pid()::text || ':' || nonce, 'UTF8'));
+   pg_catalog.pg_backend_pid()::text || ':' || held, 'UTF8'));
 END $f$;
 REVOKE ALL ON FUNCTION clinic_app.comms_session_claim(uuid, boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clinic_app.comms_session_claim(uuid, boolean)
@@ -235,8 +239,7 @@ BEGIN
         send_permit_claim = NULL,
         updated_at = pg_catalog.statement_timestamp()
   WHERE o.id = target.id;
- PERFORM pg_catalog.set_config(
-   'clinic_comms.claim_' || replace(requested::text, '-', ''), '', false);
+ PERFORM pg_catalog.set_config('clinic_comms.claim_nonce', '', false);
  RETURN true;
 END $f$;
 REVOKE ALL ON FUNCTION

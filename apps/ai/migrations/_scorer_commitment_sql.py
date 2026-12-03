@@ -4,7 +4,8 @@ from apps.ai.migrations import _evaluation_origin_sql as prior
 from apps.ai.migrations._care_sql import _edit, _function, _resolver
 from apps.ai.migrations._evaluation_origin_sql import _STORE as _PRIOR_STORE
 
-_GUARD = _edit(
+# Each name is bound once: the clock census decodes a rebound name as unresolved.
+_INSERT_GUARD = _edit(
     _function(
         prior.SQL.replace(
             "CREATE OR REPLACE FUNCTION clinic_app.ai_eval_record_guard(",
@@ -19,7 +20,7 @@ _GUARD = _edit(
    expected_capability:=""",
 )
 _GUARD = _edit(
-    _GUARD,
+    _INSERT_GUARD,
     "   IF OLD.status<>'pending' OR",
     """   IF NEW.producer_commitment IS DISTINCT FROM OLD.producer_commitment THEN
     IF OLD.producer_commitment IS NOT NULL OR OLD.status<>'pending'
@@ -33,19 +34,21 @@ _GUARD = _edit(
    END IF;
    IF OLD.status<>'pending' OR""",
 )
-_STORE = _edit(
+_REPLACED_STORE = _edit(
     _PRIOR_STORE,
     "CREATE FUNCTION clinic_app.ai_eval_store(",
     "CREATE OR REPLACE FUNCTION clinic_app.ai_eval_store(",
 )
-_STORE = _edit(_STORE, " protocol_hash text;", " payload bytea;\n protocol_hash text;")
-_STORE = _edit(
-    _STORE,
+_PAYLOAD_STORE = _edit(
+    _REPLACED_STORE, " protocol_hash text;", " payload bytea;\n protocol_hash text;"
+)
+_RECEIPT_STORE = _edit(
+    _PAYLOAD_STORE,
     "RAISE EXCEPTION 'invalid evaluation observations'",
     "RAISE EXCEPTION 'invalid evaluation receipt'",
 )
 _STORE = _edit(
-    _STORE,
+    _RECEIPT_STORE,
     " data:=convert_from(clinic_app.protected_decrypt(kek,'ai.evaluation.samples.v1',"
     "samples),'UTF8')::jsonb;",
     """ payload:=clinic_app.protected_decrypt(kek,'ai.evaluation.samples.v1',samples);
