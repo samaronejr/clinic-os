@@ -641,6 +641,30 @@ def _descriptors(
     return attrs
 
 
+def _fence_managers(meta: Options[Any]) -> None:
+    for manager in (*meta.managers, meta.base_manager):
+        cls = getattr_static(manager, "_queryset_class")
+        if not issubclass(cls, _ResultCache):
+            vars(manager)["_queryset_class"] = _query_type(cls)
+
+
+def _keep_managers_fenced(meta: Options[Any]) -> None:
+    """Fence the managers Django rebuilds whenever it expires this metadata.
+
+    ``Apps.clear_cache()`` (every ``available_apps`` test, any runtime model
+    registration) expires each model's cached managers; Django then copies
+    fresh ones from the class, without the fence. Re-fencing at the expiry
+    itself leaves no window in which a rebuilt manager can issue a queryset.
+    """
+    expire = getattr_static(meta, "_expire_cache")
+
+    def expire_and_fence(*, forward: bool = True, reverse: bool = True) -> None:
+        expire(meta, forward=forward, reverse=reverse)
+        _fence_managers(meta)
+
+    vars(meta)["_expire_cache"] = expire_and_fence
+
+
 def install(protected: frozenset[type[models.Model]], *, issuer: object) -> None:
     """Instrument live model metadata; never historical StateApps or migrations."""
     if _inventory.identifiers is not None:
@@ -654,10 +678,8 @@ def install(protected: frozenset[type[models.Model]], *, issuer: object) -> None
     )
     for model in apps.get_models():
         meta = metadata(model)
-        for manager in (*meta.managers, meta.base_manager):
-            cls = getattr_static(manager, "_queryset_class")
-            if not issubclass(cls, _ResultCache):
-                vars(manager)["_queryset_class"] = _query_type(cls)
+        _fence_managers(meta)
+        _keep_managers_fenced(meta)
         for name, relation in _descriptors(model, protected).items():
             descriptor = getattr_static(model, name)
             if not isinstance(descriptor, _ProtectedAttribute):

@@ -8,6 +8,7 @@ import pytest
 from apps.ai import pending_outputs
 from apps.ai.models import AIArtifact, AIInvocation
 from apps.consent.decision_fence import try_hold_decision
+from django.apps import apps
 from django.db.models import prefetch_related_objects
 from django.template import Context, Template
 from rest_framework import serializers
@@ -123,6 +124,30 @@ def test_unwrapped_read_is_refused_under_the_consent_lock(
         assert pending_outputs.ai_pending_visible(
             (selector,), render, clinic_id=world.setup.clinic_id
         )
+
+
+def test_cached_values_stay_refused_after_the_registry_rebuilds_managers(
+    world: RevenueWorld,
+) -> None:
+    review = request_and_collect(world)
+    assert review.output_id is not None
+    # A TransactionTestCase with available_apps clears the app registry cache,
+    # and Django then rebuilds every model's managers from the model class.
+    apps.clear_cache()
+    with finance_scope(world.setup):
+        cached = [
+            manager.filter(pk=review.output_id).values_list("kind", flat=True)
+            for manager in (AIArtifact.objects, AIArtifact._base_manager)
+        ]
+        for values in cached:
+            assert list(values) == ["output"]
+        assert try_hold_decision(clinic_id=world.setup.clinic_id, using="default")
+        for values in cached:
+            with pytest.raises(
+                RuntimeError, match="pending output requires typed visibility"
+            ) as exc:
+                list(values)
+            assert type(exc.value).__name__ == "PendingReadOutsideVisibilityError"
 
 
 def test_only_the_issuing_frame_can_read_its_materialized_instance(
