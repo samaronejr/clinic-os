@@ -26,6 +26,24 @@
     "volatility": "v",
     "reason": "Required UUID identity generation; admitted native randomness dependency, not a claim of clock independence."
   },
+  "clinic_app.hmac(bytea, bytea, text)": {
+    "extension": "pgcrypto",
+    "implementation": "pg_hmac",
+    "language": "c",
+    "library": "$libdir/pgcrypto",
+    "returns": "bytea",
+    "volatility": "i",
+    "reason": "F7-effects comms 0019: comms_mac_ok keys the provider's message with the account's stored secret; pinned pgcrypto C pg_hmac over the supplied bytes, key and algorithm. Retained native risk, not a clock-free exemption."
+  },
+  "clinic_app.hmac(text, text, text)": {
+    "extension": "pgcrypto",
+    "implementation": "pg_hmac",
+    "language": "c",
+    "library": "$libdir/pgcrypto",
+    "returns": "bytea",
+    "volatility": "i",
+    "reason": "Conservative overload resolution of comms_mac_ok's hmac call (F7-effects comms 0019) reaches pgcrypto's text overload of the same C pg_hmac; retain this exact overload as opaque risk."
+  },
   "pg_catalog.abs(bigint)": {
     "extension": "",
     "implementation": "int8abs",
@@ -511,6 +529,15 @@
     "returns": "timestamp without time zone",
     "volatility": "i",
     "reason": "Required bounded supplied range expansion for slots/capacity units; admits the exact native overload."
+  },
+  "pg_catalog.get_byte(bytea, integer)": {
+    "extension": "",
+    "implementation": "byteaGetByte",
+    "language": "internal",
+    "library": "",
+    "returns": "integer",
+    "volatility": "i",
+    "reason": "F7-effects comms 0019: comms_mac_ok's constant-time comparison reads one supplied byte at a supplied offset through varlena.c byteaGetByte; retain its exact immutable native identity as opaque risk."
   },
   "pg_catalog.hashtextextended(text, bigint)": {
     "extension": "",
