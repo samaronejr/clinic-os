@@ -94,6 +94,7 @@ ACTOR_PROTOCOL_ORACLES = dict.fromkeys(
         "clinic_app.ai_eval_rating_visible(uuid,text,uuid)",
         "clinic_app.ai_eval_record_guard()",
         "clinic_app.ai_eval_run_visible(uuid)",
+        "clinic_app.ai_eval_store(uuid,uuid,bytea,text)",
     ),
     (
         "ai.test_evaluation_authority."

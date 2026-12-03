@@ -13,6 +13,7 @@ from apps.ai.evaluation.services import rate_case
 from apps.identity import stepup
 from apps.identity.models import User, UserClinicRole
 from django.db import DatabaseError, connection, transaction
+from psycopg.errors import CheckViolation, InsufficientPrivilege
 
 from ai.evaluation_support import as_reviewer, evaluation_world, no_errors
 from auth.stepup_test_support import STEP_UP_NOW
@@ -192,3 +193,20 @@ def test_evaluation_raw_readers_and_rating_guard_refuse_inactive_or_foreign_acto
         )
         # Pending owner access does not pierce independent-review blinding.
         assert cursor.fetchone() == (0,)
+    # The observation writer acts for the run's creator. Active, the creator
+    # passes its authority gate and only the stored run refuses (23514);
+    # inactive, its own is_active clause refuses first (42501).
+    for active, refusal in ((True, CheckViolation), (False, InsufficientPrivilege)):
+        User.objects.filter(pk=world.owner).update(is_active=active)
+        with (
+            raw_actor(world.owner, world.organization),
+            connection.cursor() as cursor,
+            pytest.raises(DatabaseError) as refused,
+            transaction.atomic(),
+        ):
+            cursor.execute(
+                "SELECT clinic_app.ai_eval_store(%s,%s,%s,%s)",
+                [world.clinic, world.run.pk, bytes(68), "synthetic-unused-kek"],
+            )
+        assert type(refused.value.__cause__) is refusal
+    User.objects.filter(pk=world.owner).update(is_active=True)

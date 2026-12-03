@@ -47,8 +47,17 @@ _RECEIPT_STORE = _edit(
     "RAISE EXCEPTION 'invalid evaluation observations'",
     "RAISE EXCEPTION 'invalid evaluation receipt'",
 )
-_STORE = _edit(
+# The writer acts for the run's creator: refuse an inactive one in its own gate,
+# not only through ai_eval_staff's role lookup.
+_ACTIVE_STORE = _edit(
     _RECEIPT_STORE,
+    "\n OR NOT clinic_app.ai_eval_staff(clinic,'clinical_owner') THEN",
+    "\n OR NOT clinic_app.ai_eval_staff(clinic,'clinical_owner')\n"
+    " OR NOT EXISTS(SELECT 1 FROM clinic_app.identity_user u\n"
+    "  WHERE u.id=actor AND u.is_active) THEN",
+)
+_STORE = _edit(
+    _ACTIVE_STORE,
     " data:=convert_from(clinic_app.protected_decrypt(kek,'ai.evaluation.samples.v1',"
     "samples),'UTF8')::jsonb;",
     """ payload:=clinic_app.protected_decrypt(kek,'ai.evaluation.samples.v1',samples);
