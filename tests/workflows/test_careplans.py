@@ -532,16 +532,21 @@ def test_referral_links_only_a_same_encounter_referral_document(
 
 
 def rerun_referral_link_migration() -> None:
-    """Reverse migration 0007 (a no-op that keeps every row) and reapply it.
+    """Apply migration 0007's operations again, exactly as the executor does.
 
-    Later migrations are unapplied with it and reapplied after it (the later
-    workflows ones, every app migration depending on them, and identity 0051,
-    which follows every app's leaf), so the database ends at the graph's leaves
-    again for the next test.
+    Its reverse is a no-op that keeps every row, so reversing and reapplying
+    it only runs its statement again. The executor cannot reverse it here:
+    that would first unapply every later node that depends on it, and some of
+    those are irreversible, so a rewind stops part way and leaves this
+    database without them. The operations run in 0007's own migration state,
+    in its transaction, and the recorded graph is left as it is.
     """
-    MigrationExecutor(connection).migrate([("workflows", "0006_care_plans")])
     executor = MigrationExecutor(connection)
-    executor.migrate(executor.loader.graph.leaf_nodes())
+    node = ("workflows", "0007_referral_backfill")
+    migration = executor.loader.graph.nodes[node]
+    state = executor.loader.project_state(node, at_end=False)
+    with connection.schema_editor(atomic=migration.atomic) as editor:
+        migration.apply(state, editor)
 
 
 def test_migration_links_each_existing_referral_document_once(
