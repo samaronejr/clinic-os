@@ -19,6 +19,7 @@ from apps.ai import (
     agent_views,
     care_coordination,
     care_views,
+    extraction_views,
     pending_outputs,
     revenue_views,
 )
@@ -36,6 +37,7 @@ from ai.agent_support import agent_world, propose
 from ai.chart_consent_support import accept_ai
 from ai.pending_display_support import withdraw
 from ai.test_care_views import _client
+from ai.test_extraction_runtime import extracted_job
 from ai.test_revenue_cycle import finance_setup, proposal_for, world
 from ai.test_revenue_views import post
 from auth.test_session_lock_order import _await_blocked
@@ -43,6 +45,7 @@ from billing.journal_support import finance_scope
 from core.test_navigation import _get, _post
 from ehr.test_autosave import as_actor
 from identity.lifecycle_test_support import verified_client
+from orders.support import ordered
 from otp_test_support import fixed_otp_time
 from patient_service_support import runtime_role
 
@@ -52,8 +55,9 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from apps.ai.care_coordination import CareBundle
-    from apps.ai.pending_outputs import VisiblePending
+    from apps.ai.pending_outputs import PendingKey, RenderSelection, VisiblePending
     from django.db.models import Model
+    from django.http import HttpResponseBase
     from django.test import Client
     from pytest_django.fixtures import SettingsWrapper
 
@@ -250,6 +254,44 @@ def fetch_after_load(
             status, after = page.fetch()
     assert reached == [True]
     return status, after
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+def test_extraction_job_withdrawn_before_its_render_batch_is_refused(
+    rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch, transport: str
+) -> None:
+    # The command reads authorize the job without the decision fence, so a
+    # withdrawal can still commit before the final render batch reselects it.
+    # No check, presenter or response is stubbed: the change commits, on its
+    # own connection, just before the view's one visibility batch.
+    g = rbac_graph
+    source = ordered(g)
+    patient, receipt = accept_ai(g, source.enrollment)
+    job = extracted_job(g, monkeypatch, world=source)
+    client = _client(g.physician, "physician")
+    client.defaults["HTTP_HX_REQUEST"] = "true" if transport == "htmx" else "false"
+    url = reverse("ai:extraction", args=(g.clinic_a,))
+    form = {"action": "refresh", "job_id": str(job.pk)}
+    assert _post(client, url, form).status_code == 200
+    render = pending_outputs.ai_pending_visible
+    reached: list[bool] = []
+    with commit_between_load_and_render(lambda: withdraw(patient, receipt)) as fence:
+
+        def after_commands(
+            selectors: tuple[PendingKey[Model], ...],
+            project: Callable[[RenderSelection], HttpResponseBase],
+            *,
+            clinic_id: UUID,
+        ) -> HttpResponseBase:
+            reached.append(connection.in_atomic_block)
+            fence(None)
+            return render(selectors, project, clinic_id=clinic_id)
+
+        monkeypatch.setattr(extraction_views, "ai_pending_visible", after_commands)
+        refused = _post(client, url, form)
+    assert reached == [True]
+    assert refused.status_code == 403
+    assert str(job.pk).encode() not in refused.content
 
 
 @pytest.mark.parametrize("transport", TRANSPORTS)

@@ -13,6 +13,8 @@ from apps.ai.policy import OrganizationPolicy
 from apps.billing.models import JournalEntry
 from apps.identity.clinic_configuration import latest_configuration
 from apps.insurance.models import Appeal
+from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
 from ai.test_revenue_views import finance_setup, post, world
@@ -26,6 +28,30 @@ if TYPE_CHECKING:
 
 __all__ = ("finance_setup", "world")
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def test_manual_claims_refuse_a_query_a_file_and_a_repeated_key(
+    world: RevenueWorld,
+) -> None:
+    # Selectors travel only once, in the body: an authorized finance reader is
+    # refused before any lookup when one arrives in the URL, as a file or twice.
+    setup = world.setup
+    client = verified_client(setup.graph)
+    url = reverse("ai:manual-claims", args=(setup.clinic_id,))
+    guide = str(world.cycle.guide.pk)
+    with runtime_role(), fixed_otp_time():
+        page = client.get(url)
+        query = client.get(url, {"guide_id": guide})
+    assert page.status_code == 200
+    token = client.cookies[settings.CSRF_COOKIE_NAME].value
+    form = {"csrfmiddlewaretoken": token, "command": "inspect"}
+    upload = SimpleUploadedFile("synthetic-claim.txt", b"synthetic")
+    with runtime_role(), fixed_otp_time():
+        repeated = client.post(url, {**form, "guide_id": [guide, guide]})
+        attached = client.post(url, {**form, "guide_id": guide, "source": upload})
+    for refused in (query, repeated, attached):
+        assert refused.status_code == 400
+        assert guide.encode() not in refused.content
 
 
 @pytest.mark.parametrize("switch", ["global", "organization"])
