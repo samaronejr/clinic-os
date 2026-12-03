@@ -38,6 +38,7 @@ server-state tests/infra/test_protected_migration_resume.py
 server-state tests/infra/test_migration_atomic_execution.py
 server-state tests/patients/test_survivor_confirmation_migration.py::test_survivor_confirmation_reverse_reapply_restores_exact_catalog
 server-state tests/comms/test_send_permit_migration.py::test_permit_backfill_runs_on_the_real_pre_permit_schema
+server-state tests/analytics/test_migrations.py::test_unused_analytics_reverses_and_reapplies_with_original_grants
 # Todo 7's session fixture identity.test_service_principals.agent_password
 # commits ALTER ROLE clinic_agent PASSWORD to a per-session secret and restores
 # the old one at session end (pg_authid): a real clinic_agent login even where no

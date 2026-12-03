@@ -20,6 +20,7 @@ from django.db import connection, transaction
 
 from database_urls import database_url_for_name
 from isolated_pg_fixtures import clean_posture_environment, migrated_pg_cluster
+from migration_rewind_guard import refuse_irreversible_rewinds
 from rbac_fixtures import RbacGraph, rbac_graph
 from tenant_key_support import issue_tenant_key_for, synthetic_secret_backend
 from tenant_probe_support import tenant_probe_pair
@@ -199,6 +200,14 @@ EXIT_GATE: Final = "test_all_workspace_refusal_exits_are_executed"
 WORKER_RECEIPT: Final = "workspace_refusal_receipt"
 # The summary-line category for session-level guard failures.
 GUARD_FAILED: Final = "refusal guard failed"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def irreversible_rewinds_refused() -> Iterator[None]:
+    """No test unapplies part of a backward plan that crosses an irreversible node."""
+    with pytest.MonkeyPatch.context() as patch:
+        refuse_irreversible_rewinds(patch)
+        yield
 
 
 @pytest.fixture(autouse=True)
