@@ -170,9 +170,8 @@ RESET_WORKERS_JS: Final = """async () => {
   delete window.__clinicSettleWait;
   return registrations.length;
 }"""
-# Installed before a tracked page's first document (``track_realtime``).
-# Tracks the htmx requests of realtime-refreshed regions (an ``rt:`` event in
-# ``hx-trigger``) by request identity, not by element. A request joins at
+# Installed before a tracked page's first document. Tracks realtime hints
+# and billing status polls by request identity, not by element. A request joins at
 # ``htmx:beforeSend``, dispatched on the still-attached region with the
 # request's ``detail.xhr``. It leaves at that XMLHttpRequest's own ``loadend``,
 # which fires after load, error, abort and timeout alike. ``htmx:afterRequest``
@@ -183,9 +182,11 @@ RESET_WORKERS_JS: Final = """async () => {
 # ``hx-sync`` could abort the request in flight) and resolves once none is in
 # flight: a navigation started then cuts off no refresh, so Firefox and WebKit
 # log no htmx abort or send error.
-REALTIME_TRACKER_JS: Final = """(() => {
-  const realtime = (element) => element instanceof Element &&
-    /(^|[\\s,])rt:/.test(element.getAttribute("hx-trigger") || "");
+REFRESH_TRACKER_JS: Final = """(() => {
+  const backgroundRefresh = (element) => element instanceof Element && (
+    /(^|[\\s,])rt:/.test(element.getAttribute("hx-trigger") || "") ||
+    element.matches("#payment-status [data-poll][hx-get]")
+  );
   const inflight = new Set();
   let frozen = false;
   let waiters = [];
@@ -195,18 +196,19 @@ REALTIME_TRACKER_JS: Final = """(() => {
     waiters = [];
   };
   document.addEventListener("htmx:confirm", (event) => {
-    if (frozen && realtime(event.detail.elt)) event.preventDefault();
+    if (frozen && backgroundRefresh(event.detail.elt)) event.preventDefault();
   }, true);
   document.addEventListener("htmx:beforeSend", (event) => {
     const request = event.detail.xhr;
-    if (!realtime(event.detail.elt) || !request || inflight.has(request)) return;
+    if (!backgroundRefresh(event.detail.elt) || !request ||
+        inflight.has(request)) return;
     inflight.add(request);
     request.addEventListener("loadend", () => {
       inflight.delete(request);
       drained();
     }, {once: true});
   }, true);
-  window.__clinicRealtime = {
+  window.__clinicRefresh = {
     quiet() {
       frozen = true;
       return inflight.size === 0
@@ -215,13 +217,13 @@ REALTIME_TRACKER_JS: Final = """(() => {
     resume() { frozen = false; },
   };
 })();"""
-QUIET_REALTIME_JS: Final = (
-    "() => window.__clinicRealtime ? window.__clinicRealtime.quiet() : true"
+QUIET_REFRESH_JS: Final = (
+    "() => window.__clinicRefresh ? window.__clinicRefresh.quiet() : true"
 )
-RESUME_REALTIME_JS: Final = (
-    "() => { if (window.__clinicRealtime) window.__clinicRealtime.resume(); }"
+RESUME_REFRESH_JS: Final = (
+    "() => { if (window.__clinicRefresh) window.__clinicRefresh.resume(); }"
 )
-_REALTIME_PAGES: Final[weakref.WeakSet[Page]] = weakref.WeakSet()
+_REFRESH_PAGES: Final[weakref.WeakSet[Page]] = weakref.WeakSet()
 
 type LoadState = Literal["commit", "domcontentloaded", "load", "networkidle"]
 type UrlMatch = str | re.Pattern[str] | Callable[[str], bool]
@@ -296,28 +298,28 @@ def _settle_wait(page: Page) -> str:
         return "an answer from the page itself (it did not respond)"
 
 
-def track_realtime(page: Page) -> Page:
-    """Quiet ``page``'s realtime htmx refreshes around every helper navigation.
+def track_background_refreshes(page: Page) -> Page:
+    """Quiet ``page``'s background htmx refreshes around helper navigation.
 
     Call before the page's first navigation. A suite that fails on console
-    errors needs it on pages whose realtime regions can refresh mid-navigation.
+    errors needs it on pages whose realtime or billing status can refresh.
     """
-    page.add_init_script(REALTIME_TRACKER_JS)
-    _REALTIME_PAGES.add(page)
+    page.add_init_script(REFRESH_TRACKER_JS)
+    _REFRESH_PAGES.add(page)
     return page
 
 
 def _before_navigation(page: Page, timeout: float | None) -> None:
-    if page in _REALTIME_PAGES:
-        evaluate_js(page, QUIET_REALTIME_JS, timeout=timeout)
+    if page in _REFRESH_PAGES:
+        evaluate_js(page, QUIET_REFRESH_JS, timeout=timeout)
     settle_service_worker(page, timeout=timeout)
 
 
 def _after_navigation(page: Page, timeout: float | None) -> None:
     settle_service_worker(page, timeout=timeout)
-    if page in _REALTIME_PAGES:
+    if page in _REFRESH_PAGES:
         # A new document starts unfrozen; a surviving one refreshes again.
-        evaluate_js(page, RESUME_REALTIME_JS, timeout=timeout)
+        evaluate_js(page, RESUME_REFRESH_JS, timeout=timeout)
 
 
 @contextmanager

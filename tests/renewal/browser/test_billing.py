@@ -31,7 +31,11 @@ from playwright.sync_api import ViewportSize, expect
 
 from renewal.browser._fiscal import seed_fiscal_history
 from renewal.browser._fixture_secrets import new_access_code
-from renewal.browser._navigation import click_to_navigate, goto_settled
+from renewal.browser._navigation import (
+    click_to_navigate,
+    goto_settled,
+    track_background_refreshes,
+)
 from renewal.browser._protected import encrypt
 from renewal.browser.a11y_support import check_page
 from renewal.browser.engines import (
@@ -352,8 +356,8 @@ def test_charge_instructions_refresh_and_receipt_stay_exact(  # noqa: PLR0915 - 
         browser.new_context(viewport=viewport, locale="pt-BR") as stranger_context,
     ):
         grant_clipboard(staff_context)
-        admin = staff_context.new_page()
-        patient = payer_context.new_page()
+        admin = track_background_refreshes(staff_context.new_page())
+        patient = track_background_refreshes(payer_context.new_page())
         other = stranger_context.new_page()
         errors = _watch_errors(admin)
         patient_errors = _watch_errors(patient)

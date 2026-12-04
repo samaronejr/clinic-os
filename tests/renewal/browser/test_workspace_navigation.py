@@ -29,7 +29,7 @@ from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
     goto_settled,
-    track_realtime,
+    track_background_refreshes,
     wait_for_signed_in,
 )
 from renewal.browser._page_wait import (
@@ -778,24 +778,41 @@ def test_palette_page_works_without_javascript(
         context.close()
 
 
-# The realtime quiet of ``_navigation.track_realtime``, executed for real: the
-# vendored htmx and the installed tracker on a routed probe page. Each path has
-# its own hint-driven region (trigger ``rt:probe-<n>``, URL ``refresh/<n>``):
+# The navigation drain executed by the vendored htmx and tracker on a routed
+# probe page. Each path has its own request region (URL ``refresh/<n>``):
 # htmx 2.0.10 queues a trigger instead of sending it while the same element
 # still holds a request, so a shared region would let one path's lock or queue
 # stall the next (RESULT.md, Round 6).
 TRACKER_PROBE: Final = "/__realtime-tracker-probe/"
-TRACKER_PATHS: Final = ("outerHTML swap", "plain load", "error", "abort", "timeout")
+TRACKER_PATHS: Final = (
+    "outerHTML swap",
+    "plain load",
+    "error",
+    "abort",
+    "timeout",
+    "billing poll",
+)
 TRACKER_REGION: Final = (
     '<div id="probe-region-{n}" hx-get="/__realtime-tracker-probe/refresh/{n}"'
-    ' hx-trigger="rt:probe-{n} from:body" hx-swap="outerHTML">{text}</div>'
+    ' hx-trigger="{trigger} from:body" hx-swap="outerHTML"{marker}>{text}</div>'
 )
+
+
+def _tracker_region(n: int, text: str) -> str:
+    billing = TRACKER_PATHS[n] == "billing poll"
+    region = TRACKER_REGION.format(
+        n=n,
+        text=text,
+        trigger=f"billing:probe-{n}" if billing else f"rt:probe-{n}",
+        marker=' data-poll="2"' if billing else "",
+    )
+    return f'<div id="payment-status">{region}</div>' if billing else region
+
+
 TRACKER_PAGE: Final = (
     '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
     '<script src="/static/vendor/htmx/htmx.min.js"></script></head><body>'
-    + "".join(
-        TRACKER_REGION.format(n=n, text="initial") for n in range(len(TRACKER_PATHS))
-    )
+    + "".join(_tracker_region(n, "initial") for n in range(len(TRACKER_PATHS)))
     + "</body></html>"
 )
 # The loadend listener is registered from a window-capture beforeSend, before
@@ -814,8 +831,8 @@ TRACKER_OBSERVER_JS: Final = """() => {
     }, {once: true});
   }, true);
   document.addEventListener("htmx:beforeSend", () => {
-    const answer = window.__clinicRealtime.quiet();
-    window.__clinicRealtime.resume();
+    const answer = window.__clinicRefresh.quiet();
+    window.__clinicRefresh.resume();
     probe.pending = answer !== true;
     probe.state = probe.pending ? "pending" : "idle at send";
     if (probe.pending) answer.then(() => {
@@ -842,9 +859,11 @@ TRACKER_TIMEOUT_JS: Final = """() => {
   request.onload = request.onerror = request.onabort = request.ontimeout = null;
   request.abort();
 }"""
-TRACKER_HINT_JS: Final = (
-    "(n) => document.body.dispatchEvent(new CustomEvent('rt:probe-' + n))"
-)
+TRACKER_HINT_JS: Final = """(n) => {
+  const trigger = document.querySelector(`#probe-region-${n}`)
+    .hasAttribute("data-poll") ? "billing:probe-" : "rt:probe-";
+  document.body.dispatchEvent(new CustomEvent(trigger + n));
+}"""
 # What a stall leaves behind: the probe and the region's htmx request lock.
 TRACKER_STALL_JS: Final = """(n) => {
   const region = document.getElementById('probe-region-' + n);
@@ -878,9 +897,9 @@ def test_realtime_quiet_drains_after_every_request_end(
         n = int(route.request.url.rstrip("/").rsplit("/", 1)[1])
         path = TRACKER_PATHS[n]
         if path == "outerHTML swap":
-            body = TRACKER_REGION.format(n=n, text="swapped")
+            body = _tracker_region(n, "swapped")
             route.fulfill(status=200, content_type="text/html", body=body)
-        elif path == "plain load":
+        elif path in {"plain load", "billing poll"}:
             route.fulfill(status=204)
         elif path == "error":
             route.abort("failed")
@@ -897,13 +916,13 @@ def test_realtime_quiet_drains_after_every_request_end(
             ),
         )
         page.route(f"{renewal_base_url}{TRACKER_PROBE}refresh/*", refresh)
-        track_realtime(page)
+        track_background_refreshes(page)
         goto_settled(page, f"{renewal_base_url}{TRACKER_PROBE}")
-        wait_for_js(page, "() => Boolean(window.htmx && window.__clinicRealtime)")
+        wait_for_js(page, "() => Boolean(window.htmx && window.__clinicRefresh)")
         evaluate_js(page, TRACKER_OBSERVER_JS)
         # Nothing in flight: the quiet answers at once (then the page resumes).
-        assert evaluate_js(page, "() => window.__clinicRealtime.quiet()") is True
-        evaluate_js(page, "() => window.__clinicRealtime.resume()")
+        assert evaluate_js(page, "() => window.__clinicRefresh.quiet()") is True
+        evaluate_js(page, "() => window.__clinicRefresh.resume()")
 
         observed = {}
         for n, path in enumerate(TRACKER_PATHS):
