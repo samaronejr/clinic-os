@@ -41,6 +41,11 @@ def _run(lease: ProvisionedDatabase, *, blocked: bool = False) -> dict[str, obje
     with pytest.MonkeyPatch.context() as mp:
         set_cluster_environment(lease, mp)
         mp.setenv("CLINIC_POSTURE_TIMING", "1")
+        # The nested real uv must use this shard's already-synced interpreter.
+        # Otherwise .python-version can make it replace a running 3.13 venv.
+        mp.setenv("UV_PYTHON", sys.executable)
+        mp.setenv("UV_NO_SYNC", "1")
+        mp.setenv("UV_NO_ENV_FILE", "1")
         mp.setenv(
             "PYTHONPATH",
             os.pathsep.join(
