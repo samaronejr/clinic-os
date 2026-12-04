@@ -28,6 +28,14 @@ _PG_DUMP_SETUP: Final = (
     "uv run --locked --all-groups --no-env-file "
     'python -m ops.testing.ci_pg_dump "$RUNNER_TEMP"'
 )
+_TEST_SCOPE: Final = (
+    "/usr/bin/systemd-run --user --scope --quiet --property=Delegate=yes "
+)
+_TEST_SCOPE_SETUP: Final = (
+    'sudo /usr/bin/systemctl start "user@$(/usr/bin/id -u).service"',
+    'export XDG_RUNTIME_DIR="/run/user/$(/usr/bin/id -u)"',
+    "unset DBUS_SESSION_BUS_ADDRESS",
+)
 _PREFLIGHT: Final = "uv run --locked python -m ops.testing.pidfd_preflight"
 _LINK = 'ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"'
 _NATIVE_PREPARATION: Final = {
@@ -100,6 +108,21 @@ def _pg_dump_failures(job: str, steps: list[dict[str, object]]) -> list[str]:
     return []
 
 
+def _commands(job: str, step: dict[str, object], run: str) -> list[str] | None:
+    # YAML scalar style is already resolved; fold shell continuations once.
+    folded = run.replace("\\\n", " ")
+    commands = [" ".join(line.split()) for line in folded.splitlines()]
+    if job != "test" or _HOSTED not in run:
+        return commands
+    if (
+        tuple(commands[:-1]) != _TEST_SCOPE_SETUP
+        or not commands[-1].startswith(_TEST_SCOPE)
+        or "continue-on-error" in step
+    ):
+        return None
+    return [commands[-1].removeprefix(_TEST_SCOPE)]
+
+
 def workflow_dispatches(
     job: str, steps: list[dict[str, object]]
 ) -> tuple[list[DriverSite], list[str]]:
@@ -112,9 +135,11 @@ def workflow_dispatches(
             continue
         if run in {SNAPSHOT, _PREFLIGHT, _PG_DUMP_SETUP}:
             continue
-        # YAML scalar style is already resolved; fold shell continuations once.
-        for line in run.replace("\\\n", " ").splitlines():
-            command = " ".join(line.split())
+        commands = _commands(job, step, run)
+        if commands is None:
+            failures.append(f"workflow {job}: quality gate needs a delegated scope")
+            continue
+        for command in commands:
             name = step.get("name")
             if isinstance(name, str) and command in _NATIVE_PREPARATION.get(name, ()):
                 continue

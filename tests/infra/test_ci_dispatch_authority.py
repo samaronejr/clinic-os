@@ -596,6 +596,27 @@ def test_hosted_migrations_require_an_unconditional_pg_dump_setup(job: str) -> N
         assert workflow_dispatches(job, mutation)[1]
 
 
+def test_python_shards_refuse_to_dispatch_without_their_delegated_scope() -> None:
+    steps = yaml.safe_load(SOURCE)["jobs"]["test"]["steps"]
+    index = next(
+        i
+        for i, step in enumerate(steps)
+        if "python -m ops.testing.ci_hosted_gate test " in step.get("run", "")
+    )
+    step = steps[index]
+    raw = step["run"]
+    assert not workflow_dispatches("test", steps)[1]
+    unscoped = "uv run " + raw.split("uv run ", 1)[1].strip()
+    without_delegate = raw.replace("--property=Delegate=yes", "--property=Delegate=no")
+    for candidate in (
+        {**step, "run": unscoped},
+        {**step, "run": without_delegate},
+        {**step, "continue-on-error": True},
+    ):
+        replaced = [*steps[:index], candidate, *steps[index + 1 :]]
+        assert workflow_dispatches("test", replaced)[1]
+
+
 def test_direct_partition_refuses_an_effective_protected_port(tmp_path: Path) -> None:
     target = _target()
     environment = {

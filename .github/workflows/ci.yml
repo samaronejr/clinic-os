@@ -67,7 +67,14 @@ jobs:
         env:
           CLINIC_CI_ARTIFACT: renewal-python-py${{ matrix.python-version }}-shard-${{ matrix.shard }}
           CLINIC_PDF_TOOLS: required
-        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate test "$RUNNER_TEMP/python-shard" --database-lease "$RUNNER_TEMP/quality-lease.json" --shard "${{ matrix.shard }}" --uv "$(command -v uv)"
+        # The runner service does not delegate its cgroup to the job user.
+        # Native kill-domain tests need a job-owned child below that user.
+        run: |
+          sudo /usr/bin/systemctl start "user@$(/usr/bin/id -u).service"
+          export XDG_RUNTIME_DIR="/run/user/$(/usr/bin/id -u)"
+          unset DBUS_SESSION_BUS_ADDRESS
+          /usr/bin/systemd-run --user --scope --quiet --property=Delegate=yes \
+            uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate test "$RUNNER_TEMP/python-shard" --database-lease "$RUNNER_TEMP/quality-lease.json" --shard "${{ matrix.shard }}" --uv "$(command -v uv)"
       - name: Publish Python shard evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
