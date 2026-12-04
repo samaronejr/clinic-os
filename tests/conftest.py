@@ -16,7 +16,8 @@ from apps.insurance.rls import TABLES as INSURANCE_TABLES
 from apps.interop.rls import IMPORT_RLS_TABLES as INTEROP_IMPORT_TABLES
 from apps.inventory.rls import CUSTOM_RLS_TABLES as INVENTORY_TABLES
 from apps.tenancy.models import TenantProbe
-from django.db import connection, transaction
+from django.db import connection, connections, transaction
+from django.test import Client
 
 from database_urls import database_url_for_name
 from isolated_pg_fixtures import clean_posture_environment, migrated_pg_cluster
@@ -208,6 +209,13 @@ def irreversible_rewinds_refused() -> Iterator[None]:
     with pytest.MonkeyPatch.context() as patch:
         refuse_irreversible_rewinds(patch)
         yield
+
+
+@pytest.fixture
+def no_db_client() -> Client:
+    """Start offline without a wrapper retained by a rollback-only DB test."""
+    connections.close_all()
+    return Client()
 
 
 @pytest.fixture(autouse=True)
