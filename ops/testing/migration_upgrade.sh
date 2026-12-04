@@ -612,7 +612,6 @@ create_and_migrate_base() {
     export UPGRADE_ADMIN_DATABASE_URL="$(upgrade_dsn "$TEST_SUPERUSER_DATABASE_URL")"
     export LOCKS_DATABASE_URL="$(upgrade_dsn "$lock_source_dsn")"
     export UPGRADE_APP_DATABASE_URL="$app_dsn"
-    agent_dsn="postgresql://clinic_agent:$CLINIC_AGENT_PASSWORD@${owner_dsn#*@}"
     echo "== create upgrade database $upgrade_db =="
     psql_super -d postgres -qc "CREATE DATABASE $upgrade_db TEMPLATE template0"
     db_created=1
@@ -793,13 +792,12 @@ PYEOF
 # differential skips this one (see the header).
 rehearse_domains() {
     differential_stage=domain_staging
-    local domains_dir domain_attachments owner_dsn app_dsn agent_dsn
+    local domains_dir domain_attachments owner_dsn app_dsn
     make_private_dir domains domains_dir
     make_private_dir domain-attachments domain_attachments
     domains_db="${upgrade_db}_domains"
     owner_dsn="$(upgrade_dsn "$MIGRATION_DATABASE_URL" "$domains_db")"
     app_dsn="$(upgrade_dsn "$APP_DATABASE_URL" "$domains_db")"
-    agent_dsn="postgresql://clinic_agent:$CLINIC_AGENT_PASSWORD@${owner_dsn#*@}"
     domains_owner_dsn="$owner_dsn"
     local -x LOCKS_DATABASE_URL UPGRADE_ADMIN_DATABASE_URL UPGRADE_APP_DATABASE_URL
     LOCKS_DATABASE_URL="$(upgrade_dsn "$lock_source_dsn" "$domains_db")"
@@ -830,7 +828,6 @@ rehearse_domains() {
     echo "== domains: migrate forward with the candidate, staging every new domain =="
     guard_private_tree
     (cd "$project_root" && sandboxed env \
-        AGENT_DATABASE_URL="$agent_dsn" \
         APP_DATABASE_URL="$owner_dsn" \
         CLINIC_DATA_MODE="synthetic" \
         CLINIC_SECRET_BACKEND="synthetic-file" \
@@ -838,6 +835,7 @@ rehearse_domains() {
         DJANGO_SETTINGS_MODULE="config.settings.base" \
         UPGRADE_SEED_FILE="$domains_seed" \
         UPGRADE_DOMAIN_SEED_FILE="$domain_seed_file" \
+        /usr/bin/bash "$project_root/ops/testing/migration_upgrade_staging_agent.sh" \
         "$checked_python" "$guard" --manage shell --no-imports -c \
             'from ops.testing.migration_upgrade_stages import main; raise SystemExit(main())')
     # Provider MAC secrets enter the database only by COPY from the secret store.
