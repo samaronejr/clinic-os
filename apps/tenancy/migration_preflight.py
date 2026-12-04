@@ -71,6 +71,9 @@ class PlanReference:
 REFERENCE: Final = Path(__file__).with_name("migration_plan_pg16.json")
 POSTGRES_MAJOR: Final = 16
 MAX_REPORTED_INDEXES: Final = 8
+_PG_DUMP_VERSION = re.compile(
+    rb"pg_dump \(PostgreSQL\) ([0-9]+)\.[0-9]+(?: [^\r\n]+)?\n"
+)
 _METADATA = re.compile(
     rb"(?m)^(?:\\(?:un)?restrict [A-Za-z0-9]+|-- Dumped (?:from|by) .*)\n"
 )
@@ -170,14 +173,36 @@ def _index_census(
     )
 
 
+def _verified_dump_client(path: str) -> str:
+    executable = which("pg_dump", path=path)
+    if executable is None:
+        refuse("the approved plan requires a PostgreSQL 16 pg_dump client")
+    try:
+        version = subprocess.run(  # noqa: S603 - same executable as the dump
+            [executable, "--version"],
+            env={"PATH": path, "LC_ALL": "C"},
+            capture_output=True,
+            timeout=5,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        refuse("cannot verify the PostgreSQL 16 pg_dump client")
+    match = _PG_DUMP_VERSION.fullmatch(version)
+    if match is None or match[1] != str(POSTGRES_MAJOR).encode("ascii"):
+        refuse("the approved plan requires a PostgreSQL 16 pg_dump client")
+    return executable
+
+
 def _dump_schema(db: BaseDatabaseWrapper, *selection: str) -> bytes:
     """Read the logical schema with the approved client and owner connection."""
+    path = os.environ.get("PATH", os.defpath)
+    executable = _verified_dump_client(path)
     db.ensure_connection()
     conn = cast("Connection[tuple[object, ...]]", db.connection)
     info = conn.info
     parameters = info.get_parameters()
     environment = {
-        "PATH": os.environ.get("PATH", os.defpath),
+        "PATH": path,
         "HOME": os.environ.get("HOME", "/"),
         "LC_ALL": "C",
         "PGCONNECT_TIMEOUT": "3",
@@ -192,9 +217,6 @@ def _dump_schema(db: BaseDatabaseWrapper, *selection: str) -> bytes:
             if key in parameters
         },
     }
-    executable = which("pg_dump")
-    if executable is None:
-        refuse("the approved plan requires a PostgreSQL 16 pg_dump client")
     try:
         return subprocess.run(  # noqa: S603 - fixed executable and flags
             [

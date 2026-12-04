@@ -61,6 +61,8 @@ jobs:
           command -v pdftotext
           command -v pdftoppm
           pdftotext -v 2>&1 | head -1
+      - name: Install pinned migration dump client
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_pg_dump "$RUNNER_TEMP"
       - name: Run claimed database quality gates
         env:
           CLINIC_CI_ARTIFACT: renewal-python-py${{ matrix.python-version }}-shard-${{ matrix.shard }}
@@ -144,6 +146,8 @@ jobs:
           install -d -m 0700 /tmp/opencode
           ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
           echo "127.0.0.1 phase1a-db.qa.clinic-os.dev phase1a-restore-db.qa.clinic-os.dev phase1a.qa.clinic-os.dev" | sudo tee -a /etc/hosts
+      - name: Install pinned migration dump client
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_pg_dump "$RUNNER_TEMP"
       - name: Run claimed migration and contract gates
         env:
           CLINIC_CI_ARTIFACT: renewal-contracts
@@ -227,6 +231,8 @@ jobs:
         run: |
           command -v google-chrome || command -v google-chrome-stable || command -v chromium
           google-chrome --version 2>/dev/null || google-chrome-stable --version 2>/dev/null || chromium --version
+      - name: Install pinned migration dump client
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_pg_dump "$RUNNER_TEMP"
       - name: Run renewal browser suites
         env:
           CLINIC_CI_ARTIFACT: renewal-browser-${{ strategy.job-index }}
@@ -272,6 +278,8 @@ jobs:
           sudo apt-get install -y redis-server
           command -v redis-server
           redis-server --version
+      - name: Install pinned migration dump client
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_pg_dump "$RUNNER_TEMP"
       - name: Run broker and worker integration gate
         env:
           CLINIC_CI_ARTIFACT: renewal-worker-integration
@@ -319,6 +327,8 @@ jobs:
           if [ -e /etc/apparmor.d/bwrap-userns-restrict ]; then
             sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
           fi
+      - name: Install pinned migration dump client
+        run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_pg_dump "$RUNNER_TEMP"
       - name: Run fresh install and upgrade verification
         env:
           CLINIC_CI_ARTIFACT: renewal-migration-upgrade

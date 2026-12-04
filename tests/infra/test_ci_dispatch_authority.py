@@ -569,6 +569,33 @@ def test_production_acceptance_rejects_unchecked_or_unleased_work(command: str) 
     assert _workflow_guard_failures(SOURCE.replace(step["run"], command))
 
 
+@pytest.mark.parametrize(
+    "job",
+    ["test", "contracts", "renewal-browser", "worker-integration", "migration-upgrade"],
+)
+def test_hosted_migrations_require_an_unconditional_pg_dump_setup(job: str) -> None:
+    steps = yaml.safe_load(SOURCE)["jobs"][job]["steps"]
+    setup = next(
+        (
+            i
+            for i, step in enumerate(steps)
+            if "python -m ops.testing.ci_pg_dump" in step.get("run", "")
+        ),
+        None,
+    )
+    assert setup is not None
+    assert not workflow_dispatches(job, steps)[1]
+    prep = steps[setup]
+    before, after = steps[:setup], steps[setup + 1 :]
+    for mutation in (
+        [*before, *after],
+        [*before, *after, prep],
+        [*before, {**prep, "if": "false"}, *after],
+        [*before, {**prep, "continue-on-error": True}, *after],
+    ):
+        assert workflow_dispatches(job, mutation)[1]
+
+
 def test_direct_partition_refuses_an_effective_protected_port(tmp_path: Path) -> None:
     target = _target()
     environment = {

@@ -23,6 +23,11 @@ _ROOTS: Final = {
     "worker-integration": ((_HOSTED, "worker-integration"),),
 }
 _LEASE_JOBS: Final = {"contracts", "migration-upgrade", "test", "worker-integration"}
+_PG_DUMP_JOBS: Final = _LEASE_JOBS | {"renewal-browser"}
+_PG_DUMP_SETUP: Final = (
+    "uv run --locked --all-groups --no-env-file "
+    'python -m ops.testing.ci_pg_dump "$RUNNER_TEMP"'
+)
 _PREFLIGHT: Final = "uv run --locked python -m ops.testing.pidfd_preflight"
 _LINK = 'ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"'
 _NATIVE_PREPARATION: Final = {
@@ -81,17 +86,31 @@ class DriverSite:
     verb: str
 
 
+def _pg_dump_failures(job: str, steps: list[dict[str, object]]) -> list[str]:
+    setup = [i for i, step in enumerate(steps) if step.get("run") == _PG_DUMP_SETUP]
+    if job not in _PG_DUMP_JOBS:
+        return [f"workflow {job}: unexpected pg_dump preparation"] if setup else []
+    if len(setup) != 1:
+        return [f"workflow {job}: expected exactly one pinned pg_dump preparation"]
+    index = setup[0]
+    if {"if", "continue-on-error"} & steps[index].keys() or any(
+        _HOSTED in str(step.get("run", "")) for step in steps[:index]
+    ):
+        return [f"workflow {job}: pg_dump preparation must run before the driver"]
+    return []
+
+
 def workflow_dispatches(
     job: str, steps: list[dict[str, object]]
 ) -> tuple[list[DriverSite], list[str]]:
     """Reject unknown or additional interpreter selections and missing drivers."""
     sites: list[DriverSite] = []
-    failures: list[str] = []
+    failures = _pg_dump_failures(job, steps)
     for step in steps:
         run = step.get("run")
         if not isinstance(run, str):
             continue
-        if run in {SNAPSHOT, _PREFLIGHT}:
+        if run in {SNAPSHOT, _PREFLIGHT, _PG_DUMP_SETUP}:
             continue
         # YAML scalar style is already resolved; fold shell continuations once.
         for line in run.replace("\\\n", " ").splitlines():
