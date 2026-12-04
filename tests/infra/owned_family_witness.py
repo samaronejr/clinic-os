@@ -89,6 +89,7 @@ class SupervisorPair:
 class FamilyWitness:
     supervisors: SupervisorPair
     directory: int
+    events: int
     path: Path
     members: tuple[int, ...]
 
@@ -107,14 +108,20 @@ class FamilyWitness:
         stack.callback(os.close, directory)
         d = Path(f"/proc/self/fd/{directory}")
         assert os.path.samestat(path.stat(), os.fstat(directory))
-        assert "populated 1" in (d / "cgroup.events").read_text().splitlines()
+        events = os.open(
+            "cgroup.events",
+            os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW,
+            dir_fd=directory,
+        )
+        stack.callback(os.close, events)
+        assert b"populated 1" in os.pread(events, 4096, 0).splitlines()
         assert not any(p.is_dir() for p in d.iterdir())
         pids = {int(s) for s in (d / "cgroup.procs").read_text().splitlines()}
         assert proc.pid in pids
         assert any(pid != proc.pid and int(_fields(pid)[3]) == pid for pid in pids)
         members = tuple(_pin(pid, stack) for pid in sorted(pids))
         assert pids == {int(s) for s in (d / "cgroup.procs").read_text().splitlines()}
-        return cls(pair, directory, path, members)
+        return cls(pair, directory, events, path, members)
 
     def verify(self, family: Family) -> None:
         # Process.wait/close consumed the terminal record and protocol EOF.
@@ -124,7 +131,10 @@ class FamilyWitness:
             require_hangup(fd)
         self.supervisors.verify()
         assert not self.path.exists()
-        assert os.fstat(self.directory).st_nlink == 0
+        # Kernfs can refresh directory link metadata even after unlink. The
+        # already-owned control file must instead have been deactivated.
+        with pytest.raises(OSError, check=lambda error: error.errno == errno.ENODEV):
+            os.pread(self.events, 4096, 0)
 
 
 @dataclass(frozen=True)

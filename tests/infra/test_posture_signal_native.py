@@ -78,11 +78,24 @@ def test_native_child_remains_waitable_and_disposition_is_restored(prior: str) -
         signal.signal(signal.SIGCHLD, saved)
 
 
-def test_outer_watchdog_handle_terminates_its_owned_session() -> None:
+@pytest.mark.parametrize("retain_links", [False, True], ids=["native", "kernfs-links"])
+def test_outer_watchdog_handle_terminates_its_owned_session(
+    monkeypatch: pytest.MonkeyPatch, *, retain_links: bool
+) -> None:
     with foreign_children(), ExitStack() as stack:
         job = Family(stack)
         job.start()
         witness = FamilyWitness.pin(job.process, stack)
         job.process.close()
         assert job.process.returncode == -signal.SIGKILL
+        if retain_links:
+            original_stat = os.fstat
+
+            def refreshed_kernfs_stat(fd: int) -> os.stat_result:
+                result = original_stat(fd)
+                if fd == witness.directory:
+                    return os.stat_result((*result[:3], 2, *result[4:]))
+                return result
+
+            monkeypatch.setattr(os, "fstat", refreshed_kernfs_stat)
         witness.verify(job)
