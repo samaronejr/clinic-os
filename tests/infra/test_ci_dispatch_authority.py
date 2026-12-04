@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -615,6 +616,38 @@ def test_python_shards_refuse_to_dispatch_without_their_delegated_scope() -> Non
     ):
         replaced = [*steps[:index], candidate, *steps[index + 1 :]]
         assert workflow_dispatches("test", replaced)[1]
+
+
+@pytest.mark.parametrize(
+    "slot", yaml.safe_load(SOURCE)["jobs"]["test"]["strategy"]["matrix"]["shard"]
+)
+def test_workflow_python_shard_reaches_hosted_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slot: int
+) -> None:
+    steps = yaml.safe_load(SOURCE)["jobs"]["test"]["steps"]
+    entrypoint = "python -m ops.testing.ci_hosted_gate "
+    (arguments,) = [
+        line.split(entrypoint, 1)[1]
+        for step in steps
+        for line in step.get("run", "").splitlines()
+        if entrypoint in line
+    ]
+    uv = tmp_path / "uv"
+    argv = shlex.split(
+        arguments.replace("${{ matrix.shard }}", str(slot))
+        .replace("$RUNNER_TEMP", str(tmp_path))
+        .replace("$(command -v uv)", str(uv))
+    )
+    received: list[object] = []
+
+    def dispatch(args: argparse.Namespace, _repository: Path) -> None:
+        received.append(args.shard)
+
+    monkeypatch.setattr(sys, "argv", ["ci_hosted_gate", *argv])
+    monkeypatch.setattr(ci_hosted_gate, "pinned_uv", lambda path: path)
+    monkeypatch.setattr(ci_hosted_gate, "_database_job", dispatch)
+    assert ci_hosted_gate.main() == 0
+    assert received == [str(slot)]
 
 
 def test_direct_partition_refuses_an_effective_protected_port(tmp_path: Path) -> None:

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from ops.testing.ci_local import _run, prepare_database, run_python, run_quality
 from ops.testing.ci_process import close_gate_environment, gate_signals, pinned_uv
+from ops.testing.ci_pytest_partition import SHARDS
 from ops.testing.pidfd_preflight import require_pidfd_at_startup, write_hosted_record
 
 if TYPE_CHECKING:
@@ -224,7 +225,7 @@ def main() -> int:
     parser.add_argument("artifact", type=Path)
     parser.add_argument("--database-lease", type=Path)
     parser.add_argument("--base-sha")
-    parser.add_argument("--shard", choices=("1", "2", "3", "4"))
+    parser.add_argument("--shard", choices=tuple(map(str, SHARDS)))
     parser.add_argument("--suites")
     parser.add_argument("--uv", type=Path)
     args = parser.parse_args()

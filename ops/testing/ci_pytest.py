@@ -5,7 +5,7 @@ runner's coverage gate::
 
     python -m ops.testing.ci_pytest --workers 4 --work-root DIR [--cov-xml PATH]
 
-Hosted jobs add ``--shard 1|2|3|4 --artifact-root DIR``. Both phases select that
+Hosted jobs add ``--shard N --artifact-root DIR``. Both phases select that
 shard, balanced by the committed duration table (``ci-pytest-durations.json``,
 pinned in ``ops.testing.ci_pytest_partition``); raw coverage and detector
 receipts are retained for the per-version ``ops.testing.ci_pytest_artifacts``
