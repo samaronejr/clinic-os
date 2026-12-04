@@ -5,13 +5,17 @@ from __future__ import annotations
 import json
 import os
 import sys
+import sysconfig
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
+from venv import EnvBuilder
 
 import psycopg
 import pytest
+from ops.db.posture import interpreter_fingerprint
+from ops.testing.runtime_paths import runtime_directory
 
 from infra.posture_child_lifetime import owned_spawn, waitable_children, worker_output
 from infra.posture_observation import checkpoint
@@ -37,7 +41,12 @@ def _identity_after(lease: ProvisionedDatabase) -> int:
         return _identity(db)
 
 
-def _run(lease: ProvisionedDatabase, *, blocked: bool = False) -> dict[str, object]:
+def _run(
+    lease: ProvisionedDatabase,
+    *,
+    blocked: bool = False,
+    alternate_venv: Path | None = None,
+) -> dict[str, object]:
     with pytest.MonkeyPatch.context() as mp:
         set_cluster_environment(lease, mp)
         mp.setenv("CLINIC_POSTURE_TIMING", "1")
@@ -46,6 +55,8 @@ def _run(lease: ProvisionedDatabase, *, blocked: bool = False) -> dict[str, obje
         mp.setenv("UV_PYTHON", sys.executable)
         mp.setenv("UV_NO_SYNC", "1")
         mp.setenv("UV_NO_ENV_FILE", "1")
+        if alternate_venv is not None:
+            mp.setenv("UV_PROJECT_ENVIRONMENT", str(alternate_venv))
         mp.setenv(
             "PYTHONPATH",
             os.pathsep.join(
@@ -91,6 +102,9 @@ def _assert_trace(data: dict[str, object], *, blocked: bool = False) -> None:
     assert samples
     assert all("observer_error" not in sample for sample in samples), detail
     labels = [s["stage"] for s in stages]
+    assert "uv-incompatible-environment" not in labels, (
+        f"uv reported an incompatible environment: {detail}"
+    )
     if blocked:
         assert labels == ["make-launch", "uv-launch"], detail
         assert data["processes_at_deadline"], detail
@@ -121,6 +135,9 @@ def _assert_trace(data: dict[str, object], *, blocked: bool = False) -> None:
             "primary-connect",
             "primary-query",
         ], detail
+        assert stages[2].get("interpreter") == interpreter_fingerprint(), (
+            f"verifier did not use the shard interpreter: {detail}"
+        )
         assert labels[5] == "primary-closed", detail
         assert (
             labels[6:]
@@ -148,6 +165,30 @@ def _assert_trace(data: dict[str, object], *, blocked: bool = False) -> None:
             for snap in samples
             if snap["ns"] >= stages[5]["ns"]
         ), detail
+
+
+def _assert_alternate_venv_refused(
+    lease: ProvisionedDatabase, root: Path
+) -> dict[str, object]:
+    with runtime_directory(root, purpose="posture-alternate") as alternate:
+        # Use the installed packages but a different interpreter environment;
+        # neither another Python download nor a dependency sync is needed.
+        EnvBuilder(symlinks=True).create(alternate)
+        packages = Path(sysconfig.get_path("purelib", vars={"base": str(alternate)}))
+        _ = (packages / "shard-packages.pth").write_text(
+            sysconfig.get_path("purelib") + "\n", encoding="utf-8"
+        )
+        mismatched = _run(lease, alternate_venv=alternate)
+        # Make and the real DB verifier succeed. The handoff itself must refuse.
+        assert mismatched["exit"] == 0
+        with pytest.raises(
+            AssertionError, match="verifier did not use the shard interpreter"
+        ):
+            _assert_trace(mismatched)
+        stages = mismatched["stages"]
+        assert isinstance(stages, list)
+        assert isinstance(stages[2].get("interpreter"), str)
+        return mismatched
 
 
 @contextmanager
@@ -193,3 +234,5 @@ def handoff(
     trace["injected_launcher_wait"] = fault
     save(trace)
     _assert_trace(fault, blocked=True)
+    trace["alternate_venv"] = _assert_alternate_venv_refused(lease, root)
+    save(trace)

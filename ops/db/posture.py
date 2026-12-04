@@ -8,6 +8,7 @@ import sys
 import time
 from dataclasses import dataclass
 from functools import cache
+from hashlib import sha256
 from pathlib import Path
 from typing import Final
 
@@ -16,10 +17,20 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
 
+def interpreter_fingerprint() -> str:
+    """Identify the running executable and venv without disclosing either path."""
+    # A venv's executable can symlink to the same base binary as another venv.
+    paths = (os.path.realpath(sys.executable), os.path.realpath(sys.prefix))
+    return sha256(b"\0".join(map(os.fsencode, paths))).hexdigest()
+
+
 def _stage(label: str, ordinal: int = 0) -> None:
-    """Opt-in diagnostic: fixed stages, target ordinal and monotonic time only."""
+    """Emit fixed timing stages and the verifier's opaque startup identity."""
     if os.environ.get("CLINIC_POSTURE_TIMING") == "1":
-        sys.stderr.write(f"posture-stage {label} {ordinal} {time.monotonic_ns()}\n")
+        identity = f" {interpreter_fingerprint()}" if label == "verifier-start" else ""
+        sys.stderr.write(
+            f"posture-stage {label} {ordinal} {time.monotonic_ns()}{identity}\n"
+        )
         sys.stderr.flush()
 
 

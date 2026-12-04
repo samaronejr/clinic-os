@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 _STAGES = re.compile(
     r"posture-stage (verifier-start|primary-connect|primary-query|primary-closed|"
     r"peer-connect|peer-query|role-query|routine-query|peer-finished) (\d+) (\d+)"
+    r"(?: ([0-9a-f]{64}))?"
 )
 _CLEANUP_SECONDS = 3
 
@@ -51,8 +52,24 @@ def _stages(pipe: IO[bytes], records: list[dict[str, object]]) -> None:
             records.append(
                 {"stage": "uv-launch", "ns": time.monotonic_ns(), "ordinal": 0}
             )
+        elif "Using incompatible environment (" in value:
+            # uv prints environment paths, so retain the signal, not the line.
+            records.append(
+                {
+                    "stage": "uv-incompatible-environment",
+                    "ns": time.monotonic_ns(),
+                    "ordinal": 0,
+                }
+            )
         elif m := _STAGES.fullmatch(value):
-            records.append({"stage": m[1], "ordinal": int(m[2]), "ns": int(m[3])})
+            record: dict[str, object] = {
+                "stage": m[1],
+                "ordinal": int(m[2]),
+                "ns": int(m[3]),
+            }
+            if m[1] == "verifier-start" and m[4] is not None:
+                record["interpreter"] = m[4]
+            records.append(record)
 
 
 def _stage_reader(pipe: IO[bytes], marks: list[dict[str, object]]) -> Future[None]:
