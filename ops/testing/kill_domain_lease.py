@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import Final
 
+from ops.testing.tls_contract import POSTGRES_IMAGE
+
 _ID: Final = re.compile(r"clinic_renewal_db_([a-z0-9_]{1,70})\Z")
 _ENV: Final = frozenset(
     {
@@ -99,7 +101,7 @@ def _pg_run(args: list[str]) -> bool:
             str(POSTURE_PG_PORT),
         ]
     else:
-        launch = ["postgres:16"]
+        launch = [POSTGRES_IMAGE]
     rest = rest[2:]
     env = {}
     while len(rest) >= _PAIR and rest[0] == "--env":

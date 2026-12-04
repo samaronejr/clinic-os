@@ -86,6 +86,7 @@ from ops.testing.sentinel_runtime import (
     scan_suite_runtime,
     suite_injects_sentinels,
 )
+from ops.testing.tls_contract import POSTGRES_IMAGE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -422,7 +423,6 @@ COVERAGE_TARGETS: Final = tuple(
     .splitlines()
     if line and not line.startswith("#")
 )
-POSTGRES_IMAGE: Final = "postgres:16"
 CONTAINER_ID_LENGTH: Final = 64
 POSTGRES_CONTAINER_PORT: Final = 5432
 PROTECTED_DATABASE_PORT: Final = 5432

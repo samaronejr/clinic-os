@@ -33,6 +33,7 @@ from ops.testing.ci_postgres_settings import TEST_DATABASE_SETTINGS
 from ops.testing.isolation_common import IsolationError, JsonObject
 from ops.testing.kill_domain_lease import permitted
 from ops.testing.pidfd_command import Command, run_bytes, run_text
+from ops.testing.tls_contract import POSTGRES_IMAGE
 from playwright.sync_api import (
     ElementHandle,
     Frame,
@@ -2086,7 +2087,7 @@ def test_provisioned_database_uses_unique_names_and_cleans_only_its_own(
     [started] = [call for call in calls if call[0] == "run"]
     assert started[started.index("--name") + 1] == "clinic_renewal_db_deadbeef"
     assert "--memory" not in started
-    assert started[started.index(runner.POSTGRES_IMAGE) + 1 :] == TEST_DATABASE_SETTINGS
+    assert started[started.index(POSTGRES_IMAGE) + 1 :] == TEST_DATABASE_SETTINGS
     assert removed == [("container", "rm", "-f", db.container_name)]
     assert volumes == [("volume", "rm", db.volume)]
     assert all("app_mei" not in " ".join(call) for call in calls)
@@ -2123,8 +2124,8 @@ def test_coverage_database_bounds_memory_and_retains_durability_defaults() -> No
         assert started[started.index("--memory-swap") + 1] == "6g"
         # The image is followed only by the suite's lock budget: eight xdist
         # workers flush at once (ops/testing/ci_postgres_settings.py).
-        assert started[started.index(runner.POSTGRES_IMAGE) :] == (
-            runner.POSTGRES_IMAGE,
+        assert started[started.index(POSTGRES_IMAGE) :] == (
+            POSTGRES_IMAGE,
             "-c",
             "max_locks_per_transaction=512",
         )
@@ -2272,7 +2273,15 @@ def test_provisioning_docker_calls_stay_inside_the_kill_domain_lease(
     ) as database:
         runner._create_test_database(REPOSITORY, database, docker=fake_docker)
     assert {call[0] for call in calls} == {"volume", "run", "exec", "container"}
+    [started] = [call for call in calls if call[0] == "run"]
+    assert started[-len(TEST_DATABASE_SETTINGS) - 1] == POSTGRES_IMAGE
     assert [call for call in calls if not permitted(["/usr/bin/docker", *call])] == []
+    assert not permitted(
+        [
+            "/usr/bin/docker",
+            *("postgres:16" if arg == POSTGRES_IMAGE else arg for arg in started),
+        ]
+    )
 
 
 def test_provisioned_database_satisfies_the_dispatch_lease(
