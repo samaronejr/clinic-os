@@ -21,7 +21,6 @@ from apps.identity.clinic_configuration import (
 from apps.identity.models import User, UserClinicRole
 from apps.providers.lifecycle import VersionInput, propose_version
 from apps.tenancy.db import tenant_context
-from django.apps import apps
 
 from ai.evaluation_support import approve_configuration
 from identity.permission_support import owner_context
@@ -99,7 +98,6 @@ def policy(*, cap: int = 10_000_000, enabled: bool = True) -> OrganizationPolicy
 
 
 def seed(graph: RbacGraph, monkeypatch: pytest.MonkeyPatch) -> GatewayWorld:
-    apps.get_app_config("ai").ready()
     publications: list[tuple[dict[str, str], str, int]] = []
 
     def publish(*, kwargs: dict[str, str], queue: str, countdown: int = 0) -> None:

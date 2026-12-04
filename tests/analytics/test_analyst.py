@@ -12,6 +12,8 @@ import pytest
 from apps.ai.artifacts import read_artifact
 from apps.ai.contracts import GatewayAccessDeniedError, GatewayInputError, Purpose
 from apps.ai.controls import set_organization_policy
+from apps.ai.evaluation.origin import PURPOSE_CAPABILITIES
+from apps.ai.evaluation.runner import evaluate
 from apps.ai.models import AIArtifact, AIInvocation
 from apps.ai.policy import OrganizationPolicy
 from apps.analytics.analyst import display_proposal, request_analyst, review_proposal
@@ -74,6 +76,19 @@ def analyst_world(
             ),
         )
     return world
+
+
+@pytest.mark.usefixtures("analyst_world")
+def test_analyst_setup_preserves_scribe_evaluation() -> None:
+    for purpose in (Purpose.SCRIBE_ASR, Purpose.SCRIBE_DRAFT):
+        report = evaluate(
+            capability=PURPOSE_CAPABILITIES[purpose.value],
+            purpose=purpose,
+            corpus_version="engineering-v1",
+            provider_key="synthetic",
+            model_id="synthetic-v1",
+        )
+        assert report["automatic_failures"] == 0, purpose
 
 
 def test_question_and_model_boundaries_never_invent_scope_or_arithmetic() -> None:
