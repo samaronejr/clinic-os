@@ -1198,7 +1198,7 @@ def test_navigation_helpers_quiet_tracked_realtime_around_each_navigation() -> N
         for node in ast.parse(day).body
         if isinstance(node, ast.FunctionDef) and node.name == "watch"
     )
-    assert "track_realtime" in {
+    assert "track_background_refreshes" in {
         _call_name(node) for node in ast.walk(watch) if isinstance(node, ast.Call)
     }
 
