@@ -33,6 +33,11 @@ REFERENCE = (
     "tests/c.py::test_serial",
     "tests/d.py::test_serial",
     "tests/f.py::test_serial",
+    *(
+        f"tests/grid_slot_{number}.py::{test}"
+        for number in SHARDS
+        for test in ("test_parallel", "test_serial")
+    ),
 )
 # Every shard runs both phases and observes exactly one of the derived exits.
 SERIAL: set[str] = {nodeid for nodeid in REFERENCE if nodeid.endswith("::test_serial")}

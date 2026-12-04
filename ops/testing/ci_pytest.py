@@ -731,6 +731,8 @@ def _partition_proof(
     selections: dict[int, dict[str, list[str]]],
     durations: DurationTable,
 ) -> None:
+    if set(selections) != set(SHARDS):
+        _fail("partition slots differ from the configured shard matrix")
     destination.mkdir(parents=True, exist_ok=False)
     flattened = [
         nodeid

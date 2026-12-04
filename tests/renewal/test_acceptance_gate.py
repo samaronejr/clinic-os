@@ -16,8 +16,8 @@ from pathlib import Path
 
 import pytest
 from ops.testing import ci_hosted_gate
-from ops.testing.ci_pidfd_producers import Producer, select_producers
-from ops.testing.ci_pytest_partition import SHARDS
+from ops.testing.ci_pidfd_producers import Producer, artifact_jobs, select_producers
+from ops.testing.ci_pytest_partition import PYTHONS, SHARDS
 from ops.testing.pidfd_preflight import CAPABILITIES, RECORD_NAME
 from ops.testing.renewal_acceptance import (
     PREFLIGHT_STEP,
@@ -745,19 +745,47 @@ def test_python_shard_and_merge_jobs_are_required(
     assert any(f"required job {job} did not succeed" in failure for failure in failures)
 
 
-@pytest.mark.parametrize(
-    "replacement",
-    [
-        "shard: [1, 2, 3]",
-        "shard: [1, 2, 3, 3]",
-        "shard: [1, 2, 3, 4, 5]",
-        "shard: [1, 2, 3, 4]\n        exclude: [{shard: 4}]",
-    ],
-)
-def test_rc_rejects_a_shrunken_or_duplicated_python_matrix(replacement: str) -> None:
-    workflow = _workflow().replace("shard: [1, 2, 3, 4]", replacement)
+@pytest.mark.parametrize("change", ["missing", "duplicate", "extra", "excluded"])
+def test_rc_rejects_a_different_python_matrix(change: str) -> None:
+    shards = list(SHARDS)
+    valid = f"shard: {shards}"
+    replacement = {
+        "missing": f"shard: {shards[:-1]}",
+        "duplicate": f"shard: {[*shards[:-1], shards[-2]]}",
+        "extra": f"shard: {[*shards, shards[-1] + 1]}",
+        "excluded": f"{valid}\n        exclude: [{{shard: {shards[-1]}}}]",
+    }[change]
+    workflow = _workflow()
+    assert valid in workflow
+    workflow = workflow.replace(valid, replacement)
     failures, _ = _binding_failures(workflow, set(SUITES))
     assert any("every Python shard exactly once" in failure for failure in failures)
+
+
+def test_python_producers_bind_every_version_and_slot_to_an_actions_job() -> None:
+    workflow = _workflow()
+    actual = {
+        artifact: job
+        for artifact, job in artifact_jobs(workflow).items()
+        if artifact.startswith("renewal-python-")
+    }
+    assert actual == {
+        f"renewal-python-py{version}-shard-{shard}": (
+            f"Python {version} shard {shard}/{len(SHARDS)}"
+        )
+        for version in PYTHONS
+        for shard in SHARDS
+    }
+
+
+def test_rc_rejects_a_stale_python_job_name_denominator() -> None:
+    valid = f"matrix.shard }}}}/{len(SHARDS)}"
+    workflow = _workflow()
+    assert valid in workflow
+    failures, _ = _binding_failures(
+        workflow.replace(valid, f"matrix.shard }}}}/{len(SHARDS) - 1}"), set(SUITES)
+    )
+    assert "workflow test Python job name is not machine-parseable" in failures
 
 
 @pytest.mark.parametrize("version", ["3.12", "3.13"])

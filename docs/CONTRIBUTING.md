@@ -78,14 +78,15 @@ role or database settings, databases, `ALTER SYSTEM`, migrations through
 `tenancy.0006`) belongs in that file: the parallel phase's server-state guard
 fails the run otherwise.
 
-Hosted CI divides both phases into four deterministic, file-atomic shards per
-Python version, keeping each hosted job within its 90-minute budget. The split
-is balanced by recorded test durations: `ops/testing/ci-pytest-durations.json`
+Hosted CI divides both phases into nine deterministic, file-atomic shards per
+Python version. The 90-minute job limit is unchanged; size the matrix from
+hosted phase timings with headroom, not from test counts alone. The split is
+balanced by recorded test durations: `ops/testing/ci-pytest-durations.json`
 holds each test file's milliseconds per phase, and a file it does not list
 weighs its test count times the table's fixed fallback. `DURATIONS_SHA256` in
 `ops/testing/ci_pytest_partition.py` pins the table's bytes, and every shard
-manifest records that hash. Refresh the table from one Python version's four
-green shard bundles with `python -m ops.testing.ci_pytest_durations --source
+manifest records that hash. Refresh the table from all green shard bundles of
+one Python version with `python -m ops.testing.ci_pytest_durations --source
 hosted --note TEXT BUNDLE...` and update the pin in the same commit. Each shard
 collects the complete reference independently and retains its raw line
 coverage, exactly-once execution reports with each test's duration, refusal
