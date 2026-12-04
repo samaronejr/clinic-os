@@ -110,6 +110,31 @@ def test_the_committed_table_loads_under_its_pin() -> None:
     assert durations.fallback_ms > 0
 
 
+def test_the_hosted_serial_loads_do_not_stack_the_expensive_proofs() -> None:
+    # Independent report totals (rounded seconds) and populations from the
+    # 74a02bec PR workflow's Python 3.12 shards, not the scheduling weights.
+    reported = {
+        "tests/identity/test_permission_parity.py": (1, 1492),
+        "tests/infra/test_protected_migration_resume.py": (58, 1357),
+        "tests/infra/test_threat_model_coverage.py": (1, 618),
+        "tests/ai/security/test_agency.py": (92, 515),
+        "tests/identity/test_identity_acl_migration.py": (5, 266),
+        "tests/infra/test_clinic_timezone_migration.py": (3, 141),
+        "tests/identity/test_service_principals.py": (83, 218),
+    }
+    reference = [
+        f"{file}::test_{index}"
+        for file, (population, _) in reported.items()
+        for index in range(population)
+    ]
+    selection = partition(reference, set(reference), durations=load_durations())
+    measured = [
+        sum(reported[file][1] for file in {n.split("::")[0] for n in phase["serial"]})
+        for phase in selection.values()
+    ]
+    assert max(measured) == max(seconds for _, seconds in reported.values())
+
+
 def test_a_table_that_drifted_from_its_pin_fails_closed(tmp_path: Path) -> None:
     # Given: a table and the pin of its bytes.
     path = tmp_path / "durations.json"
