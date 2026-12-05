@@ -507,7 +507,7 @@ def test_upgraded_failed_message_stays_retryable_after_its_successor_fails(
 
 
 def test_database_admits_one_successor_only_after_a_negative_outcome(
-    world: InboxWorld,
+    world: InboxWorld, operation_publications: list[UUID]
 ) -> None:
     graph = world.graph
     world.receive(world.message_body(text="Oi"))
@@ -590,15 +590,19 @@ def test_database_admits_one_successor_only_after_a_negative_outcome(
         "comms_message_attempt_open_check",
     }
     with owner_context(graph.organization_a):
-        assert list(
+        attempts = list(
             IntegrationOperation.objects.filter(subject_id=message_id)
             .order_by("attempt_sequence")
-            .values_list("attempt_sequence", flat=True)
-        ) == [1, 2]
+            .values_list("attempt_sequence", "pk")
+        )
+    assert [sequence for sequence, _ in attempts] == [1, 2]
+    assert operation_publications == [pk for _, pk in attempts]
 
 
 def test_staff_retry_maps_a_database_rejection_to_a_fixed_refusal(
-    world: InboxWorld, monkeypatch: pytest.MonkeyPatch
+    world: InboxWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    operation_publications: list[UUID],
 ) -> None:
     graph = world.graph
     world.receive(world.message_body(text="Oi"))
@@ -653,6 +657,14 @@ def test_staff_retry_maps_a_database_rejection_to_a_fixed_refusal(
     assert [str(message) for message in get_messages(post)] == [
         gettext("Only a message that failed can be sent again.")
     ]
+    with owner_context(graph.organization_a):
+        attempts = list(
+            IntegrationOperation.objects.filter(subject_id=message_id)
+            .order_by("attempt_sequence")
+            .values_list("attempt_sequence", "pk")
+        )
+    assert [sequence for sequence, _ in attempts] == [1, 2]
+    assert operation_publications == [pk for _, pk in attempts]
 
 
 def test_attempt_reconciliation_refuses_outsiders_and_ordered_messages(
