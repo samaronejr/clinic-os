@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from apps.ai.adapters import register_provider
+from apps.ai import adapters
 from apps.ai.artifacts import create_input
 from apps.ai.contracts import Purpose
 from apps.ai.models import AICircuit, AIInvocation
@@ -386,7 +386,9 @@ def test_closed_circuit_can_reopen_without_losing_history(
 ) -> None:
     # Given: a timed-out configuration whose first circuit an owner closed.
     world = seed(rbac_graph, monkeypatch)
-    register_provider(TimeoutProvider())
+    provider = TimeoutProvider()
+    # The identity census calls this probe directly, without AI's autouse fixture.
+    monkeypatch.setitem(adapters._PROVIDERS, provider.key, provider)
     first = enqueue(world)
     assert first.operation_id is not None
     with runtime_role():
