@@ -15119,6 +15119,7 @@
     "clinic_app.comms_message_attempt_guard": {
       "discovery": {
         "migrations": [
+          "apps/comms/migrations/0022_atomic_attempt_admission.py",
           "apps/comms/migrations/_attempt_sequence_sql.py",
           "apps/comms/migrations/_inflight_claim_sql.py",
           "apps/comms/migrations/_mac_proof_sql.py",

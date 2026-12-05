@@ -8,6 +8,7 @@ import os
 import re
 import threading
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from http import HTTPStatus
@@ -503,48 +504,74 @@ def test_database_admits_one_successor_only_after_a_negative_outcome(
 
     # Direct outbox writes, without the service's locks or state check.
     def enqueue() -> None:
-        with as_actor(graph, manager_of(graph)):
-            enqueue_operation(
-                OperationRequest(
-                    channel="whatsapp",
-                    provider=PROVIDER_BY_CHANNEL["whatsapp"],
-                    clinic_id=graph.clinic_a,
-                    subject_type=services.SUBJECT_TYPE,
-                    subject_id=message_id,
-                    idempotency_key=uuid4(),
-                )
+        enqueue_operation(
+            OperationRequest(
+                channel="whatsapp",
+                provider=PROVIDER_BY_CHANNEL["whatsapp"],
+                clinic_id=graph.clinic_a,
+                subject_type=services.SUBJECT_TYPE,
+                subject_id=message_id,
+                idempotency_key=uuid4(),
             )
+        )
 
-    with pytest.raises(IntegrityError) as accepted:
+    manager = manager_of(graph)
+    with pytest.raises(IntegrityError) as accepted, as_actor(graph, manager):
         enqueue()
     assert _refusal(accepted.value) == "comms_message_attempt_open_check"
     failed = world.status_body(provider_message_id=first, status="failed")
     assert world.receive(failed).accepted == 1
 
-    barrier = threading.Barrier(2)
-    outcomes: list[str | None] = []
-    failures: list[BaseException] = []
+    ready = threading.Barrier(2)
+    pids: list[int] = []
 
-    def contend() -> None:
+    def contend() -> str | None:
         try:
-            barrier.wait(timeout=30)
-            enqueue()
-            outcomes.append("admitted")
+            with as_actor(graph, manager), connection.cursor() as cursor:
+                cursor.execute("SELECT pg_catalog.pg_backend_pid()")
+                row = cursor.fetchone()
+                assert row is not None
+                pids.append(int(row[0]))
+                ready.wait(timeout=30)
+                enqueue()
         except IntegrityError as refused:
-            outcomes.append(_refusal(refused))
-        except BaseException as error:  # noqa: BLE001 - surfaced by the assertion
-            failures.append(error)
+            return _refusal(refused)
         finally:
             connection.close()
+        return "admitted"
 
-    threads = [threading.Thread(target=contend) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=60)
-    assert not failures
-    assert "admitted" in outcomes
-    assert len(outcomes) == 2
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with (
+            runtime_role(),
+            transaction.atomic(durable=True),
+            connection.cursor() as locker,
+        ):
+            # The old trigger takes its admission snapshot before reading the
+            # refutation table. Hold it there while another successor commits.
+            locker.execute("SET LOCAL ROLE clinic_owner")
+            locker.execute(
+                "LOCK TABLE clinic_app.comms_inboundevent IN ACCESS EXCLUSIVE MODE"
+            )
+            locker.execute("SET LOCAL ROLE clinic_app")
+            loser = pool.submit(contend)
+            ready.wait(timeout=30)
+            for _ in range(100_000):
+                row = locker.execute(
+                    "SELECT pg_catalog.pg_backend_pid()"
+                    " = ANY(pg_catalog.pg_blocking_pids(%s))",
+                    [pids[0]],
+                ).fetchone()
+                if row == (True,):
+                    break
+            else:
+                pytest.fail("the competing insert never reached the admission snapshot")
+            locker.execute(
+                "SELECT pg_catalog.set_config('app.current_user_id', %s, true),"
+                " pg_catalog.set_config('app.current_tenant', %s, true)",
+                [str(manager), str(graph.organization_a)],
+            )
+            enqueue()
+        outcomes = ["admitted", loser.result(timeout=30)]
     assert outcomes.count("admitted") == 1
     assert set(outcomes) - {"admitted"} <= {
         "comms_operation_attempt_sequence_uniq",
