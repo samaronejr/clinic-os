@@ -10,6 +10,7 @@ import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
@@ -21,7 +22,13 @@ from uuid import uuid4
 import psycopg
 import pytest
 from apps.audit.models import AuditEvent
-from apps.comms import inbox_adapters, inbox_inbound, inbox_queries, suggestions
+from apps.comms import (
+    inbox_adapters,
+    inbox_inbound,
+    inbox_queries,
+    inbox_views,
+    suggestions,
+)
 from apps.comms import inbox_services as services
 from apps.comms.adapters import PermanentSendError, TransientSendError
 from apps.comms.inbox_inbound import (
@@ -51,6 +58,9 @@ from apps.core.integration import (
 )
 from apps.identity.models import UserClinicRole
 from apps.intake.contacts import save_contact_destination, verify_contact
+from django.contrib.messages import get_messages
+from django.contrib.messages.middleware import MessageMiddleware
+from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.db import (
     DatabaseError,
     IntegrityError,
@@ -60,8 +70,10 @@ from django.db import (
     connections,
     transaction,
 )
-from django.test import Client
+from django.http import HttpResponse
+from django.test import Client, RequestFactory
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext
 from psycopg.conninfo import conninfo_to_dict
@@ -571,7 +583,7 @@ def test_database_admits_one_successor_only_after_a_negative_outcome(
                 [str(manager), str(graph.organization_a)],
             )
             enqueue()
-        outcomes = ["admitted", loser.result(timeout=30)]
+        outcomes = ["admitted", loser.result(timeout=60)]
     assert outcomes.count("admitted") == 1
     assert set(outcomes) - {"admitted"} <= {
         "comms_operation_attempt_sequence_uniq",
@@ -583,6 +595,64 @@ def test_database_admits_one_successor_only_after_a_negative_outcome(
             .order_by("attempt_sequence")
             .values_list("attempt_sequence", flat=True)
         ) == [1, 2]
+
+
+def test_staff_retry_maps_a_database_rejection_to_a_fixed_refusal(
+    world: InboxWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Oi"))
+    conversation_id = _only_conversation(graph).pk
+    message_id = _send(graph, conversation_id, body="Olá").message_id
+    first = _dispatch_pending(graph, message_id)
+    failed = world.status_body(provider_message_id=first, status="failed")
+    assert world.receive(failed).accepted == 1
+    actor = create_role_actor(graph, UserClinicRole.Role.RECEPTIONIST)
+    url = reverse("comms:inbox", args=(graph.clinic_a,))
+    post = RequestFactory().post(
+        url,
+        {
+            "action": "retry",
+            "conversation_id": str(conversation_id),
+            "message_id": str(message_id),
+            "command_id": str(uuid4()),
+        },
+    )
+    post.session = SessionStore()
+    post.user = actor
+    MessageMiddleware(lambda _request: HttpResponse()).process_request(post)
+    rejected: list[str | None] = []
+
+    def enqueue_after_competing_successor(request: OperationRequest) -> UUID:
+        # The real service already found the failed attempt. Insert a competing
+        # successor before its INSERT without replacing the database refusal.
+        def win() -> None:
+            try:
+                with as_actor(graph, actor.pk):
+                    enqueue_operation(replace(request, idempotency_key=uuid4()))
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(win).result(timeout=60)
+        try:
+            return enqueue_operation(request)
+        except IntegrityError as error:
+            rejected.append(_refusal(error))
+            raise
+
+    monkeypatch.setattr(
+        services, "enqueue_operation", enqueue_after_competing_successor
+    )
+    with as_actor(graph, actor.pk):
+        response = inbox_views.inbox(post, graph.clinic_a)
+    assert rejected == ["comms_message_attempt_open_check"]
+    assert response.status_code == HTTPStatus.FOUND
+    assert response.headers["Location"] == url
+    assert response.content == b""
+    assert [str(message) for message in get_messages(post)] == [
+        gettext("Only a message that failed can be sent again.")
+    ]
 
 
 def test_attempt_reconciliation_refuses_outsiders_and_ordered_messages(

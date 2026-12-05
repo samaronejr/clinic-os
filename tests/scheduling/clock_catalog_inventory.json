@@ -20381,6 +20381,7 @@
       "default:comms_integrationoperation.kind",
       "default:comms_integrationoperation.payload_digest",
       "function:clinic_app.comms_attempt_refuted(comms_integrationoperation)",
+      "function:pg_catalog.bool_or(boolean)",
       "function:pg_catalog.current_user()",
       "function:pg_catalog.max(anyarray)",
       "function:pg_catalog.max(anyenum)",
