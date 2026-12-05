@@ -3,15 +3,10 @@
 from apps.comms.migrations._settled_attempt_sql import SQL as SETTLED_SQL
 
 _GUARD_START = "CREATE OR REPLACE FUNCTION clinic_app.comms_message_attempt_guard()"
+_GUARD_END = "\nSET LOCAL ROLE clinic_resolver;"
 _ADMISSION_START = (
     "\n IF EXISTS (SELECT 1 FROM clinic_app.comms_integrationoperation o\n"
 )
-REVERSE_SQL = SETTLED_SQL[
-    SETTLED_SQL.index(_GUARD_START) : SETTLED_SQL.index(
-        "\nSET LOCAL ROLE clinic_resolver;"
-    )
-]
-_PRIOR_ADMISSION = REVERSE_SQL[REVERSE_SQL.index(_ADMISSION_START) :]
 _ADMISSION = """
  SELECT coalesce(max(o.attempt_sequence), 0) + 1,
         coalesce(bool_or(o.attempt_sequence IS NULL AND o.send_permit IS NULL), false),
@@ -44,13 +39,25 @@ END $f$;
 """
 
 
+def _unique_index(text: str, anchor: str) -> int:
+    if anchor in text:
+        index = text.index(anchor)
+        # Adjacent markers can share a newline.
+        if anchor not in text[index + 1 :]:
+            return index
+    message = f"released attempt guard anchor moved: {anchor!r}"
+    raise RuntimeError(message)
+
+
 def _edit(text: str, anchor: str, replacement: str) -> str:
-    if len(text.split(anchor)) - 1 != 1:
-        message = "released attempt guard anchor moved"
-        raise RuntimeError(message)
-    return text.replace(anchor, replacement)
+    index = _unique_index(text, anchor)
+    return text[:index] + replacement + text[index + len(anchor) :]
 
 
+REVERSE_SQL = SETTLED_SQL[
+    _unique_index(SETTLED_SQL, _GUARD_START) : _unique_index(SETTLED_SQL, _GUARD_END)
+]
+_PRIOR_ADMISSION = REVERSE_SQL[_unique_index(REVERSE_SQL, _ADMISSION_START) :]
 SQL = _edit(
     _edit(
         REVERSE_SQL,
