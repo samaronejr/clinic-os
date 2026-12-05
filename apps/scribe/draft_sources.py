@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING
 
 from apps.ai.context import assemble_context
 from apps.ai.contracts import Purpose
+from apps.ai.pending_outputs import rows as pending_rows
 from apps.ai.policy import enabled_policy, select_configuration
-from apps.consent.services import ai_disclosure_status, consent_for_future_use
+from apps.consent.services import current_ai_acceptance
 from apps.ehr.models import ClinicalDocumentVersion, DraftEditState
 from apps.ehr.services import ClinicalAccessDeniedError
 from apps.identity.current_context import CurrentActorError
@@ -43,7 +44,9 @@ class NoteFrame:
     epochs: dict[str, int]
 
 
-def note_frame(*, clinic_id: UUID, version_id: UUID) -> NoteFrame:
+def note_frame(
+    *, clinic_id: UUID, version_id: UUID, transcript_id: UUID | None = None
+) -> NoteFrame:
     """Never create an edit-state row, read audit or session on a refusal."""
     version = (
         ClinicalDocumentVersion.objects.select_related(
@@ -66,6 +69,19 @@ def note_frame(*, clinic_id: UUID, version_id: UUID) -> NoteFrame:
         or version.state != "draft"
     ):
         raise DraftAccessDeniedError
+    if (
+        transcript_id is not None
+        and not pending_rows(TranscriptVersion)
+        .filter(
+            pk=transcript_id,
+            session__clinic_id=clinic_id,
+            session__encounter_id=scope.encounter.pk,
+            session__enrollment_id=scope.enrollment.pk,
+            session__physician_id=scope.physician_id,
+        )
+        .exists()
+    ):
+        raise DraftAccessDeniedError
     try:
         epochs = version.drafteditstate.section_edit_epochs
     except DraftEditState.DoesNotExist:
@@ -78,20 +94,12 @@ def drafting_consent(frame: NoteFrame) -> ConsentAcceptance:
     clinic = frame.scope.encounter.clinic_id
     enabled_policy(Purpose.SCRIBE_DRAFT)
     select_configuration(clinic_id=clinic, purpose=Purpose.SCRIBE_DRAFT)
-    consent = consent_for_future_use(
+    consent = current_ai_acceptance(
         clinic_id=clinic,
         enrollment_id=frame.scope.enrollment.pk,
-        purpose="ai_assistance",
+        encounter_id=frame.scope.encounter.pk,
     )
-    disclosure = ai_disclosure_status(
-        clinic_id=clinic, encounter_id=frame.scope.encounter.pk
-    )
-    if (
-        consent is None
-        or disclosure is None
-        or not disclosure.informed
-        or disclosure.refused
-    ):
+    if consent is None:
         raise DraftAccessDeniedError
     return consent
 
@@ -102,6 +110,20 @@ def resolve_sources(
     """Preserve acknowledged gaps without reconstructing any missing source."""
     clinic = frame.scope.encounter.clinic_id
     frame = note_frame(clinic_id=clinic, version_id=frame.version.pk)
+    recording = source_recording(frame)
+    try:
+        transcript = read_transcript(clinic_id=clinic, session_id=recording.pk)
+    except (
+        CurrentActorError,
+        ClinicalAccessDeniedError,
+        TranscriptAccessDeniedError,
+    ) as error:
+        raise DraftAccessDeniedError from error
+    return compose_sources(frame, transcript, transcript_id=transcript_id)
+
+
+def source_recording(frame: NoteFrame) -> RecordingSession:
+    """Select the exact recording that can be used as a draft source."""
     recording = (
         RecordingSession.objects.filter(
             encounter_id=frame.scope.encounter.pk, discarded=False
@@ -111,8 +133,18 @@ def resolve_sources(
     )
     if recording is None:
         raise DraftConflictError(DraftReason.PENDING)
+    return recording
+
+
+def compose_sources(
+    frame: NoteFrame,
+    transcript: TranscriptVersionDTO | None,
+    *,
+    transcript_id: UUID | None = None,
+) -> tuple[TranscriptVersionDTO, tuple[DraftSource, ...]]:
+    """Join already projected transcript text to currently visible chart facts."""
+    clinic = frame.scope.encounter.clinic_id
     try:
-        transcript = read_transcript(clinic_id=clinic, session_id=recording.pk)
         if transcript is None or transcript.state != "final":
             raise DraftConflictError(DraftReason.PENDING)
         if transcript_id is not None and transcript.version_id != transcript_id:
@@ -162,7 +194,8 @@ def resolve_sources(
 def current_transcript_id(frame: NoteFrame) -> UUID | None:
     """Find the latest final without reading clinical text or writing an audit."""
     return (
-        TranscriptVersion.objects.filter(
+        pending_rows(TranscriptVersion)
+        .filter(
             session__encounter_id=frame.scope.encounter.pk,
             session__discarded=False,
         )

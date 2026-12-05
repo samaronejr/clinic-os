@@ -12,6 +12,8 @@ upgraded database. Reads ``UPGRADE_SEED_FILE`` markers written by
   cross-tenant row;
 * the two seeded audit events still verify as a hash chain;
 * grants on the new comms tables remain narrow;
+* seeded inbox histories keep their causal attempt order, and unordered ones
+  hold every send until staff reconcile them;
 * ``makemigrations --check --dry-run`` reports no drift (run separately).
 
 The script exits non-zero with named failures when any check fails.
@@ -21,6 +23,7 @@ import json
 import os
 import sys
 from datetime import date
+from importlib import import_module
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -29,6 +32,21 @@ from apps.audit.services import verify_chain
 from apps.audit.verification import AuditChainVerificationError
 from apps.intake.models import Patient
 from django.db import connection
+
+from ops.testing.migration_upgrade_ai_verify import verify_ai
+from ops.testing.migration_upgrade_custody import write_replacing
+from ops.testing.migration_upgrade_fixture_oracle import check_fixtures
+from ops.testing.migration_upgrade_inbox_fixture import PARITY_STATES
+from ops.testing.migration_upgrade_mutation_sweep import verify_sweep_coverage
+from ops.testing.migration_upgrade_receipt_reader import (
+    database_identity,
+    require_completed_seed,
+)
+from ops.testing.migration_upgrade_rows import (
+    verify_forward_defaults,
+    verify_seed_cardinality,
+    verify_seed_envelope_keys,
+)
 
 failures: list[str] = []
 
@@ -39,10 +57,21 @@ def check(condition: bool, name: str) -> None:
         failures.append(name)
 
 
-markers = json.loads(Path(os.environ["UPGRADE_SEED_FILE"]).read_text("utf-8"))
+seed_contents = Path(os.environ["UPGRADE_SEED_FILE"]).read_text("utf-8")
+required_seeds = require_completed_seed(seed_contents)
+markers = json.loads(seed_contents)
+failures.extend(verify_seed_cardinality())
+failures.extend(verify_forward_defaults())
+failures.extend(verify_seed_envelope_keys())
+fixture = check_fixtures(required_seeds)
+failures.extend(fixture.failures)
+if not failures and os.environ.get("UPGRADE_FIXTURE_SWEEP") == "1":
+    verify_sweep_coverage(required_seeds)
+inbox_fixture = fixture.inbox
 organization_id = UUID(markers["organization_id"])
 patient_id = UUID(markers["patient_id"])
 appointment_id = UUID(markers["appointment_id"])
+availability_id = UUID(markers["availability_id"])
 
 # Every check below runs as the runtime role inside the seeded tenant:
 # ``clinic_app`` + session-scoped tenant/user GUCs, the same boundary the
@@ -76,6 +105,19 @@ with connection.cursor() as cursor:
         [appointment_id],
     )
     check(cursor.fetchone()[0] == 1, "seeded appointment missing after upgrade")
+    cursor.execute(
+        "SELECT count(*) FROM clinic_app.scheduling_availabilityblock "
+        "WHERE id=%s AND clinic_id=%s AND practitioner_id=%s "
+        "AND retired_at IS NULL AND start_at=%s AND end_at=%s",
+        [
+            availability_id,
+            markers["clinic_id"],
+            markers["practitioner_id"],
+            "2035-08-03T08:00:00-03:00",
+            "2035-08-03T12:00:00-03:00",
+        ],
+    )
+    check(cursor.fetchone()[0] == 1, "seeded availability changed after upgrade")
     cursor.execute(
         "SELECT octet_length(full_name) > 0, "
         "position('Synthetic' in full_name::text) "
@@ -161,10 +203,42 @@ else:
         "audit chain lost rows after upgrade",
     )
 
+failures.extend(verify_ai(markers, required="ai" in required_seeds))
+if inbox_fixture is not None and not inbox_fixture.failures:
+    inbox = import_module("ops.testing.migration_upgrade_inbox_verify")
+    markers["inbox"] = {
+        "accounts": inbox_fixture.accounts,
+        "manager_id": inbox_fixture.manager_id,
+        "cases": {
+            case: {
+                **keys,
+                **(
+                    {"base_state": PARITY_STATES[case]} if case in PARITY_STATES else {}
+                ),
+            }
+            for case, keys in inbox_fixture.cases.items()
+        },
+    }
+    failures.extend(inbox.verify_inbox(markers))
+
 if failures:
     for name in failures:
         print(  # noqa: T201 - piped diagnostics
             f"upgrade-check FAILED: {name}", file=sys.stderr
         )
     sys.exit(1)
+write_replacing(
+    Path(os.environ["UPGRADE_VERIFIED_FILE"]),
+    json.dumps(
+        {
+            "schema_version": 1,
+            "result": "PASS",
+            "base_sha": os.environ["UPGRADE_BASE_SHA"],
+            "upgrade_db": database_identity()[0],
+            "seeds": required_seeds,
+            "database_recreated": os.environ["UPGRADE_DATABASE_RECREATED"] == "1",
+        }
+    )
+    + "\n",
+)
 print("upgrade-check: all assertions passed")  # noqa: T201 - piped diagnostics

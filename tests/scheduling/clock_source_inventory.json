@@ -1,4 +1,8 @@
 {
+  "tests/infra/test_migration_atomic_execution.py": {
+    "findings": ["unresolved-runsql"],
+    "reason": "F6-migrations atomic-publication probes: each RunSQL statement is a literal pytest parameter of this module (or one composed from them), run only on a dropped scratch clone of a predecessor database; none is event-trigger DDL."
+  },
   "tests/scheduling/clock_boundary.py": {
     "findings": ["unresolved-runsql"],
     "reason": "Detector implementation declares the unresolved RunSQL sentinel; this is test tooling, not migration input."

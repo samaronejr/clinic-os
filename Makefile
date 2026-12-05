@@ -1,9 +1,8 @@
-COMPOSE ?= docker compose
 DOCKER ?= docker
 UV ?= uv
 POSTGRES_PORT ?= 5432
 POSTGRES_HOST_IP ?= 127.0.0.1
-POSTGRES_HOST_PORT ?= 5432
+POSTGRES_HOST_PORT ?=
 POSTGRES_IMAGE ?= postgres:16
 POSTGRES_DATA_VOLUME ?= clinic_postgres_data
 POSTGRES_DB ?= clinic
@@ -13,14 +12,11 @@ CLINIC_OWNER_PASSWORD ?= clinic_owner_password
 CLINIC_APP_PASSWORD ?= clinic_app_password
 CLINIC_SUPER_PASSWORD ?= clinic_super_password
 CLINIC_AGENT_PASSWORD ?=
-APP_DATABASE_URL ?= postgresql://clinic_app:clinic_app_password@localhost:$(POSTGRES_HOST_PORT)/clinic
-MIGRATION_DATABASE_URL ?= postgresql://clinic_owner:clinic_owner_password@localhost:$(POSTGRES_HOST_PORT)/clinic
-TEST_SUPERUSER_DATABASE_URL ?= postgresql://clinic_super:clinic_super_password@localhost:$(POSTGRES_HOST_PORT)/clinic
+CLINIC_LOCK_PASSWORD ?= clinic_lock_password
+CLINIC_POSTURE_PASSWORD ?=
 
-ifeq ($(origin POSTGRES_CONTAINER), undefined)
-POSTGRES_CONTAINER := $(shell $(COMPOSE) ps -q db 2>/dev/null)
-else
-override POSTGRES_CONTAINER := $(value POSTGRES_CONTAINER)
+ifneq ($(origin POSTGRES_CONTAINER), undefined)
+override export POSTGRES_CONTAINER := $(value POSTGRES_CONTAINER)
 endif
 
 override POSTGRES_PORT := $(value POSTGRES_PORT)
@@ -35,9 +31,12 @@ override CLINIC_OWNER_PASSWORD := $(value CLINIC_OWNER_PASSWORD)
 override CLINIC_APP_PASSWORD := $(value CLINIC_APP_PASSWORD)
 override CLINIC_SUPER_PASSWORD := $(value CLINIC_SUPER_PASSWORD)
 override CLINIC_AGENT_PASSWORD := $(value CLINIC_AGENT_PASSWORD)
+override CLINIC_LOCK_PASSWORD := $(value CLINIC_LOCK_PASSWORD)
+override CLINIC_POSTURE_PASSWORD := $(value CLINIC_POSTURE_PASSWORD)
 override APP_DATABASE_URL := $(value APP_DATABASE_URL)
 override MIGRATION_DATABASE_URL := $(value MIGRATION_DATABASE_URL)
 override TEST_SUPERUSER_DATABASE_URL := $(value TEST_SUPERUSER_DATABASE_URL)
+override LOCKS_DATABASE_URL := $(value LOCKS_DATABASE_URL)
 
 ifeq ($(origin TEST_DATABASE_NAME), undefined)
 TEST_DATABASE_NAME := test_$(POSTGRES_DB)
@@ -45,12 +44,13 @@ else
 override TEST_DATABASE_NAME := $(value TEST_DATABASE_NAME)
 endif
 
-export POSTGRES_CONTAINER POSTGRES_PORT POSTGRES_DB TEST_DATABASE_NAME
+export POSTGRES_PORT POSTGRES_DB TEST_DATABASE_NAME
 export POSTGRES_HOST_IP POSTGRES_HOST_PORT POSTGRES_IMAGE POSTGRES_DATA_VOLUME
 export POSTGRES_USER POSTGRES_PASSWORD
 export CLINIC_OWNER_PASSWORD CLINIC_APP_PASSWORD CLINIC_SUPER_PASSWORD
-export CLINIC_AGENT_PASSWORD
+export CLINIC_AGENT_PASSWORD CLINIC_LOCK_PASSWORD CLINIC_POSTURE_PASSWORD
 export APP_DATABASE_URL MIGRATION_DATABASE_URL TEST_SUPERUSER_DATABASE_URL
+export LOCKS_DATABASE_URL
 # Workers of the xdist phase of ops.testing.ci_pytest (hosted runners: 4 vCPUs).
 CI_PYTEST_WORKERS ?= 4
 
@@ -65,8 +65,8 @@ isolated-db-status:
 isolated-db-down:
 	@./ops/testing/isolated_db.sh down
 
-db-inputs:
-	@set -- \
+define db_inputs
+	set -- \
 		POSTGRES_DB "$${POSTGRES_DB}" \
 		TEST_DATABASE_NAME "$${TEST_DATABASE_NAME}" \
 		POSTGRES_USER "$${POSTGRES_USER}"; \
@@ -86,7 +86,8 @@ db-inputs:
 		POSTGRES_PASSWORD "$${POSTGRES_PASSWORD}" \
 		CLINIC_OWNER_PASSWORD "$${CLINIC_OWNER_PASSWORD}" \
 		CLINIC_APP_PASSWORD "$${CLINIC_APP_PASSWORD}" \
-		CLINIC_SUPER_PASSWORD "$${CLINIC_SUPER_PASSWORD}"; \
+		CLINIC_SUPER_PASSWORD "$${CLINIC_SUPER_PASSWORD}" \
+		CLINIC_LOCK_PASSWORD "$${CLINIC_LOCK_PASSWORD}"; \
 	while [ "$${#}" -gt 0 ]; do \
 		input_name="$${1}"; \
 		input_value="$${2}"; \
@@ -95,6 +96,11 @@ db-inputs:
 			printf 'invalid %s\n' "$${input_name}" >&2; exit 2; \
 		}; \
 	done; \
+	if [ -z "$${POSTGRES_CONTAINER+x}" ]; then \
+		POSTGRES_CONTAINER=$$($(DOCKER) ps -q \
+			--filter "label=com.docker.compose.project.working_dir=$(CURDIR)" \
+			--filter "label=com.docker.compose.service=db" 2>/dev/null) || exit 2; \
+	fi; \
 	case "$${POSTGRES_CONTAINER}" in \
 		""|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) \
 			printf '%s\n' 'invalid POSTGRES_CONTAINER' >&2; exit 2;; \
@@ -109,18 +115,26 @@ db-inputs:
 		&& [ "$${POSTGRES_PORT}" -ge 1 ] \
 		&& [ "$${POSTGRES_PORT}" -le 65535 ] || { \
 			printf '%s\n' 'invalid POSTGRES_PORT' >&2; exit 2; \
-		}
+		}; \
+	export POSTGRES_CONTAINER
+endef
 
-db-bootstrap: db-inputs
-	@PGPASSWORD="$${POSTGRES_PASSWORD}" $(DOCKER) exec -i -e PGPASSWORD \
+db-inputs:
+	@$(db_inputs)
+
+db-bootstrap:
+	@$(db_inputs); \
+	set -e; \
+	PGPASSWORD="$${POSTGRES_PASSWORD}" $(DOCKER) exec -i -e PGPASSWORD \
 		-e CLINIC_OWNER_PASSWORD -e CLINIC_APP_PASSWORD \
-		-e CLINIC_SUPER_PASSWORD -e CLINIC_AGENT_PASSWORD \
+		-e CLINIC_SUPER_PASSWORD -e CLINIC_AGENT_PASSWORD -e CLINIC_LOCK_PASSWORD \
+		-e CLINIC_POSTURE_PASSWORD \
 		"$${POSTGRES_CONTAINER}" \
 		psql -v ON_ERROR_STOP=1 -h localhost -p "$${POSTGRES_PORT}" \
 		-U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" \
 		-v database_name="$${POSTGRES_DB}" -v app_schema="clinic_app" \
-		-f - < ops/db/bootstrap.sql
-	@PGPASSWORD="$${POSTGRES_PASSWORD}" $(DOCKER) exec -i \
+		-f - < ops/db/bootstrap.sql; \
+	PGPASSWORD="$${POSTGRES_PASSWORD}" $(DOCKER) exec -i \
 		-e PGPASSWORD -e POSTGRES_PORT -e POSTGRES_USER -e POSTGRES_DB \
 		-e TEST_DATABASE_NAME "$${POSTGRES_CONTAINER}" \
 		sh -ceu '\
@@ -133,21 +147,25 @@ db-bootstrap: db-inputs
 				| grep -qx 1; then \
 				createdb -h localhost -p "$$POSTGRES_PORT" -U "$$POSTGRES_USER" \
 					--owner=clinic_owner "$$TEST_DATABASE_NAME"; \
-			fi'
-	@PGPASSWORD="$${POSTGRES_PASSWORD}" $(DOCKER) exec -i -e PGPASSWORD \
+			fi'; \
+	PGPASSWORD="$${POSTGRES_PASSWORD}" $(DOCKER) exec -i -e PGPASSWORD \
 		-e CLINIC_OWNER_PASSWORD -e CLINIC_APP_PASSWORD \
-		-e CLINIC_SUPER_PASSWORD -e CLINIC_AGENT_PASSWORD \
+		-e CLINIC_SUPER_PASSWORD -e CLINIC_AGENT_PASSWORD -e CLINIC_LOCK_PASSWORD \
+		-e CLINIC_POSTURE_PASSWORD \
 		"$${POSTGRES_CONTAINER}" \
 		psql -v ON_ERROR_STOP=1 -h localhost -p "$${POSTGRES_PORT}" \
 		-U "$${POSTGRES_USER}" -d "$${TEST_DATABASE_NAME}" \
 		-v database_name="$${TEST_DATABASE_NAME}" -v app_schema="clinic_app" \
 		-f - < ops/db/bootstrap.sql
 
-db-posture: db-inputs
-	@$(UV) run python ops/db/posture.py
+db-posture:
+	@$(db_inputs); \
+	if [ "$${CLINIC_POSTURE_TIMING:-}" = 1 ]; then printf '%s\n' 'posture-launch uv' >&2; fi; \
+	exec $(UV) run python ops/db/posture.py
 
 migrate:
-	@APP_DATABASE_URL="$${MIGRATION_DATABASE_URL}" $(UV) run python manage.py migrate
+	@export APP_DATABASE_URL="$${MIGRATION_DATABASE_URL:?}"; \
+	exec $(UV) run python manage.py migrate
 
 bootstrap-clinic:
 	@APP_DATABASE_URL="$${MIGRATION_DATABASE_URL}" $(UV) run --frozen --no-sync --no-env-file python manage.py bootstrap_clinic \
@@ -207,27 +225,10 @@ restore-rehearsal:
 		--attachment-root "$${RESTORE_ATTACHMENT_ROOT:?}"
 
 ci-browser-contract:
-	@actual="$$(sha256sum ops/testing/ci-required-browser-suites.txt | cut -d' ' -f1)"; \
-		test "$${actual}" = 2fdb5c4f5abc7f05db7819fe6e88278db19694c5499486e5b066ea949e7e4db0
-	@set --; previous=''; renewal=''; \
-		while IFS= read -r suite; do \
-			case "$${suite}" in \
-				availability|patient|scheduling) set -- "$${@}" --require-suite "$${suite}" ;; \
-				clinical-inbox) renewal="$${suite}" ;; \
-				*) exit 2 ;; \
-			esac; \
-			test -z "$${previous}" || test "$${previous}" \< "$${suite}" || exit 2; \
-			previous="$${suite}"; \
-		done < ops/testing/ci-required-browser-suites.txt; \
-		test "$${#}" -eq 6 && test "$${renewal}" = clinical-inbox || exit 2; \
-		ops/testing/browser_runner.sh probe "$${@}" && \
-		$(UV) run --frozen --no-sync --no-env-file python -m ops.testing.renewal_runner browser --suite "$${renewal}"
+	$(UV) run --frozen --no-sync --no-env-file python -m ops.testing.ci_local browser
 
 ci-image-contracts:
-	$(UV) run --frozen --no-sync --no-env-file pytest -q tests/isolation/test_container_contract.py
-	@sha="$$(git rev-parse HEAD)"; \
-		ops/testing/image_smoke.sh build --sha "$${sha}"
-	@ops/testing/tls_stack.sh smoke
+	$(UV) run --frozen --no-sync --no-env-file python -m ops.testing.ci_local image
 
 current-source-snapshot:
 	@set --; \
@@ -240,20 +241,5 @@ current-source-snapshot:
 			--report "$${CLINIC_CURRENT_SOURCE_REPORT:?}" \
 			"$${@}"
 
-ci: override export DJANGO_SETTINGS_MODULE := config.settings.test
 ci:
-	$(UV) sync --locked --all-groups
-	@$(MAKE) db-bootstrap
-	@$(MAKE) migrate
-	@$(MAKE) db-posture
-	$(UV) run ruff check .
-	$(UV) run ruff format --check .
-	$(UV) run mypy .
-	@APP_DATABASE_URL="$${APP_DATABASE_URL}" \
-		MIGRATION_DATABASE_URL="$${MIGRATION_DATABASE_URL}" \
-		TEST_SUPERUSER_DATABASE_URL="$${TEST_SUPERUSER_DATABASE_URL}" \
-		$(UV) run python -m ops.testing.ci_pytest --workers "$(CI_PYTEST_WORKERS)" \
-		--work-root "$(CURDIR)/var/ci-pytest"
-	$(UV) run pip-audit --local
-	@$(MAKE) ci-image-contracts
-	@$(MAKE) ci-browser-contract
+	$(UV) run --locked --all-groups python -m ops.testing.ci_local quality --workers "$(CI_PYTEST_WORKERS)" --uv "$$(command -v $(UV))"

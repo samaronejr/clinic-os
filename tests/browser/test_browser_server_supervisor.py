@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-import errno
 import os
-import select
 import signal
-import subprocess
+import socket
 import sys
+import time
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Final
 
 import pytest
+from ops.testing import browser_server_controller as controller
 from ops.testing import browser_server_stages as stage
 from ops.testing import browser_server_supervisor as supervisor
 from ops.testing.browser_secret_channel import FRAME_COUNT, SecretChannel
@@ -21,33 +21,28 @@ from ops.testing.browser_server_journal import (
     resume,
 )
 from ops.testing.browser_totp_helpers import HelperSequence
+from ops.testing.kill_domain_client import Process
 
 from browser.browser_server_fakes import RecordingEffects
+from infra.lifeline_stop_control import exercise as stop_control
+
+if TYPE_CHECKING:
+    from ops.testing.kill_domain_client import Launch
 
 TOKEN: Final = "9f2c0f1e5b7a4d3c8e6f1a2b3c4d5e6f"  # noqa: S105 - synthetic session token, not a credential.
 REVERSE_TEARDOWN: Final = ("runner_remove", "stop_master", "release_database")
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except OSError as error:
-        return error.errno != errno.ESRCH
-    return True
+    return Path(f"/proc/{pid}/stat").is_file()
 
 
 def _spawn(
     code: str, log: Path, *, pass_fds: tuple[int, ...] = ()
 ) -> supervisor.SupervisedMaster:
-    with log.open("wb") as stream:
-        process = subprocess.Popen(  # noqa: S603 - fixed interpreter, closed argv.
-            [sys.executable, "-c", code],
-            start_new_session=True,
-            pass_fds=pass_fds,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-        )
-    return supervisor.SupervisedMaster(process)
+    return supervisor.start_master(
+        [sys.executable, "-c", code], {}, log, owner=[], pass_fds=pass_fds
+    )
 
 
 def _full_run(tmp_path: Path, name: str) -> tuple[BarrierJournal, RecordingEffects]:
@@ -95,6 +90,7 @@ def test_supervised_argv_is_frozen_and_preloaded(tmp_path: Path) -> None:
 
     assert argv[0] == sys.executable
     assert argv[1:4] == ["-m", "gunicorn", "--bind"]
+    assert argv[4] == "fd://58419"
     assert "--workers=2" in argv
     assert "--worker-class=sync" in argv
     assert "--threads=1" in argv
@@ -107,45 +103,13 @@ def test_supervised_argv_is_frozen_and_preloaded(tmp_path: Path) -> None:
 
 
 def test_master_runs_in_its_own_group_and_is_reaped_on_term(tmp_path: Path) -> None:
-    master = _spawn("import time; time.sleep(120)", tmp_path / "term.log")
-    pid, pgid = master.pid, master.pgid
-
-    assert pgid == pid
-    assert _alive(pid)
-    master.terminate()
-
-    assert master.process.poll() is not None
-    assert not _alive(pid)
+    stop_control("cooperative", tmp_path / "term.log")
 
 
 def test_term_resistant_master_is_escalated_to_kill_and_reaped(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(supervisor, "TERMINATION_GRACE_SECONDS", 1)
-    read_fd, write_fd = os.pipe()
-    with os.fdopen(read_fd, "rb") as ready:
-        try:
-            master = _spawn(
-                "import os, signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                f"os.write({write_fd}, b'R'); signal.pause()",
-                tmp_path / "kill.log",
-                pass_fds=(write_fd,),
-            )
-        finally:
-            os.close(write_fd)
-        try:
-            assert select.select([ready], [], [], 10)[0]
-            assert ready.read(1) == b"R"
-            pid = master.pid
-
-            master.terminate()
-
-            assert master.process.poll() is not None
-            assert master.process.returncode == -signal.SIGKILL
-            assert not _alive(pid)
-        finally:
-            master.terminate()
+    stop_control("resistant", tmp_path / "kill.log")
 
 
 def test_terminate_is_idempotent_and_leaves_no_zombie(tmp_path: Path) -> None:
@@ -155,6 +119,139 @@ def test_terminate_is_idempotent_and_leaves_no_zombie(tmp_path: Path) -> None:
 
     assert master.process.poll() is not None
     assert not _alive(master.pid)
+
+
+@pytest.mark.parametrize("entrypoint", ["controller", "renewal"])
+def test_dead_master_teardown_releases_the_inherited_listener(
+    entrypoint: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(supervisor, "TERMINATION_GRACE_SECONDS", 1)
+    processes: list[Process] = []
+    ready, writer = socket.socketpair()
+    death, release = socket.socketpair()
+    with ready, writer, death, release, controller.reserve_listener() as reserved:
+        ready.settimeout(10)
+        address = reserved.getsockname()
+        fds = (reserved.fileno(), writer.fileno(), death.fileno())
+        argv = [
+            sys.executable,
+            "-c",
+            "import os, signal\n"
+            "if os.fork() == 0:\n"
+            "    os.setsid()\n"
+            "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            f"    os.write({writer.fileno()}, b'R'); signal.pause()\n"
+            f"os.read({death.fileno()},1); signal.raise_signal(signal.SIGKILL)\n",
+        ]
+
+        def kill_master(server: Process) -> None:
+            writer.close()
+            assert ready.recv(1) == b"R"
+            release.sendall(b"G")
+            assert server.wait(time.monotonic() + 10) in (
+                -signal.SIGKILL,
+                128 + signal.SIGKILL,
+            )
+
+        try:
+            if entrypoint == "controller":
+
+                def spawn(
+                    _argv: list[str],
+                    env: dict[str, str],
+                    log: Path,
+                    *,
+                    owner: list[supervisor.SupervisedMaster],
+                    pass_fds: tuple[int, ...],
+                ) -> supervisor.SupervisedMaster:
+                    assert pass_fds == (reserved.fileno(),)
+                    master = supervisor.start_master(
+                        argv, env, log, owner=owner, pass_fds=fds
+                    )
+                    processes.append(master.process)
+                    return master
+
+                monkeypatch.setattr(controller, "start_master", spawn)
+                monkeypatch.setattr(controller, "reserve_listener", lambda: reserved)
+                for name in controller.REQUIRED_ENVIRONMENT:
+                    monkeypatch.setenv(name, "synthetic")
+                monkeypatch.setenv("CLINIC_BROWSER_EVIDENCE_ROOT", str(tmp_path))
+                monkeypatch.setattr(
+                    controller, "wait_until_ready", lambda *_: kill_master(processes[0])
+                )
+                monkeypatch.setattr(controller, "build_suite", lambda *_: dict)
+                monkeypatch.setattr(controller, "export_artifacts", lambda *_: {})
+                assert controller.run_suite("patient", ["patient"]) == os.EX_OK
+            else:
+                with reserved:
+                    master = supervisor.start_master(
+                        argv,
+                        {},
+                        tmp_path / "server.log",
+                        owner=[],
+                        pass_fds=fds,
+                    )
+                    processes.append(master.process)
+                kill_master(master.process)
+                master.terminate()
+
+            assert reserved.fileno() == -1
+            with socket.socket() as probe:
+                probe.bind(address)
+            assert ready.recv(1) == b""
+        finally:
+            for process in processes:
+                process.close()
+
+
+@pytest.mark.parametrize("listening", [True, False], ids=["listener", "reservation"])
+def test_release_check_requires_an_ordinary_bind(listening: bool) -> None:
+    with socket.socket() as held:
+        held.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        held.bind((controller.HOST, 0))
+        address = held.getsockname()
+        if listening:
+            held.listen()
+        with pytest.raises(supervisor.SupervisorError, match="port was not released"):
+            supervisor.require_released_port(int(address[1]))
+    # The post-teardown caller can bind only after the reservation closes.
+    supervisor.require_released_port(int(address[1]))
+    with socket.socket() as probe:
+        probe.bind(address)
+
+
+def test_release_check_waits_for_tcp_expiry_but_refuses_at_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with controller.reserve_listener() as listener, socket.socket() as client:
+        address = listener.getsockname()
+        client.settimeout(10)
+        listener.settimeout(10)
+        client.connect(address)
+        accepted, _ = listener.accept()
+        with accepted:
+            accepted.settimeout(10)
+            # The server sends the first FIN and therefore owns TIME_WAIT.
+            accepted.shutdown(socket.SHUT_WR)
+            assert client.recv(1) == b""
+            client.shutdown(socket.SHUT_WR)
+            assert accepted.recv(1) == b""
+
+    now = 100.0
+    deadlines: list[float] = []
+
+    def advance_clock(until: float) -> None:
+        nonlocal now
+        deadlines.append(until)
+        now = until
+
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(supervisor, "PORT_RELEASE_SECONDS", 1)
+    monkeypatch.setattr(supervisor, "_wait_for_tcp_expiry", advance_clock)
+    with pytest.raises(supervisor.SupervisorError, match="port was not released"):
+        supervisor.require_released_port(int(address[1]))
+
+    assert deadlines == [101.0]
 
 
 class _HandoffInterruptError(Exception):
@@ -178,12 +275,12 @@ def test_start_master_reaps_the_spawn_when_the_handoff_is_interrupted(
     unconditional rescue in ``finally`` runs only afterwards, so this test
     fails if production cleanup is removed.
     """
-    spawned: list[subprocess.Popen[bytes]] = []
+    spawned: list[Process] = []
     real_master = supervisor.SupervisedMaster
 
-    def interrupted_handoff(process: subprocess.Popen[bytes]) -> object:
+    def interrupted_handoff(process: Process) -> object:
         spawned.append(process)
-        os.kill(os.getpid(), signal.SIGTERM)
+        signal.raise_signal(signal.SIGTERM)
         return real_master(process)
 
     monkeypatch.setattr(supervisor, "SupervisedMaster", interrupted_handoff)
@@ -207,8 +304,7 @@ def test_start_master_reaps_the_spawn_when_the_handoff_is_interrupted(
         signal.signal(signal.SIGTERM, previous)
         for process in spawned:
             if process.poll() is None:
-                process.kill()
-                process.wait(timeout=10)
+                process.close()
 
 
 def test_start_master_reaps_when_signaled_after_ownership_is_published(
@@ -224,7 +320,7 @@ def test_start_master_reaps_when_signaled_after_ownership_is_published(
     class SignalOnAppend(list[supervisor.SupervisedMaster]):
         def append(self, item: supervisor.SupervisedMaster) -> None:
             super().append(item)
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
 
     owner = SignalOnAppend()
     previous = signal.signal(signal.SIGTERM, _raise_on_signal)
@@ -244,8 +340,7 @@ def test_start_master_reaps_when_signaled_after_ownership_is_published(
         signal.signal(signal.SIGTERM, previous)
         for master in owner:
             if master.process.poll() is None:
-                master.process.kill()
-                master.process.wait(timeout=10)
+                master.process.close()
 
 
 def test_start_master_reaps_when_signaled_before_the_spawn_returns(
@@ -261,19 +356,18 @@ def test_start_master_reaps_when_signaled_before_the_spawn_returns(
     ``finally`` runs only afterwards, so this test fails if production
     cleanup is removed.
     """
-    spawned: list[subprocess.Popen[bytes]] = []
-    real_popen = subprocess.Popen
+    spawned: list[Process] = []
+    actual_start = Process.start
 
     def spawn_then_signal(
-        *args: object,
-        **kwargs: object,
-    ) -> subprocess.Popen[bytes]:
-        process = real_popen(*cast("Any", args), **cast("Any", kwargs))
+        process: Process,
+        plan: Launch,
+    ) -> None:
+        actual_start(process, plan)
         spawned.append(process)
-        os.kill(os.getpid(), signal.SIGTERM)
-        return process
+        signal.raise_signal(signal.SIGTERM)
 
-    monkeypatch.setattr(subprocess, "Popen", spawn_then_signal)
+    monkeypatch.setattr(Process, "start", spawn_then_signal)
     previous = signal.signal(signal.SIGTERM, _raise_on_signal)
     owner: list[supervisor.SupervisedMaster] = []
     try:
@@ -294,8 +388,7 @@ def test_start_master_reaps_when_signaled_before_the_spawn_returns(
         signal.signal(signal.SIGTERM, previous)
         for process in spawned:
             if process.poll() is None:
-                process.kill()
-                process.wait(timeout=10)
+                process.close()
 
 
 def test_start_master_without_cleanup_leaves_the_spawn_alive(
@@ -310,20 +403,20 @@ def test_start_master_without_cleanup_leaves_the_spawn_alive(
     child is still alive when ``start_master`` raises, and only the
     unconditional rescue in ``finally`` reaps it.
     """
-    spawned: list[subprocess.Popen[bytes]] = []
-    real_popen = subprocess.Popen
+    spawned: list[Process] = []
+    actual_start = Process.start
+    actual_close = Process.close
 
     def spawn_then_signal(
-        *args: object,
-        **kwargs: object,
-    ) -> subprocess.Popen[bytes]:
-        process = real_popen(*cast("Any", args), **cast("Any", kwargs))
+        process: Process,
+        plan: Launch,
+    ) -> None:
+        actual_start(process, plan)
         spawned.append(process)
-        os.kill(os.getpid(), signal.SIGTERM)
-        return process
+        signal.raise_signal(signal.SIGTERM)
 
-    monkeypatch.setattr(subprocess, "Popen", spawn_then_signal)
-    monkeypatch.setattr(supervisor, "_terminate_group", lambda process: None)
+    monkeypatch.setattr(Process, "start", spawn_then_signal)
+    monkeypatch.setattr(Process, "close", lambda process: None)
     previous = signal.signal(signal.SIGTERM, _raise_on_signal)
     owner: list[supervisor.SupervisedMaster] = []
     try:
@@ -343,8 +436,7 @@ def test_start_master_without_cleanup_leaves_the_spawn_alive(
         signal.signal(signal.SIGTERM, previous)
         for process in spawned:
             if process.poll() is None:
-                process.kill()
-                process.wait(timeout=10)
+                actual_close(process)
     assert spawned[0].poll() is not None
     assert not _alive(spawned[0].pid)
 

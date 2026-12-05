@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 from ops.testing import ci_pytest_artifacts as artifacts
 from ops.testing import ci_pytest_durations as refresh
+from ops.testing import ci_pytest_partition as partitioner
 from ops.testing.ci_pytest_partition import (
     DURATIONS,
     DURATIONS_SHA256,
@@ -58,15 +59,21 @@ def test_an_unknown_file_falls_back_to_its_population_times_the_fixed_weight() -
     assert durations.weight("tests/known.py", "serial", 2) == 14
     selections = partition(population(known=3, unknown=3), set(), durations=durations)
     loads = shard_weights(selections, durations)
-    assert sorted(load["parallel"] for load in loads.values()) == [0, 0, 21, 9_000]
+    assert sorted(load["parallel"] for load in loads.values()) == [
+        *([0] * (len(SHARDS) - 2)),
+        21,
+        9_000,
+    ]
 
 
 def test_recorded_durations_isolate_a_slow_small_file_that_counts_cannot() -> None:
-    # Given: one slow two-test file and six fast, populous ones.
-    counts = {"slow": 2} | {f"fast{number}": 40 for number in range(6)}
+    # Make the smaller slow file compete for a slot after all of the fast files
+    # have been placed by count alone.
+    fast_files = range(len(SHARDS) + 2)
+    counts = {"slow": 2} | {f"fast{number}": 40 for number in fast_files}
     reference = population(**counts)
     files = {"tests/slow.py": {"parallel": 600_000}} | {
-        f"tests/fast{number}.py": {"parallel": 40_000} for number in range(6)
+        f"tests/fast{number}.py": {"parallel": 40_000} for number in fast_files
     }
     durations = table(files)
     # When: the reference is split by recorded duration, and by count alone.
@@ -108,6 +115,36 @@ def test_the_committed_table_loads_under_its_pin() -> None:
     assert durations.source in {"local", "hosted"}
     assert durations.files
     assert durations.fallback_ms > 0
+
+
+def test_the_hosted_serial_loads_do_not_stack_the_expensive_proofs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Independent report totals (rounded seconds) and populations from the
+    # 74a02bec PR workflow's Python 3.12 shards, not the scheduling weights.
+    # Replay its original four-slot pressure rather than giving every file
+    # in this historical regression a separate slot in the newer matrix.
+    monkeypatch.setattr(partitioner, "SHARDS", (1, 2, 3, 4))
+    reported = {
+        "tests/identity/test_permission_parity.py": (1, 1492),
+        "tests/infra/test_protected_migration_resume.py": (58, 1357),
+        "tests/infra/test_threat_model_coverage.py": (1, 618),
+        "tests/ai/security/test_agency.py": (92, 515),
+        "tests/identity/test_identity_acl_migration.py": (5, 266),
+        "tests/infra/test_clinic_timezone_migration.py": (3, 141),
+        "tests/identity/test_service_principals.py": (83, 218),
+    }
+    reference = [
+        f"{file}::test_{index}"
+        for file, (population, _) in reported.items()
+        for index in range(population)
+    ]
+    selection = partition(reference, set(reference), durations=load_durations())
+    measured = [
+        sum(reported[file][1] for file in {n.split("::")[0] for n in phase["serial"]})
+        for phase in selection.values()
+    ]
+    assert max(measured) == max(seconds for _, seconds in reported.values())
 
 
 def test_a_table_that_drifted_from_its_pin_fails_closed(tmp_path: Path) -> None:

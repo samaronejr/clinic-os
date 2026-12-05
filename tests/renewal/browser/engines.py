@@ -23,6 +23,12 @@ Playwright 1.61.0, so this module owns the one place each differs:
   tracks, delivered through a loopback peer connection and gated by a
   context-level permission that ``grant_media`` flips at runtime. A denied
   request rejects with ``NotAllowedError``, as a browser denial does.
+  A page without a capture permission offers only mDNS host candidates
+  (``<uuid>.local``). Firefox resolves them itself; WebKit resolves them
+  through Avahi on the system D-Bus, which the kill-domain sandbox removes
+  with ``/run`` (ops/testing/kill_domain_payload.py). On WebKit the loopback
+  therefore relays each mDNS candidate as this host's IPv4 interface
+  addresses (``_interface_addresses``), and ICE pairs the one that answers.
   ``END_TRACK_JS`` ends the audio track like an unplugged device: a genuine
   source end on Firefox and WebKit, and a dispatched ``ended`` on
   Chromium's fake device, which cannot be unplugged.
@@ -198,9 +204,13 @@ Playwright 1.61.0, so this module owns the one place each differs:
 from __future__ import annotations
 
 import base64
+import fcntl
+import json
 import os
 import re
 import shutil
+import socket
+import struct
 import tempfile
 import weakref
 from contextlib import contextmanager
@@ -236,6 +246,10 @@ CHROMIUM_FAKE_MEDIA_ARG: Final = "--use-fake-device-for-media-stream"
 # Every Firefox the suites start (see Cross-origin opener policy above).
 FIREFOX_USER_PREFS: Final[dict[str, str | float | bool]] = {
     "browser.tabs.remote.useCrossOriginOpenerPolicy": False,
+    # Form history's dropdown is browser chrome: invisible to the page video and
+    # to the hit test, it swallowed a submit click right below a field whose
+    # value an earlier width case had submitted (race-rootcause, Rounds 10/12).
+    "browser.formfill.enable": False,
 }
 MEDIA_PERMISSIONS: Final = ("camera", "microphone")
 CLIPBOARD_PERMISSIONS: Final = ("clipboard-read", "clipboard-write")
@@ -284,6 +298,19 @@ SYNTHETIC_MEDIA_JS: Final = """(() => {
   const endings = new WeakMap();
   const captured = new WeakSet();
   const resources = {peers: [], audio: [], closing: []};
+  // Set by install_media on WebKit only (module docstring, Camera).
+  const addresses = window.__clinicSyntheticMediaAddresses || [];
+  const reachable = (candidate) => {
+    if (!addresses.length || !(candidate.address || '').endsWith('.local')) {
+      return [candidate];
+    }
+    return addresses.map((address) => new RTCIceCandidate({
+      candidate: candidate.candidate.replace(candidate.address, address),
+      sdpMid: candidate.sdpMid,
+      sdpMLineIndex: candidate.sdpMLineIndex,
+      usernameFragment: candidate.usernameFragment,
+    }));
+  };
   const srcObject = Object.getOwnPropertyDescriptor(
     HTMLMediaElement.prototype, 'srcObject');
   Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
@@ -309,8 +336,12 @@ SYNTHETIC_MEDIA_JS: Final = """(() => {
     const sender = new RTCPeerConnection();
     const receiver = new RTCPeerConnection();
     resources.peers.push(sender, receiver);
-    const relay = (peer) => (event) =>
-      event.candidate && peer.addIceCandidate(event.candidate);
+    const relay = (peer) => (event) => {
+      if (event.candidate) {
+        reachable(event.candidate).forEach((candidate) =>
+          peer.addIceCandidate(candidate));
+      }
+    };
     sender.onicecandidate = relay(receiver);
     receiver.onicecandidate = relay(sender);
     const received = new Promise((resolve, reject) => {
@@ -548,7 +579,32 @@ def install_media(
     state = {"granted": granted}
     _SYNTHETIC_GRANTS[context] = state
     context.expose_function(SYNTHETIC_MEDIA_BINDING, lambda: state["granted"])
+    if _engine_of(context) == "webkit":
+        addresses = json.dumps(_interface_addresses())
+        context.add_init_script(
+            f"window.__clinicSyntheticMediaAddresses = {addresses};"
+        )
     context.add_init_script(SYNTHETIC_MEDIA_JS)
+
+
+SIOCGIFADDR: Final = 0x8915
+
+
+def _interface_address(probe: socket.socket, name: str) -> str | None:
+    """Return one interface's IPv4 address, or None when it has none."""
+    request = struct.pack("256s", name.encode()[:15])
+    try:
+        reply = fcntl.ioctl(probe.fileno(), SIOCGIFADDR, request)
+    except OSError:
+        return None
+    return socket.inet_ntoa(reply[20:24])
+
+
+def _interface_addresses() -> list[str]:
+    """This host's IPv4 interface addresses, as WebKit's loopback relays them."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        found = [_interface_address(probe, name) for _, name in socket.if_nameindex()]
+    return [address for address in found if address and not address.startswith("127.")]
 
 
 def grant_media(context: BrowserContext, origin: str) -> None:

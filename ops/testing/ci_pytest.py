@@ -5,7 +5,7 @@ runner's coverage gate::
 
     python -m ops.testing.ci_pytest --workers 4 --work-root DIR [--cov-xml PATH]
 
-Hosted jobs add ``--shard 1|2|3|4 --artifact-root DIR``. Both phases select that
+Hosted jobs add ``--shard N --artifact-root DIR``. Both phases select that
 shard, balanced by the committed duration table (``ci-pytest-durations.json``,
 pinned in ``ops.testing.ci_pytest_partition``); raw coverage and detector
 receipts are retained for the per-version ``ops.testing.ci_pytest_artifacts``
@@ -84,6 +84,8 @@ from ops.testing.isolation_common import (
     ensure_private_directory,
     load_json,
 )
+from ops.testing.isolation_stack_service import validate_loopback_port
+from ops.testing.pidfd_preflight import require_pidfd_at_startup, write_hosted_record
 from ops.testing.runtime_paths import runtime_directory
 
 if TYPE_CHECKING:
@@ -140,7 +142,14 @@ def coverage_targets() -> tuple[str, ...]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run collect, parallel and serial phases; return the job's exit code."""
+    capabilities = require_pidfd_at_startup()
+    release_args = sys.argv[1:] if argv is None else argv
+    if release_args and release_args[0] == "--serial-census":
+        from ops.testing.ci_pytest_serial import main as serial_census  # noqa: PLC0415
+
+        return serial_census(release_args[1:])
     arguments = _parse(sys.argv[1:] if argv is None else argv)
+    _require_database_routes()
     work_root = Path(arguments.work_root)
     if not work_root.is_absolute():
         _fail("--work-root must be absolute")
@@ -232,6 +241,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 shard=arguments.shard,
                 exits={"parallel": parallel, "serial": serial},
                 failures=failures,
+            )
+            write_hosted_record(
+                Path(arguments.artifact_root), str(arguments.shard), capabilities
             )
     for failure in failures:
         _say(f"FAIL {failure}")
@@ -494,6 +506,27 @@ def _serial_paths(expected_serial: set[str]) -> list[str]:
     return files
 
 
+def _require_database_routes() -> None:
+    """Refuse implicit or non-loopback connections before Django collection."""
+    for name, role in (
+        ("APP_DATABASE_URL", "clinic_app"),
+        ("MIGRATION_DATABASE_URL", "clinic_owner"),
+        ("TEST_SUPERUSER_DATABASE_URL", "clinic_super"),
+    ):
+        try:
+            route = conninfo_to_dict(os.environ.get(name, ""))
+            host = route.get("hostaddr", route.get("host"))
+            port = int(str(route.get("port", "")))
+        except (psycopg.Error, ValueError):
+            _fail("CI pytest requires explicit loopback database URLs")
+        if host != "127.0.0.1" or route.get("user") != role or not route.get("dbname"):
+            _fail("CI pytest requires explicit loopback database URLs")
+        validate_loopback_port(
+            {"transport": "tcp", "host": "127.0.0.1", "port": port},
+            published=False,
+        )
+
+
 @contextmanager
 def _worker_databases(workers: int) -> Iterator[CatalogWindow]:
     """Migrate the test database once, clone it per worker, drop the clones."""
@@ -524,6 +557,8 @@ def _cloned(
     migrate = _run_command(
         [
             sys.executable,
+            "-m",
+            "ops.testing.ci_python_workload",
             "manage.py",
             "migrate",
             "--run-syncdb",
@@ -639,7 +674,13 @@ def _run(
     coverage_file: Path | None = None,
 ) -> int:
     return _run_command(
-        [sys.executable, "-m", "pytest", *pytest_args],
+        [
+            sys.executable,
+            "-m",
+            "ops.testing.ci_python_workload",
+            "pytest",
+            *pytest_args,
+        ],
         {
             **PYTEST_ENVIRONMENT,
             **({} if coverage_file is None else {"COVERAGE_FILE": str(coverage_file)}),
@@ -690,6 +731,8 @@ def _partition_proof(
     selections: dict[int, dict[str, list[str]]],
     durations: DurationTable,
 ) -> None:
+    if set(selections) != set(SHARDS):
+        _fail("partition slots differ from the configured shard matrix")
     destination.mkdir(parents=True, exist_ok=False)
     flattened = [
         nodeid

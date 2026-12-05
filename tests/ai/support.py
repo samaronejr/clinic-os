@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
+from apps.ai import adapters
 from apps.ai.artifacts import create_input
 from apps.ai.contracts import Budget, Price, Purpose, Usage
 from apps.ai.controls import set_organization_policy
@@ -21,7 +22,6 @@ from apps.identity.clinic_configuration import (
 from apps.identity.models import User, UserClinicRole
 from apps.providers.lifecycle import VersionInput, propose_version
 from apps.tenancy.db import tenant_context
-from django.apps import apps
 
 from ai.evaluation_support import approve_configuration
 from identity.permission_support import owner_context
@@ -47,6 +47,13 @@ class GatewayWorld:
     publications: list[tuple[dict[str, str], str, int]]
 
 
+def patch_provider(
+    monkeypatch: pytest.MonkeyPatch, provider: adapters.ProviderProtocol
+) -> None:
+    """Replace one test provider and restore its original registration on exit."""
+    monkeypatch.setitem(adapters._PROVIDERS, provider.key, provider)
+
+
 def model(
     *,
     organization: UUID,
@@ -55,11 +62,6 @@ def model(
     fallback: bool = False,
     region: str = "br-synthetic",
 ) -> ModelConfiguration:
-    if not fallback:
-        for previous in ModelConfiguration.objects.filter(
-            purpose=purpose.value, state="active", route="primary"
-        ):
-            transition_model(configuration_id=previous.pk, state="retired")
     terms = ModelTerms(
         purpose=purpose,
         provider="recorded_fixture" if fallback else "synthetic",
@@ -70,6 +72,20 @@ def model(
         price=Price(3, 5, 1, 7),
         route="fallback" if fallback else "primary",
     )
+    return activate_reviewed_model(
+        organization=organization, clinic=clinic, terms=terms
+    )
+
+
+def activate_reviewed_model(
+    *, organization: UUID, clinic: UUID, terms: ModelTerms
+) -> ModelConfiguration:
+    """Use the normal evaluation and rollout workflow for these exact model terms."""
+    if terms.route == "primary":
+        for previous in ModelConfiguration.objects.filter(
+            purpose=terms.purpose.value, state="active", route="primary"
+        ):
+            transition_model(configuration_id=previous.pk, state="retired")
     configuration = propose_model(terms=terms)
     transition_model(
         configuration_id=configuration.pk,
@@ -90,7 +106,6 @@ def policy(*, cap: int = 10_000_000, enabled: bool = True) -> OrganizationPolicy
 
 
 def seed(graph: RbacGraph, monkeypatch: pytest.MonkeyPatch) -> GatewayWorld:
-    apps.get_app_config("ai").ready()
     publications: list[tuple[dict[str, str], str, int]] = []
 
     def publish(*, kwargs: dict[str, str], queue: str, countdown: int = 0) -> None:

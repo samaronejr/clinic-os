@@ -6,6 +6,7 @@ from typing import ClassVar
 from django.conf import settings
 from django.db import models
 
+from apps.ai.pending_outputs import OutputProvenance, PendingOutput
 from apps.tenancy.fields import EncryptedJSONField, EncryptedTextField
 from apps.tenancy.models import TenantScopedModel
 
@@ -87,7 +88,7 @@ class AgentPolicyVersion(AgentRecord):
         ]
 
 
-class AgentRun(AgentRecord):
+class AgentRun(PendingOutput, AgentRecord):
     """AI-10 provenance; contract data is protected and never chain-of-thought."""
 
     policy = models.ForeignKey(AgentPolicyVersion, on_delete=models.PROTECT)
@@ -98,6 +99,9 @@ class AgentRun(AgentRecord):
         on_delete=models.PROTECT,
     )
     configuration = models.ForeignKey("ai.ModelConfiguration", on_delete=models.PROTECT)
+    rollout_approval = models.ForeignKey(
+        "ai.ModelChangeRequest", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     invocation = models.ForeignKey(
         "ai.AIInvocation",
         null=True,
@@ -114,7 +118,7 @@ class AgentRun(AgentRecord):
     latency_ms = models.PositiveIntegerField(default=0)
 
 
-class ActionProposal(AgentRecord):
+class ActionProposal(PendingOutput, AgentRecord):
     """Immutable canonical JSON and digest; only the state machine may advance."""
 
     run = models.OneToOneField(AgentRun, on_delete=models.PROTECT)
@@ -126,6 +130,7 @@ class ActionProposal(AgentRecord):
     # The payload's approval quorum, readable by the PostgreSQL vote guard;
     # null only on proposals recorded before ai.0012, which cannot advance.
     quorum = models.PositiveSmallIntegerField(null=True)
+    source_xid = models.CharField(max_length=20, blank=True, default="")
 
     class Meta(AgentRecord.Meta):
         """One action key per clinic; changed terms never reuse its approval."""
@@ -140,7 +145,7 @@ class ActionProposal(AgentRecord):
         ]
 
 
-class Approval(AgentRecord):
+class Approval(OutputProvenance, AgentRecord):
     """A server attestation of one exact human decision, not a qualified signature."""
 
     proposal = models.ForeignKey(ActionProposal, on_delete=models.PROTECT)

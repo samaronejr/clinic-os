@@ -39,13 +39,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from django.db import transaction
+from django.db import migrations, router, transaction
 from django.db.migrations.exceptions import IrreversibleError
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from django.apps.registry import Apps
     from django.db.backends.base.schema import BaseDatabaseSchemaEditor
     from django.db.backends.utils import CursorWrapper
+    from django.db.migrations.state import ProjectState
 
 # One plan is ``(new_column, purpose, legacy_columns, extra_columns, encode,
 # digest_column)``; ``encode`` maps one read row to its plaintext bytes.
@@ -160,7 +163,7 @@ def _pending_predicate(plans: tuple[ProtectedPlan, ...]) -> str:
     )
 
 
-def _open_table(cursor: CursorWrapper, table: str) -> None:
+def _open_table(cursor: CursorWrapper | BaseDatabaseSchemaEditor, table: str) -> None:
     """Suspend RLS and user triggers for this transaction's own scan.
 
     Both catalog changes are transactional: concurrent sessions keep
@@ -174,7 +177,7 @@ def _open_table(cursor: CursorWrapper, table: str) -> None:
     cursor.execute(f"ALTER TABLE {_CLINIC_SCHEMA}.{table} DISABLE TRIGGER USER")
 
 
-def _close_table(cursor: CursorWrapper, table: str) -> None:
+def _close_table(cursor: CursorWrapper | BaseDatabaseSchemaEditor, table: str) -> None:
     """Restore ENABLE + FORCE RLS and user triggers before commit."""
     cursor.execute(f"ALTER TABLE {_CLINIC_SCHEMA}.{table} ENABLE TRIGGER USER")
     cursor.execute(f"ALTER TABLE {_CLINIC_SCHEMA}.{table} ENABLE ROW LEVEL SECURITY")
@@ -325,6 +328,55 @@ def encrypt_backfill(
                     _close_table(cursor, table)
 
     return run
+
+
+class OpenTableBackfill(migrations.RunSQL):
+    """One owner-side backfill statement on tables opened only for it.
+
+    The same isolation contract as the encryption passes: one transaction,
+    RLS and user triggers suspended only for its own statement on the tables
+    it reads or writes, so runtime roles never observe them open and a
+    failure rolls the toggles back with the data. ``sql`` must touch only
+    rows still pending, so a re-run resumes where an interrupted one stopped.
+
+    It is a RunSQL without ``reverse_sql``: irreversible, it renders no model
+    registry, and the clock census decodes ``sql`` at every call site. Every
+    statement goes through the schema editor, so ``sqlmigrate`` collects the
+    toggles instead of running them.
+
+    The operation opens no transaction or connection itself. It is ``atomic``,
+    so Django's ``Migration.apply`` runs it in one transaction inside the
+    non-atomic migrations that use it, as it does for an atomic RunPython.
+    """
+
+    atomic = True
+
+    def __init__(self, *, tables: tuple[str, ...], sql: str) -> None:
+        """Bind the backfill statement and the tables it opens."""
+        super().__init__(sql)
+        self.tables = tables
+
+    def deconstruct(self) -> tuple[str, Sequence[Any], dict[str, Any]]:
+        """Serialize the backfill's own arguments."""
+        return self.__class__.__name__, [], {"tables": self.tables, "sql": self.sql}
+
+    def database_forwards(
+        self,
+        app_label: str,
+        schema_editor: BaseDatabaseSchemaEditor,
+        from_state: ProjectState,
+        to_state: ProjectState,
+    ) -> None:
+        """Run the statement between the table toggles."""
+        alias = schema_editor.connection.alias
+        if not router.allow_migrate(alias, app_label, **self.hints):
+            return
+        schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        for table in self.tables:
+            _open_table(schema_editor, table)
+        super().database_forwards(app_label, schema_editor, from_state, to_state)
+        for table in self.tables:
+            _close_table(schema_editor, table)
 
 
 def require_backfill_complete(

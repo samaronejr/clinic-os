@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from apps.ai.contracts import Price, Purpose
 from apps.ai.evaluation.corpus import load_corpus
 from apps.ai.evaluation.protocol import ENGINEERING_THRESHOLDS, ERROR_LABELS
-from apps.ai.evaluation.runner import evaluate
+from apps.ai.evaluation.runner import score_run
 from apps.ai.evaluation.services import (
     PURPOSE_CAPABILITIES,
     ReviewerAssignment,
@@ -20,10 +20,11 @@ from apps.ai.evaluation.services import (
     register_protocol,
     request_change,
     start_run,
+    start_stage_run,
     store_results,
 )
 from apps.ai.models import EvaluationProtocol, ModelConfiguration
-from apps.ai.owner import ModelTerms, propose_model, transition_model
+from apps.ai.owner import ModelTerms, propose_model, set_global_switch, transition_model
 from apps.identity.models import User, UserClinicRole
 from apps.tenancy.db import tenant_context
 from django.contrib.auth.hashers import make_password
@@ -35,7 +36,7 @@ from rbac_fixtures import RBAC_RAW_CREDENTIAL
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from apps.ai.models import EvaluationRun
+    from apps.ai.models import EvaluationRun, ModelChangeRequest
 
     from rbac_fixtures import RbacGraph
 
@@ -133,13 +134,7 @@ def review_world(
             configuration_id=configuration.pk,
             reviewers=reviewers,
         )
-    results = evaluate(
-        capability=protocol.capability,
-        corpus_version=protocol.corpus_version,
-        provider_key=configuration.provider,
-        model_id=configuration.model_id,
-        purpose=Purpose(configuration.purpose),
-    )
+    results = score_run(run)
     with runtime_role(), tenant_context(users[0].pk, organization):
         run = store_results(clinic_id=clinic, run_id=run.pk, results=results)
     return EvaluationWorld(
@@ -155,6 +150,7 @@ def review_world(
 
 
 def evaluation_world(graph: RbacGraph) -> EvaluationWorld:
+    set_global_switch(enabled=True, approved_regions=("br-synthetic",))
     return review_world(
         organization=graph.organization_a,
         clinic=graph.clinic_a,
@@ -177,6 +173,7 @@ def complete_reviews(world: EvaluationWorld) -> EvaluationRun:
                     run_id=world.run.pk,
                     case_id=case["id"],
                     labels=no_errors(),
+                    review_source="scripted",
                 )
     with as_reviewer(world, world.owner):
         return finish_run(clinic_id=world.clinic, run_id=world.run.pk)
@@ -201,4 +198,28 @@ def approve_configuration(
             decision="approved",
             approval_ref="synthetic-scripted-engineering-approval",
         )
+    live = promote_stage(world, change.pk)
+    if configuration.purpose in {"front_desk", "analyst"}:
+        promote_stage(world, live.pk)
     return world
+
+
+def promote_stage(world: EvaluationWorld, change_id: UUID) -> ModelChangeRequest:
+    """Rehearse the real isolated stage, independent ratings and owner decision."""
+    with as_reviewer(world, world.owner):
+        run = start_stage_run(
+            clinic_id=world.clinic, change_id=change_id, reviewers=world.reviewers
+        )
+    results = score_run(run)
+    with as_reviewer(world, world.owner):
+        store_results(clinic_id=world.clinic, run_id=run.pk, results=results)
+    assert complete_reviews(replace(world, run=run)).status == "passed"
+    with as_reviewer(world, world.owner):
+        change = request_change(clinic_id=world.clinic, run_id=run.pk)
+    with as_reviewer(world, world.approver):
+        return decide_change(
+            clinic_id=world.clinic,
+            change_id=change.pk,
+            decision="approved",
+            approval_ref="synthetic-scripted-stage-approval",
+        )

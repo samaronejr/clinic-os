@@ -9,7 +9,6 @@ import os
 import re
 import secrets
 import signal
-import subprocess
 import sys
 import textwrap
 import time
@@ -18,10 +17,23 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from apps.identity.models import UserPreference
+from apps.identity.preferences import (
+    DEFAULT_PREFERENCES,
+    UiPreferences,
+    default_ui_preferences,
+)
+from config.display import DENSITIES, THEMES, DisplayValueError, resolve_display
+from config.settings import base as base_settings
+from django.test import override_settings
+from ops.testing import ci_database_dispatch as dispatch
 from ops.testing import renewal_runner as runner
-from ops.testing.browser_server_supervisor import SupervisedMaster
+from ops.testing.browser_server_supervisor import SupervisedMaster, start_master
 from ops.testing.ci_postgres_settings import TEST_DATABASE_SETTINGS
 from ops.testing.isolation_common import IsolationError, JsonObject
+from ops.testing.kill_domain_lease import permitted
+from ops.testing.pidfd_command import Command, run_bytes, run_text
+from ops.testing.tls_contract import POSTGRES_IMAGE
 from playwright.sync_api import (
     ElementHandle,
     Frame,
@@ -41,10 +53,15 @@ from renewal.browser._navigation import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from subprocess import CompletedProcess
 
     from playwright.sync_api import Browser, Playwright
 
+pytest_plugins = ("gate_environment_support",)
+pytestmark = pytest.mark.usefixtures("unchanged_process_environment")
+
 REPOSITORY = Path(__file__).resolve().parents[2]
+ALLOCATED_ID = "a" * 64
 
 
 def _private(path: Path) -> Path:
@@ -227,20 +244,53 @@ def test_serving_dsn_requires_exactly_the_app_role() -> None:
             runner._validate_serving_dsn(bad)
 
 
-def test_owner_dsn_override_is_rejected_before_any_provisioning(
+def test_ambient_owner_dsn_cannot_override_owned_provisioning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(
-        "CLINIC_RENEWAL_APP_DATABASE_URL",
-        "postgresql://clinic_owner:pw@127.0.0.1:55432/clinic",
+    variable = "CLINIC_RENEWAL_APP_DATABASE_URL"
+    ambient = "postgresql://clinic_owner:pw@127.0.0.1:55432/clinic"
+    monkeypatch.setenv(variable, ambient)
+    owned_port = 55433
+    observed: list[str] = []
+
+    def fake_docker(*arguments: str, timeout: int = 60) -> str:
+        assert os.environ[variable] == ambient
+        if arguments[0] == "run":
+            assert arguments[arguments.index("--publish") + 1] == (
+                f"127.0.0.1:{owned_port}:5432/tcp"
+            )
+            observed.append("allocated")
+            return ALLOCATED_ID
+        return ""
+
+    def observe_migration(
+        _repository: Path, dsn: str, _log: Path, *, lock_dsn: str
+    ) -> None:
+        assert dsn.startswith("postgresql://clinic_owner:")
+        assert dsn.endswith(f"@127.0.0.1:{owned_port}/clinic")
+        assert lock_dsn.startswith("postgresql://clinic_lock:")
+        assert lock_dsn.endswith(f"@127.0.0.1:{owned_port}/clinic")
+        observed.append("migrated")
+
+    def observe_serving(dsn: str) -> None:
+        assert dsn.startswith("postgresql://clinic_app:")
+        assert dsn.endswith(f"@127.0.0.1:{owned_port}/clinic")
+        observed.append("serving")
+        message = "stop before connecting to the synthetic serving target"
+        raise IsolationError(message)
+
+    monkeypatch.setattr(runner, "_resolve_browser", lambda _: "/synthetic-chrome")
+    monkeypatch.setattr(runner, "_capture_source", lambda *_: ({}, "digest"))
+    monkeypatch.setattr(runner, "_unused_loopback_port", lambda: owned_port)
+    monkeypatch.setattr(
+        runner,
+        "_provision_database",
+        functools.partial(runner._provision_database, docker=fake_docker),
     )
-
-    def _explode(*args: object, **kwargs: object) -> None:
-        message = "docker must never run for a rejected DSN"
-        raise AssertionError(message)
-
-    monkeypatch.setattr(runner, "_docker", _explode)
+    monkeypatch.setattr(runner, "_migrate", observe_migration)
+    monkeypatch.setattr(runner, "_seed", lambda *_, **__: {})
+    monkeypatch.setattr(runner, "_require_app_role", observe_serving)
     assert (
         runner.main(
             [
@@ -253,6 +303,8 @@ def test_owner_dsn_override_is_rejected_before_any_provisioning(
         )
         == 2
     )
+    assert observed == ["allocated", "migrated", "serving"]
+    assert os.environ[variable] == ambient
 
 
 def test_missing_browser_is_rejected(
@@ -481,6 +533,13 @@ NAVIGATION_EXEMPTIONS: dict[Path, dict[str, str]] = {
         ),
         "test_owner_login_establishes_a_session_and_enters_the_totp_flow": (
             "asserts the session cookie between the press and the URL wait"
+        ),
+    },
+    BROWSER_SUITES / "test_scribe_capture.py": {
+        "RACE_STOP_AGAINST_HELD_POLL_JS": (
+            "clicks the capture's Stop inside the page, so no driver round trip"
+            " sits in the 5 s fetch deadline (M6-1); scribe-capture.js"
+            " preventDefaults that click and the form submit; no document"
         ),
     },
     BROWSER_SUITES / "test_agenda_slice.py": {
@@ -1139,7 +1198,7 @@ def test_navigation_helpers_quiet_tracked_realtime_around_each_navigation() -> N
         for node in ast.parse(day).body
         if isinstance(node, ast.FunctionDef) and node.name == "watch"
     )
-    assert "track_realtime" in {
+    assert "track_background_refreshes" in {
         _call_name(node) for node in ast.walk(watch) if isinstance(node, ast.Call)
     }
 
@@ -1590,7 +1649,10 @@ def test_every_firefox_the_suites_start_turns_coop_processing_off(
     with engines.browser_zoom_200(cast("Page", signed_in), tmp_path):
         pass
 
-    off = {"browser.tabs.remote.useCrossOriginOpenerPolicy": False}
+    off = {
+        "browser.tabs.remote.useCrossOriginOpenerPolicy": False,
+        "browser.formfill.enable": False,
+    }
     assert off == engines.FIREFOX_USER_PREFS
     scaled = {**off, "layout.css.devPixelsPerPx": "2.0"}
     assert [o.get("firefox_user_prefs") for o in launched["firefox"]] == [
@@ -1642,20 +1704,21 @@ def test_firefox_zoom_profiles_request_the_scale_their_pref_names(
         assert scale == options["device_scale_factor"]
 
 
-def test_artifact_root_must_be_excluded_or_external(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(runner, "ensure_private_directory", lambda _path: True)
-    inside = REPOSITORY / "renewal-artifacts"
+def test_artifact_root_must_be_excluded_or_external(tmp_path: Path) -> None:
+    repository = _private(tmp_path / "repository")
+    inside = repository / "renewal-artifacts"
     with pytest.raises(IsolationError, match="artifact root"):
-        runner._artifact_root(str(inside), REPOSITORY)
-    excluded = REPOSITORY / ".omo" / "renewal-runs" / "x"
-    assert runner._artifact_root(str(excluded), REPOSITORY) == excluded
+        runner._artifact_root(str(inside), repository)
+    excluded = repository / ".omo" / "renewal-runs" / "x"
+    assert runner._artifact_root(str(excluded), repository) == excluded
     outside = tmp_path / "artifacts"
-    assert runner._artifact_root(str(outside), REPOSITORY) == outside
+    assert runner._artifact_root(str(outside), repository) == outside
     with pytest.raises(IsolationError):
-        runner._artifact_root("relative/path", REPOSITORY)
+        runner._artifact_root("relative/path", repository)
+    assert excluded.is_relative_to(tmp_path)
+    assert excluded.is_dir()
+    assert outside.is_dir()
+    assert not inside.exists()
 
 
 def test_artifact_root_rejects_symlink(tmp_path: Path) -> None:
@@ -1722,6 +1785,7 @@ def test_pytest_environment_exports_only_the_private_fixture_inputs(
         username="renewal-owner-x",
         password="secret-password",  # noqa: S106 - synthetic fixture value.
         secret_key=secrets.token_urlsafe(48),
+        lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
     )
     assert environment["CLINIC_BROWSER_ENGINE"] == "webkit"
     assert environment["CLINIC_RENEWAL_BASE_URL"] == "http://127.0.0.1:48000"
@@ -1758,8 +1822,11 @@ def test_gate_coverage_binds_the_pytest_child_to_the_memory_broker(
     database = runner.ProvisionedDatabase(
         app_dsn="postgresql://clinic_app:pw@127.0.0.1:55432/clinic",
         app_password="pw",  # noqa: S106 - synthetic fixture value.
-        container="clinic_renewal_db_covpin",
+        container=ALLOCATED_ID,
+        container_name="clinic_renewal_db_covpin",
         database="clinic",
+        lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
+        lock_password="pw",  # noqa: S106 - synthetic fixture value.
         owner_dsn="postgresql://clinic_owner:pw@127.0.0.1:55432/clinic",
         owner_password="pw",  # noqa: S106 - synthetic fixture value.
         port=55432,
@@ -1781,6 +1848,7 @@ def test_gate_coverage_binds_the_pytest_child_to_the_memory_broker(
         yield database
 
     captured: list[dict[str, str]] = []
+    bounded: list[tuple[list[str], int]] = []
 
     def fake_run(
         argv: list[str],
@@ -1790,17 +1858,23 @@ def test_gate_coverage_binds_the_pytest_child_to_the_memory_broker(
         timeout: int,
         cwd: Path | None = None,
     ) -> int:
-        assert timeout == 3600
-        assert "--workers=8" in argv
+        bounded.append((argv, timeout))
         captured.append(environment)
         return 0
 
     monkeypatch.setattr(runner, "_provision_database", fake_provision)
     monkeypatch.setattr(runner, "_create_test_database", lambda *args: None)
-    monkeypatch.setattr(runner, "_migrate", lambda *args: None)
+    monkeypatch.setattr(runner, "_migrate", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(runner, "_run_bounded", fake_run)
     results = runner._gate_coverage(REPOSITORY, tmp_path, "covpin")
     assert results == [{"command": "coverage", "exit": 0}]
+    # One bounded child runs the whole canonical command (collection and the
+    # parallel and serial phases live in ci_pytest) under one 90-minute deadline.
+    assert runner.COVERAGE_TIMEOUT_SECONDS == 5400
+    assert len(bounded) == 1
+    argv, timeout = bounded[0]
+    assert timeout == runner.COVERAGE_TIMEOUT_SECONDS
+    assert argv[1:4] == ["-m", "ops.testing.ci_pytest", "--workers=8"]
     assert len(captured) == 1
     environment = captured[0]
     assert environment["DJANGO_SETTINGS_MODULE"] == "config.settings.test"
@@ -1812,22 +1886,23 @@ def test_gate_coverage_binds_the_pytest_child_to_the_memory_broker(
     assert "CELERY_RESULT_BACKEND" not in environment
 
 
-def test_browser_children_preserve_owned_runtime_paths_and_broker(
+def test_browser_children_preserve_owned_paths_but_not_ambient_broker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     owned = {
         "CLINIC_EVIDENCE_ROOT": str(tmp_path / "evidence"),
         "TMPDIR": str(tmp_path / "tmp"),
         "PLAYWRIGHT_BROWSERS_PATH": str(tmp_path / "browsers"),
-        "REALTIME_REDIS_URL": "redis://127.0.0.1:65431/1",
     }
     for name, value in owned.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("CLINIC_UNRELATED_SECRET", "must-not-inherit")
+    monkeypatch.setenv("REALTIME_REDIS_URL", "redis://127.0.0.1:65431/1")
     environments = (
         runner._child_env({}),
         runner._server_environment(
-            "postgresql://clinic_app:synthetic@127.0.0.1:55432/clinic"
+            "postgresql://clinic_app:synthetic@127.0.0.1:55432/clinic",
+            "postgresql://clinic_lock:synthetic@127.0.0.1:55432/clinic",
         ),
         runner._pytest_environment(
             base_url="http://127.0.0.1:48000",
@@ -1837,11 +1912,90 @@ def test_browser_children_preserve_owned_runtime_paths_and_broker(
             username="synthetic-staff",
             password=tmp_path.name,
             secret_key=secrets.token_urlsafe(48),
+            lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
         ),
     )
     for environment in environments:
         assert {name: environment[name] for name in owned} == owned
         assert "CLINIC_UNRELATED_SECRET" not in environment
+        assert "REALTIME_REDIS_URL" not in environment
+
+
+@pytest.mark.parametrize("suite", sorted(runner.SIGNING_SUITES))
+@pytest.mark.parametrize("engine", runner.ENGINES)
+def test_signing_suites_export_the_app_worker_dsn(
+    suite: str, engine: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = runner.ProvisionedDatabase(
+        app_dsn="postgresql://clinic_app:synthetic@127.0.0.1:55432/clinic",
+        app_password="",
+        container="unused",
+        container_name="unused",
+        database="clinic",
+        lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
+        lock_password="pw",  # noqa: S106 - synthetic fixture value.
+        owner_dsn="postgresql://clinic_owner:synthetic@127.0.0.1:55432/clinic",
+        owner_password="",
+        port=55432,
+        postgres_password="",
+        super_dsn="",
+        super_password="",
+        volume="unused",
+    )
+    monkeypatch.delenv("CLINIC_RENEWAL_APP_DATABASE_URL", raising=False)
+    monkeypatch.setattr(runner, "_resolve_browser", lambda _engine: "/unused")
+    monkeypatch.setattr(runner, "_capture_source", lambda *_args: ({}, "digest"))
+    monkeypatch.setattr(
+        runner, "_provision_database", lambda *_args: contextlib.nullcontext(database)
+    )
+    monkeypatch.setattr(runner, "_migrate", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        runner,
+        "_seed",
+        lambda *_args, **_kwargs: dict.fromkeys(
+            ("clinic_id", "organization_id", "username", "password"), "fixture"
+        ),
+    )
+    monkeypatch.setattr(runner, "_require_app_role", lambda _dsn: None)
+
+    @contextlib.contextmanager
+    def broker(
+        repository: Path, environment: dict[str, str], root: Path, *, enabled: bool
+    ) -> Iterator[None]:
+        if enabled:
+            environment["REALTIME_REDIS_URL"] = "redis://127.0.0.1:65431/1"
+        yield
+
+    monkeypatch.setattr(runner, "realtime_broker", broker)
+    monkeypatch.setattr(runner, "broker_tap", lambda *_args: contextlib.nullcontext())
+    monkeypatch.setattr(
+        runner, "start_master", lambda *_args, **_kwargs: SimpleNamespace(process=None)
+    )
+    monkeypatch.setattr(runner, "wait_until_ready", lambda *_args: None)
+    monkeypatch.setattr(
+        runner,
+        "browser_endpoint",
+        lambda *_args, **_kwargs: contextlib.nullcontext(48000),
+    )
+    monkeypatch.setattr(runner, "scan_suite_runtime", lambda **_kwargs: None)
+    monkeypatch.setattr(runner, "_flagship_report", lambda *_args: {})
+    captured: dict[str, str] = {}
+
+    def fake_run(
+        _argv: list[str], environment: dict[str, str], *_args: object, **_kwargs: object
+    ) -> int:
+        captured.update(environment)
+        (tmp_path / "browser" / f"junit-{suite}.xml").write_text(
+            '<testsuite tests="1" failures="0" errors="0" skipped="0"/>',
+            encoding="utf-8",
+        )
+        return 0
+
+    monkeypatch.setattr(runner, "_run_bounded", fake_run)
+    runner._run_browser_suite(REPOSITORY, suite, tmp_path, tmp_path, None, engine)
+
+    assert captured["CLINIC_BROWSER_ENGINE"] == engine
+    assert captured["CLINIC_RENEWAL_WORKER_DATABASE_URL"] == database.app_dsn
 
 
 def test_realtime_suites_lend_workers_the_served_broker_only() -> None:
@@ -1898,7 +2052,8 @@ def test_bounded_subprocess_kills_a_hung_child_group(tmp_path: Path) -> None:
         log,
         timeout=2,
     )
-    assert code != 0
+    # The deadline still fails closed: the group is killed and the run reads 124.
+    assert code == 124
     assert time.monotonic() - started < 30
     assert log.read_text(errors="replace") == ""
 
@@ -1910,14 +2065,11 @@ def test_provisioned_database_uses_unique_names_and_cleans_only_its_own(
 
     def fake_docker(*arguments: str, timeout: int = 60) -> str:
         calls.append(arguments)
-        if arguments[:2] == ("container", "inspect"):
-            return "abc123\n"
-        if arguments[:2] == ("exec",) or arguments[0] == "exec":
-            return ""
-        return ""
+        return ALLOCATED_ID + "\n" if arguments[0] == "run" else ""
 
     with runner._provision_database(REPOSITORY, "deadbeef", docker=fake_docker) as db:
-        assert db.container.startswith("clinic_renewal_db_deadbeef")
+        assert db.container == ALLOCATED_ID
+        assert db.container_name == "clinic_renewal_db_deadbeef"
         assert db.volume.startswith("clinic_renewal_db_deadbeef")
         assert db.app_dsn.startswith("postgresql://clinic_app:")
         assert db.owner_dsn.startswith("postgresql://clinic_owner:")
@@ -1933,9 +2085,10 @@ def test_provisioned_database_uses_unique_names_and_cleans_only_its_own(
         db.volume,
     ) in calls
     [started] = [call for call in calls if call[0] == "run"]
+    assert started[started.index("--name") + 1] == "clinic_renewal_db_deadbeef"
     assert "--memory" not in started
-    assert started[started.index(runner.POSTGRES_IMAGE) + 1 :] == TEST_DATABASE_SETTINGS
-    assert removed == [("container", "rm", "-f", db.container)]
+    assert started[started.index(POSTGRES_IMAGE) + 1 :] == TEST_DATABASE_SETTINGS
+    assert removed == [("container", "rm", "-f", db.container_name)]
     assert volumes == [("volume", "rm", db.volume)]
     assert all("app_mei" not in " ".join(call) for call in calls)
 
@@ -1945,7 +2098,7 @@ def test_coverage_database_bounds_memory_and_retains_durability_defaults() -> No
 
     def fake_docker(*arguments: str, timeout: int = 60) -> str:
         calls.append(arguments)
-        return ""
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     with runner._provision_database(
         REPOSITORY, "memorycov", docker=fake_docker, memory_backed=True
@@ -1971,8 +2124,8 @@ def test_coverage_database_bounds_memory_and_retains_durability_defaults() -> No
         assert started[started.index("--memory-swap") + 1] == "6g"
         # The image is followed only by the suite's lock budget: eight xdist
         # workers flush at once (ops/testing/ci_postgres_settings.py).
-        assert started[started.index(runner.POSTGRES_IMAGE) :] == (
-            runner.POSTGRES_IMAGE,
+        assert started[started.index(POSTGRES_IMAGE) :] == (
+            POSTGRES_IMAGE,
             "-c",
             "max_locks_per_transaction=512",
         )
@@ -1982,7 +2135,7 @@ def test_coverage_database_bounds_memory_and_retains_durability_defaults() -> No
             or "full_page_writes=" in arg
             for arg in started
         )
-    assert ("container", "rm", "-f", database.container) in calls
+    assert ("container", "rm", "-f", database.container_name) in calls
     assert ("volume", "rm", database.volume) in calls
 
 
@@ -1994,7 +2147,7 @@ def test_provision_cleans_up_when_readiness_fails(tmp_path: Path) -> None:
         if arguments[0] == "exec":
             message = "database never became ready"
             raise IsolationError(message)
-        return ""
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     with (
         pytest.raises(IsolationError, match="ready"),
@@ -2003,6 +2156,25 @@ def test_provision_cleans_up_when_readiness_fails(tmp_path: Path) -> None:
         pass
     assert ("container", "rm", "-f", "clinic_renewal_db_cafef00d") in calls
     assert ("volume", "rm", "clinic_renewal_db_cafef00d_data") in calls
+
+
+def test_failed_allocation_never_removes_a_container_by_guessed_name() -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_docker(*arguments: str, timeout: int = 60) -> str:
+        calls.append(arguments)
+        if arguments[0] == "run":
+            message = "synthetic create failed"
+            raise runner.RenewalRunnerError(message)
+        return ""
+
+    with (
+        pytest.raises(runner.RenewalRunnerError, match="synthetic create failed"),
+        runner._provision_database(REPOSITORY, "failedcreate", docker=fake_docker),
+    ):
+        pytest.fail("failed allocator yielded a target")
+    assert ("volume", "rm", "clinic_renewal_db_failedcreate_data") in calls
+    assert not [call for call in calls if call[0] in {"exec", "container"}]
 
 
 def test_provision_teardown_reports_docker_failures() -> None:
@@ -2014,7 +2186,7 @@ def test_provision_teardown_reports_docker_failures() -> None:
         if arguments[:2] in {("container", "rm"), ("volume", "rm")}:
             message = "repro: Docker removal failed"
             raise runner.RenewalRunnerError(message)
-        return ""
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     with (
         pytest.raises(IsolationError, match="teardown failed"),
@@ -2033,7 +2205,7 @@ def test_provision_teardown_failure_surfaces_over_body_error() -> None:
         if arguments[:2] == ("volume", "rm"):
             message = "repro: volume removal timed out"
             raise runner.RenewalRunnerError(message)
-        return ""
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     body_error = ValueError("body exploded")
     with (
@@ -2053,8 +2225,8 @@ def test_provision_teardown_completes_through_a_second_interrupt() -> None:
     def fake_docker(*arguments: str, timeout: int = 60) -> str:
         calls.append(arguments)
         if arguments[:2] == ("container", "rm"):
-            os.kill(os.getpid(), signal.SIGTERM)
-        return ""
+            signal.raise_signal(signal.SIGTERM)
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     previous = signal.signal(signal.SIGTERM, runner._interrupted)
     try:
@@ -2079,10 +2251,81 @@ def test_provision_teardown_tolerates_absent_resources() -> None:
         if arguments[:2] == ("volume", "rm"):
             message = "renewal docker command failed: no such volume"
             raise runner.RenewalRunnerError(message)
-        return ""
+        return ALLOCATED_ID if arguments[0] == "run" else ""
 
     with runner._provision_database(REPOSITORY, "gonegone", docker=fake_docker):
         pass
+
+
+@pytest.mark.parametrize("memory_backed", [False, True])
+def test_provisioning_docker_calls_stay_inside_the_kill_domain_lease(
+    *, memory_backed: bool
+) -> None:
+    """The kill domain grants the daemon socket only to its lease grammar."""
+    calls: list[tuple[str, ...]] = []
+
+    def fake_docker(*arguments: str, **_options: object) -> str:
+        calls.append(arguments)
+        return ALLOCATED_ID if arguments[0] == "run" else ""
+
+    with runner._provision_database(
+        REPOSITORY, "leasegrammar", docker=fake_docker, memory_backed=memory_backed
+    ) as database:
+        runner._create_test_database(REPOSITORY, database, docker=fake_docker)
+    assert {call[0] for call in calls} == {"volume", "run", "exec", "container"}
+    [started] = [call for call in calls if call[0] == "run"]
+    assert started[-len(TEST_DATABASE_SETTINGS) - 1] == POSTGRES_IMAGE
+    assert [call for call in calls if not permitted(["/usr/bin/docker", *call])] == []
+    assert not permitted(
+        [
+            "/usr/bin/docker",
+            *("postgres:16" if arg == POSTGRES_IMAGE else arg for arg in started),
+        ]
+    )
+
+
+def test_provisioned_database_satisfies_the_dispatch_lease(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ci-pidfd's lease checks the creation ID the provisioner's run returned."""
+
+    def fake_docker(*arguments: str, **_options: object) -> str:
+        return ALLOCATED_ID if arguments[0] == "run" else ""
+
+    inspected: list[tuple[str, ...]] = []
+    with runner._provision_database(
+        REPOSITORY, "seamcheck", docker=fake_docker
+    ) as database:
+        binding = {"HostIp": "127.0.0.1", "HostPort": str(database.port)}
+        mount = {
+            "Type": "volume",
+            "Name": database.volume,
+            "RW": True,
+            "Destination": "/var/lib/postgresql/data",
+        }
+
+        def fake_inspect(arguments: tuple[str, ...], **_options: object) -> str:
+            inspected.append(arguments)
+            return json.dumps(
+                [
+                    {
+                        "Id": ALLOCATED_ID,
+                        "State": {"Running": True},
+                        "Config": {"Labels": {"clinic.renewal.run": "seamcheck"}},
+                        "NetworkSettings": {
+                            "Ports": {"5432/tcp": [binding]},
+                            "Networks": {"bridge": {}},
+                        },
+                        "Mounts": [mount],
+                    }
+                ]
+            )
+
+        monkeypatch.setattr(dispatch, "run_docker_command", fake_inspect)
+        dispatch.verify_live(dispatch.local_target(database, "seamcheck"))
+        assert database.container == ALLOCATED_ID
+        assert database.container_name == "clinic_renewal_db_seamcheck"
+    assert inspected == [("container", "inspect", ALLOCATED_ID)]
 
 
 def test_await_database_propagates_interruption() -> None:
@@ -2132,14 +2375,10 @@ def test_teardown_interrupt_is_reaped_then_propagated(
     becoming a successful run.
     """
     log = tmp_path / "teardown.log"
-    with log.open("wb") as stream:
-        process = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(120)"],
-            start_new_session=True,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-        )
-    master = SupervisedMaster(process)
+    master = start_master(
+        [sys.executable, "-c", "import signal; signal.pause()"], {}, log, owner=[]
+    )
+    process = master.process
     original = SupervisedMaster.terminate
     calls = 0
 
@@ -2147,7 +2386,7 @@ def test_teardown_interrupt_is_reaped_then_propagated(
         nonlocal calls
         calls += 1
         if calls == 1:
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
         original(self)
 
     previous = signal.signal(signal.SIGTERM, runner._interrupted)
@@ -2172,7 +2411,7 @@ def test_ci_interruption_stops_later_gates_and_exits_130(
 
     def interrupt(*args: object) -> list[JsonObject]:
         calls.append("static")
-        os.kill(os.getpid(), signal.SIGTERM)
+        signal.raise_signal(signal.SIGTERM)
         return []
 
     def gate(name: str) -> Callable[..., list[JsonObject]]:
@@ -2240,29 +2479,22 @@ def test_renewal_settings_reject_an_owner_role_dsn(tmp_path: Path) -> None:
         "HOME": os.environ.get("HOME", "/root"),
         "DJANGO_SETTINGS_MODULE": "config.settings.renewal",
         "APP_DATABASE_URL": "postgresql://clinic_owner:pw@127.0.0.1:55432/clinic",
+        "LOCKS_DATABASE_URL": "postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
         "SECRET_KEY": "renewal-test-secret",
         "PYTHONPATH": str(REPOSITORY),
         "PYTHONDONTWRITEBYTECODE": "1",
     }
-    completed = subprocess.run(
+    completed = run_bytes(
         [sys.executable, "-c", "import django; django.setup()"],
-        check=False,
-        cwd=REPOSITORY,
-        env=environment,
-        capture_output=True,
-        timeout=60,
+        Command(60, cwd=REPOSITORY, env=environment),
     )
     assert completed.returncode != 0
     environment["APP_DATABASE_URL"] = (
         "postgresql://clinic_app:pw@127.0.0.1:55432/clinic"
     )
-    completed = subprocess.run(
+    completed = run_bytes(
         [sys.executable, "-c", "import django; django.setup()"],
-        check=False,
-        cwd=REPOSITORY,
-        env=environment,
-        capture_output=True,
-        timeout=60,
+        Command(60, cwd=REPOSITORY, env=environment),
     )
     assert completed.returncode == 0, completed.stderr.decode()[-500:]
 
@@ -2270,10 +2502,11 @@ def test_renewal_settings_reject_an_owner_role_dsn(tmp_path: Path) -> None:
 def test_renewal_passkey_challenge_uses_a_browser_valid_loopback_origin() -> None:
     # Given the actual renewal serving environment, without opening its database.
     environment = runner._server_environment(
-        "postgresql://clinic_app:pw@127.0.0.1:55432/clinic"
+        "postgresql://clinic_app:pw@127.0.0.1:55432/clinic",
+        "postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
     )
     # When a browser on localhost starts a ceremony at the ephemeral server port.
-    completed = subprocess.run(
+    completed = run_text(
         [
             sys.executable,
             "-c",
@@ -2290,12 +2523,7 @@ def test_renewal_passkey_challenge_uses_a_browser_valid_loopback_origin() -> Non
             "    'rp_id': challenge.rp_id, 'origin': challenge.origin\n"
             "}))\n",
         ],
-        check=False,
-        cwd=REPOSITORY,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=60,
+        Command(60, cwd=REPOSITORY, env=environment),
     )
     # Then the RP is a domain, not an IP address, and the actual port stays bound.
     assert completed.returncode == 0, completed.stderr
@@ -2417,12 +2645,13 @@ def _leaky_run(
         "PYTHONPATH": f"{REPOSITORY / 'tests'}{os.pathsep}{REPOSITORY}",
         "PYTHONDONTWRITEBYTECODE": "1",
         "LEAK_PROBE_OUT": str(probe),
+        "LOCKS_DATABASE_URL": "postgresql://clinic_lock:x@127.0.0.1:5/clinic",
         "CLINIC_RENEWAL_FIXTURE_DATABASE_URL": (
             f"postgresql://clinic_owner:{owner_password}@127.0.0.1:5/clinic"
         ),
     }
     junit = root / "junit.xml"
-    completed = subprocess.run(  # noqa: S603 - fixed interpreter, closed argv.
+    completed = run_text(
         [
             sys.executable,
             "-m",
@@ -2439,12 +2668,7 @@ def _leaky_run(
             f"--junitxml={junit}",
             str(root / "test_leaky.py"),
         ],
-        cwd=root,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=120,
+        Command(120, cwd=root, env=environment),
     )
     # Only the summary line: the inner output may carry its synthetic secrets.
     summary = (completed.stdout.strip().splitlines() or [""])[-1]
@@ -2515,8 +2739,14 @@ def test_secret_runner_inputs_are_the_redacted_environment() -> None:
         username="user",
         password=sentinel,
         secret_key=sentinel,
+        lock_dsn=f"postgresql://clinic_lock:{sentinel}@127.0.0.1:1/clinic",
     )
     derived = {name for name, value in exported.items() if value == sentinel}
+    derived |= {
+        name
+        for name, value in exported.items()
+        if name.startswith("CLINIC_RENEWAL_") and sentinel in value
+    }
     tree = ast.parse(textwrap.dedent(inspect.getsource(runner._run_browser_suite)))
     for node in ast.walk(tree):
         if isinstance(node, ast.Dict):
@@ -2547,12 +2777,119 @@ def test_secret_runner_inputs_are_the_redacted_environment() -> None:
     } == {}
 
 
+def test_browser_pytest_child_hashes_passwords_like_the_served_app(
+    tmp_path: Path,
+) -> None:
+    # config.celery no longer defaults DJANGO_SETTINGS_MODULE, so the browser
+    # pytest child must name its settings itself. Left to the repository's ini
+    # value (config.settings.test, MD5), fixture-made staff passwords cannot
+    # sign in on the served app, which verifies with the default hashers.
+    environment = runner._pytest_environment(
+        base_url="http://127.0.0.1:1",
+        artifact_root=_private(tmp_path / "artifacts"),
+        browser="/usr/bin/true",
+        engine="chromium",
+        username="user",
+        password=fixture_secrets.new_password(),
+        secret_key=secrets.token_urlsafe(48),
+        lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
+    )
+    assert "DJANGO_SETTINGS_MODULE" in environment
+    root = _private(tmp_path / "hashing")
+    (root / "pytest.ini").write_text(
+        "[pytest]\nDJANGO_SETTINGS_MODULE = config.settings.test\n", encoding="utf-8"
+    )
+    (root / "test_hashing.py").write_text(
+        "from django.contrib.auth.hashers import make_password\n"
+        "from django.templatetags.static import static\n"
+        "def test_hash_is_one_the_served_app_verifies():\n"
+        "    assert make_password('synthetic').startswith('pbkdf2_sha256$')\n"
+        "def test_static_urls_are_the_unhashed_ones_the_server_serves():\n"
+        "    assert static('css/clinic-os.css') == '/static/css/clinic-os.css'\n",
+        encoding="utf-8",
+    )
+    completed = run_text(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            str(root / "pytest.ini"),
+            "--rootdir",
+            str(root),
+            "-p",
+            "no:cacheprovider",
+            str(root / "test_hashing.py"),
+        ],
+        Command(120, cwd=root, env=environment),
+    )
+    # Only the summary line: the inner output may carry its synthetic secrets.
+    summary = (completed.stdout.strip().splitlines() or [""])[-1]
+    assert completed.returncode == 0, summary
+    assert "2 passed" in summary, summary
+
+
+def test_browser_conftest_fails_a_child_that_runs_under_unnamed_settings(
+    tmp_path: Path,
+) -> None:
+    # The real browser conftest, loaded as a plugin into a throwaway child, must
+    # accept the runner's environment and refuse a child that lost its
+    # DJANGO_SETTINGS_MODULE, which pytest-django then resolves to the ini value.
+    environment = runner._pytest_environment(
+        base_url="http://127.0.0.1:1",
+        artifact_root=_private(tmp_path / "artifacts"),
+        browser="/usr/bin/true",
+        engine="chromium",
+        username="user",
+        password=fixture_secrets.new_password(),
+        secret_key=secrets.token_urlsafe(48),
+        lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
+    )
+    environment["PYTHONPATH"] = f"{REPOSITORY / 'tests'}{os.pathsep}{REPOSITORY}"
+    root = _private(tmp_path / "guard")
+    (root / "pytest.ini").write_text(
+        "[pytest]\nDJANGO_SETTINGS_MODULE = config.settings.test\n", encoding="utf-8"
+    )
+    (root / "test_runs.py").write_text("def test_runs():\n    pass\n", encoding="utf-8")
+
+    def run(child_environment: dict[str, str]) -> CompletedProcess[str]:
+        return run_text(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-c",
+                str(root / "pytest.ini"),
+                "--rootdir",
+                str(root),
+                "-p",
+                "no:cacheprovider",
+                "-p",
+                "renewal.browser.conftest",
+                str(root / "test_runs.py"),
+            ],
+            Command(180, cwd=root, env=child_environment),
+        )
+
+    named = run(environment)
+    summary = (named.stdout.strip().splitlines() or [""])[-1]
+    assert named.returncode == 0, summary
+    assert "1 passed" in summary, summary
+    unnamed = run(
+        {k: v for k, v in environment.items() if k != "DJANGO_SETTINGS_MODULE"}
+    )
+    summary = (unnamed.stdout.strip().splitlines() or [""])[-1]
+    assert unnamed.returncode != 0, summary
+    assert "1 error" in summary, summary
+
+
 def test_server_signing_key_reaches_only_synthetic_fixture_environment(
     tmp_path: Path,
 ) -> None:
     # Given the key minted by the actual server environment constructor.
     server = runner._server_environment(
-        "postgresql://clinic_app:pw@127.0.0.1:55432/clinic"
+        "postgresql://clinic_app:pw@127.0.0.1:55432/clinic",
+        "postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
     )
     key = fixture_secrets.FixtureSecret(server["SECRET_KEY"])
     server["SECRET_KEY"] = key
@@ -2573,6 +2910,7 @@ def test_server_signing_key_reaches_only_synthetic_fixture_environment(
         username="user",
         password=fixture_secrets.new_password(),
         secret_key=key,
+        lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
     )
     environment["PYTHONPATH"] = f"{REPOSITORY / 'tests'}{os.pathsep}{REPOSITORY}"
     assert environment["SECRET_KEY"] == key
@@ -2730,3 +3068,206 @@ def test_flagship_report_requires_its_file_and_the_sentinel_scan(
     browser_root = _flagship_root(tmp_path, FLAGSHIP_DOCUMENT)
     with pytest.raises(runner.RenewalRunnerError, match="sentinel scan"):
         runner._flagship_report(browser_root, "journey-results", None)
+
+
+DISPLAY_DEFAULT = {
+    "CLINIC_RENEWAL_DENSITY": "comfortable",
+    "CLINIC_RENEWAL_THEME": "light",
+}
+
+
+def test_display_options_parse_and_default_to_todays_display() -> None:
+    options = runner._options(
+        ["--suite", "primitives", "--theme", "dark", "--density", "compact"],
+        runner._BROWSER_OPTIONS,
+    )
+    assert (options["--theme"], options["--density"]) == ("dark", "compact")
+    assert runner.DisplayRequest().environment() == DISPLAY_DEFAULT
+    assert runner.DisplayRequest("dark", "compact").environment() == {
+        "CLINIC_RENEWAL_DENSITY": "compact",
+        "CLINIC_RENEWAL_THEME": "dark",
+    }
+    assert runner.DisplayRequest(density="compact").environment() == {
+        **DISPLAY_DEFAULT,
+        "CLINIC_RENEWAL_DENSITY": "compact",
+    }
+
+
+def test_display_vocabulary_is_the_stored_preference_vocabulary() -> None:
+    # The runner may only request what a UserPreference row can hold.
+    assert tuple(UserPreference.Theme.values) == THEMES
+    assert tuple(UserPreference.Density.values) == DENSITIES
+    assert (THEMES[0], DENSITIES[0]) == (
+        DEFAULT_PREFERENCES.theme,
+        DEFAULT_PREFERENCES.density,
+    )
+
+
+@pytest.mark.parametrize(
+    ("theme", "density"),
+    [("sepia", None), (None, "cozy"), ("", None), ("Dark", None), (None, "")],
+)
+def test_display_refuses_an_unknown_value(
+    theme: str | None, density: str | None
+) -> None:
+    with pytest.raises(runner.RenewalRunnerError, match="unsupported renewal display"):
+        runner.DisplayRequest(theme, density).environment()
+
+
+@pytest.mark.parametrize(
+    ("theme", "density", "variable", "allowed"),
+    [
+        ("sepia-PAYLOAD-7f3a", None, "CLINIC_RENEWAL_THEME", "light, dark"),
+        (None, "cozy-PAYLOAD-7f3a", "CLINIC_RENEWAL_DENSITY", "comfortable, compact"),
+    ],
+)
+def test_display_refusals_never_echo_the_rejected_value(  # noqa: PLR0913 - one case per axis
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    theme: str | None,
+    density: str | None,
+    variable: str,
+    allowed: str,
+) -> None:
+    # ops/AGENTS.md: one stable non-identifying message, never a config value.
+    expected = f"unsupported renewal display: {variable} must be one of {allowed}"
+    rejected = theme if theme is not None else density
+    assert rejected is not None
+    with pytest.raises(DisplayValueError) as resolved:
+        resolve_display({variable: rejected})
+    with pytest.raises(runner.RenewalRunnerError) as refused:
+        runner.DisplayRequest(theme, density).environment()
+    assert str(resolved.value) == str(refused.value) == expected
+    monkeypatch.delenv("CLINIC_BROWSER_ENGINE", raising=False)
+    option = "--theme" if theme is not None else "--density"
+    command = ["browser", "--suite", "smoke", option, rejected]
+    assert runner.main([*command, "--artifact-root", str(tmp_path / "a")]) == 2
+    printed = capsys.readouterr()
+    assert expected in printed.err
+    assert "PAYLOAD" not in printed.out + printed.err
+
+
+@pytest.mark.parametrize("arguments", [["--theme", "sepia"], ["--density", "cozy"]])
+def test_main_refuses_an_unknown_display_before_any_provisioning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]
+) -> None:
+    monkeypatch.delenv("CLINIC_BROWSER_ENGINE", raising=False)
+
+    def _explode(*args: object, **kwargs: object) -> None:
+        message = "a refused display must never provision, capture or run"
+        raise AssertionError(message)
+
+    monkeypatch.setattr(runner, "_docker", _explode)
+    monkeypatch.setattr(runner, "_capture_source", _explode)
+    monkeypatch.setattr(runner, "_run_browser_suite", _explode)
+    artifacts = tmp_path / "artifacts"
+    command = ["browser", "--suite", "smoke", *arguments]
+    assert runner.main([*command, "--artifact-root", str(artifacts)]) == 2
+    assert not (artifacts / "report.json").exists()
+
+
+def test_main_hands_the_display_request_to_the_suite_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLINIC_BROWSER_ENGINE", raising=False)
+    seen: list[object] = []
+
+    def fake_suite(*args: object) -> JsonObject:
+        seen.append(args[6])
+        return {"suite": str(args[1])}
+
+    monkeypatch.setattr(runner, "_run_browser_suite", fake_suite)
+    artifacts = _private(tmp_path / "artifacts")
+    command = ["browser", "--suite", "primitives", "--theme", "dark"]
+    assert runner.main([*command, "--artifact-root", str(artifacts)]) == 0
+    assert seen == [runner.DisplayRequest("dark", None)]
+
+
+@pytest.mark.parametrize(
+    ("request_", "requested", "signed_in"),
+    [
+        (
+            runner.DisplayRequest(),
+            {"density": None, "theme": None},
+            {"density": "comfortable", "theme": "light"},
+        ),
+        (
+            runner.DisplayRequest(density="compact"),
+            {"density": "compact", "theme": None},
+            {"density": "compact", "theme": "light"},
+        ),
+        (
+            runner.DisplayRequest("dark", "compact"),
+            {"density": "compact", "theme": "dark"},
+            {"density": "compact", "theme": "dark"},
+        ),
+    ],
+)
+def test_display_receipt_records_requested_and_effective(
+    request_: runner.DisplayRequest,
+    requested: dict[str, str | None],
+    signed_in: dict[str, str],
+) -> None:
+    # The effective display is resolved from the served app's own environment,
+    # as config.settings.renewal resolves it; public pages always stay light.
+    served = {
+        **runner._server_environment(
+            "postgresql://x", "postgresql://clinic_lock:x@h:1/d"
+        ),
+        **request_.environment(),
+    }
+    receipt = runner._display_receipt(request_, served)
+    assert receipt == {
+        "effective": {
+            "public": {"density": "comfortable", "theme": "light"},
+            "signed_in": signed_in,
+        },
+        "requested": requested,
+        "signed_in_scope": "users without a stored display preference",
+    }
+    assert json.loads(json.dumps(receipt)) == receipt
+
+
+def test_only_the_renewal_runtime_moves_the_server_display_default() -> None:
+    # Base (hence production and test) settings are fixed literals; the
+    # renewal serving settings are the only reader of the runner's variables.
+    assert (
+        base_settings.CLINIC_DISPLAY_DEFAULT_THEME,
+        base_settings.CLINIC_DISPLAY_DEFAULT_DENSITY,
+    ) == ("light", "comfortable")
+    readers = [
+        path.relative_to(REPOSITORY).as_posix()
+        for path in sorted((REPOSITORY / "config" / "settings").glob("*.py"))
+        if "resolve_display(" in path.read_text(encoding="utf-8")
+    ]
+    assert readers == ["config/settings/renewal.py"]
+    assert default_ui_preferences() == DEFAULT_PREFERENCES
+    with override_settings(
+        CLINIC_DISPLAY_DEFAULT_THEME="dark", CLINIC_DISPLAY_DEFAULT_DENSITY="compact"
+    ):
+        assert default_ui_preferences() == UiPreferences(
+            theme="dark", density="compact"
+        )
+
+
+def test_firefox_launches_without_form_history() -> None:
+    # Rounds 10 and 12: Firefox's form-history dropdown (browser chrome) took a
+    # submit click below a field refilled with an earlier case's value.
+    assert engines.FIREFOX_USER_PREFS["browser.formfill.enable"] is False
+    tree = ast.parse(Path(engines.__file__).read_text(encoding="utf-8"))
+    launches = [
+        keyword.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        for keyword in node.keywords
+        if keyword.arg == "firefox_user_prefs"
+    ]
+    assert launches
+    for prefs in launches:
+        assert isinstance(prefs, ast.Dict)
+        spread = [v for k, v in zip(prefs.keys, prefs.values, strict=True) if k is None]
+        assert any(
+            isinstance(value, ast.Name) and value.id == "FIREFOX_USER_PREFS"
+            for value in spread
+        )

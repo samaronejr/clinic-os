@@ -43,6 +43,7 @@ dev = [
   "pytest-cov",
   "pytest-django",
   "pytest-xdist>=3.8.0",
+  "pyyaml",
   "ruff",
   "basedpyright==1.39.9",
 ]
@@ -121,7 +122,8 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 minversion = "8.0"
-addopts = ["-ra", "--strict-config", "--strict-markers"]
+addopts = ["-ra", "--strict-config", "--strict-markers", "-p", "ops.testing.kek_pytest_start"]
+markers = ["release_real_broker: requires the real Redis broker release phase"]
 filterwarnings = ["error"]
 pythonpath = ["."]
 testpaths = ["tests"]

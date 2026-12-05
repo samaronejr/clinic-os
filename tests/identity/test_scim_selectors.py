@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
 from apps.identity.scim_paths import scim_resource_path
-from django.test import Client
 from django.urls import Resolver404, resolve
+
+if TYPE_CHECKING:
+    from django.test import Client
 
 
 @pytest.mark.parametrize("kind", ["Users", "Groups"])
@@ -39,10 +42,12 @@ def test_selector_exception_does_not_expand_other_routes(path: str) -> None:
     # Then no tenant bypass or selector-bearing resource endpoint exists.
 
 
-def test_get_search_filters_are_refused_without_echoing_the_value() -> None:
+def test_get_search_filters_are_refused_without_echoing_the_value(
+    no_db_client: Client,
+) -> None:
     # Given a sensitive directory filter in a URL rather than a search body.
     # When it reaches the SCIM root.
-    response = Client().get(
+    response = no_db_client.get(
         "/scim/v2/Users",
         {"filter": 'userName eq "synthetic@example.invalid"'},
     )

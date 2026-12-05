@@ -10,6 +10,8 @@ import os
 import sys
 from uuid import UUID
 
+from ops.testing.pidfd_preflight import require_pidfd_at_startup
+
 REQUIRED_ENVIRONMENT = (
     "RENEWAL_CLINIC_ID",
     "RENEWAL_CLINIC_NAME",
@@ -27,6 +29,7 @@ REQUIRED_ENVIRONMENT = (
 
 def main() -> int:
     """Provision the first clinic and owner; reject any missing input."""
+    require_pidfd_at_startup()
     missing = [name for name in REQUIRED_ENVIRONMENT if not os.environ.get(name)]
     if missing:
         sys.stderr.write(f"renewal-provision: missing {missing[0]}\n")

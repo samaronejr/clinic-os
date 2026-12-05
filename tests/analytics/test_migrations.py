@@ -19,6 +19,7 @@ from analytics.test_metrics import metric_query
 from billing.journal_support import finance_scope, finance_setup
 from identity.permission_support import owner_context
 from patient_service_support import runtime_role
+from patients.test_intake_migrations import _default_connection, _scratch_database
 
 if TYPE_CHECKING:
     from billing.journal_support import FinanceSetup
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 
 __all__ = ("finance_setup",)
 pytestmark = pytest.mark.django_db(transaction=True)
+ANALYTICS = ("analytics", "0001_initial")
 
 
 def _functions() -> list[tuple[str, str]]:
@@ -40,11 +42,25 @@ def _functions() -> list[tuple[str, str]]:
         return [(str(name), str(body)) for name, body in cursor.fetchall()]
 
 
-def test_unused_analytics_reverses_and_reapplies_with_original_grants() -> None:
-    executor = MigrationExecutor(connection)
-    targets = executor.loader.graph.leaf_nodes()
-    before = _functions()
-    try:
+def test_unused_analytics_reverses_and_reapplies_with_original_grants(
+    superuser_database_url: str,
+) -> None:
+    # Later apps build on analytics (ai 0016 onward, identity 0051's fences,
+    # workflows 0009, interop's export readers) and F5-eval's ai.0022 can never
+    # be unapplied, so at the leaf analytics' rewind would cross it. Analytics
+    # reverses on its own where nothing depends on it yet: a scratch database
+    # migrated to its own migration.
+    with (
+        _scratch_database(superuser_database_url) as scratch,
+        _default_connection(scratch),
+    ):
+        MigrationExecutor(connection).migrate([ANALYTICS])
+        before = _functions()
+        executor = MigrationExecutor(connection)
+        plan = executor.migration_plan([("analytics", None)])
+        assert [(str(migration), back) for migration, back in plan] == [
+            (".".join(ANALYTICS), True)
+        ]
         executor.migrate([("analytics", None)])
         assert [name for name, _body in _functions()] == ["workflows_steps_valid"]
         with connection.cursor() as cursor:
@@ -60,9 +76,8 @@ def test_unused_analytics_reverses_and_reapplies_with_original_grants() -> None:
                 " 'clinic_app.scribe_aidraft','SELECT')"
             )
             assert cursor.fetchone() == (None, False, True, True, True)
-    finally:
-        MigrationExecutor(connection).migrate(targets)
-    assert _functions() == before
+        MigrationExecutor(connection).migrate([ANALYTICS])
+        assert _functions() == before
 
 
 def test_retained_metric_history_refuses_schema_removal(

@@ -20,6 +20,7 @@ from apps.scheduling.models import Appointment
 from apps.tenancy.envelope import KEK_SECRET_NAME
 from django.db import DatabaseError, connection, connections
 
+from ai.evaluation_support import approve_configuration
 from ai.test_front_desk import (
     TOOLS,
     _agent_policy,
@@ -274,7 +275,8 @@ def test_channel_patient_scope_restores_inbound_gucs_before_and_after_reply(
         assert before[1] == str(rbac_graph.organization_a)
         assert before[2] == str(desk.inbox.principal)
         assert before[3] in (None, "")
-        assert before[4] == desk.inbox.key
+        # The inbound proof is this transaction's MAC, never the bearer key.
+        assert before[4] not in (None, "", desk.inbox.key)
         original_finish(ctx, decision, kek)
         assert _gucs() == before
         scopes.append(before)
@@ -298,6 +300,11 @@ def test_merged_runner_unknown_and_wrong_clinic_turns_have_identical_denial(
         other, settings, phone_number_id=f"1{uuid4().int % 10**14:014d}"
     )
     _agent_policy(other, rbac_graph.clinic_admin, TOOLS)
+    approve_configuration(
+        desk.gateway.configuration,
+        organization=other.organization_a,
+        clinic=other.clinic_a,
+    )
     with monkeypatch.context() as patch:
         patch.setattr(front_desk, "_run", lambda *args: None)
         foreign.receive(foreign.message_body(text="Oi"))

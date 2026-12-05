@@ -31,8 +31,13 @@ set +a
 ```
 
 Keep each `CLINIC_*_PASSWORD` synchronized with the matching password component
-in `APP_DATABASE_URL`, `MIGRATION_DATABASE_URL`, and
-`TEST_SUPERUSER_DATABASE_URL`. Use shell-safe local values when sourcing the
+in `APP_DATABASE_URL`, `MIGRATION_DATABASE_URL`, `LOCKS_DATABASE_URL`, and
+`TEST_SUPERUSER_DATABASE_URL`. Separately supply a unique
+`CLINIC_POSTURE_PASSWORD` to the administrative bootstrap and posture commands;
+it has no application DSN. The inspector needs `CONNECT` in every database,
+including templates. Coordinate the `template0` inspection window as described
+in [SECURITY.md](SECURITY.md#secrets-encryption-and-telemetry).
+Use shell-safe local values when sourcing the
 file. Compose reads `.env` itself, but Make and direct `uv` commands need the
 variables exported into the current shell as shown above.
 
@@ -52,10 +57,34 @@ development and pre-created test databases. `make migrate` intentionally
 substitutes `MIGRATION_DATABASE_URL` for the Django connection; never migrate
 with the `clinic_app` runtime role.
 
-Start the web process as the runtime role:
+`LOCKS_DATABASE_URL` is required by the serving, renewal, browser and release
+settings, with no default (development and test settings use the local
+`clinic_lock` identity when it is absent, as `APP_DATABASE_URL` has its
+default): the outbox lock session that holds the comms send permit logs in
+as `clinic_lock`, a role `clinic_app` neither is nor may signal, so no runtime
+session can terminate or cancel a live claim. A missing or non-`clinic_lock`
+value fails startup with `LOCKS_DATABASE_URL must be set and log in as
+clinic_lock`; it never falls back to `APP_DATABASE_URL`. `db-bootstrap`
+creates the role and sets its password from `CLINIC_LOCK_PASSWORD`. The lock
+DSN must be a direct/session connection, never a transaction-pooling proxy.
+
+Lost lock session before the provider call (worker crash, operator
+`pg_terminate_backend`, network loss; `clinic_app` cannot signal it): the
+worker reconnects and routes the send itself. If the attempt never took the
+send permit and has no provider reference, the database proves it unsent
+(`comms_close_unsent_attempt`) and it returns to pending for one normal retry.
+If the dead session had already taken the permit, nothing is resent
+automatically: the thread shows "Delivery order needs review". Check with the
+provider; if it accepted the send, record that attempt as current; otherwise
+record "no provider acceptance is recorded", which admits exactly one retry
+and warns that it may deliver twice.
+
+Start the web process as the runtime role, without the inspection credential:
 
 ```sh
-APP_DATABASE_URL="$APP_DATABASE_URL" uv run python manage.py runserver 127.0.0.1:8000
+unset CLINIC_POSTURE_PASSWORD
+APP_DATABASE_URL="$APP_DATABASE_URL" LOCKS_DATABASE_URL="$LOCKS_DATABASE_URL" \
+  uv run python manage.py runserver 127.0.0.1:8000
 ```
 
 From a second shell:
@@ -79,7 +108,10 @@ make ci
 
 It performs a locked dependency sync, idempotent database bootstrap, owner
 migration, runtime posture check, Ruff lint and formatting checks, strict mypy,
-the complete test/coverage suite, and a local dependency audit. Tests use the
+the complete test/coverage suite, and a local dependency audit. This gate
+creates its own PostgreSQL on an allocated loopback port and uses a private
+invocation lease through cleanup. It never borrows the developer Compose
+service or the shell's database URLs. Tests use the
 pre-created database and explicitly exercise `clinic_app` runtime connections;
 test database creation and migration remain owner responsibilities. Local test
 runs never connect to the workstation's Redis: `config.settings.test` defaults
@@ -113,6 +145,7 @@ contract builds the committed revision, so it requires a clean Git tree.
 ```sh
 uv run --frozen --no-sync --no-env-file python -m ops.testing.renewal_runner browser --suite smoke
 CLINIC_BROWSER_ENGINE=webkit uv run --frozen --no-sync --no-env-file python -m ops.testing.renewal_runner browser --suite smoke
+uv run --frozen --no-sync --no-env-file python -m ops.testing.renewal_runner browser --suite primitives --theme dark --density compact
 uv run --frozen --no-sync --no-env-file python -m ops.testing.renewal_runner ci
 ```
 
@@ -168,18 +201,18 @@ Prerequisites beyond the base list:
 The runner exports `CLINIC_RENEWAL_BASE_URL`, `CLINIC_RENEWAL_ARTIFACT_ROOT`,
 `CLINIC_RENEWAL_BROWSER_EXECUTABLE`, `CLINIC_RENEWAL_USERNAME` and
 `CLINIC_RENEWAL_PASSWORD` privately to its own suite processes; they are
-never written to the repository. `CLINIC_RENEWAL_APP_DATABASE_URL` may point
-serving at an existing database, but the DSN must use the `clinic_app` role
-on loopback with a non-5432 port; owner or superuser DSNs are rejected.
+never written to the repository. Serving always uses the runner's allocated
+database and its `clinic_app` role, not an existing ambient database URL.
 Cleanup removes only resources the runner created; the artifact root is
 retained as evidence.
 
 ### Hosted RC gates
 
-The SHA-256-pinned `ops/testing/ci-required-browser-suites.txt` also requires
-`clinical-inbox`. Local `make ci-browser-contract` sends the three legacy
-image suites to `browser_runner.sh` and the inbox to `renewal_runner`.
-The final image-runner selector remains a separate input.
+The SHA-256-pinned `ops/testing/ci-required-browser-suites.txt` selects only the
+three legacy image suites for `browser_runner.sh`. Local `make ci-browser-contract`
+also runs `clinical-inbox` separately through `renewal_runner`; hosted CI runs it
+through the `renewal-browser` shard matrix. The final image-runner selector remains
+a separate input.
 
 `.github/workflows/ci.yml` adds, alongside the frozen three-suite
 `contracts` selector and the `test` matrix: `renewal-browser` (all
@@ -213,7 +246,7 @@ re-run the same command.
 | `renewal browser suite is not registered: <name>` | 2 | Unknown suite; check `SUITES` in `ops/testing/renewal_runner.py` |
 | `renewal browser engine is not supported: <name>` / `name different engines` | 2 | Use `chromium`, `firefox` or `webkit`, and do not pass an `--engine` that contradicts `CLINIC_BROWSER_ENGINE` |
 | `renewal browser engine <name> is unavailable` | 2 | Run `uv run playwright install <name>` (plus `--with-deps` or its system packages) |
-| `renewal serving DSN must use the clinic_app role` | 2 | `CLINIC_RENEWAL_APP_DATABASE_URL` names an owner/superuser role; use the app role or unset it |
+| `renewal serving DSN must use the clinic_app role` | 2 | The allocated serving route is not the app role; do not substitute a developer DSN |
 | `current-source record is stale or drifted` | 2 | A `--record` no longer matches the working tree; re-capture the record |
 | `renewal suite failed` / `ran zero tests` / `skipped tests` | 2 | The suite itself failed or proved nothing; inspect `pytest.log` and the junit XML under the artifact root |
 | `smoke-current-source` fails inside `ci` | 1 | Usually the prior-boot ledger gate above; the `ci` report records the real exit rather than weakening the check |
@@ -224,11 +257,12 @@ re-run the same command.
 Celery workloads are split across seven queues so one tenant's bulk or AI
 burst cannot delay another tenant's clinical work. Queue names are declared
 in `config/celery.py` and tasks route by module prefix; the existing
-`comms.*` outbox tasks stay on `clinic-integrations`.
+`comms.*` outbox tasks and `prescription.dispatch_signature` use
+`clinic-integrations`.
 
 | Queue | Workload |
 | --- | --- |
-| `clinic-integrations` | comms outbox operations and reminder dispatch (existing) |
+| `clinic-integrations` | comms outbox, reminder dispatch, and prescription signing |
 | `clinical` | chart-facing tasks; isolated and fail-open under a Redis outage |
 | `ai-interactive` | latency-sensitive AI work (for example scribe chunk processing) |
 | `ai-batch` | deferred AI work (drafting, extraction); per-tenant quota |
@@ -237,7 +271,8 @@ in `config/celery.py` and tasks route by module prefix; the existing
 | `bulk` | imports, retention and workflow runs; per-tenant quota |
 
 Run one worker per queue (or a small set of queues) with the broker URL
-exported in the environment:
+and an explicit `DJANGO_SETTINGS_MODULE` exported in the environment
+(`config.settings.dev` for local development):
 
 ```sh
 uv run celery -A config.celery worker -Q clinic-integrations -c 2
@@ -249,7 +284,8 @@ uv run celery -A config.celery worker -Q finance -c 2
 uv run celery -A config.celery worker -Q bulk -c 2
 ```
 
-Beat is unchanged and schedules only the existing `comms.*` tasks:
+Run beat for periodic work, including reminders and outbox recovery.
+`prescription.dispatch_signature` is published after commit, not by beat:
 
 ```sh
 uv run celery -A config.celery beat
@@ -511,9 +547,11 @@ messages), and exporter failures are contained and never affect requests.
 
 1. Run `docker compose ps` and confirm the `db` service is healthy.
 2. Confirm the shell exported all variables from the ignored `.env` file.
-3. Confirm `POSTGRES_CONTAINER` is either unset (auto-detected by Make) or the
-   exact container ID/name, and `POSTGRES_PORT` is the PostgreSQL port inside
-   the container.
+3. For the developer targets only, leave `POSTGRES_CONTAINER` unset to find
+   exactly one running Compose `db` labeled for this checkout, or supply the
+   exact development container ID/name. `POSTGRES_PORT` is the PostgreSQL
+   port inside the container. Export the explicit database URLs; Make no
+   longer supplies a host endpoint. This discovery is not CI ownership.
 4. Re-run `make db-bootstrap`; it is designed to be idempotent.
 5. Run `make db-posture`. Its expected summary identifies `clinic_app` as the
    runtime role, `clinic_owner` as `NOCREATEDB`, and the test database as
@@ -534,6 +572,88 @@ ownership, or direct `identity_user` access to `clinic_app`.
   migration/RLS matrix; weakening the test is not remediation.
 - Use `uv run python manage.py showmigrations` for diagnosis. Do not edit an
   already-shipped migration to hide drift.
+
+#### Interrupted forward migration
+
+The supported F6 recovery path is the **same release's all-leaves forward
+`migrate --noinput`** on PostgreSQL 16, from a freshly bootstrapped database or
+from the approved  `b39ae436` upgrade base. Keep application writes quiesced
+from before the first attempt until verification succeeds. Run on a direct
+owner connection (not a transaction-pooling proxy); the command holds a
+session advisory lock, but it cannot prevent out-of-band operator writes or
+DDL. Use **clinic_owner**, never the application role. Do not switch targets,
+use `--fake`, edit the Django ledger, or recreate progress to repair a retry.
+
+Before the first attempt, an administrator must run the current
+`ops/db/bootstrap.sql` (normally `make db-bootstrap`) to install the normal
+roles, permissions and owner-only `clinic_migration.progress` table. The
+existing role setup still needs an administrator able to create the required
+roles and memberships, including the resolver's BYPASSRLS and test superuser
+where the supplied bootstrap is used. Running migrations adds no superuser
+helper and does not require `pageinspect`. Install a PostgreSQL 16 `pg_dump`
+client on the migration host's PATH (bundled in the release image). The owner
+must be able to establish a second connection to the same database with the
+same TLS settings; the client reads a short-lived exported schema snapshot.
+Do not re-run bootstrap to replace a missing journal on an interrupted DB.
+
+The following lane migrations record each guarded commit in the **same
+transaction** as the work and its deferred SQL. A retry reads that receipt
+prefix (including the last commit before Django inserts its migration row):
+
+- `ai.0001_initial`, `ai.0002_agent_execution`, `ai.0003_artifact_retention`,
+  `ai.0004_document_extraction`, `ai.0005_evaluation`
+- `comms.0008_omnichannel_inbox`, `ehr.0014_longitudinal_record`,
+  `ehr.0015_specialty_packs`, `identity.0019_identity_lifecycle`
+- `insurance.0001_revenue_cycle`, `intake.0013_patient_demographics`,
+  `intake.0017_patient_aliases`, `intake.0029_membership_payer`,
+  `interop.0001_import_framework`, `inventory.0001_inventory`,
+  `orders.0001_identity_safe_results`
+- `prescription.0012_clinical_document_kinds`,
+  `prescription.0013_class_catalog_directions`,
+  `scheduling.0011_insurer_membership`
+- `scribe.0001_initial`, `scribe.0003_transcripts`, `scribe.0005_note_drafts`,
+  `workflows.0006_care_plans`
+
+Migrations that only create new tables may publish their schema and Django
+record together in one transaction. They may read an existing relation or
+reference it with a foreign key. The F6 atomic allowlist admits only reviewed
+operation hashes; the disposable predecessor rehearsal checks old definitions,
+relation locks, grants and comments. It also checks old row multisets and
+sequence values after commit, allowing only the single Django recorder row
+and its one ID allocation. It does not prove behavior on unexecuted data
+branches or cover cluster settings. Protected-field migrations are
+irreversible; rollback is restore. Older non-atomic migrations outside this
+list are not covered by the F6 recovery protocol. The journal is deployment metadata, not application
+content; a logical data restore does not copy it from the source.
+
+The command compares one normalized whole-database `pg_dump --schema-only`
+projection at entry and at exit against a trusted clean rehearsal. The Django
+ledger and progress select the expected entry; the live schema never selects
+a prefix. The projection includes extension member identities omitted from a
+standard dump, such as the unaccent dictionary. It ignores physical layout,
+so a `VACUUM FULL` alone does not block a clean upgrade. It also ignores the
+order of role names in a policy's `TO` list, but not the role names themselves
+or the policy predicates. It is not a row audit:
+values left by a historically wrong fast default, arbitrary prior data
+corruption, and extension internals not represented by the projection are
+not detected. A declaration such as a new clustering designation or an
+operator-created index is logical DDL and is not silently accepted. Each edge
+also compares the live user-index census to the same rehearsed projection,
+before relying on `pg_dump`, which can omit an invalid or not-ready index
+left by a failed concurrent build. A mismatch names the schema-qualified
+indexes without revealing definitions or row values.
+
+Missing/corrupt progress, an unsupported ledger state, or a logical mismatch
+at entry stops before migration writes. Keep writes gated. If the error names
+an unexpected schema change and the operator can independently verify and
+reverse that change, undo only that DDL and retry the **same** command. On an
+unexplained state (including a pre-protocol partial migration) or an exit
+mismatch, **automatic recovery is impossible; restore or rebuild is required**.
+An exit mismatch cannot roll back already committed steps. Use an approved
+pre-upgrade backup or rebuild a disposable installation; never fake the
+recorder row or widen database privileges. Regenerate the reference on separate
+known-clean PostgreSQL 16 databases for changes to the approved plan; never
+learn expected hashes from an interrupted database.
 
 ### Authentication or tenant access returns 403
 

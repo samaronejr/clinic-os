@@ -6,13 +6,15 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
+from apps.ai.contracts import Purpose
 from apps.scribe.draft_contracts import DraftAccessDeniedError, ReviewInput
 from apps.scribe.draft_sources import note_frame
 from apps.scribe.models import DraftSectionSuggestion, ReviewDecision
 from apps.scribe.reviews import review_suggestion
 from apps.tenancy.db import tenant_context
-from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.db import IntegrityError, connection, transaction
 
+from ai.retained_rollout_support import authorize_native
 from patient_service_support import runtime_role
 from scribe.draft_support import generate
 from scribe.test_draft_runtime import draft_world
@@ -113,7 +115,7 @@ def test_raw_citation_and_history_guards_reject_foreign_references(
         suggestion = DraftSectionSuggestion.objects.filter(draft=queued).first()
         assert suggestion is not None
         with (
-            pytest.raises(DatabaseError),
+            pytest.raises(IntegrityError, match="invalid draft source"),
             transaction.atomic(),
             connection.cursor() as cursor,
         ):
@@ -122,7 +124,7 @@ def test_raw_citation_and_history_guards_reject_foreign_references(
                 "(id,organization_id,version_id,draft_id,section,text,citations,"
                 "assertion_class,created_at) "
                 "SELECT %s,organization_id,version_id,draft_id,'objective',text,"
-                "jsonb_build_array(jsonb_build_object('kind','transcript','id',%s)),"
+                "jsonb_build_array(jsonb_build_object('kind','transcript','id',%s::text)),"
                 "assertion_class,created_at "
                 "FROM clinic_app.scribe_draftsectionsuggestion WHERE id=%s",
                 [uuid4(), str(uuid4()), suggestion.pk],
@@ -150,6 +152,9 @@ def test_raw_review_guard_enforces_applied_text_by_decision_kind(
                 frame.version.soap,
             ),
         )
+    # Exercise the database trigger as the same physician after the real
+    # decision commits, rather than reading the retained draft behind its fence.
+    with runtime_role(), tenant_context(graph.physician, graph.organization_a):
         decision.refresh_from_db()
         assert decision.applied_text is None
         with connection.cursor() as cursor:
@@ -159,6 +164,11 @@ def test_raw_review_guard_enforces_applied_text_by_decision_kind(
                 [decision.pk],
             )
             assert cursor.fetchone() == (True,)
+        assert authorize_native(
+            invocation_id=queued.invocation_id,
+            clinic_id=graph.clinic_a,
+            purpose=Purpose.SCRIBE_DRAFT,
+        )
         for action, payload in (
             ("accepted", None),
             ("modified", None),

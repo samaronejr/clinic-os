@@ -28,6 +28,7 @@ from django.db import connection
 from ai.support import model
 from identity.permission_support import owner_context
 from patient_service_support import runtime_role
+from renewal.ai_choice_fixture import accept_current_ai
 
 
 def configure(*, organization: UUID, clinic: UUID) -> None:
@@ -101,6 +102,15 @@ def main() -> None:
             ),
             "audit_rows": len(audit),
             "outbox_rows": len(outbox),
+        }
+    elif data["action"] == "accept-ai":
+        receipt = {
+            "accepted": accept_current_ai(
+                organization=organization,
+                clinic=clinic,
+                inviter=UUID(data["inviter"]),
+                enrollment=UUID(data["enrollment"]),
+            )
         }
     else:
         with owner_context(organization):

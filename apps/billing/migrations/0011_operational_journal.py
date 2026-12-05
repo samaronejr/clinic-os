@@ -9,6 +9,10 @@ from django.db import migrations
 from apps.ai.migrations._state_batch import SchemaStateBatch
 from apps.billing.migrations._journal_schema import OPERATIONS
 from apps.billing.migrations._journal_sql import SQL
+from apps.billing.migrations._relationship_validation_sql import (
+    RELAX_FORCE_SQL,
+    RESTORE_FORCE_SQL,
+)
 
 if TYPE_CHECKING:
     from django.db.backends.base.schema import BaseDatabaseSchemaEditor
@@ -22,16 +26,12 @@ def finish_foreign_keys(
     """Validate deferred FKs before installing the new journal's forced policies."""
     legacy_tables = ("billing_invoice", "billing_settlement")
     for table in legacy_tables:
-        schema_editor.execute(
-            f"ALTER TABLE clinic_app.{table} NO FORCE ROW LEVEL SECURITY"
-        )
+        schema_editor.execute(RELAX_FORCE_SQL.format(table=table))
     for statement in schema_editor.deferred_sql:
         schema_editor.execute(statement)
     schema_editor.deferred_sql.clear()
     for table in legacy_tables:
-        schema_editor.execute(
-            f"ALTER TABLE clinic_app.{table} FORCE ROW LEVEL SECURITY"
-        )
+        schema_editor.execute(RESTORE_FORCE_SQL.format(table=table))
 
 
 class Migration(migrations.Migration):

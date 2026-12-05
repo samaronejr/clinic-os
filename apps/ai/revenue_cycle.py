@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from datetime import timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4, uuid5
 
@@ -16,7 +17,12 @@ from apps.ai.action_contracts import ActionRefusedError, Refusal
 from apps.ai.action_payload import JSON, closed, identifier, integer, parse_payload
 from apps.ai.action_validation import authority_snapshot, database_time
 from apps.ai.agent_policies import REVENUE_TOOLS
-from apps.ai.artifacts import create_input, input_for, read_artifact
+from apps.ai.artifacts import (
+    ArtifactProjection,
+    artifact_content,
+    create_input,
+    render_artifact,
+)
 from apps.ai.care_sources import instant_text
 from apps.ai.contracts import (
     Budget,
@@ -33,12 +39,15 @@ from apps.ai.models import (
     AIArtifact,
     AIInvocation,
 )
+from apps.ai.pending_access import clinic_workflow
+from apps.ai.pending_outputs import PendingKey, reselect
+from apps.ai.pending_outputs import rows as pending_rows
 from apps.ai.proposals import propose_action
 from apps.ai.revenue_contracts import KINDS, validate_reply
 from apps.ai.revenue_sources import (
     RevenueContext,
-    recheck_context,
     require_finance,
+    retained_output,
     retrieve_context,
 )
 from apps.ai.services import invoke
@@ -53,6 +62,7 @@ from apps.providers.services import current_version
 
 if TYPE_CHECKING:
     from apps.ai.action_payload import ActionPayload
+    from apps.ai.pending_outputs import VisiblePending
 
 BUDGET = Budget(Usage(tokens_in=20_000, tokens_out=8_000), maximum_micros=1_000_000)
 
@@ -169,39 +179,27 @@ def _render(item: dict[str, JSON], context: RevenueContext) -> str:
 def _ready(
     *, clinic_id: UUID, output_id: UUID
 ) -> tuple[AIArtifact, RevenueContext, tuple[dict[str, JSON], ...]]:
-    require_finance(clinic_id=clinic_id)
-    output = (
-        AIArtifact.objects.select_related("invocation")
-        .filter(
-            pk=output_id,
-            clinic_id=clinic_id,
-            user_id=current_actor_id(),
-            purpose=Purpose.REVENUE_CYCLE.value,
-            kind="output",
-            expires_at__gt=database_time(),
-            purged_at__isnull=True,
-        )
-        .first()
-    )
-    if (
-        output is None
-        or output.invocation is None
-        or output.invocation.status != "succeeded"
-    ):
+    output, context = retained_output(clinic_id=clinic_id, output_id=output_id)
+    if output.invocation is None or output.invocation.status != "succeeded":
         raise GatewayAccessDeniedError
-    source = input_for(
-        clinic_id=clinic_id,
-        inputs_ref=output.invocation.inputs_ref_id,
-        purpose=Purpose.REVENUE_CYCLE,
-    )
-    context = recheck_context(clinic_id=clinic_id, content=source.content)
-    reply = read_artifact(clinic_id=clinic_id, artifact_id=output.pk)
-    return output, context, validate_reply(reply, context.facts)
+    return output, context, validate_reply(output.content, context.facts)
 
 
 @transaction.atomic
 def collect_revenue_cycle(*, clinic_id: UUID, invocation_id: UUID) -> RevenueReview:
     """Display only the requester's still-authorized current facts and citations."""
+    return render_artifact(
+        prepare_revenue_review(clinic_id=clinic_id, invocation_id=invocation_id),
+        clinic_id=clinic_id,
+        emit=lambda review: review,
+    )
+
+
+@clinic_workflow
+def prepare_revenue_review(
+    *, clinic_id: UUID, invocation_id: UUID
+) -> RevenueReview | ArtifactProjection[RevenueReview]:
+    """Validate live source facts, and leave rendering to the checked artifact."""
     require_finance(clinic_id=clinic_id)
     invocation = AIInvocation.objects.filter(
         pk=invocation_id,
@@ -216,15 +214,33 @@ def collect_revenue_cycle(*, clinic_id: UUID, invocation_id: UUID) -> RevenueRev
             "generating" if invocation.status == "reserved" else "unavailable",
             invocation_id,
         )
-    output = AIArtifact.objects.filter(
-        clinic_id=clinic_id, invocation=invocation, kind="output"
-    ).first()
-    if output is None:
-        return RevenueReview("unavailable", invocation_id)
+    output_id = (
+        pending_rows(AIArtifact)
+        .filter(clinic_id=clinic_id, invocation=invocation, kind="output")
+        .values_list("pk", flat=True)
+        .first()
+    )
+    stale = RevenueReview("stale", invocation_id)
+    if output_id is None:
+        # This requester's successful run has no longer-readable draft. Keep
+        # the manual stale review without querying around the read policy.
+        return stale
     try:
-        output, context, items = _ready(clinic_id=clinic_id, output_id=output.pk)
+        _, context = retained_output(clinic_id=clinic_id, output_id=output_id)
     except GatewayAccessDeniedError:
-        return RevenueReview("stale", invocation_id)
+        return stale
+
+    return ArtifactProjection(
+        PendingKey(AIArtifact, output_id),
+        partial(_project_review, invocation_id=invocation_id, context=context),
+        stale,
+    )
+
+
+def _project_review(
+    checked: VisiblePending[AIArtifact], *, invocation_id: UUID, context: RevenueContext
+) -> RevenueReview:
+    items = validate_reply(artifact_content(checked), context.facts)
     displayed: list[RevenueItem] = []
     for position, item in enumerate(items):
         aliases = item["citations"]
@@ -240,10 +256,11 @@ def collect_revenue_cycle(*, clinic_id: UUID, invocation_id: UUID) -> RevenueRev
                 ),
             )
         )
-    return RevenueReview("ready", invocation_id, output.pk, tuple(displayed))
+    return RevenueReview("ready", invocation_id, checked.record.pk, tuple(displayed))
 
 
 def _reference(output: AIArtifact) -> dict[str, JSON]:
+    output = reselect(output)
     return {
         "kind": "ai_artifact",
         "id": str(output.pk),
@@ -254,6 +271,7 @@ def _reference(output: AIArtifact) -> dict[str, JSON]:
 
 
 @transaction.atomic
+@clinic_workflow
 def propose_revenue_action(
     *, clinic_id: UUID, output_id: UUID, position: int
 ) -> ActionProposal:
@@ -283,9 +301,11 @@ def propose_revenue_action(
     ):
         raise ActionRefusedError(Refusal.DISABLED)
     key = uuid5(output.pk, f"revenue:{position}")
-    previous = ActionProposal.objects.filter(
-        clinic_id=clinic_id, idempotency_key=key
-    ).first()
+    previous = (
+        pending_rows(ActionProposal)
+        .filter(clinic_id=clinic_id, idempotency_key=key)
+        .first()
+    )
     if previous is not None:
         return previous
     provider = current_version("email", clinic_id=clinic_id)
@@ -340,6 +360,7 @@ def propose_revenue_action(
     )
 
 
+@clinic_workflow
 def check_revenue_sources(
     *, clinic_id: UUID, data: dict[str, JSON]
 ) -> tuple[AIArtifact, RevenueContext, dict[str, JSON]]:
@@ -385,12 +406,16 @@ def execute_revenue_draft(*, clinic_id: UUID, payload: ActionPayload) -> UUID:
     """Only the shared execution platform calls this after exact human approval."""
     from apps.ai.approvals import verify_approvals  # noqa: PLC0415
 
-    proposal = ActionProposal.objects.filter(
-        pk=identifier(payload.data()["action_id"]),
-        clinic_id=clinic_id,
-        digest=payload.digest,
-        state="executing",
-    ).first()
+    proposal = (
+        pending_rows(ActionProposal)
+        .filter(
+            pk=identifier(payload.data()["action_id"]),
+            clinic_id=clinic_id,
+            digest=payload.digest,
+            state="executing",
+        )
+        .first()
+    )
     if (
         proposal is None
         or not ActionExecution.objects.filter(

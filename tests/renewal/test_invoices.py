@@ -768,11 +768,19 @@ def test_exact_billing_database_policies_grants_and_function_ownership() -> None
             *(name for name, _ in journal_catalog.RESULTS),
             *(name for name, _ in psp_catalog.RESULTS),
             *(name for name, _ in fiscal_catalog.RESULTS),
+            # Owner-side audit writer private to the PSP observer definers.
+            "billing_psp_observer_audit",
         }
-        assert len(functions) == 52 + len(fiscal_catalog.RESULTS)
+        # 52 at the wave base; F7-psp adds seven PSP resolvers and
+        # billing_bind_transfer to the catalogs, and the observer audit writer.
+        assert len(functions) == 61 + len(fiscal_catalog.RESULTS)
         assert all(
             owner
-            == ("clinic_owner" if name == "billing_pix_guard" else "clinic_resolver")
+            == (
+                "clinic_owner"
+                if name in {"billing_pix_guard", "billing_psp_observer_audit"}
+                else "clinic_resolver"
+            )
             and config
             == (
                 ["search_path=pg_catalog, pg_temp"]
@@ -791,8 +799,8 @@ def test_exact_billing_database_policies_grants_and_function_ownership() -> None
             *((name, "clinic_app") for name in journal_catalog.PUBLIC_API),
             *(
                 (name, "clinic_app")
-                for name, _ in psp_catalog.RESULTS
-                if name != "billing_psp_guard"
+                for name, (_, _, grantees) in psp_catalog.POSTURE.items()
+                if "clinic_app" in grantees
             ),
             ("billing_fiscal_access", "clinic_app"),
             ("billing_patient_charge", "clinic_app"),
@@ -804,4 +812,5 @@ def test_exact_billing_database_policies_grants_and_function_ownership() -> None
             ("billing_payment_event_superseded", "clinic_app"),
             ("billing_payment_event_recovered", "clinic_app"),
             *((name, "clinic_owner") for name in journal_catalog.OWNER_POLICY),
+            ("billing_psp_observer_audit", "clinic_resolver"),
         }

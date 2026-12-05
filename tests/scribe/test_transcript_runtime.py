@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import inspect
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import psycopg
 import pytest
-from apps.ai.contracts import ProviderRequest, ProviderUnavailableError, Purpose
+from apps.ai.contracts import (
+    ProviderRequest,
+    ProviderResult,
+    ProviderUnavailableError,
+    Purpose,
+)
 from apps.ai.controls import set_organization_policy
 from apps.ai.policy import OrganizationPolicy
 from apps.consent.services import (
@@ -25,6 +31,7 @@ from apps.identity.clinic_configuration import latest_configuration
 from apps.identity.models import User
 from apps.intake.patient_access import patient_session_context
 from apps.providers.lifecycle import VersionInput, propose_version
+from apps.scribe.gateway import ScribeRecordedProvider, ScribeSyntheticProvider
 from apps.scribe.models import (
     AudioChunk,
     ChunkTranscription,
@@ -32,7 +39,6 @@ from apps.scribe.models import (
     TranscriptSegment,
     TranscriptVersion,
 )
-from apps.scribe.outbox import register_gateway
 from apps.scribe.services import (
     control_recording,
     finalize_transcript,
@@ -46,17 +52,17 @@ from apps.scribe.transcript_views import transcript_review
 from apps.scribe.transcripts import coverage_for
 from apps.tenancy.db import tenant_context
 from django.contrib.sessions.backends.db import SessionStore
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, connection, connections, transaction
 from django.test import RequestFactory
 
-from ai.support import model, seed
+from ai.support import model, patch_provider, seed
+from interop.support import org_admin
+from interop.test_org_export import _files, _jsonl, _mounted_archive
 from patient_service_support import runtime_role
 from scribe.test_ingest import World, chunk, media, world
 
 if TYPE_CHECKING:
     from uuid import UUID
-
-    from apps.scribe.gateway import ScribeSyntheticProvider
 
     from rbac_fixtures import RbacGraph
 
@@ -69,9 +75,15 @@ def admit_interactive_work(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("apps.scribe.tasks.fair_acquire", lambda **_kwargs: True)
 
 
+def patch_scribe_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Scope the Scribe providers without repeating the other startup registrations."""
+    patch_provider(monkeypatch, ScribeSyntheticProvider())
+    patch_provider(monkeypatch, ScribeRecordedProvider())
+
+
 def permit_asr(graph: RbacGraph, scope: World, monkeypatch: pytest.MonkeyPatch) -> UUID:
     gateway = seed(graph, monkeypatch)
-    register_gateway()
+    patch_scribe_providers(monkeypatch)
     propose_version(
         "asr",
         version_input=VersionInput(
@@ -156,6 +168,53 @@ def test_recording_consent_alone_never_dispatches_asr(rbac_graph: RbacGraph) -> 
         assert AudioChunk.objects.get(session_id=scope.session).wrapped_key
 
 
+def test_capture_provider_is_called_after_projection_commit(
+    rbac_graph: RbacGraph,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    graph = rbac_graph
+    scope = world(graph)
+    permit_asr(graph, scope, monkeypatch)
+    operation = accepted(graph, scope)
+    with runtime_role():
+        assert run_transcription(operation_id=str(operation)) == "queued"
+    with runtime_role(), tenant_context(graph.physician, graph.organization_a):
+        request = ChunkTranscription.objects.select_related("invocation").get(
+            session_id=scope.session
+        )
+        inference = request.invocation.operation_id
+    assert inference is not None
+
+    def available() -> bool:
+        try:
+            with transaction.atomic(), connection.cursor() as cur:
+                cur.execute(
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0))",
+                    [f"ai-pending-decision:{graph.clinic_a}"],
+                )
+                row = cur.fetchone()
+                return row is not None and row[0] is True
+        finally:
+            connections.close_all()
+
+    transcribe = ScribeSyntheticProvider.transcribe
+    observed = []
+
+    def checked(
+        provider: ScribeSyntheticProvider, *, request: ProviderRequest
+    ) -> ProviderResult:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            observed.append(
+                (connection.in_atomic_block, pool.submit(available).result(timeout=30))
+            )
+        return transcribe(provider, request=request)
+
+    monkeypatch.setattr(ScribeSyntheticProvider, "transcribe", checked)
+    with runtime_role():
+        assert execute_operation(inference) == "succeeded"
+    assert observed == [(False, True)]
+
+
 def test_governed_completion_review_and_final_are_retained_successors(
     rbac_graph: RbacGraph,
     monkeypatch: pytest.MonkeyPatch,
@@ -187,7 +246,12 @@ def test_governed_completion_review_and_final_are_retained_successors(
             clinic_id=graph.clinic_a,
             session_id=scope.session,
             expected_revision=current.revision,
-            review=SegmentReview(current.segments[0].segment_id, speaker="caregiver"),
+            review=SegmentReview(
+                current.segments[0].segment_id,
+                text="Texto confirmado na revisão.",
+                speaker="caregiver",
+                uncertainty=(),
+            ),
         )
         control_recording(
             clinic_id=graph.clinic_a,
@@ -207,6 +271,7 @@ def test_governed_completion_review_and_final_are_retained_successors(
         assert final.state == "final"
         assert current.segments[0].speaker == "unknown"
         assert final.segments[0].speaker == "caregiver"
+    with runtime_role(), tenant_context(graph.physician, graph.organization_a):
         assert TranscriptVersion.objects.filter(session_id=scope.session).count() == 4
         assert TranscriptSegment.objects.filter(session_id=scope.session).count() == 3
         with (
@@ -227,8 +292,25 @@ def test_governed_completion_review_and_final_are_retained_successors(
         ).fetchall()
     assert set(rows) == {
         ("scribe.transcript", "finalized"),
-        ("scribe.transcript", "speaker_relabeled"),
+        ("scribe.transcript", "corrected"),
     }
+    monkeypatch.setattr("apps.interop.tasks.build_export.apply_async", lambda **_: None)
+    _, archive = _mounted_archive(graph, org_admin(graph))
+    files = _files(archive)
+    versions = {
+        row["id"]: row for row in _jsonl(files["data/scribe_transcriptversion.jsonl"])
+    }
+    assert str(current.version_id) not in versions
+    assert versions[str(updated.version_id)]["created_by_id"] == str(graph.physician)
+    assert versions[str(final.version_id)]["mutation"] == "finalized"
+    (reviewed,) = _jsonl(files["data/scribe_transcriptsegment.jsonl"])
+    assert reviewed["text"] == "Texto confirmado na revisão."
+    assert reviewed["version_id"] == str(updated.version_id)
+    assert reviewed["text_reviewed"] is True
+    assert (
+        str(current.version_id).encode()
+        not in files["data/scribe_transcriptsegment.csv"]
+    )
 
 
 def test_read_unknown_and_foreign_clinic_have_the_same_denial(
@@ -316,6 +398,7 @@ def test_recorded_visit_final_preserves_inaudibility_and_ambiguous_dose(
         assert [segment.start_ms for segment in final.segments] == sorted(
             segment.start_ms for segment in final.segments
         )
+    with runtime_role(), tenant_context(graph.physician, graph.organization_a):
         assert TranscriptVersion.objects.filter(session_id=scope.session).count() == 9
 
 
@@ -330,8 +413,10 @@ def test_late_audio_refreshes_coverage_without_changing_saved_versions(
     permit_asr(graph, scope, monkeypatch)
     operation = accepted(graph, scope)
     with runtime_role():
-        assert run_transcription(operation_id=str(operation)) == "queued"
-        assert run_transcription(operation_id=str(operation)) == "queued"
+        assert [run_transcription(operation_id=str(operation)) for _ in range(2)] == [
+            "queued",
+            "queued",
+        ]
     with runtime_role(), tenant_context(graph.physician, graph.organization_a):
         admission = ChunkTranscription.objects.get(session_id=scope.session)
         inference = admission.invocation.operation_id
@@ -410,6 +495,7 @@ def test_late_audio_refreshes_coverage_without_changing_saved_versions(
         assert current is not None
         assert current.revision == saved.revision
         assert current.segments == saved.segments
+    with runtime_role(), tenant_context(graph.physician, graph.organization_a):
         assert (
             TranscriptVersion.objects.filter(session_id=scope.session).count()
             == saved.revision

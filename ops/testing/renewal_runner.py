@@ -29,24 +29,33 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, Never, cast
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
-import psycopg
+from config.display import (
+    DEFAULT_DENSITY,
+    DEFAULT_THEME,
+    DENSITY_VARIABLE,
+    THEME_VARIABLE,
+    DisplayValueError,
+    resolve_display,
+)
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
-from ops.testing.browser_server_controller import reserve_port, wait_until_ready
+from ops.testing.browser_server_controller import reserve_listener, wait_until_ready
 from ops.testing.browser_server_supervisor import (
     SupervisedMaster,
+    SupervisorError,
+    require_released_port,
     start_master,
     supervised_argv,
 )
 from ops.testing.ci_postgres_settings import TEST_DATABASE_SETTINGS
-from ops.testing.ci_pytest import coverage_targets
+from ops.testing.ci_process import close_gate_environment, gate_environment
 from ops.testing.current_source_snapshot import (
     capture_current_source,
     verify_current_source_record,
@@ -62,6 +71,13 @@ from ops.testing.isolation_common import (
     utc_now,
     write_no_replace,
 )
+from ops.testing.kill_domain_client import LAUNCHER
+from ops.testing.pidfd_command import Command, run_bytes
+from ops.testing.pidfd_preflight import (
+    PidfdUnavailableError,
+    require_pidfd_support,
+    write_hosted_record,
+)
 from ops.testing.realtime_stack import browser_endpoint, realtime_broker
 from ops.testing.runtime_paths import runtime_directory
 from ops.testing.sentinel_runtime import (
@@ -70,9 +86,10 @@ from ops.testing.sentinel_runtime import (
     scan_suite_runtime,
     suite_injects_sentinels,
 )
+from ops.testing.tls_contract import POSTGRES_IMAGE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
 
 SUITES: Final = {
     "onboarding": (
@@ -378,6 +395,16 @@ PAYMENT_SUITES: Final = frozenset({"billing", "end-to-end", "portal"}) | FLAGSHI
 # Browser engines a suite can run on; chromium keeps CI parity as the default.
 ENGINES: Final = ("chromium", "firefox", "webkit")
 DEFAULT_ENGINE: Final = "chromium"
+# The settings the browser pytest child names for itself. config.celery no longer
+# defaults DJANGO_SETTINGS_MODULE (R21-3-LOCKS), and pytest-django would fall back
+# to the ini value, config.settings.test, whose MD5 hasher makes fixture passwords
+# the served app cannot verify. Measured against the child's closed environment:
+# base selects the manifest static storage, so it raises on a clean checkout and
+# the primitives and locale suites, which render identity/showcase.html in-process,
+# would emit hashed URLs the server does not serve; renewal refuses to import
+# without the serving DSN. dev is the one existing module that fits, and it is what
+# this child resolved to before config.celery stopped defaulting.
+PYTEST_SETTINGS_MODULE: Final = "config.settings.dev"
 CI_GATES: Final = (
     "static",
     "migration",
@@ -386,13 +413,23 @@ CI_GATES: Final = (
     "image-tls",
     "browser",
 )
-COVERAGE_TARGETS: Final = coverage_targets()
-POSTGRES_IMAGE: Final = "postgres:16"
+# The same committed authority as the CI driver. Reading a flag file must
+# not import the CI driver's PostgreSQL client into this process.
+COVERAGE_TARGETS: Final = tuple(
+    line
+    for line in Path(__file__)
+    .with_name("coverage-targets.txt")
+    .read_text(encoding="utf-8")
+    .splitlines()
+    if line and not line.startswith("#")
+)
+CONTAINER_ID_LENGTH: Final = 64
 POSTGRES_CONTAINER_PORT: Final = 5432
 PROTECTED_DATABASE_PORT: Final = 5432
 APP_ROLE: Final = "clinic_app"
 OWNER_ROLE: Final = "clinic_owner"
 SUPER_ROLE: Final = "clinic_super"
+LOCK_ROLE: Final = "clinic_lock"
 LOOPBACK_HOSTS: Final = frozenset({"127.0.0.1", "localhost", "::1"})
 BROWSER_CANDIDATES: Final = (
     "google-chrome",
@@ -436,7 +473,10 @@ PROVISION_TIMEOUT_SECONDS: Final = 300
 PYTEST_TIMEOUT_SECONDS: Final = 900
 COMMAND_TIMEOUT_SECONDS: Final = 60
 STATIC_GATE_TIMEOUT_SECONDS: Final = 900
-COVERAGE_TIMEOUT_SECONDS: Final = 3600
+# One deadline for the whole canonical coverage command (ops.testing.ci_pytest:
+# collection, then the parallel and serial phases). It measured 41:13 on a
+# quiet host and was cut at 60:00 with no failed test.
+COVERAGE_TIMEOUT_SECONDS: Final = 5400
 # Same worker count as the hosted job and ``make ci``.
 CI_PYTEST_WORKERS: Final = 8
 DEPENDENCY_TIMEOUT_SECONDS: Final = 900
@@ -445,7 +485,15 @@ BUILD_TIMEOUT_SECONDS: Final = 3600
 MAX_LOG_TAIL_BYTES: Final = 4000
 KEK_SECRET_FILE: Final = "tenant-kek.secret"  # noqa: S105 - a file name
 _BROWSER_OPTIONS: Final = frozenset(
-    {"--artifact-root", "--engine", "--record", "--run-root", "--suite"}
+    {
+        "--artifact-root",
+        "--density",
+        "--engine",
+        "--record",
+        "--run-root",
+        "--suite",
+        "--theme",
+    }
 )
 _CI_OPTIONS: Final = frozenset({"--artifact-root", "--run-root"})
 
@@ -468,8 +516,14 @@ class ProvisionedDatabase:
 
     app_dsn: str
     app_password: str
+    # The full ID this run's allocation returned: ci-pidfd's lease identity.
     container: str
+    # The owned clinic_renewal_db_* name: the only container reference the
+    # kill-domain lease grants a Docker command.
+    container_name: str
     database: str
+    lock_dsn: str
+    lock_password: str
     owner_dsn: str
     owner_password: str
     port: int
@@ -477,6 +531,7 @@ class ProvisionedDatabase:
     super_dsn: str
     super_password: str
     volume: str
+    posture_password: str = field(default_factory=secrets.token_urlsafe, repr=False)
 
 
 def _excluded(path: str) -> bool:
@@ -501,11 +556,9 @@ def _repository() -> Path:
     git = shutil.which("git")
     if git is None:
         _fail("git executable is unavailable")
-    completed = subprocess.run(  # noqa: S603 - fixed executable, closed argv.
+    completed = run_bytes(
         (git, "-C", str(root), "rev-parse", "--show-toplevel"),
-        check=False,
-        capture_output=True,
-        timeout=COMMAND_TIMEOUT_SECONDS,
+        Command(COMMAND_TIMEOUT_SECONDS),
     )
     if completed.returncode != 0:
         _fail("renewal runner must run inside a Git checkout")
@@ -565,6 +618,49 @@ def _resolve_engine(option: str | None) -> str:
     if engine not in ENGINES:
         _fail(f"renewal browser engine is not supported: {engine}")
     return engine
+
+
+@dataclass(frozen=True, slots=True)
+class DisplayRequest:
+    """The run's ``--theme``/``--density``; ``None`` keeps today's light/comfortable.
+
+    Width stays per suite: every suite fixes its own widths, so there is no
+    ``--widths``.
+    """
+
+    theme: str | None = None
+    density: str | None = None
+
+    def environment(self) -> dict[str, str]:
+        """Return the served app's display variables; refuse an unknown value."""
+        chosen = {
+            THEME_VARIABLE: DEFAULT_THEME if self.theme is None else self.theme,
+            DENSITY_VARIABLE: DEFAULT_DENSITY if self.density is None else self.density,
+        }
+        try:
+            resolve_display(chosen)
+        except DisplayValueError as error:
+            _fail(str(error))
+        return chosen
+
+
+def _display_receipt(
+    request: DisplayRequest, server_environment: Mapping[str, str]
+) -> JsonObject:
+    """Record the requested display and the one the served app resolves.
+
+    Signed-in pages render the server default for users without a stored
+    preference; public pages render no display attributes (light, DESIGN.md).
+    """
+    theme, density = resolve_display(server_environment)
+    return {
+        "effective": {
+            "public": {"density": DEFAULT_DENSITY, "theme": DEFAULT_THEME},
+            "signed_in": {"density": density, "theme": theme},
+        },
+        "requested": {"density": request.density, "theme": request.theme},
+        "signed_in_scope": "users without a stored display preference",
+    }
 
 
 def _managed_executable(engine: str) -> str:
@@ -643,36 +739,30 @@ def _validate_serving_dsn(dsn: str) -> str:
 
 
 def _require_app_role(dsn: str) -> None:
-    """Prove the serving DSN authenticates as a non-superuser app role."""
-    try:
-        with psycopg.connect(dsn, connect_timeout=5) as connection:
-            row = connection.execute(
-                "SELECT current_user, "
-                "(SELECT rolsuper OR rolbypassrls FROM pg_roles "
-                "WHERE rolname = current_user)"
-            ).fetchone()
-    except (OSError, psycopg.Error) as error:
-        message = "renewal serving DSN cannot authenticate"
-        raise RenewalRunnerError(message) from error
-    if row != (APP_ROLE, False):
+    """Prove the real serving role without instantiating libpq or FFI in the owner."""
+    candidate = _validate_serving_dsn(dsn)
+    result = run_bytes(
+        (sys.executable, "-I", "-S", "-B", str(LAUNCHER), "--serving-role"),
+        Command(10, stdin=candidate.encode()),
+    )
+    if result.returncode == os.EX_NOPERM:
         _fail("renewal serving DSN does not resolve to the clinic_app role")
+    if result.returncode or result.stdout or result.stderr:
+        _fail("renewal serving DSN cannot authenticate")
 
 
 def _docker(
     *arguments: str,
     timeout: int = COMMAND_TIMEOUT_SECONDS,
     stdin: bytes | None = None,
+    environment: dict[str, str] | None = None,
 ) -> str:
     executable = shutil.which("docker")
     if executable is None:
         _fail("docker executable is unavailable")
     try:
-        completed = subprocess.run(  # noqa: S603 - fixed executable, closed argv.
-            (executable, *arguments),
-            check=False,
-            capture_output=True,
-            input=stdin,
-            timeout=timeout,
+        completed = run_bytes(
+            (executable, *arguments), Command(timeout, stdin=stdin, env=environment)
         )
     except subprocess.TimeoutExpired as error:
         message = "renewal docker command timed out"
@@ -716,6 +806,7 @@ def _provision_database(
         "CLINIC_OWNER_PASSWORD": secrets.token_urlsafe(24),
         "CLINIC_APP_PASSWORD": secrets.token_urlsafe(24),
         "CLINIC_SUPER_PASSWORD": secrets.token_urlsafe(24),
+        "CLINIC_LOCK_PASSWORD": secrets.token_urlsafe(24),
     }
     bootstrap = repository / "ops/db/bootstrap.sql"
     init = repository / "ops/db/init"
@@ -742,8 +833,9 @@ def _provision_database(
         f"clinic.renewal.run={token}",
         volume,
     )
+    owned = ""
     try:
-        docker(
+        container_id = docker(
             "run",
             "--detach",
             "--name",
@@ -770,13 +862,23 @@ def _provision_database(
             f"type=bind,src={init},dst=/docker-entrypoint-initdb.d,readonly",
             POSTGRES_IMAGE,
             *TEST_DATABASE_SETTINGS,
-        )
-        _await_database(container, docker=docker)
+        ).strip()
+        if len(container_id) != CONTAINER_ID_LENGTH or any(
+            ch not in "0123456789abcdef" for ch in container_id
+        ):
+            _fail("renewal allocator did not return a full container ID")
+        # Only this run's full ID proves the unique name is ours. Lease-governed
+        # Docker commands address that owned name; the ID stays the identity.
+        owned = container
+        _await_database(owned, docker=docker)
         yield ProvisionedDatabase(
             _dsn(APP_ROLE, passwords["CLINIC_APP_PASSWORD"], port, database),
             passwords["CLINIC_APP_PASSWORD"],
-            container,
+            container_id,
+            owned,
             database,
+            _dsn(LOCK_ROLE, passwords["CLINIC_LOCK_PASSWORD"], port, database),
+            passwords["CLINIC_LOCK_PASSWORD"],
             _dsn(OWNER_ROLE, passwords["CLINIC_OWNER_PASSWORD"], port, database),
             passwords["CLINIC_OWNER_PASSWORD"],
             port,
@@ -786,7 +888,7 @@ def _provision_database(
             volume,
         )
     finally:
-        _remove_owned_database(container, volume, docker)
+        _remove_owned_database(owned, volume, docker)
 
 
 def _remove_owned_database(
@@ -809,6 +911,8 @@ def _remove_owned_database(
         ("container", "rm", "-f", container),
         ("volume", "rm", volume),
     ):
+        if not arguments[-1]:
+            continue
         try:
             docker(*arguments)
         except RenewalInterruptError as error:
@@ -853,24 +957,7 @@ def _await_database(
 
 
 def _child_env(extra: dict[str, str]) -> dict[str, str]:
-    environment = {
-        "HOME": os.environ.get("HOME", "/"),
-        "LANG": "C.UTF-8",
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "PYTHONPATH": str(_repository()),
-        "PYTHONTZPATH": "",
-    }
-    for name in (
-        "CLINIC_EVIDENCE_ROOT",
-        "TMPDIR",
-        "PLAYWRIGHT_BROWSERS_PATH",
-        "REALTIME_REDIS_URL",
-    ):
-        if name in os.environ:
-            environment[name] = os.environ[name]
-    environment.update(extra)
-    return environment
+    return {**gate_environment(_repository()), **extra}
 
 
 def _run_bounded(
@@ -883,34 +970,29 @@ def _run_bounded(
 ) -> int:
     """Run one child in its own process group with a hard wall-clock bound."""
     with log.open("wb") as stream:
-        process = subprocess.Popen(  # noqa: S603 - fixed interpreter, closed argv.
-            argv,
-            cwd=cwd,
-            env=environment,
-            start_new_session=True,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-        )
         try:
-            return process.wait(timeout=timeout)
+            result = run_bytes(
+                argv, Command(timeout, cwd=cwd, env=environment, log=stream)
+            )
         except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=COMMAND_TIMEOUT_SECONDS)
             return 124
-        except BaseException:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=COMMAND_TIMEOUT_SECONDS)
-            raise
+    return result.returncode
 
 
-def _migrate(repository: Path, owner_dsn: str, log: Path) -> None:
+def _migrate(repository: Path, owner_dsn: str, log: Path, *, lock_dsn: str) -> None:
     code = _run_bounded(
-        [sys.executable, "manage.py", "migrate", "--no-input"],
+        [
+            sys.executable,
+            "-m",
+            "ops.testing.ci_python_workload",
+            "manage.py",
+            "migrate",
+            "--no-input",
+        ],
         _child_env(
             {
                 "APP_DATABASE_URL": owner_dsn,
+                "LOCKS_DATABASE_URL": lock_dsn,
                 "CLINIC_DATA_MODE": "synthetic",
                 "DJANGO_SETTINGS_MODULE": "config.settings.base",
             }
@@ -928,6 +1010,8 @@ def _seed(
     owner_dsn: str,
     log: Path,
     secret_environment: dict[str, str] | None = None,
+    *,
+    lock_dsn: str,
 ) -> dict[str, str]:
     """Provision the smoke fixture through the owner bootstrap service.
 
@@ -947,6 +1031,7 @@ def _seed(
                 "APP_DATABASE_URL": owner_dsn,
                 "CLINIC_DATA_MODE": "synthetic",
                 "DJANGO_SETTINGS_MODULE": "config.settings.base",
+                "LOCKS_DATABASE_URL": lock_dsn,
                 "RENEWAL_CLINIC_ID": clinic_id,
                 "RENEWAL_CLINIC_NAME": "Renewal Smoke Clinic",
                 "RENEWAL_CNPJ": "11222333000181",
@@ -988,6 +1073,11 @@ def _synthetic_secret_store(run_root: Path) -> Iterator[dict[str, str]]:
     with runtime_directory(run_root, purpose="renewal-secrets") as root:
         write_no_replace(
             root / KEK_SECRET_FILE,
+            secrets.token_hex(32).encode("ascii"),
+            mode=MODE_PRIVATE,
+        )
+        write_no_replace(
+            root / "psp-observer-v1.secret",
             secrets.token_hex(32).encode("ascii"),
             mode=MODE_PRIVATE,
         )
@@ -1068,11 +1158,12 @@ def _synthetic_adapters(suite: str) -> dict[str, str]:
     }
 
 
-def _server_environment(app_dsn: str) -> dict[str, str]:
+def _server_environment(app_dsn: str, lock_dsn: str) -> dict[str, str]:
     return _child_env(
         {
             "ALLOWED_HOSTS": "127.0.0.1,localhost",
             "APP_DATABASE_URL": app_dsn,
+            "LOCKS_DATABASE_URL": lock_dsn,
             # Browser journeys exercise real dispatch boundaries through
             # outbox records and worker subprocesses; the in-process
             # broker exists only so request-time apply_async does not
@@ -1095,10 +1186,17 @@ def _pytest_environment(  # noqa: PLR0913 - closed fixture inputs.
     username: str,
     password: str,
     secret_key: str,
+    lock_dsn: str,
 ) -> dict[str, str]:
     """Export only the private runner-to-fixture inputs to the suite child."""
     return _child_env(
         {
+            # The suite's own settings and every worker it spawns need the
+            # clinic_lock session DSN; workers get it as a fixture secret.
+            # Named here, never inherited: see PYTEST_SETTINGS_MODULE.
+            "DJANGO_SETTINGS_MODULE": PYTEST_SETTINGS_MODULE,
+            "CLINIC_RENEWAL_LOCKS_DATABASE_URL": lock_dsn,
+            "LOCKS_DATABASE_URL": lock_dsn,
             # Suite fixtures and worker subprocesses never reach a host Redis.
             "CELERY_BROKER_URL": "memory://",
             "CLINIC_DATA_MODE": "synthetic",
@@ -1179,7 +1277,7 @@ def _authorized_untracked(repository: Path) -> tuple[str, ...]:
     git = shutil.which("git")
     if git is None:
         _fail("git executable is unavailable")
-    completed = subprocess.run(  # noqa: S603 - fixed executable, closed argv.
+    completed = run_bytes(
         (
             git,
             "-C",
@@ -1189,9 +1287,7 @@ def _authorized_untracked(repository: Path) -> tuple[str, ...]:
             "--exclude-standard",
             "-z",
         ),
-        check=False,
-        capture_output=True,
-        timeout=COMMAND_TIMEOUT_SECONDS,
+        Command(COMMAND_TIMEOUT_SECONDS),
     )
     if completed.returncode != 0:
         _fail("renewal untracked enumeration failed")
@@ -1206,11 +1302,12 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
     run_root: Path,
     record: Path | None,
     engine: str = DEFAULT_ENGINE,
+    display: DisplayRequest | None = None,
 ) -> JsonObject:
     """Execute one registered suite against the real supervised runtime."""
+    request = DisplayRequest() if display is None else display
+    display_environment = request.environment()
     browser = _resolve_browser(engine)
-    override = os.environ.get("CLINIC_RENEWAL_APP_DATABASE_URL", "")
-    override_dsn = _validate_serving_dsn(override) if override else None
     manifest, digest = _capture_source(repository, run_root, record)
     browser_root = artifact_root / "browser"
     ensure_private_directory(browser_root)
@@ -1220,32 +1317,31 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
     provisioned: ProvisionedDatabase | None = None
     fixture: dict[str, str] = {"password": "", "username": ""}
     sentinel_receipt: JsonObject | None = None
-    database_cm = (
-        contextlib.nullcontext()
-        if override
-        else _provision_database(repository, secrets.token_hex(8))
-    )
     with (
         _synthetic_secret_store(run_root) as secret_environment,
-        database_cm as database,
+        _provision_database(repository, secrets.token_hex(8)) as database,
         contextlib.ExitStack() as extra_processes,
     ):
-        if override_dsn is not None:
-            app_dsn = override_dsn
-        else:
-            if not isinstance(database, ProvisionedDatabase):
-                _fail("renewal database provisioning returned no lease")
-            provisioned = database
-            _migrate(repository, provisioned.owner_dsn, pytest_log)
-            fixture = _seed(
-                repository, provisioned.owner_dsn, pytest_log, secret_environment
-            )
-            app_dsn = _validate_serving_dsn(provisioned.app_dsn)
+        provisioned = database
+        _migrate(
+            repository, provisioned.owner_dsn, pytest_log, lock_dsn=provisioned.lock_dsn
+        )
+        fixture = _seed(
+            repository,
+            provisioned.owner_dsn,
+            pytest_log,
+            secret_environment,
+            lock_dsn=provisioned.lock_dsn,
+        )
+        app_dsn, lock_dsn = (
+            _validate_serving_dsn(provisioned.app_dsn),
+            provisioned.lock_dsn,
+        )
         _require_app_role(app_dsn)
-        port = reserve_port()
         spawned: list[SupervisedMaster] = []
         server_environment = {
-            **_server_environment(app_dsn),
+            **_server_environment(app_dsn, lock_dsn),
+            **display_environment,
             **secret_environment,
             **_synthetic_adapters(suite),
             **(
@@ -1273,15 +1369,25 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
             )
         )
         try:
-            start_master(
-                supervised_argv(
-                    Path(sys.executable), port, artifact_root / "access.log"
-                ),
-                server_environment,
-                server_log,
-                owner=spawned,
-            )
-            wait_until_ready(port, server_log)
+            with reserve_listener() as listener:
+                port, listener_fd = int(listener.getsockname()[1]), listener.fileno()
+                master = start_master(
+                    [
+                        sys.executable,
+                        "-m",
+                        "ops.testing.ci_python_workload",
+                        *supervised_argv(
+                            Path(sys.executable),
+                            listener_fd,
+                            artifact_root / "access.log",
+                        )[2:],
+                    ],
+                    server_environment,
+                    server_log,
+                    owner=spawned,
+                    pass_fds=(listener_fd,),
+                )
+            wait_until_ready(port, server_log, master.process)
             port_for_browser = extra_processes.enter_context(
                 browser_endpoint(
                     repository,
@@ -1302,6 +1408,7 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
                     username=fixture["username"],
                     password=fixture["password"],
                     secret_key=server_environment["SECRET_KEY"],
+                    lock_dsn=lock_dsn,
                 ),
                 **secret_environment,
                 **(_synthetic_adapters(suite) if suite == "resilience" else {}),
@@ -1321,7 +1428,7 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
                         {"CLINIC_RENEWAL_WORKER_DATABASE_URL": app_dsn}
                         if suite in {"agenda", "reminders", "messages", "resilience"}
                         or suite in VIDEO_SUITES
-                        or suite == "document-verification"
+                        or suite in SIGNING_SUITES
                         else {}
                     ),
                     # Realtime workers store leases on the served stream's broker.
@@ -1342,6 +1449,7 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
                 [
                     sys.executable,
                     "-m",
+                    "ops.testing.ci_python_workload",
                     "pytest",
                     "-q",
                     "--tb=short",
@@ -1367,7 +1475,7 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
                 )
         finally:
             if spawned:
-                _terminate_master(spawned[0])
+                _terminate_master(spawned[0], port=port)
     tests = _passing_tests(junit, pytest_code)
     entries = manifest.get("entries")
     flagship = (
@@ -1380,6 +1488,7 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
         "artifact_root": str(artifact_root),
         "base_url": base_url,
         "browser": browser,
+        "display": _display_receipt(request, server_environment),
         "engine": engine,
         "pytest_exit": pytest_code,
         "revision_sha": manifest.get("base_revision_sha"),
@@ -1458,15 +1567,14 @@ def _flagship_report(
 
 
 def _gate_static(repository: Path, logs: Path) -> list[JsonObject]:
-    venv = repository / ".venv" / "bin"
     results: list[JsonObject] = []
     for name, argv in (
-        ("ruff-check", [str(venv / "ruff"), "check", "."]),
-        ("ruff-format", [str(venv / "ruff"), "format", "--check", "."]),
-        ("mypy", [str(venv / "mypy"), "."]),
+        ("ruff-check", ["ruff", "check", "."]),
+        ("ruff-format", ["ruff", "format", "--check", "."]),
+        ("mypy", ["mypy", "."]),
     ):
         code = _run_bounded(
-            argv,
+            [sys.executable, "-m", "ops.testing.ci_python_workload", *argv],
             _child_env({}),
             logs / f"gate-static-{name}.log",
             timeout=STATIC_GATE_TIMEOUT_SECONDS,
@@ -1476,7 +1584,7 @@ def _gate_static(repository: Path, logs: Path) -> list[JsonObject]:
     return results
 
 
-def _terminate_master(master: SupervisedMaster) -> None:
+def _terminate_master(master: SupervisedMaster, *, port: int | None = None) -> None:
     """Terminate the supervised group; propagate any observed interruption.
 
     The bounded TERM/KILL/reap is retried once so a second signal cannot
@@ -1494,6 +1602,8 @@ def _terminate_master(master: SupervisedMaster) -> None:
             break
     if interrupted is not None:
         raise interrupted
+    if port is not None:
+        require_released_port(port)
 
 
 def _gate_migration(
@@ -1506,6 +1616,8 @@ def _gate_migration(
         code = _run_bounded(
             [
                 sys.executable,
+                "-m",
+                "ops.testing.ci_python_workload",
                 "manage.py",
                 "makemigrations",
                 "--check",
@@ -1524,15 +1636,20 @@ def _gate_migration(
     return [{"command": "makemigrations-check", "exit": code}]
 
 
-def _create_test_database(repository: Path, database: ProvisionedDatabase) -> None:
+def _create_test_database(
+    repository: Path,
+    database: ProvisionedDatabase,
+    *,
+    docker: Callable[..., str] = _docker,
+) -> None:
     """Mirror ``make db-bootstrap``: owner-owned test DB plus role bootstrap."""
     test_name = f"test_{database.database}"
-    _docker(
+    docker(
         "exec",
         "-i",
         "-e",
         f"PGPASSWORD={database.postgres_password}",
-        database.container,
+        database.container_name,
         "psql",
         "-h",
         "127.0.0.1",
@@ -1546,7 +1663,7 @@ def _create_test_database(repository: Path, database: ProvisionedDatabase) -> No
         f"CREATE DATABASE {test_name} OWNER {OWNER_ROLE}",
     )
     bootstrap = (repository / "ops/db/bootstrap.sql").read_bytes()
-    _docker(
+    docker(
         "exec",
         "-i",
         "-e",
@@ -1557,7 +1674,11 @@ def _create_test_database(repository: Path, database: ProvisionedDatabase) -> No
         f"CLINIC_APP_PASSWORD={database.app_password}",
         "-e",
         f"CLINIC_SUPER_PASSWORD={database.super_password}",
-        database.container,
+        "-e",
+        f"CLINIC_LOCK_PASSWORD={database.lock_password}",
+        "-e",
+        "CLINIC_POSTURE_PASSWORD",
+        database.container_name,
         "psql",
         "-h",
         "127.0.0.1",
@@ -1574,6 +1695,10 @@ def _create_test_database(repository: Path, database: ProvisionedDatabase) -> No
         "-f",
         "-",
         stdin=bootstrap,
+        environment={
+            **os.environ,
+            "CLINIC_POSTURE_PASSWORD": database.posture_password,
+        },
     )
 
 
@@ -1584,13 +1709,20 @@ def _gate_coverage(
 ) -> list[JsonObject]:
     with _provision_database(repository, f"ci{token}", memory_backed=True) as database:
         _create_test_database(repository, database)
-        _migrate(repository, database.owner_dsn, logs / "gate-coverage-migrate.log")
+        _migrate(
+            repository,
+            database.owner_dsn,
+            logs / "gate-coverage-migrate.log",
+            lock_dsn=database.lock_dsn,
+        )
         environment = _child_env(
             {
                 "APP_DATABASE_URL": database.app_dsn,
+                "LOCKS_DATABASE_URL": database.lock_dsn,
                 # As in hosted CI: the default broker is a host Redis that
                 # may belong to another project.
                 "CELERY_BROKER_URL": "memory://",
+                "CLINIC_POSTURE_PASSWORD": database.posture_password,
                 # Keep profiles out of subsequent current-source image inputs.
                 "COVERAGE_FILE": str(logs / "coverage.data"),
                 "DJANGO_SETTINGS_MODULE": "config.settings.test",
@@ -1620,9 +1752,14 @@ def _gate_coverage(
 
 
 def _gate_dependency(repository: Path, logs: Path) -> list[JsonObject]:
-    venv = repository / ".venv" / "bin"
     code = _run_bounded(
-        [str(venv / "pip-audit"), "--local"],
+        [
+            sys.executable,
+            "-m",
+            "ops.testing.ci_python_workload",
+            "pip_audit",
+            "--local",
+        ],
         _child_env({}),
         logs / "gate-dependency.log",
         timeout=DEPENDENCY_TIMEOUT_SECONDS,
@@ -1858,8 +1995,16 @@ def _browser(arguments: list[str]) -> int:
     if suite not in SUITES:
         _fail(f"renewal browser suite is not registered: {suite or '(missing)'}")
     engine = _resolve_engine(options.get("--engine"))
+    display = DisplayRequest(options.get("--theme"), options.get("--density"))
+    display.environment()  # refuse an unknown value before any provisioning
+    capabilities = require_pidfd_support()
     repository = _repository()
     artifact_root = _artifact_root(options.get("--artifact-root"), repository)
+    write_hosted_record(
+        artifact_root,
+        suite if engine == DEFAULT_ENGINE else f"{suite}@{engine}",
+        capabilities,
+    )
     run_root = _run_root(options.get("--run-root"), artifact_root)
     record = options.get("--record")
     report = _run_browser_suite(
@@ -1869,6 +2014,7 @@ def _browser(arguments: list[str]) -> int:
         run_root,
         Path(record) if record else None,
         engine,
+        display,
     )
     write_no_replace(
         artifact_root / "report.json",
@@ -1881,6 +2027,7 @@ def _browser(arguments: list[str]) -> int:
 
 def _ci(arguments: list[str]) -> int:
     options = _options(arguments, _CI_OPTIONS)
+    require_pidfd_support()
     repository = _repository()
     artifact_root = _artifact_root(options.get("--artifact-root"), repository)
     run_root = _run_root(options.get("--run-root"), artifact_root)
@@ -1909,7 +2056,13 @@ def main(argv: list[str] | None = None) -> int:
     except RenewalInterruptError as error:
         sys.stderr.write(f"renewal-runner: {error}\n")
         return 130
-    except (IsolationError, OSError, ValueError) as error:
+    except (
+        IsolationError,
+        OSError,
+        PidfdUnavailableError,
+        SupervisorError,
+        ValueError,
+    ) as error:
         sys.stderr.write(f"renewal-runner: {error}\n")
         return 2
     finally:
@@ -1918,4 +2071,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    close_gate_environment(Path.cwd())
     raise SystemExit(main())

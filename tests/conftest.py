@@ -4,7 +4,7 @@ import json
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import TYPE_CHECKING, Any, Final, Protocol, cast
 from uuid import UUID, uuid4
 
 import psycopg
@@ -16,9 +16,13 @@ from apps.insurance.rls import TABLES as INSURANCE_TABLES
 from apps.interop.rls import IMPORT_RLS_TABLES as INTEROP_IMPORT_TABLES
 from apps.inventory.rls import CUSTOM_RLS_TABLES as INVENTORY_TABLES
 from apps.tenancy.models import TenantProbe
-from django.db import connection, transaction
+from django.db import connection, connections, transaction
+from django.test import Client
 
+import ai_provider_guard
 from database_urls import database_url_for_name
+from isolated_pg_fixtures import clean_posture_environment, migrated_pg_cluster
+from migration_rewind_guard import refuse_irreversible_rewinds
 from rbac_fixtures import RbacGraph, rbac_graph
 from tenant_key_support import issue_tenant_key_for, synthetic_secret_backend
 from tenant_probe_support import tenant_probe_pair
@@ -41,6 +45,15 @@ RECEPTION_TABLES = (
     "scheduling_cliniciandelay",
     "scheduling_displaydevice",
 )
+# Raw-SQL migrations create tables with no Django model, so the flush that ends a
+# transactional test never empties them. Whatever a test commits there would
+# reach the next test on the worker, and the upgrade-seed replay fixture refuses
+# a database that holds any row. tests/infra/test_unflushed_tables_census.py
+# derives the set from the live catalog and fails when this tuple is incomplete.
+UNFLUSHED_TABLES = ("comms_providermacsecret", "ehr_discarded_content")
+# Model-less tables the teardown deliberately leaves alone: Django's own migration
+# recorder, which no test writes and the replay fixture treats as reference data.
+RECORDER_TABLES = ("django_migrations",)
 TRUNCATE_GUARDS = (
     *(
         (table, "interop_no_truncate")
@@ -130,6 +143,7 @@ TRUNCATE_GUARDS = (
             "billing_settlementallocation",
             "billing_refund",
             "billing_payout",
+            "billing_transferconfirmation",
             "billing_cashsession",
             "billing_cashsessionevent",
         )
@@ -163,6 +177,8 @@ TRUNCATE_GUARDS = (
 )
 __all__: Final = (
     "RbacGraph",
+    "clean_posture_environment",
+    "migrated_pg_cluster",
     "rbac_graph",
     "synthetic_secret_backend",
     "tenant_probe_pair",
@@ -188,6 +204,21 @@ WORKER_RECEIPT: Final = "workspace_refusal_receipt"
 GUARD_FAILED: Final = "refusal guard failed"
 
 
+@pytest.fixture(scope="session", autouse=True)
+def irreversible_rewinds_refused() -> Iterator[None]:
+    """No test unapplies part of a backward plan that crosses an irreversible node."""
+    with pytest.MonkeyPatch.context() as patch:
+        refuse_irreversible_rewinds(patch)
+        yield
+
+
+@pytest.fixture
+def no_db_client() -> Client:
+    """Start offline without a wrapper retained by a rollback-only DB test."""
+    connections.close_all()
+    return Client()
+
+
 @pytest.fixture(autouse=True)
 def isolated_integration_registrations(monkeypatch: pytest.MonkeyPatch) -> None:
     """Preserve startup adapters when a test clears its temporary registrations."""
@@ -198,6 +229,11 @@ def isolated_integration_registrations(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(
         integration, "_ACTION_DISPATCHERS", dict(integration._ACTION_DISPATCHERS)
+    )
+    monkeypatch.setattr(
+        integration,
+        "_ACTION_RECOVERY_ADAPTERS",
+        dict(integration._ACTION_RECOVERY_ADAPTERS),
     )
     monkeypatch.setattr(
         integration,
@@ -257,6 +293,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
+    ai_provider_guard.capture(item)
     observer = item.config.stash[REFUSAL_OBSERVER]
     item.stash[REFUSAL_BEFORE] = observer.stats.violations
     item.stash[REFUSAL_COUNTS] = observer.counters()
@@ -292,6 +329,8 @@ def pytest_runtest_makereport(
     report = yield
     if call.when == "call":
         _check_observer(item)
+    elif call.when == "teardown":
+        ai_provider_guard.check(item, report)
     observer = item.config.stash[REFUSAL_OBSERVER]
     issues = [
         *item.stash[REFUSAL_ISSUES],
@@ -476,6 +515,19 @@ def _test_superuser_database_url() -> str:
     )
 
 
+def _empty_unflushed_tables(raw_connection: psycopg.Connection[Any]) -> None:
+    for table in UNFLUSHED_TABLES:
+        present = raw_connection.execute(
+            "SELECT to_regclass(%s) IS NOT NULL", ["clinic_app." + table]
+        ).fetchone()
+        if present == (True,):
+            raw_connection.execute(
+                psycopg.sql.SQL("DELETE FROM clinic_app.{}").format(
+                    psycopg.sql.Identifier(table)
+                )
+            )
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_teardown(
     item: pytest.Item,
@@ -552,6 +604,7 @@ def pytest_runtest_teardown(
         yield
     finally:
         with psycopg.connect(database_url) as raw_connection:
+            _empty_unflushed_tables(raw_connection)
             for table, trigger, started in truncate_triggers:
                 raw_connection.execute(
                     psycopg.sql.SQL(

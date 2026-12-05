@@ -29,23 +29,14 @@ def test_hosted_jobs_are_snapshot_first_and_service_free() -> None:
     assert source.count(f"run: {SNAPSHOT}") == 8
 
 
-def test_database_jobs_source_the_claimed_postgres_environment() -> None:
-    # Given: the repository-owned PostgreSQL lifecycle entrypoint.
-    script = PROJECT_ROOT / "ops/testing/ci_postgres.sh"
+def test_database_jobs_pass_a_private_lease_to_checked_driver() -> None:
     source = WORKFLOW.read_text(encoding="utf-8")
-
-    # When / Then: every database lane uses its private exported environment.
-    assert script.is_file()
-    assert script.stat().st_mode & 0o111
-    assert source.count("ops/testing/ci_postgres.sh up") == 4
-    assert (
-        source.count('source "$RUNNER_TEMP/clinic-phase1a-ci-postgres/ci-postgres.env"')
-        == 4
-    )
-    assert source.count("trap 'ops/testing/ci_postgres.sh down'") == 4
-    assert source.index("trap 'ops/testing/ci_postgres.sh down'") < source.index(
-        "ops/testing/ci_postgres.sh up"
-    )
+    assert source.count(' --database-lease "$RUNNER_TEMP/') == 4
+    assert "ci-postgres.env" not in source
+    assert "ops/testing/ci_postgres.sh" not in source
+    assert "make db-bootstrap" not in source
+    assert "make migrate" not in source
+    assert "make db-posture" not in source
 
 
 @pytest.mark.parametrize(
@@ -59,7 +50,7 @@ def test_database_jobs_source_the_claimed_postgres_environment() -> None:
 def test_artifact_combiner_cannot_hide_a_database_consumer(command: str) -> None:
     source = WORKFLOW.read_text(encoding="utf-8")
     altered = source.replace(
-        "uv run --frozen --no-sync --no-env-file python -m "
+        "uv run --locked --all-groups --no-env-file python -m "
         "ops.testing.ci_pytest_artifacts",
         command,
     )

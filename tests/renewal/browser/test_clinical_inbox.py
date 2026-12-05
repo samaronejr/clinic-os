@@ -22,7 +22,7 @@ from django.utils.translation import gettext as _
 from ops.testing.process_helpers import run_process
 from playwright.sync_api import expect
 
-from renewal.browser._fixture_secrets import worker_dsn
+from renewal.browser._fixture_secrets import lock_dsn, worker_dsn
 from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
@@ -484,6 +484,7 @@ def _brief_command(
     with patch.context() as local:
         for name, value in {
             "APP_DATABASE_URL": dsn,
+            "LOCKS_DATABASE_URL": lock_dsn(),
             "DJANGO_SETTINGS_MODULE": "config.settings.base",
             "CLINIC_DATA_MODE": "synthetic",
             "CELERY_BROKER_URL": "memory://",
@@ -518,6 +519,23 @@ def _brief_post(page: Page, button: Locator) -> None:
     ) as posted:
         button.click()
     assert posted.value.status == 200
+
+
+def consent_to_brief(
+    patch: pytest.MonkeyPatch, staff: dict[str, str], administrator: str, encounter: str
+) -> None:
+    result = _brief_command(
+        patch,
+        staff["dsn"],
+        "permission",
+        staff["organization"],
+        staff["clinic_a"],
+        administrator,
+        staff["receptionist_id"],
+        staff["physician_a_id"],
+        encounter,
+    )
+    assert result == {"status": "consented"}
 
 
 def _unauthorized_brief(
@@ -652,8 +670,8 @@ def chart_brief_journey(
         page.keyboard.press("Enter")
     expect(page.locator("[data-encounter]")).to_have_count(1)
     data.update(_brief_source(page, staff, monkeypatch))
-    goto_settled(page, url)
     administrator = seed_ai_admin(staff, "light")
+    consent_to_brief(monkeypatch, staff, administrator["id"], data["encounter"])
     assert (
         _brief_command(
             monkeypatch,

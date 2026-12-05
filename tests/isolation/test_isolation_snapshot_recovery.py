@@ -93,7 +93,16 @@ def test_child_barrier_does_not_fsync_the_cgroup_parent_after_rmdir(
             raise OSError(errno.EINVAL, "simulated cgroup2 directory fsync")
         fsync_directory(path)
 
-    monkeypatch.setattr(os, "fork", lambda: PROBE_PID)
+    def model_birth(
+        ready: int, release: int, ack: int, parent_pid: int, relative: str
+    ) -> int:
+        assert len({ready, release, ack}) == 3
+        assert all(stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in (ready, release, ack))
+        assert parent_pid == os.getpid()
+        assert relative == expected_relative
+        return PROBE_PID
+
+    monkeypatch.setattr(capability, "spawn_probe_child", model_birth)
     monkeypatch.setattr(
         capability,
         "_read_child_identity",

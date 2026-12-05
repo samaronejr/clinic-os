@@ -113,7 +113,8 @@ def test_all_concrete_tenant_models_have_the_exact_rls_policy_set() -> None:
         # Exact source-bound, resolver-confirmed extraction posture: tests/ai.
         "ai_extractionjob",
         "ai_extractioncandidate",
-        # Blinded reviewer policies/ACLs: tests/ai/test_evaluation_authority.py.
+        # Blinded reviewer policies/ACLs and existing-ledger rollout scope:
+        # tests/ai/test_evaluation_authority.py and test_rollout_posture.py.
         "ai_evaluationprotocol",
         "ai_evaluationrun",
         "ai_evaluationrating",
@@ -237,6 +238,7 @@ def test_all_concrete_tenant_models_have_the_exact_rls_policy_set() -> None:
         "billing_paymentevent",
         # Task 56: exact custom policies and immutable money posture.
         "billing_journalbook",
+        "billing_transferconfirmation",
         "billing_account",
         "billing_journalentry",
         "billing_journalline",
@@ -325,6 +327,9 @@ def test_all_concrete_tenant_models_have_the_exact_rls_policy_set() -> None:
         # Task 66: rolled-back imported enrollments are hidden from every read.
         ("intake_patientclinicenrollment", "interop_import_visibility"),
         ("intake_duplicatecandidate", "interop_import_visibility"),
+        # The suggestion keeps tenant isolation; pending output has a distinct
+        # restrictive SELECT policy whose expression and roles are checked in AI.
+        ("comms_suggestedreply", "pending_output_read"),
     }
 
 

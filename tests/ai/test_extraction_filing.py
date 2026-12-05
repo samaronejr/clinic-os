@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from apps.ai.contracts import GatewayAccessDeniedError
+from apps.ai.contracts import GatewayAccessDeniedError, Purpose
 from apps.ai.extraction import (
     candidate_data,
     collect_extraction,
@@ -19,6 +19,8 @@ from apps.ai.extraction import (
     start_extraction,
 )
 from apps.ai.extraction_contracts import ExtractionInputError, filing_payload
+from apps.ai.extraction_documents import recorded_document_extraction
+from apps.ai.pending_outputs import key
 from apps.core.integration import execute_operation
 from apps.core.secrets import secret_store
 from apps.ehr.attachments import AttachmentInput, scan_attachment, upload_attachment
@@ -36,9 +38,17 @@ from apps.tenancy.envelope import protect
 from django.db import DatabaseError, connection, transaction
 from psycopg import sql
 
+from ai.retained_rollout_support import authorize_native
 from ai.support import DEFAULT_BUDGET
-from ai.test_extraction import pdf_fixture
-from ai.test_extraction_runtime import extracted_job
+from ai.test_extraction import (
+    pdf_fixture,
+    scan_fixture,
+)
+from ai.test_extraction_runtime import (
+    collect_enabled_job,
+    enable_extraction,
+    extracted_job,
+)
 from ehr.test_autosave import as_actor
 from identity.permission_support import owner_context
 from patient_service_support import runtime_role
@@ -76,10 +86,27 @@ def matching_submission(job: ExtractionJob) -> ResultInput:
         )
 
 
-def raw_confirmation(row: ExtractionCandidateRecord, target: UUID) -> tuple[UUID, bool]:
+def raw_confirmation(
+    row: ExtractionCandidateRecord, target: UUID, *, clinic_id: UUID | None = None
+) -> tuple[UUID, bool]:
     """Bypass Python checks, but send the real encrypted confirmation envelope."""
-    payload = filing_payload(candidate_data(row), confirmer=str(row.job.user_id))
-    payload["extraction_candidate"] = str(row.pk)
+    authorize_native(
+        invocation_id=row.job.invocation_id,
+        clinic_id=row.clinic_id if clinic_id is None else clinic_id,
+        purpose=Purpose.EXTRACTION,
+    )
+    selector, scope, job_id, confirmer = (
+        key(row),
+        row.clinic_id,
+        row.job_id,
+        str(row.job.user_id),
+    )
+    payload = filing_payload(
+        candidate_data(selector, clinic_id=scope, job_id=job_id),
+        confirmer=confirmer,
+        manual_unit="mg/dL",
+    )
+    payload["extraction_candidate"] = str(selector.pk)
     source = protect(
         purpose="orders.observation.source",
         plaintext=json.dumps(payload, separators=(",", ":")).encode(),
@@ -87,7 +114,7 @@ def raw_confirmation(row: ExtractionCandidateRecord, target: UUID) -> tuple[UUID
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT * FROM clinic_app.ai_review_extraction(%s,%s,'confirmed',%s,%s)",
-            [row.pk, target, source, secret_store().get_secret("tenant-kek")],
+            [selector.pk, target, source, secret_store().get_secret("tenant-kek")],
         )
         receipt = cursor.fetchone()
     assert receipt is not None
@@ -141,6 +168,64 @@ def review_clock(superuser_database_url: str, reference: datetime) -> Iterator[N
             yield
         finally:
             owner.execute(definition[0])
+
+
+@pytest.mark.parametrize(
+    "replace_text", [False, True], ids=["suffix", "forged-raw-text"]
+)
+def test_reviewed_scan_cannot_file_contradictory_unit(
+    rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch, replace_text: bool
+) -> None:
+    def extract(content: str) -> str:
+        reply = json.loads(recorded_document_extraction(content))
+        row = reply["candidates"][0]
+        assert row["unit"] == "mg/dL"
+        row["unit"] = "g/dL"
+        if replace_text:
+            row["raw_text"] = row["raw_text"].replace("mg/dL", "g/dL")
+        return json.dumps(reply)
+
+    enable_extraction(rbac_graph, monkeypatch, recorded_scan=True)
+    monkeypatch.setattr("apps.ai.adapters.recorded_document_extraction", extract)
+    job = collect_enabled_job(rbac_graph, data=scan_fixture(), content_type="image/png")
+    with as_actor(rbac_graph, rbac_graph.physician):
+        assert job.candidates.get(position=1).status == "candidate"
+        assert_unit_refused(job, position=0)
+
+
+def assert_unit_refused(job: ExtractionJob, *, position: int) -> None:
+    row = job.candidates.get(position=position)
+    with pytest.raises(ExtractionInputError):
+        review_extraction(
+            clinic_id=job.clinic_id, candidate_id=row.pk, decision="confirmed"
+        )
+    assert row.status == "ambiguous"
+    assert row.payload["reason"] == "unit_unresolved"
+    assert authorize_native(
+        invocation_id=job.invocation_id,
+        clinic_id=job.clinic_id,
+        purpose=Purpose.EXTRACTION,
+    )
+    with (
+        pytest.raises(DatabaseError) as denied,
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            "SELECT * FROM clinic_app.ai_review_extraction(%s,%s,'confirmed',%s,%s)",
+            [
+                row.pk,
+                job.result_version_id,
+                b"",
+                secret_store().get_secret("tenant-kek"),
+            ],
+        )
+    cause = denied.value.__cause__
+    assert isinstance(cause, psycopg.errors.CheckViolation)
+    assert cause.diag.message_primary == "extraction filing denied"
+    assert not ResultObservation.objects.filter(
+        version_id=job.result_version_id
+    ).exists()
 
 
 def test_attachment_requires_scan_and_independent_exact_byte_identity_match(
@@ -254,15 +339,30 @@ def test_attachment_requires_scan_and_independent_exact_byte_identity_match(
             candidate_id=row.pk,
             decision="confirmed",
             result_version_id=source_job.result_version_id,
+            manual_unit="mg/dL",
         )
         assert identifier is not None
+    _assert_filing(rbac_graph, identifier, source_job, job, attachment.pk)
+
+
+def _assert_filing(
+    graph: RbacGraph,
+    identifier: UUID,
+    source_job: ExtractionJob,
+    job: ExtractionJob,
+    attachment_id: UUID,
+) -> None:
+    with as_actor(graph, graph.physician):
         observation = ResultObservation.objects.get(pk=identifier)
-        assert observation.version_id == source_job.result_version_id
+        assert (observation.version_id, observation.source["unit"]) == (
+            source_job.result_version_id,
+            "mg/dL",
+        )
         assert (
             observation.source["provenance"],
             observation.source["confirmer"],
-        ) == ("imported", str(rbac_graph.physician))
-        assert (job.result_version_id, job.attachment_id) == (None, attachment.pk)
+        ) == ("imported", str(graph.physician))
+        assert (job.result_version_id, job.attachment_id) == (None, attachment_id)
 
 
 def test_resolver_rejects_another_current_version_even_with_identical_bytes(

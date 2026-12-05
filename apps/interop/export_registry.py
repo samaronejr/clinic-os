@@ -19,7 +19,9 @@ from django.apps import apps as django_apps
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
 
+from apps.ai.pending_outputs import relations
 from apps.interop.migrations._export_v5_sql import EXCLUDED_V5, EXPORT_V5
+from apps.interop.migrations._portable_export_sql import PORTABLE
 from apps.tenancy.fields import (
     EncryptedBytesField,
     EncryptedDateField,
@@ -42,6 +44,7 @@ EXCLUSION_REASONS: Final = {
     "derived_archive": "the encrypted bytes of export archives themselves",
 }
 EXCLUDED: Final[Mapping[str, str]] = EXCLUDED_V5
+_PORTABLE: Final = dict(PORTABLE)
 _TYPES: Final[tuple[tuple[type[models.Field[object, object]], str], ...]] = (
     (models.BooleanField, "boolean"),
     (models.UUIDField, "uuid"),
@@ -76,6 +79,31 @@ class Dataset:
     columns: tuple[Column, ...]
 
 
+def portable_columns(relation: str) -> frozenset[str] | None:
+    """Return the explicit portable union, or None for ordinary records."""
+    outcomes = _PORTABLE[relation]
+    if outcomes is None:
+        return None
+    return frozenset(name for _, _, _, fields in outcomes for name in fields)
+
+
+def portable_projection(
+    relation: str, row: Mapping[str, object]
+) -> frozenset[str] | None:
+    """Match the row to its only eligible, explicitly reviewed projection."""
+    outcomes = _PORTABLE[relation]
+    if outcomes is None:
+        return None
+    for decision, values, actor, fields in outcomes:
+        value = row.get(decision)
+        normalized = "true" if value is True else value
+        if (not decision or normalized in values) and (
+            not actor or row.get(actor) is not None
+        ):
+            return frozenset(fields)
+    return frozenset()
+
+
 def _column(field: models.Field[object, object]) -> Column:
     name = str(field.column)
     if isinstance(field, EncryptedField):
@@ -108,6 +136,10 @@ def datasets() -> tuple[Dataset, ...]:
     result: list[Dataset] = []
     for relation, key, _kind, omitted, _scope in EXPORT_V5:
         model = by_table.get(relation)
+        portable = portable_columns(relation)
+        if portable is None and relation in relations():
+            msg = "protected export relation has no portable policy"
+            raise ValueError(msg)
         columns = (
             ()
             if model is None
@@ -117,6 +149,14 @@ def datasets() -> tuple[Dataset, ...]:
                         _column(field)
                         for field in model._meta.concrete_fields  # noqa: SLF001
                         if field.column not in omitted
+                        and (portable is None or field.column in portable)
+                        and field.column
+                        not in {
+                            "source_ref",
+                            "source_acceptance",
+                            "pending_origins",
+                            "build_origins",
+                        }
                     ),
                     key=lambda column: column.name,
                 )

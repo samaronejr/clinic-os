@@ -52,21 +52,46 @@ def test_https_bootstrap_installs_migration_roles_with_closed_authority(
             "source",
         )
     )
-    roles = ("owner", "app", "resolver", "super", "agent")
+    roles = ("owner", "app", "resolver", "super", "agent", "lock")
     with (
         psycopg.connect(superuser_database_url) as connection,
         connection.transaction(force_rollback=True),
     ):
 
         def execute_bootstrap(arguments: tuple[str, ...]) -> str:
-            assert arguments[:4] == ("exec", "--user", "999:999", "synthetic-pg")
-            assert arguments[-2] == "-c"
-            statement = re.sub(
-                r"\bclinic_(owner|app|resolver|super|agent)\b",
-                lambda match: prefix + match[0],
-                arguments[-1],
+            assert arguments[:11] == (
+                "exec",
+                "--user",
+                "999:999",
+                "synthetic-pg",
+                "psql",
+                "-U",
+                "postgres",
+                "-d",
+                connection.info.dbname,
+                "-v",
+                "ON_ERROR_STOP=1",
             )
-            _ = connection.execute(statement.encode("utf-8"))
+            actions = arguments[11:]
+            assert actions[::2] == ("-c", "-c")
+            for action in actions[1::2]:
+                statement = re.sub(
+                    r"\bclinic_(owner|app|resolver|super|agent|lock|migration)\b",
+                    lambda match: prefix + match[0],
+                    action,
+                ).strip()
+                if statement.startswith("BEGIN;"):
+                    # The fixture already owns the transaction. Mirror psql's
+                    # role reset without committing global role/catalog changes.
+                    assert statement.endswith("COMMIT;")
+                    _ = connection.execute(
+                        statement.removeprefix("BEGIN;")
+                        .removesuffix("COMMIT;")
+                        .encode("utf-8")
+                    )
+                    _ = connection.execute("RESET ROLE")
+                else:
+                    _ = connection.execute(statement.encode("utf-8"))
             return ""
 
         monkeypatch.setattr(
@@ -89,7 +114,19 @@ def test_https_bootstrap_installs_migration_roles_with_closed_authority(
             (f"{prefix}clinic_resolver", False, False, True, True),
             (f"{prefix}clinic_super", True, True, False, True),
             (f"{prefix}clinic_agent", True, False, False, False),
+            (f"{prefix}clinic_lock", True, False, False, False),
         }
+        logging_defaults = connection.execute(
+            "SELECT rolname, rolconfig FROM pg_roles WHERE rolname = ANY(%s)",
+            ([f"{prefix}clinic_{role}" for role in ("app", "agent", "lock", "owner")],),
+        ).fetchall()
+        assert len(logging_defaults) == 4
+        for _, values in logging_defaults:
+            assert set(values) == {
+                "log_error_verbosity=terse",
+                "log_parameter_max_length=0",
+                "log_parameter_max_length_on_error=0",
+            }
         assert connection.execute(
             """SELECT has_schema_privilege(%s, %s, 'USAGE'),
                has_database_privilege(%s, current_database(), 'CONNECT'),
@@ -101,3 +138,18 @@ def test_https_bootstrap_installs_migration_roles_with_closed_authority(
                 f"{prefix}clinic_agent",
             ),
         ).fetchone() == (True, True, True)
+        journal = f"{prefix}clinic_migration"
+        owner = f"{prefix}clinic_owner"
+        assert connection.execute(
+            """SELECT pg_get_userbyid(n.nspowner), pg_get_userbyid(c.relowner)
+               FROM pg_namespace n JOIN pg_class c ON c.relnamespace = n.oid
+               WHERE n.nspname = %s AND c.relname = 'progress' AND c.relkind = 'r'""",
+            (journal,),
+        ).fetchone() == (owner, owner)
+        for role in ("app", "agent", "resolver"):
+            runtime = f"{prefix}clinic_{role}"
+            assert connection.execute(
+                "SELECT has_schema_privilege(%s, %s, 'USAGE,CREATE'), "
+                "has_table_privilege(%s, %s, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')",
+                (runtime, journal, runtime, f"{journal}.progress"),
+            ).fetchone() == (False, False)

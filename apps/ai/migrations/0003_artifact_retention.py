@@ -7,12 +7,12 @@ from django.db import migrations, models
 from apps.ai.contracts import PURPOSES
 from apps.ai.migrations._state_batch import SchemaStateBatch
 from apps.tenancy.fields import EncryptedTextField
+from apps.tenancy.migrations._resumable_schema import GuardedMigration
 
 
-class Migration(migrations.Migration):
+class Migration(GuardedMigration):
     """Irreversible protected-field change; rollback = restore plus tombstones."""
 
-    atomic = False
     dependencies: ClassVar = [("ai", "0002_agent_execution")]
     _schema_operations: ClassVar = [
         migrations.AlterField(
@@ -52,5 +52,4 @@ class Migration(migrations.Migration):
             database_operations=_schema_operations,
             state_operations=_schema_operations,
         ),
-        migrations.RunPython(migrations.RunPython.noop),
     ]

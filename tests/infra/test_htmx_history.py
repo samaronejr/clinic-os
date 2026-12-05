@@ -15,11 +15,16 @@ from html.parser import HTMLParser
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from apps.core.workspace import DENIED_ATTRIBUTE
+from django.db import connection
 from django.template import Engine, engines
 from django.template.loader import render_to_string
 from django.template.loader_tags import BlockNode
 from django.test import Client, RequestFactory
+
+pytest_plugins = ("gate_environment_support",)
+pytestmark = pytest.mark.usefixtures("unchanged_process_environment")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES = PROJECT_ROOT / "templates"
@@ -85,10 +90,13 @@ def test_only_the_shell_loads_htmx() -> None:
     assert loaders == ["base.html"]
 
 
+@pytest.mark.django_db(transaction=True)
 def test_rendered_pages_carry_only_the_privacy_config() -> None:
     pages: dict[str, str] = {
         name: render_to_string(name, {"clinic_id": uuid4()}) for name in SHELL_PAGES
     }
+    # Exercise the login middleware's tenant-state reset on a reused connection.
+    connection.ensure_connection()
     served = Client().get("/auth/login/")
     assert served.status_code == 200
     pages["/auth/login/"] = served.content.decode()

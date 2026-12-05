@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 import pytest
 from apps.identity.models import User
 from apps.tenancy.db import TenantAccessDeniedError, tenant_context
-from apps.tenancy.middleware import TenantStreamingResponseError
 from apps.tenancy.models import TenantProbe
 from django.conf import settings
 from django.contrib.auth import BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY
@@ -287,6 +286,9 @@ def test_middleware_explicitly_rejects_streaming_tenant_responses(
     client = Client()
     _seed_session(client, tenant_graph, tenant_graph.organization_a)
 
-    with _runtime_role(), pytest.raises(TenantStreamingResponseError):
-        client.get("/stream/")
+    with _runtime_role():
+        response = client.get("/stream/")
+    assert response.status_code == 403
+    assert not response.streaming
+    assert response.content == b""
     _assert_gucs_empty()

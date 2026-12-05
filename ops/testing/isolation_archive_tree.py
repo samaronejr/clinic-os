@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import hashlib
 import os
 import stat
@@ -20,6 +19,7 @@ from ops.testing.isolation_common import (
     fsync_directory,
     raw_sha256,
 )
+from ops.testing.kill_domain_rename import rename_no_replace
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -48,26 +48,16 @@ def ensure_bundle_directories(bundle: Path) -> None:
 
 def move_no_replace(source: Path, destination: Path) -> None:
     """Rename one bound source without replacing any destination entry."""
-    library = ctypes.CDLL(None, use_errno=True)
-    renameat2 = library.renameat2
-    renameat2.argtypes = (
-        ctypes.c_int,
-        ctypes.c_char_p,
-        ctypes.c_int,
-        ctypes.c_char_p,
-        ctypes.c_uint,
-    )
-    renameat2.restype = ctypes.c_int
-    result = renameat2(
-        AT_FDCWD,
-        os.fsencode(source),
-        AT_FDCWD,
-        os.fsencode(destination),
-        RENAME_NOREPLACE,
-    )
-    if result != 0:
-        error_number = ctypes.get_errno()
-        raise OSError(error_number, os.strerror(error_number), destination)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW
+    src = os.open(source.parent, flags)
+    try:
+        dst = os.open(destination.parent, flags)
+        try:
+            rename_no_replace(src, source.name, dst, destination.name)
+        finally:
+            os.close(dst)
+    finally:
+        os.close(src)
     fsync_directory(source.parent)
     if destination.parent != source.parent:
         fsync_directory(destination.parent)

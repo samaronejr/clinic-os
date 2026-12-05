@@ -1,1 +1,5 @@
-# ruff: noqa: D104 - empty package marker has no public API to document.
+"""Operational helpers. Arm protected entry points, not neutral imports."""
+
+from .kill_domain_arming import watch_protected_roots
+
+watch_protected_roots()

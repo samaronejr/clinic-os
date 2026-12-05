@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from django.db import connection
 from django.shortcuts import redirect, render
@@ -16,18 +17,27 @@ from apps.ai.action_contracts import (
     ActionInputError,
     ActionRefusedError,
 )
+from apps.ai.action_payload import parse_payload
 from apps.ai.agent_forms import ActionDecisionForm, AgentPolicyForm
 from apps.ai.agent_policies import (
     CAPABILITIES,
     policy_administrator,
     publish_agent_policy,
 )
-from apps.ai.agent_presenter import present_proposal
+from apps.ai.agent_presenter import proposal_row
 from apps.ai.approvals import approve_action, reject_action
 from apps.ai.attestations import step_up_evidence
+from apps.ai.care_sources import check_care_sources
+from apps.ai.contracts import GatewayRefusedError
 from apps.ai.models import ActionProposal, AgentPolicyVersion
+from apps.ai.pending_access import workflow
+from apps.ai.pending_outputs import RenderSelection, ai_pending_visible
+from apps.ai.pending_outputs import key as pending_key
+from apps.ai.pending_outputs import rows as pending_rows
+from apps.ai.revenue_cycle import check_revenue_sources
 from apps.core.secrets import SecretUnavailableError
 from apps.identity.current_context import CurrentActorError
+from apps.identity.models import Clinic
 from apps.identity.otp import flow_redirect, privileged_totp_required
 from apps.identity.stepup import StepUpRequired
 
@@ -81,23 +91,57 @@ def agent_queue(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
             status = 503
         else:
             return redirect(_queue_url(clinic_id))
-    proposals = (
-        ActionProposal.objects.filter(clinic_id=clinic_id)
-        .select_related("run__policy", "clinic")
-        .order_by("-created_at")[:100]
-    )
-    response = render(
-        request,
-        "ai/automations.html",
-        {
-            "clinic_id": clinic_id,
-            "rows": [present_proposal(row) for row in proposals],
-            "error": error,
-        },
-        status=status,
-    )
+    with workflow(clinic_id):
+        proposals = (
+            pending_rows(ActionProposal)
+            .filter(clinic_id=clinic_id)
+            .select_related("run__policy", "clinic")
+            .order_by("-created_at")[:100]
+        )
+        selectors = tuple(pending_key(row) for row in proposals if _visible(row))
+
+    def project(batch: RenderSelection) -> HttpResponse:
+        visible = batch.many(selectors)
+        zone = (
+            ZoneInfo(str(Clinic.objects.get(pk=clinic_id).timezone))
+            if visible
+            else None
+        )
+        return render(
+            request,
+            "ai/automations.html",
+            {
+                "clinic_id": clinic_id,
+                "rows": tuple(proposal_row(row, zone=zone) for row in visible),
+                "error": error,
+            },
+            status=status,
+        )
+
+    response = ai_pending_visible(selectors, project, clinic_id=clinic_id)
     response["Cache-Control"] = "no-store, private"
     return response
+
+
+def _visible(proposal: ActionProposal) -> bool:
+    """Retained human decisions remain history; proposed effects need live sources."""
+    if proposal.state not in ("proposal", "validated"):
+        return True
+    capability = proposal.run.policy.capability
+    try:
+        if capability == "revenue_cycle":
+            check_revenue_sources(
+                clinic_id=proposal.clinic_id,
+                data=parse_payload(proposal.payload).data(),
+            )
+        elif capability == "care_coordination":
+            check_care_sources(
+                clinic_id=proposal.clinic_id,
+                data=parse_payload(proposal.payload).data(),
+            )
+    except (ActionRefusedError, ActionInputError, GatewayRefusedError):
+        return False
+    return True
 
 
 def _decide(request: HttpRequest, clinic_id: UUID, form: ActionDecisionForm) -> None:

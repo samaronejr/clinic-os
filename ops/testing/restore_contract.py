@@ -73,6 +73,7 @@ DOMAIN_RELATIONS: Final = (
     "billing_settlementallocation",
     "billing_refund",
     "billing_payout",
+    "billing_transferconfirmation",
     "billing_cashsession",
     "billing_cashsessionevent",
     "billing_pspbinding",
@@ -94,6 +95,7 @@ DOMAIN_RELATIONS: Final = (
     "comms_messagemeter",
     "comms_participant",
     "comms_provideraccount",
+    "comms_providermacsecret",
     "comms_quickreply",
     "comms_suggestedreply",
     "comms_templateversion",
@@ -392,6 +394,9 @@ TARGET_SEEDED_RELATIONS: Final = (
     "providers_capabilityversion",
     "providers_providercapability",
 )
+# The clean target generates its own receipts under the administrator bootstrap.
+# Restoring another database's progress would not prove a committed local step.
+TARGET_MIGRATION_JOURNAL: Final = ("clinic_migration", "progress")
 TARGET_OWNED_RELATIONS: Final[dict[str, str]] = {
     "analytics_metricfact": (
         "rebuildable authorized view; target migrations recreate it"

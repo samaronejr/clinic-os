@@ -10,6 +10,7 @@ from django.conf import settings
 from django.db import migrations
 
 from apps.ai.migrations._state_batch import SchemaStateBatch
+from apps.tenancy.migrations._resumable_schema import GuardedMigration
 from apps.workflows.migrations._care_sql import SQL
 from apps.workflows.migrations._care_tables import OPERATIONS
 
@@ -21,10 +22,9 @@ class ProtectedSchema(SchemaStateBatch):
     reversible = False
 
 
-class Migration(migrations.Migration):
+class Migration(GuardedMigration):
     """Additive only; no active run, task or clinical record is rewritten."""
 
-    atomic = False
     dependencies: ClassVar = [
         ("ehr", "0016_later_pack_draft_guard"),
         ("identity", "0041_retention_authority"),

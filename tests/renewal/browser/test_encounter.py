@@ -21,7 +21,7 @@ from ops.testing.process_helpers import run_process
 from playwright.sync_api import expect
 from psycopg.types.json import Jsonb
 
-from renewal.browser._fixture_secrets import new_totp_key
+from renewal.browser._fixture_secrets import lock_dsn, new_totp_key
 from renewal.browser._navigation import click_to_navigate, goto_settled, reload_settled
 from renewal.browser._page_wait import evaluate_js
 from renewal.browser._protected import decrypt, encrypt
@@ -67,8 +67,10 @@ CONTROL_NAME_JS = """(node) => node.tagName.toLowerCase()
     ? '[value=' + node.value + ']' : '')"""
 
 
-def seed(staff: dict[str, str], day: str) -> dict[str, str]:
-    data = seed_patient(staff)
+def seed(
+    staff: dict[str, str], day: str, *, patient: dict[str, str] | None = None
+) -> dict[str, str]:
+    data = seed_patient(staff) if patient is None else patient.copy()
     data.update(appointment=str(uuid4()), specialty=str(uuid4()))
     with psycopg.connect(staff["dsn"]) as conn:
         conn.execute(
@@ -236,6 +238,7 @@ def cds_fixture(
     with patch.context() as local:
         for name, value in {
             "APP_DATABASE_URL": dsn,
+            "LOCKS_DATABASE_URL": lock_dsn(),
             "DJANGO_SETTINGS_MODULE": "config.settings.base",
             "CLINIC_DATA_MODE": "synthetic",
             "CELERY_BROKER_URL": "memory://",
@@ -366,6 +369,7 @@ def test_decision_support_native_opt_in_sources_refusal_and_fabricated_citation(
                 staff["clinic_a"],
                 staff["organization"],
                 encounter,
+                staff["receptionist_id"],
             )["status"]
             == "seeded"
         )

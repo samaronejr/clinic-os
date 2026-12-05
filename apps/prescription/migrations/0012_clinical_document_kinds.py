@@ -9,17 +9,18 @@ from django.db.migrations.operations.base import Operation
 
 from apps.prescription.migrations._clinical_documents_sql import SQL
 from apps.tenancy.fields import EncryptedJSONField
+from apps.tenancy.migration_operations import SeparateDatabaseAndState
+from apps.tenancy.migrations._resumable_schema import GuardedMigration
 
 
-class Migration(migrations.Migration):
+class Migration(GuardedMigration):
     """Install protected fields directly, with no plaintext intermediate column."""
 
-    atomic = False
     dependencies: ClassVar = [
         ("prescription", "0011_delegate_confidentiality"),
         ("orders", "0004_matched_patient_authority"),
     ]
-    operations: ClassVar[list[Operation]] = [
+    _schema_operations: ClassVar[list[Operation]] = [
         migrations.AddField(
             model_name="prescriptiondraft",
             name="kind",
@@ -112,4 +113,10 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.RunSQL(SQL),
+    ]
+    operations: ClassVar[list[Operation]] = [
+        SeparateDatabaseAndState(
+            database_operations=_schema_operations,
+            state_operations=_schema_operations,
+        ),
     ]

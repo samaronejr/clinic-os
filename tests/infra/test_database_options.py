@@ -2,20 +2,18 @@ from __future__ import annotations
 
 import importlib
 import os
-import subprocess
 import sys
 from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, runtime_checkable
 from urllib.parse import urlencode
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
+from ops.testing.pidfd_command import Command, run_text
 
 from infra.test_production_settings import VALID_HOSTS, VALID_RUNTIME_TOKEN
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-_run_process = subprocess.run
 
 
 class _UrlChanges(TypedDict):
@@ -132,6 +130,7 @@ def test_production_database_has_runtime_and_session_lock_aliases(
         {
             "ALLOWED_HOSTS": VALID_HOSTS,
             "APP_DATABASE_URL": database_url,
+            "LOCKS_DATABASE_URL": _url(ca, {"role": "clinic_lock"}),
             "CLINIC_DATA_MODE": "synthetic",
             "CLINIC_SECRET_BACKEND": "synthetic-file",
             "CLINIC_SECRET_DIR": str(tmp_path / "secrets"),
@@ -143,29 +142,24 @@ def test_production_database_has_runtime_and_session_lock_aliases(
     code = (
         "import config.settings.prod as s; "
         "d=s.DATABASES; assert list(d)==['default', 'locks']; "
-        "assert d['locks']['USER']=='clinic_app'; "
+        "assert d['locks']['USER']=='clinic_lock'; "
         "assert d['locks']['OPTIONS']['prepare_threshold'] is None; "
+        "assert all(c['OPTIONS']['server_side_binding'] is True for c in d.values()); "
         "x=d['default']; assert x['USER']=='clinic_app'; "
         "assert x['OPTIONS']['sslmode']=='verify-full'; "
         "assert x['OPTIONS']['connect_timeout']==2"
     )
-    result = _run_process(
+    result = run_text(
         (sys.executable, "-c", code),
-        check=False,
-        capture_output=True,
-        env=environment,
-        text=True,
+        Command(30, env=environment),
     )
     assert result.returncode == 0, result.stderr
 
     wrong_url = _url(ca, {"role": "clinic_owner"})
     environment["APP_DATABASE_URL"] = wrong_url
-    rejected = _run_process(
+    rejected = run_text(
         (sys.executable, "-c", "import config.settings.prod"),
-        check=False,
-        capture_output=True,
-        env=environment,
-        text=True,
+        Command(30, env=environment),
     )
     assert rejected.returncode != 0
     assert "database contract" in rejected.stderr

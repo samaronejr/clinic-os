@@ -17,6 +17,7 @@ from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
 
+from apps.ai.pending_outputs import OutputProvenance, PendingOutput
 from apps.tenancy.models import TenantScopedModel
 
 TOPICS: Final = ("hours", "prices", "services", "preparation", "policies")
@@ -31,7 +32,7 @@ HANDOFF_REASONS: Final = (
     "verification_failed",
     "policy_limit",
 )
-TURN_STATES: Final = ("pending", "finishing", "done")
+TURN_STATES: Final = ("pending", "proposed", "finishing", "done")
 INTENTS: Final = (
     "",
     "greeting",
@@ -55,6 +56,7 @@ TOOLS: Final = (
 )
 OUTCOMES: Final = (
     "",
+    "proposed",
     "answered",
     "challenge",
     "verified",
@@ -125,7 +127,7 @@ class KnowledgeArticle(TenantScopedModel):
         ]
 
 
-class FrontDeskThread(TenantScopedModel):
+class FrontDeskThread(OutputProvenance, TenantScopedModel):
     """The agent's state for one conversation; never a copy of message text."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -212,7 +214,7 @@ class FrontDeskThread(TenantScopedModel):
         ]
 
 
-class FrontDeskTurn(TenantScopedModel):
+class FrontDeskTurn(PendingOutput, TenantScopedModel):
     """Provenance of one agent reply: no text, only closed values and pointers."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -240,6 +242,12 @@ class FrontDeskTurn(TenantScopedModel):
     policy = models.ForeignKey(
         "ai.AgentPolicyVersion", on_delete=models.PROTECT, related_name="+"
     )
+    rollout_approval = models.ForeignKey(
+        "ai.ModelChangeRequest", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # Resolver-written transaction receipt, never caller-set execution authority.
+    # Every effect needs a fresh source check in its own transaction.
+    source_xid = models.CharField(max_length=20, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -255,6 +263,8 @@ class FrontDeskTurn(TenantScopedModel):
                 & models.Q(outcome__in=OUTCOMES)
                 & (
                     models.Q(state="pending", intent="", outcome="", reply__isnull=True)
+                    | models.Q(state="proposed", outcome="proposed", reply__isnull=True)
+                    & ~models.Q(intent="")
                     | models.Q(state__in=("finishing", "done"), reply__isnull=False)
                     & ~models.Q(intent="")
                     & ~models.Q(outcome="")

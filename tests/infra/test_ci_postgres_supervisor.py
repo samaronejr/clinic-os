@@ -119,6 +119,7 @@ def test_normal_supervisor_lifecycle_cleans_owned_state(supervisor: Path) -> Non
     assert not root.exists()
 
 
+@pytest.mark.release_real_broker
 def test_realtime_resources_allow_supervisor_cleanup_proof(supervisor: Path) -> None:
     # The real daemon holds the real Redis fixture across up/down. A leaked
     # anonymous volume must fail cleanup rather than produce a cleaned marker.

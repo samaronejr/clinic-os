@@ -42,6 +42,9 @@ if TYPE_CHECKING:
 
     from ops.testing.https_stack_specs import HttpsStackPlan
 
+pytest_plugins = ("gate_environment_support",)
+pytestmark = pytest.mark.usefixtures("unchanged_process_environment")
+
 FOUNDATION_SHA = "a" * 40
 PLAN_PATH = "docs/plans/clinic-os-phase1a-approved.md"
 TRACKED_FILES = {

@@ -16,15 +16,8 @@ from apps.billing.psp_contracts import (
 from apps.billing.psp_fixtures import RecordedPaymentProvider
 from apps.billing.psp_flow import dispatch_payment, receive_event
 
-from billing.test_psp_adapter import (
-    KEY,
-    PAID,
-    REQUEST,
-    SECRET,
-    EventStore,
-    provider,
-    signed_event,
-)
+from billing.psp_proof_facts import KEY, PAID, REQUEST, SECRET
+from billing.test_psp_adapter import EventStore, provider, signed_event
 
 
 def test_replayed_refund_callback_retains_one_confirmed_fact() -> None:

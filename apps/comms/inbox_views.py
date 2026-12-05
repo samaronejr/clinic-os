@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from django.conf import settings
@@ -15,11 +16,14 @@ from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.http import require_http_methods
 
+from apps.ai.pending_outputs import ai_pending_visible
 from apps.comms import inbox_services as services
 from apps.comms import suggestions
 from apps.comms.inbox_queries import (
     CHANNEL_LABELS,
     PURPOSE_LABELS,
+    STATES,
+    ConversationView,
     PatientChoice,
     care_team_patients,
     conversation_view,
@@ -44,6 +48,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from django.http import HttpRequest, HttpResponse, QueryDict
+
+    from apps.ai.pending_outputs import RenderSelection
 
 REFUSALS: Final = {
     "window_expired_template_required": _(
@@ -80,18 +86,15 @@ REFUSALS: Final = {
     "link_not_applicable": _("This conversation cannot be linked to a patient."),
     "invalid_state": _("That conversation state is not valid."),
 }
+# One-shot, server-side return target after a thread action (SC-7): holds only
+# the conversation id, never reaches a URL, Location, cookie or browser storage.
+REOPEN_SESSION_KEY: Final = "comms.inbox.reopen"
 DEFAULT_REFUSAL: Final = _("The action could not be completed.")
 OPEN_CHANNELS: Final = ("whatsapp", "email", "sms", "portal")
 
 
 def _refusal(code: str) -> str:
     return str(REFUSALS.get(code, DEFAULT_REFUSAL))
-
-
-def _back(clinic_id: UUID, conversation_id: UUID) -> HttpResponse:
-    return HttpResponseRedirect(
-        reverse("comms:conversation", args=(clinic_id, conversation_id))
-    )
 
 
 def _find(
@@ -131,6 +134,59 @@ def _open_options(clinic_id: UUID) -> dict[str, object]:
     }
 
 
+def _reopened(request: HttpRequest, clinic_id: UUID) -> HttpResponse | None:
+    """Render the thread a just-completed action returns to, once (SC-7).
+
+    The key is popped on the first plain GET, so a second GET or a reload
+    shows the list and no action repeats. The list's own refresh never takes
+    it. Popping is housekeeping, never a refusal: the id is checked again
+    through conversation_view for this clinic, and a malformed, unknown or
+    no-longer-visible id renders the list exactly as a missing key does, so
+    unknown and foreign ids look identical and nothing sticks.
+    """
+    if request.method != "GET" or request.headers.get("HX-Target") == (
+        "conversation-list"
+    ):
+        return None
+    stored = request.session.pop(REOPEN_SESSION_KEY, None)
+    conversation_id = None if stored is None else parse_uuid(str(stored))
+    if conversation_id is None:
+        return None
+    try:
+        view = conversation_view(
+            clinic_id=clinic_id, conversation_id=conversation_id, now=timezone.now()
+        )
+    except CurrentActorError:
+        return None
+    return _page(request, clinic_id, view)
+
+
+def _list_filters(request: HttpRequest) -> tuple[str, bool, bool]:
+    """Return the list filters, closed to known values (SC-7).
+
+    An unknown state falls back to the default, so only a member of STATES
+    reaches the query, the page context or any URL built from it.
+    """
+    state = request.GET.get("state", "open")
+    return (
+        state if state in STATES else "open",
+        request.GET.get("mine") == "1",
+        request.GET.get("clinician") == "1",
+    )
+
+
+def _refresh_url(
+    clinic_id: UUID, state: str, *, mine: bool, clinician_only: bool
+) -> str:
+    """Build the list's refresh URL from the validated filters only (SC-7)."""
+    filters = {"state": state}
+    if mine:
+        filters["mine"] = "1"
+    if clinician_only:
+        filters["clinician"] = "1"
+    return f"{reverse('comms:inbox', args=(clinic_id,))}?{urlencode(filters)}"
+
+
 @require_http_methods(["GET", "POST"])
 def inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
     """List the threads this actor may handle; unknown clinics look identical."""
@@ -147,9 +203,7 @@ def inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
             conversation_id = parse_uuid(request.POST.get("conversation_id"))
             if conversation_id is None:
                 raise Http404
-            return _conversation_post(
-                request, clinic_id, conversation_id, post_selection=True
-            )
+            return _conversation_post(request, clinic_id, conversation_id)
         try:
             if action == "open":
                 opened = services.open_conversation(
@@ -165,7 +219,16 @@ def inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
                     if opened.created
                     else gettext("The conversation already exists."),
                 )
-                return _back(clinic_id, opened.conversation_id)
+                # The opened thread renders from this POST; no id reaches a URL.
+                return _page(
+                    request,
+                    clinic_id,
+                    conversation_view(
+                        clinic_id=clinic_id,
+                        conversation_id=opened.conversation_id,
+                        now=timezone.now(),
+                    ),
+                )
             if action == "find_patient":
                 choices, notice = _find(request, clinic_id)
                 searched = True
@@ -176,22 +239,33 @@ def inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
         except (InboxRefusedError, InboxConflictError) as error:
             messages.error(request, _refusal(error.code))
             return HttpResponseRedirect(reverse("comms:inbox", args=(clinic_id,)))
-    state = request.GET.get("state", "open")
+    state, mine, clinician_only = _list_filters(request)
     try:
         rows = list_conversations(
             clinic_id=clinic_id,
             state=state,
-            mine=request.GET.get("mine") == "1",
-            clinician_only=request.GET.get("clinician") == "1",
+            mine=mine,
+            clinician_only=clinician_only,
         )
     except CurrentActorError as error:
+        # Decided before the reopen key is read: a refusal leaves the session
+        # untouched (the workspace refusal guard), and a refused actor's key
+        # simply stays where it can never be consumed.
         raise Http404 from error
+    # Only paths that end in a 200 consume the key: the thread or this list.
+    reopened = _reopened(request, clinic_id)
+    if reopened is not None:
+        return reopened
+    refresh_url = _refresh_url(
+        clinic_id, state, mine=mine, clinician_only=clinician_only
+    )
     return render(
         request,
         "comms/inbox.html",
         {
             "clinic_id": clinic_id,
             "state": state,
+            "refresh_url": refresh_url,
             "rows": rows,
             "clinician": is_clinician(clinic_id),
             "choices": choices,
@@ -238,6 +312,18 @@ def _retry(request: HttpRequest, clinic_id: UUID, conversation_id: UUID) -> str:
         command_id=parse_uuid(request.POST.get("command_id")) or uuid4(),
     )
     return gettext("Resend queued.")
+
+
+def _reconcile(request: HttpRequest, clinic_id: UUID, conversation_id: UUID) -> str:
+    del conversation_id
+    services.reconcile_message_attempts(
+        clinic_id=clinic_id,
+        message_id=parse_uuid(request.POST.get("message_id")) or uuid4(),
+        current_operation_id=None
+        if request.POST.get("operation_id") == "none"
+        else parse_uuid(request.POST.get("operation_id")) or uuid4(),
+    )
+    return gettext("Current attempt recorded. Nothing was sent.")
 
 
 def _assign(request: HttpRequest, clinic_id: UUID, conversation_id: UUID) -> str:
@@ -320,6 +406,7 @@ def _discard(request: HttpRequest, clinic_id: UUID, conversation_id: UUID) -> st
 ACTIONS: Final[dict[str, Callable[[HttpRequest, UUID, UUID], str]]] = {
     "send": _send,
     "retry": _retry,
+    "reconcile": _reconcile,
     "assign": _assign,
     "state": _state,
     "note": _note,
@@ -344,40 +431,37 @@ def _handle(
 def _page(
     request: HttpRequest,
     clinic_id: UUID,
-    conversation_id: UUID,
+    view: ConversationView,
     extra: dict[str, object] | None = None,
-    *,
-    post_selection: bool = False,
 ) -> HttpResponse:
-    try:
-        view = conversation_view(
-            clinic_id=clinic_id, conversation_id=conversation_id, now=timezone.now()
-        )
-    except CurrentActorError as error:
-        raise Http404 from error
+    """Render the checked pending reply alongside the ordinary thread."""
     conversation = view.conversation
     clinician = is_clinician(clinic_id)
-    return render(
-        request,
-        "comms/conversation.html",
-        {
-            "clinic_id": clinic_id,
-            "view": view,
-            "post_selection": post_selection,
-            "command_id": uuid4(),
-            "clinician": clinician,
-            "can_link": conversation.enrollment_id is None
-            and conversation.purpose != "marketing"
-            and conversation.channel != "portal",
-            "choices": (),
-            "choice_notice": "",
-            "searched": False,
-            "prefill": "",
-            "contacts_url": reverse("intake:patient-contacts", args=(clinic_id,)),
-            "realtime_enabled": settings.REALTIME_ENABLED,
-            "realtime_polling": settings.REALTIME_POLLING_FALLBACK,
-            **(extra or {}),
-        },
+    selector = view.suggestion_key
+    context = {
+        "clinic_id": clinic_id,
+        "view": view,
+        "command_id": uuid4(),
+        "clinician": clinician,
+        "can_link": conversation.enrollment_id is None
+        and conversation.purpose != "marketing"
+        and conversation.channel != "portal",
+        "choices": (),
+        "choice_notice": "",
+        "searched": False,
+        "prefill": "",
+        "contacts_url": reverse("intake:patient-contacts", args=(clinic_id,)),
+        "realtime_enabled": settings.REALTIME_ENABLED,
+        "realtime_polling": settings.REALTIME_POLLING_FALLBACK,
+        **(extra or {}),
+    }
+
+    def project(batch: RenderSelection) -> HttpResponse:
+        context["suggested_reply"] = view.project_reply(batch)
+        return render(request, "comms/conversation.html", context)
+
+    return ai_pending_visible(
+        (selector,) if selector is not None else (), project, clinic_id=clinic_id
     )
 
 
@@ -392,55 +476,44 @@ def _quick_reply_text(request: HttpRequest, clinic_id: UUID, purpose: str) -> st
     return "" if reply is None else str(reply.body)
 
 
-@require_http_methods(["GET", "POST"])
-def conversation(
+def _conversation_post(
     request: HttpRequest, clinic_id: UUID, conversation_id: UUID
 ) -> HttpResponse:
-    """Show one thread; POST applies one named action then redirects."""
-    if request.method == "GET":
-        return _page(request, clinic_id, conversation_id)
-    return _conversation_post(request, clinic_id, conversation_id)
+    """Show or act on the thread selected in the POST body (SC-7).
 
-
-def _conversation_post(
-    request: HttpRequest,
-    clinic_id: UUID,
-    conversation_id: UUID,
-    *,
-    post_selection: bool = False,
-) -> HttpResponse:
-    """Keep body-selected threads and their refreshes out of navigation URLs."""
+    The thread id never appears in a URL, a redirect or the history cache:
+    the page and its refreshes post back to the inbox with a hidden id. An
+    action, applied or refused, redirects to the id-free inbox, and the next
+    GET returns to the thread once through REOPEN_SESSION_KEY.
+    """
     action = request.POST.get("action", "")
+    visible = False
     try:
-        if post_selection:
-            conversation_view(
-                clinic_id=clinic_id, conversation_id=conversation_id, now=timezone.now()
-            )
-            if action == "show":
-                return _page(request, clinic_id, conversation_id, post_selection=True)
+        view = conversation_view(
+            clinic_id=clinic_id, conversation_id=conversation_id, now=timezone.now()
+        )
+        # Written only after the access check: a denial never touches the session.
+        visible = True
+        if action == "show":
+            return _page(request, clinic_id, view)
         if action == "find_patient":
             choices, notice = _find(request, clinic_id)
             return _page(
                 request,
                 clinic_id,
-                conversation_id,
+                view,
                 {"choices": choices, "choice_notice": notice, "searched": True},
-                post_selection=post_selection,
             )
         if action == "quick_reply":
-            shown = conversation_view(
-                clinic_id=clinic_id, conversation_id=conversation_id, now=timezone.now()
-            )
             return _page(
                 request,
                 clinic_id,
-                conversation_id,
+                view,
                 {
                     "prefill": _quick_reply_text(
-                        request, clinic_id, shown.conversation.purpose
+                        request, clinic_id, view.conversation.purpose
                     )
                 },
-                post_selection=post_selection,
             )
         confirmation = _handle(request, clinic_id, conversation_id, action)
     except CurrentActorError as error:
@@ -451,6 +524,6 @@ def _conversation_post(
         messages.error(request, str(DEFAULT_REFUSAL))
     else:
         messages.success(request, confirmation)
-    if post_selection:
-        return HttpResponseRedirect(reverse("comms:inbox", args=(clinic_id,)))
-    return _back(clinic_id, conversation_id)
+    if visible:
+        request.session[REOPEN_SESSION_KEY] = str(conversation_id)
+    return HttpResponseRedirect(reverse("comms:inbox", args=(clinic_id,)))

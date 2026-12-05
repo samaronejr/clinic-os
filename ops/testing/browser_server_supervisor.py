@@ -10,16 +10,20 @@ no master, worker, or listener can outlive the session.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
+import select
 import signal
 import socket
-import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Final, Never
 
 import rfc8785
+
+from ops.testing.kill_domain_client import Launch, Process
 
 START_MASTER: Final = "start-master"
 STOP_MASTER: Final = "stop-master"
@@ -33,8 +37,13 @@ WORKER_COUNT: Final = 2
 REQUEST_TIMEOUT_SECONDS: Final = 30
 MAX_MESSAGE_BYTES: Final = 4096
 TERMINATION_GRACE_SECONDS: Final = 10
+# Linux TCP_TIMEWAIT_LEN is 60 seconds. This budget is for retired
+# connections only; it does not extend either process-group grace period.
+PORT_RELEASE_SECONDS: Final = 65
+TCP_TIME_WAIT: Final = "06"
 PROTECTED_DATABASE_PORT: Final = 5432
 MAX_PORT: Final = 65535
+MAX_SESSION_SECONDS: Final = 7200
 
 
 class SupervisorError(RuntimeError):
@@ -127,7 +136,7 @@ def parse_response(raw: bytes, kind: str, sequence: int) -> tuple[int, int]:
     return pid, pgid
 
 
-def supervised_argv(interpreter: Path, port: int, access_log: Path) -> list[str]:
+def supervised_argv(interpreter: Path, listener_fd: int, access_log: Path) -> list[str]:
     """Return the frozen two-worker preloaded Gunicorn argv."""
     if not interpreter.is_absolute() or not os.access(interpreter, os.X_OK):
         _fail("supervised interpreter is not an executable absolute path")
@@ -136,7 +145,7 @@ def supervised_argv(interpreter: Path, port: int, access_log: Path) -> list[str]
         "-m",
         "gunicorn",
         "--bind",
-        f"127.0.0.1:{port}",
+        f"fd://{listener_fd}",
         f"--workers={WORKER_COUNT}",
         "--worker-class=sync",
         "--threads=1",
@@ -153,43 +162,89 @@ def supervised_argv(interpreter: Path, port: int, access_log: Path) -> list[str]
     ]
 
 
-def _terminate_group(process: subprocess.Popen[bytes]) -> None:
-    """Bounded TERM/wait/KILL/reap for one spawned process group."""
-    if process.poll() is not None:
-        return
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGTERM)
+def _time_wait_seconds(port: int) -> float | None:
+    # /proc exposes the remaining kernel timer in clock ticks. Only consider
+    # retired TCP sockets at the address this IPv4 listener used.
+    latest: int | None = None
+    with Path("/proc/self/net/tcp").open(encoding="ascii") as table:
+        next(table)
+        for line in table:
+            fields = line.split()
+            host, local_port = fields[1].split(":")
+            if (
+                fields[3] == TCP_TIME_WAIT
+                and int(local_port, 16) == port
+                and host in {"0100007F", "00000000"}
+            ):
+                _, ticks = fields[5].split(":")
+                latest = max(latest or 0, int(ticks, 16))
+    # Round up the exported tick count rather than waking before expiry.
+    return None if latest is None else (latest + 1) / os.sysconf("SC_CLK_TCK")
+
+
+def _wait_for_tcp_expiry(until: float) -> None:
+    # Wait for the inspected kernel expiry once. The ordinary rebind, not
+    # passage of time, proves release.
+    select.select([], [], [], max(0, until - time.monotonic()))
+
+
+def require_released_port(port: int) -> None:
+    """Prove an ordinary caller can bind after the owned listener closes."""
+    deadline = time.monotonic() + PORT_RELEASE_SECONDS
+    while (error := _ordinary_bind_error(port)) is not None:
+        if error.errno != errno.EADDRINUSE or time.monotonic() >= deadline:
+            break
+        try:
+            remaining = _time_wait_seconds(port)
+        except OSError as inspect_error:
+            message = "could not inspect Gunicorn port release state"
+            raise SupervisorError(message) from inspect_error
+        if remaining is None:
+            # A retired socket can expire between the bind and the table read.
+            # Check once against the observed state; a live holder still fails.
+            error = _ordinary_bind_error(port)
+            break
+        _wait_for_tcp_expiry(min(deadline, time.monotonic() + remaining))
+    if error is not None:
+        message = "Gunicorn listener port was not released"
+        raise SupervisorError(message) from error
+
+
+def _ordinary_bind_error(port: int) -> OSError | None:
     try:
-        process.wait(timeout=TERMINATION_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=TERMINATION_GRACE_SECONDS)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", port))
+    except OSError as error:
+        return error
+    return None
 
 
 class SupervisedMaster:
     """Own one Gunicorn master process group for the session lifetime."""
 
-    def __init__(self, process: subprocess.Popen[bytes]) -> None:
-        """Retain the forked master and its process group."""
+    def __init__(self, process: Process) -> None:
+        """Keep the launcher's existing lifeline, not a post-spawn pin."""
         self.process = process
-        self.pgid = os.getpgid(process.pid)
+        self.pgid = process.pid
+        self._terminated = False
 
     @property
     def pid(self) -> int:
         """Return the supervised master process identifier."""
         return self.process.pid
 
-    def worker_pids(self) -> tuple[int, ...]:
-        """Return the direct worker children observed for the master."""
-        children = Path(f"/proc/{self.pid}/task/{self.pid}/children")
-        if not children.exists():
-            return ()
-        return tuple(int(item) for item in children.read_text().split())
-
     def terminate(self) -> None:
         """Terminate the whole group with a bounded TERM then KILL and reap."""
-        _terminate_group(self.process)
+        if self._terminated:
+            return
+        previous_mask = signal.pthread_sigmask(
+            signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM}
+        )
+        try:
+            self.process.close(grace=TERMINATION_GRACE_SECONDS)
+            self._terminated = True
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
 
 
 def start_master(
@@ -198,37 +253,29 @@ def start_master(
     log: Path,
     *,
     owner: list[SupervisedMaster],
+    pass_fds: tuple[int, ...] = (),
 ) -> SupervisedMaster:
-    """Perform the journaled second phase: exec the master in a new group.
-
-    SIGINT/SIGTERM are blocked for the whole spawn→publish interval, so a
-    cancellation can never land while a live spawned process is unowned:
-    the child restores the inherited mask before exec, the handle is
-    published into ``owner``, and only then is the mask restored — a
-    pending cancellation lands inside the protected region, where the
-    group is reaped before the exception propagates. Any other exception
-    between the spawn and the completed handoff reaps the same way.
-    """
-    process: subprocess.Popen[bytes] | None = None
+    """Transfer only a scoped lifeline after admission; never pin on the owner."""
+    process = Process()
     previous_mask = signal.pthread_sigmask(
         signal.SIG_BLOCK,
         {signal.SIGINT, signal.SIGTERM},
     )
     try:
-        with log.open("wb") as stream:
-            process = subprocess.Popen(  # noqa: S603 - frozen argv, resolved interpreter.
-                argv,
-                env=environment,
-                start_new_session=True,
-                # The child must not inherit the blocked mask: restore it
-                # after fork, before exec, so the master stays killable.
-                preexec_fn=lambda: signal.pthread_sigmask(  # noqa: PLW1509 - single-threaded spawn; the hook is one sigmask call.
-                    signal.SIG_SETMASK,
-                    previous_mask,
-                ),
-                stdout=stream,
-                stderr=subprocess.STDOUT,
+        with log.open("wb") as stream, Path(os.devnull).open("rb") as stdin:
+            process.start(
+                Launch(
+                    argv,
+                    time.monotonic() + MAX_SESSION_SECONDS,
+                    stdin.fileno(),
+                    stream.fileno(),
+                    stream.fileno(),
+                    env=environment,
+                    pass_fds=pass_fds,
+                    stoppable=True,
+                )
             )
+        process.observe_start()
         master = SupervisedMaster(process)
         owner.append(master)
         # Ownership is published; a deferred cancellation now lands inside
@@ -236,13 +283,7 @@ def start_master(
         signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
         return master  # noqa: TRY300 - the return boundary is where a deferred signal is delivered; it must stay inside the protected region.
     except BaseException:
-        # Still owned here: bounded TERM/KILL/reap, retried once so a second
-        # signal during cleanup cannot orphan the child before propagating.
-        if process is not None:
-            for _attempt in range(2):
-                with contextlib.suppress(Exception):
-                    _terminate_group(process)
-                    break
+        process.close()
         raise
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
@@ -265,9 +306,14 @@ def main() -> int:
             [interpreter, "-m", CONTROLLER_MODULE, *sys.argv[1:]],
         )
         raise SystemExit(127)
-    child.close()
     try:
-        _, status = os.waitpid(pid, 0)
+        try:
+            child.close()
+        except BaseException:
+            parent.close()
+            raise
+        finally:
+            _, status = os.waitpid(pid, 0)
     finally:
         with contextlib.suppress(OSError):
             parent.close()

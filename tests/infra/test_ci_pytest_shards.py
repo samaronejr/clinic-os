@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from coverage import CoverageData
+from ops.testing import ci_pytest
 from ops.testing import ci_pytest_artifacts as artifacts
 from ops.testing.ci_pytest_partition import (
     PHASES,
@@ -33,6 +34,27 @@ if TYPE_CHECKING:
 
 # A table that knows no file: every file weighs its population.
 BY_POPULATION = DurationTable("0" * 64, "local", 1, {})
+
+
+def test_partition_proof_rejects_misnumbered_matrix_slots(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reference = list(REFERENCE)
+    durations = load_durations()
+    selected = partition(reference, SERIAL, durations=durations)
+    ci_pytest._partition_proof(tmp_path / "valid", reference, selected, durations)
+    proof = json.loads((tmp_path / "valid/partition.json").read_text())
+    assert set(proof["shards"]) == set(proof["weights_ms"]) == {str(n) for n in SHARDS}
+    assert proof["union_equals_reference"] is True
+
+    last = max(SHARDS)
+    selected[last + 1] = selected.pop(last)
+    with pytest.raises(SystemExit, match="2"):
+        ci_pytest._partition_proof(tmp_path / "invalid", reference, selected, durations)
+    assert "partition slots differ from the configured shard matrix" in (
+        capsys.readouterr().err
+    )
+    assert not (tmp_path / "invalid").exists()
 
 
 def test_partition_is_order_independent_balanced_and_exactly_once() -> None:

@@ -9,9 +9,21 @@ from typing import TYPE_CHECKING
 from django.db import transaction
 from django.utils import timezone
 
-from apps.ai.contracts import MICROS_PER_CENTAVO, ProviderResult, Reason
+from apps.ai.contracts import (
+    MICROS_PER_CENTAVO,
+    GatewayRefusedError,
+    ProviderResult,
+    Purpose,
+    Reason,
+)
 from apps.ai.models import AIArtifact, AICircuit, AIInvocation
-from apps.ai.policy import price_for
+from apps.ai.pending_outputs import rows as pending_rows
+from apps.ai.policy import (
+    check_configuration,
+    check_rollout_binding,
+    enabled_policy,
+    price_for,
+)
 from apps.audit.services import record_phase1_event
 from apps.core.telemetry import METRICS
 
@@ -37,15 +49,15 @@ def finish_failure(
         invocation.cost_minor = (
             invocation.cost_micros + MICROS_PER_CENTAVO - 1
         ) // MICROS_PER_CENTAVO
-    invocation.save(
-        update_fields=(
-            "status",
-            "reason_code",
-            "latency_ms",
-            "cost_micros",
-            "cost_minor",
-            "settled_at",
-        )
+    # Only provenance counters change. Do not ask Model.save() to validate
+    # an unrelated cached input-artifact descriptor under the decision fence.
+    AIInvocation.objects.filter(pk=invocation.pk).update(
+        status=invocation.status,
+        reason_code=invocation.reason_code,
+        latency_ms=invocation.latency_ms,
+        cost_micros=invocation.cost_micros,
+        cost_minor=invocation.cost_minor,
+        settled_at=invocation.settled_at,
     )
     if reason == "provider_timeout":
         circuit, opened = AICircuit.objects.get_or_create(
@@ -91,8 +103,17 @@ def finish_success(
     )
     if invocation.status != "reserved":
         return
+    try:
+        enabled_policy(Purpose(invocation.purpose))
+        check_configuration(invocation.configuration, invocation.clinic_id)
+        check_rollout_binding(
+            clinic_id=invocation.clinic_id, approval_id=invocation.rollout_approval_id
+        )
+    except GatewayRefusedError as error:
+        finish_failure(invocation, reason=error.reason, latency_ms=latency_ms)
+        return
     source = invocation.inputs_ref
-    artifact = AIArtifact.objects.create(
+    artifact = pending_rows(AIArtifact).create(
         organization_id=invocation.organization_id,
         clinic_id=invocation.clinic_id,
         user_id=invocation.user_id,
@@ -133,12 +154,13 @@ def finish_success(
             "settled_at",
         )
     )
+    artifact_id = artifact.pk
     if project is not None:
         project()
     record_phase1_event(
         "ai.artifact.created",
         clinic_id=invocation.clinic_id,
-        affected_record_id=artifact.pk,
+        affected_record_id=artifact_id,
     )
     record_phase1_event(
         "ai.invocation.succeeded",

@@ -1,29 +1,41 @@
+from unittest.mock import Mock
+
 import pytest
 import sentry_sdk
 from apps.core import views
 from config.celery import app as celery_app
 from django.conf import settings
+from django.db import connections
 from django.test import Client
 
 
-def test_healthz_reports_liveness_without_database_access(client: Client) -> None:
-    # Given: no django_db marker, so pytest-django blocks every database query
+def test_healthz_reports_liveness_without_database_access(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A preceding rollback-only DB test can leave an idle wrapper behind.
+    idle = Mock(spec_set=["close"])
+    default = connections["default"]
+    default.close()
+    monkeypatch.setattr(default, "connection", idle)
+    client: Client = request.getfixturevalue("no_db_client")
+
     # When: the liveness endpoint is requested
     # Then: it answers 200 without touching the database
     response = client.get("/healthz")
 
+    idle.close.assert_called_once_with()
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
 def test_readyz_reports_ready_when_the_database_probe_succeeds(
-    client: Client, monkeypatch: pytest.MonkeyPatch
+    no_db_client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Given: the bounded production readiness contract succeeds
     monkeypatch.setattr(views, "probe_database_ready", lambda: True)
 
     # When: the readiness endpoint is requested
-    response = client.get("/readyz")
+    response = no_db_client.get("/readyz")
 
     # Then: it reports ready
     assert response.status_code == 200
@@ -31,23 +43,23 @@ def test_readyz_reports_ready_when_the_database_probe_succeeds(
 
 
 def test_readyz_reports_unavailable_when_the_database_probe_fails(
-    client: Client, monkeypatch: pytest.MonkeyPatch
+    no_db_client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Given: the bounded production readiness contract rejects its dependency
     monkeypatch.setattr(views, "probe_database_ready", lambda: False)
 
     # When: the readiness endpoint is requested
-    response = client.get("/readyz")
+    response = no_db_client.get("/readyz")
 
     # Then: it reports unavailable with a 503 while liveness semantics stay separate
     assert response.status_code == 503
     assert response.json() == {"status": "unavailable"}
 
 
-def test_index_renders_the_public_website(client: Client) -> None:
+def test_index_renders_the_public_website(no_db_client: Client) -> None:
     # Given: the landing route, which todo 70 gave to the product website
     # When: the index page is requested anonymously
-    response = client.get("/")
+    response = no_db_client.get("/")
     content = response.content.decode()
 
     # Then: the accessible, script-free website shell is rendered
@@ -58,8 +70,8 @@ def test_index_renders_the_public_website(client: Client) -> None:
     assert 'class="skip-link"' in content
 
 
-def test_authentication_screens_keep_the_htmx_base_shell(client: Client) -> None:
-    content = client.get("/auth/login/").content.decode()
+def test_authentication_screens_keep_the_htmx_base_shell(no_db_client: Client) -> None:
+    content = no_db_client.get("/auth/login/").content.decode()
 
     assert "htmx.min.js" in content
     assert '<main id="main-content"' in content
@@ -90,7 +102,7 @@ def test_sentry_stays_dormant_without_a_dsn() -> None:
     assert not sentry_sdk.is_initialized()
 
 
-def test_celery_app_registers_only_the_integration_task() -> None:
+def test_celery_app_registers_only_delivered_project_tasks() -> None:
     # Given: the celery application behind the integration job boundary
     # When: the delivered task modules are imported and tasks are inspected
     # Registration is deferred until each shared task module is imported.
@@ -98,6 +110,7 @@ def test_celery_app_registers_only_the_integration_task() -> None:
     import apps.comms.tasks  # noqa: PLC0415
     import apps.ehr.tasks  # noqa: PLC0415
     import apps.interop.tasks  # noqa: PLC0415
+    import apps.prescription.tasks  # noqa: PLC0415
     import apps.retention.tasks  # noqa: PLC0415
     import apps.scheduling.tasks  # noqa: PLC0415
     import apps.scribe.tasks  # noqa: PLC0415
@@ -131,6 +144,12 @@ def test_celery_app_registers_only_the_integration_task() -> None:
         "comms.dispatch_due_reminders",
         "comms.execute_operation",
         "comms.recover_pending_operations",
+        "prescription.dispatch_signature",
     ]
     routed = celery_app.amqp.router.route({}, "apps.ai.tasks.execute")
     assert routed["queue"].name == "ai-batch"
+    assert celery_app.conf.task_routes["prescription.dispatch_signature"] == {
+        "queue": "clinic-integrations",
+    }
+    routed = celery_app.amqp.router.route({}, "prescription.dispatch_signature")
+    assert routed["queue"].name == "clinic-integrations"

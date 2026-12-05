@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import ctypes
 import os
-import signal
 import sys
 import time
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Never, Protocol
@@ -18,7 +15,7 @@ if TYPE_CHECKING:
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from ops.testing.f3_cli import supervisor_entry
-from ops.testing.f3_kill_domain import PathIdentity, move_process
+from ops.testing.f3_kill_domain import PathIdentity, kill_and_wait_empty, move_process
 from ops.testing.final_e2e_controller import CHILD_STAGES
 
 PR_SET_PDEATHSIG: Final = 1
@@ -48,6 +45,7 @@ class ChildIdentity:
     pid: int
     pgid: int
     start_ticks: int
+    domain: PathIdentity | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,8 +70,9 @@ class _ChildLaunch:
 
 def require_subreaper(prctl: _Prctl | None = None) -> None:
     """Set PR_SET_CHILD_SUBREAPER before the supervisor may fork."""
-    selected = _system_prctl if prctl is None else prctl
-    if selected(PR_SET_CHILD_SUBREAPER, 1) != 0:
+    if prctl is None:
+        _fail("real F3 subreaper requires the isolated launcher entry point")
+    if prctl(PR_SET_CHILD_SUBREAPER, 1) != 0:
         _fail("F3 subreaper activation failed")
     _SUBREAPER_STATE["active"] = True
 
@@ -145,13 +144,7 @@ def spawn_barrier_child(
         release_read,
         release_write,
     )
-    pid = os.fork()
-    if pid == 0:
-        try:
-            _child_pre_exec(launch)
-        except OSError:
-            os._exit(126)
-        os._exit(126)
+    pid = _birth_barrier(launch)
     os.close(ready_write)
     os.close(release_read)
     successful = False
@@ -159,7 +152,7 @@ def spawn_barrier_child(
         if os.read(ready_read, 1) != b"R":
             _fail("F3 child readiness barrier failed")
         move_process(domain, pid)
-        identity = ChildIdentity(pid, pid, _start_ticks(pid))
+        identity = ChildIdentity(pid, pid, _start_ticks(pid), domain)
         _record_barrier(record, identity, released=False)
         os.write(release_write, b"G")
         _record_barrier(record, identity, released=True)
@@ -169,7 +162,7 @@ def spawn_barrier_child(
         os.close(ready_read)
         os.close(release_write)
         if not successful:
-            _terminate_and_reap(pid, pid, TERM_GRACE_SECONDS)
+            _terminate_and_reap(pid, domain, TERM_GRACE_SECONDS)
 
 
 def wait_child(identity: ChildIdentity, seconds: float) -> ChildResult:
@@ -180,39 +173,42 @@ def wait_child(identity: ChildIdentity, seconds: float) -> ChildResult:
         if waited == identity.pid:
             return _status_result(status, timed_out=False)
         time.sleep(0.05)
-    status = _terminate_and_reap(identity.pid, identity.pgid, TERM_GRACE_SECONDS)
+    if identity.domain is None:
+        _fail("missing F3 teardown cgroup")
+    status = _terminate_and_reap(identity.pid, identity.domain, TERM_GRACE_SECONDS)
     result = _status_result(status, timed_out=True)
     return ChildResult(result.exit_code, result.signal_number, timed_out=True)
 
 
-def _child_pre_exec(launch: _ChildLaunch) -> Never:
-    if (
-        _system_prctl(PR_SET_PDEATHSIG, signal.SIGKILL) != 0
-        or os.getppid() != launch.parent_pid
-    ):
-        os._exit(125)
-    os.setsid()
-    os.close(launch.ready_read)
-    os.close(launch.release_write)
-    os.write(launch.ready_write, b"R")
-    os.close(launch.ready_write)
-    if os.read(launch.release_read, 1) != b"G" or os.getppid() != launch.parent_pid:
-        os._exit(125)
-    os.close(launch.release_read)
-    _execve(launch.argv, launch.environment)
+def _birth_barrier(launch: _ChildLaunch) -> int:
+    entry = Path(__file__).with_name("kill_domain_launcher.py")
+    argv = [
+        sys.executable,
+        "-I",
+        "-S",
+        "-B",
+        str(entry),
+        "--existing-f3-barrier",
+        str(launch.parent_pid),
+        str(launch.ready_write),
+        str(launch.release_read),
+        *launch.argv,
+    ]
+    return os.posix_spawn(
+        sys.executable,
+        argv,
+        launch.environment,
+        file_actions=[
+            (os.POSIX_SPAWN_DUP2, fd, fd)
+            for fd in (launch.ready_write, launch.release_read)
+        ],
+    )
 
 
-def _terminate_and_reap(pid: int, pgid: int, seconds: float) -> int:
-    with suppress(ProcessLookupError):
-        os.killpg(pgid, signal.SIGTERM)
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        waited, status = os.waitpid(pid, os.WNOHANG)
-        if waited == pid:
-            return status
-        time.sleep(0.05)
-    with suppress(ProcessLookupError):
-        os.killpg(pgid, signal.SIGKILL)
+def _terminate_and_reap(pid: int, domain: PathIdentity, seconds: float) -> int:
+    # Before migration the child is behind the now-closed release pipe; after
+    # migration it is inside the existing, authenticated private F3 domain.
+    kill_and_wait_empty(domain, seconds)
     _, status = os.waitpid(pid, 0)
     return status
 
@@ -254,26 +250,6 @@ def _record_barrier(
     record(identity, released)
 
 
-def _execve(argv: tuple[str, ...], environment: dict[str, str]) -> Never:
-    encoded_argv = tuple(os.fsencode(item) for item in argv)
-    encoded_environment = tuple(
-        os.fsencode(f"{key}={value}") for key, value in sorted(environment.items())
-    )
-    argv_array = (ctypes.c_char_p * (len(encoded_argv) + 1))(*encoded_argv, None)
-    env_array = (ctypes.c_char_p * (len(encoded_environment) + 1))(
-        *encoded_environment,
-        None,
-    )
-    library = ctypes.CDLL(None, use_errno=True)
-    library.execve(encoded_argv[0], argv_array, env_array)
-    os._exit(126)
-
-
-def _system_prctl(option: int, value: int) -> int:
-    library = ctypes.CDLL(None, use_errno=True)
-    return int(library.prctl(option, value, 0, 0, 0))
-
-
 def main(argv: list[str] | None = None) -> int:
     """Validate the outer form and fail closed without a complete F3 driver."""
     values = sys.argv[1:] if argv is None else argv
@@ -281,4 +257,18 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:]:
+        entry = Path(__file__).with_name("kill_domain_launcher.py")
+        argv = [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            str(entry),
+            "--f3-supervisor",
+            *sys.argv[1:],
+        ]
+        direct = os.posix_spawn(sys.executable, argv, os.environ)
+        _, status = os.waitpid(direct, 0)
+        raise SystemExit(os.waitstatus_to_exitcode(status))
     raise SystemExit(main())

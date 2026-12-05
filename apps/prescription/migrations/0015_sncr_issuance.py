@@ -11,6 +11,7 @@ from django.db.migrations.operations.base import Operation
 from apps.prescription.migrations._issuance_sql import SQL
 from apps.tenancy.fields import EncryptedJSONField
 from apps.tenancy.migration_operations import SeparateDatabaseAndState
+from apps.tenancy.migrations._resumable_schema import AtomicSchemaMigration
 
 CLASSES = [
     ("simple", "Simple prescription"),
@@ -33,10 +34,9 @@ class ProtectedSchema(SeparateDatabaseAndState):
     reversible = False
 
 
-class Migration(migrations.Migration):
+class Migration(AtomicSchemaMigration):
     """Keep historical signatures, ciphertexts and class guards unchanged."""
 
-    atomic = False
     dependencies: ClassVar = [
         ("prescription", "0014_independent_signature_verification"),
     ]

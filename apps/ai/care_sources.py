@@ -16,6 +16,13 @@ import rfc8785
 from apps.ai.action_contracts import ActionRefusedError, Refusal
 from apps.ai.action_payload import care_window, closed, identifier
 from apps.ai.care_models import CareProposal
+from apps.ai.contracts import GatewayRefusedError
+from apps.ai.effects import check_invocation
+from apps.ai.pending_choice import pending_choice_allows
+from apps.ai.pending_outputs import ai_pending_visible, key
+from apps.ai.pending_outputs import rows as pending_rows
+from apps.consent.services import ai_disclosure_status
+from apps.identity.current_context import CurrentActorError
 from apps.workflows.access import WorkflowAccessDeniedError
 from apps.workflows.care.access import version_scope
 from apps.workflows.care.models import CarePlan
@@ -25,6 +32,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from apps.ai.action_payload import JSON
+    from apps.ai.pending_outputs import PendingKey, RenderSelection, VisiblePending
 
 
 def instant_text(value: datetime) -> str:
@@ -32,11 +40,12 @@ def instant_text(value: datetime) -> str:
     return value.isoformat().replace("+00:00", "Z")
 
 
-def item_digest(item: CareProposal) -> str:
-    """Bind the item's identity, plan revision and exact proposed effect."""
+def checked_item_source(checked: VisiblePending[CareProposal]) -> dict[str, JSON]:
+    """Bind a checked item's identity, plan revision and exact proposed effect."""
+    item = checked.record
     if item.window_start is None or item.window_end is None:
         raise ActionRefusedError(Refusal.SOURCE)
-    return hashlib.sha256(
+    digest = hashlib.sha256(
         rfc8785.dumps(
             {
                 "id": str(item.pk),
@@ -50,6 +59,13 @@ def item_digest(item: CareProposal) -> str:
             }
         )
     ).hexdigest()
+    return {
+        "kind": "care_proposal",
+        "id": str(item.pk),
+        "version": 1,
+        "revision": item.revision,
+        "content_sha256": digest,
+    }
 
 
 def plan_source(plan: CarePlan) -> dict[str, JSON]:
@@ -63,15 +79,18 @@ def plan_source(plan: CarePlan) -> dict[str, JSON]:
     }
 
 
-def item_source(item: CareProposal) -> dict[str, JSON]:
-    """Cite the exact reviewed proposal row and its current revision."""
-    return {
-        "kind": "care_proposal",
-        "id": str(item.pk),
-        "version": 1,
-        "revision": item.revision,
-        "content_sha256": item_digest(item),
-    }
+def item_source(
+    selector: PendingKey[CareProposal], *, clinic_id: UUID
+) -> dict[str, JSON]:
+    """Action-time recheck, independent of the reviewer's earlier response."""
+
+    def source(batch: RenderSelection) -> dict[str, JSON]:
+        checked = batch.get(selector)
+        if checked is None:
+            raise ActionRefusedError(Refusal.SOURCE)
+        return checked_item_source(checked)
+
+    return ai_pending_visible((selector,), source, clinic_id=clinic_id)
 
 
 def plan_is_current(plan: CarePlan) -> bool:
@@ -87,7 +106,26 @@ def plan_is_current(plan: CarePlan) -> bool:
     return state == "finalized"
 
 
-def check_care_sources(*, data: dict[str, JSON], clinic_id: UUID) -> None:
+def care_choice_allows(plan: CarePlan, *, generated_at: datetime | None) -> bool:
+    """Bind both choices to the plan, even for a nonclinical staff projection."""
+    if not pending_choice_allows(
+        clinic_id=plan.clinic_id,
+        enrollment_id=plan.enrollment_id,
+        generated_at=generated_at,
+    ):
+        return False
+    try:
+        disclosure = ai_disclosure_status(
+            clinic_id=plan.clinic_id, encounter_id=plan.encounter_id
+        )
+    except CurrentActorError:
+        return False
+    # An absent visit attestation does not block the previously authorized
+    # administrative plan workflow. An explicit refusal on its own visit does.
+    return disclosure is None or (disclosure.informed and not disclosure.refused)
+
+
+def check_care_sources(*, data: dict[str, JSON], clinic_id: UUID) -> UUID:
     """Reload the plan and the proposal; any drift is a stale source."""
     subject = closed(data["subject"], {"kind", "id", "expected_state", "revision"})
     sources = data["source_versions"]
@@ -105,9 +143,11 @@ def check_care_sources(*, data: dict[str, JSON], clinic_id: UUID) -> None:
     plan = CarePlan.objects.filter(
         pk=identifier(subject["id"]), clinic_id=clinic_id
     ).first()
-    item = CareProposal.objects.filter(
-        pk=identifier(cited["care_proposal"]["id"]), clinic_id=clinic_id
-    ).first()
+    item = (
+        pending_rows(CareProposal)
+        .filter(pk=identifier(cited["care_proposal"]["id"]), clinic_id=clinic_id)
+        .first()
+    )
     if (
         plan is None
         or item is None
@@ -125,8 +165,14 @@ def check_care_sources(*, data: dict[str, JSON], clinic_id: UUID) -> None:
         or item.plan_revision != plan.revision
         or item.state != "pending"
         or item.audience != "administrative"
-        or cited["care_proposal"] != item_source(item)
+        or not care_choice_allows(plan, generated_at=item.created_at)
+        or cited["care_proposal"] != item_source(key(item), clinic_id=clinic_id)
         or care_window(data["parameters"])
         != (item.kind, item.window_start, item.window_end)
     ):
         raise ActionRefusedError(Refusal.SOURCE)
+    try:
+        check_invocation(clinic_id=clinic_id, invocation_id=item.invocation_id)
+    except GatewayRefusedError:
+        raise ActionRefusedError(Refusal.SOURCE) from None
+    return item.invocation_id

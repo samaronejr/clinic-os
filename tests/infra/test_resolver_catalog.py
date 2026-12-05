@@ -91,6 +91,8 @@ RESOLVER_TABLE_GRANTS: Final = {
     ("comms_appointmentreminder", "SELECT"),
     ("comms_integrationoperation", "INSERT"),
     ("comms_integrationoperation", "SELECT"),
+    ("comms_providermacsecret", "INSERT"),
+    ("comms_providermacsecret", "SELECT"),
     ("consent_consentacceptance", "SELECT"),
     ("consent_consentrevocation", "SELECT"),
     ("consent_consenttext", "SELECT"),
@@ -205,10 +207,15 @@ RESOLVER_TABLE_GRANTS: Final = {
     *inventory_catalog.TABLE_GRANTS,
 }
 RESOLVER_COLUMN_GRANTS: Final = {
+    ("ai_aiinvocation", "effect_xid", "UPDATE"),
+    ("ai_actionproposal", "source_xid", "UPDATE"),
     *analytics_catalog.COLUMN_GRANTS,
     *subscriptions_catalog.COLUMN_GRANTS,
     ("ai_evaluationrun", "status", "UPDATE"),
     ("ai_evaluationrun", "finished_at", "UPDATE"),
+    ("ai_evaluationrun", "sample_results", "UPDATE"),
+    ("ai_evaluationrun", "automatic_failures", "UPDATE"),
+    ("ai_evaluationrun", "scored_at", "UPDATE"),
     *retention_catalog.COLUMN_GRANTS,
     *portal_catalog.COLUMN_GRANTS,
     ("ai_extractioncandidate", "status", "UPDATE"),
@@ -246,7 +253,14 @@ RESOLVER_COLUMN_GRANTS: Final = {
     ("intake_patientsession", "acting_for_enrollment_id", "UPDATE"),
     ("intake_patientsession", "delegate_grant_id", "UPDATE"),
     ("billing_invoice", "state", "UPDATE"),
+    ("comms_inboundevent", "delivery_state", "SELECT"),
+    ("comms_provideraccount", "id", "SELECT"),
+    ("comms_inboundevent", "operation_id", "SELECT"),
+    ("comms_integrationoperation", "attempt_sequence", "UPDATE"),
     ("comms_integrationoperation", "last_error", "UPDATE"),
+    ("comms_integrationoperation", "provider_reference", "UPDATE"),
+    ("comms_integrationoperation", "send_permit", "UPDATE"),
+    ("comms_integrationoperation", "send_permit_claim", "UPDATE"),
     ("comms_integrationoperation", "status", "UPDATE"),
     ("comms_integrationoperation", "updated_at", "UPDATE"),
     ("identity_user", "id", "SELECT"),
@@ -350,6 +364,17 @@ POSTURE_OVERRIDES: Final = {
     "scribe_citation_allowed": ("v", False, ["clinic_resolver"]),
     "scribe_draft_guard": ("v", False, ["clinic_resolver"]),
     "ai_staff": ("v", True, ["clinic_app", "clinic_owner", "clinic_resolver"]),
+    "ai_guide_consent": ("v", True, ["clinic_app", "clinic_resolver"]),
+    "ai_archive_current": ("s", True, ["clinic_app", "clinic_resolver"]),
+    "ai_pending_refusal": ("s", True, ["clinic_app", "clinic_resolver"]),
+    "ai_pending_choice": ("s", False, ["clinic_resolver"]),
+    "ai_pending_subject": ("s", False, ["clinic_resolver"]),
+    "ai_pending_visible": (
+        "s",
+        True,
+        ["clinic_agent", "clinic_app", "clinic_resolver"],
+    ),
+    "insurance_guide_read_scope": ("v", True, ["clinic_app", "clinic_resolver"]),
     "ai_revenue_ancestry": (
         "v",
         True,
@@ -404,8 +429,35 @@ POSTURE_OVERRIDES: Final = {
         ["clinic_app", "clinic_owner", "clinic_resolver"],
     ),
     "ai_eval_finalize": ("v", True, ["clinic_app", "clinic_owner", "clinic_resolver"]),
+    "ai_eval_store": ("v", True, ["clinic_app", "clinic_owner", "clinic_resolver"]),
     "ai_eval_model_gate": ("v", False, ["clinic_resolver"]),
     "ai_eval_record_guard": ("v", False, ["clinic_resolver"]),
+    "ai_rollout_authority": ("s", False, ["clinic_resolver"]),
+    "ai_rollout_status": ("s", False, ["clinic_resolver"]),
+    "ai_rollout_status_for": (
+        "s",
+        True,
+        ["clinic_app", "clinic_owner", "clinic_resolver"],
+    ),
+    "ai_rollout_bound": ("s", True, ["clinic_app", "clinic_owner", "clinic_resolver"]),
+    "ai_rollout_admission": (
+        "s",
+        True,
+        ["clinic_app", "clinic_owner", "clinic_resolver"],
+    ),
+    "ai_rollout_agent_allowed": (
+        "s",
+        True,
+        ["clinic_agent", "clinic_app", "clinic_resolver"],
+    ),
+    "ai_rollout_guard": ("v", False, ["clinic_resolver"]),
+    "ai_evaluation_rollout_guard": ("v", False, ["clinic_resolver"]),
+    "ai_effect_source": ("v", True, ["clinic_app", "clinic_resolver"]),
+    "ai_effect_allowed": ("v", False, ["clinic_resolver"]),
+    "ai_effect_current": ("v", False, ["clinic_resolver"]),
+    "ai_authorize_effect": ("v", True, ["clinic_app", "clinic_resolver"]),
+    "ai_authorize_retained_proposal": ("v", True, ["clinic_app", "clinic_resolver"]),
+    "ai_retained_proposal_guard": ("v", False, ["clinic_resolver"]),
     "delegate_now": ("s", False, ["clinic_resolver"]),
     "patient_identity": ("s", False, ["clinic_resolver"]),
     "delegate_staff": ("v", True, ["clinic_app", "clinic_owner", "clinic_resolver"]),
@@ -457,6 +509,12 @@ POSTURE_OVERRIDES: Final = {
     "billing_revision_snapshot": ("v", False, ["clinic_resolver"]),
     "billing_settlement_guard": ("v", False, ["clinic_resolver"]),
     "billing_settlement_receipt": ("v", False, ["clinic_resolver"]),
+    "comms_adopt_late_reference": ("v", True, ["clinic_app", "clinic_resolver"]),
+    "comms_attempt_scope": ("s", False, ["clinic_lock", "clinic_resolver"]),
+    "comms_claim_send_permit": ("v", False, ["clinic_lock", "clinic_resolver"]),
+    "comms_close_unsent_attempt": ("v", False, ["clinic_lock", "clinic_resolver"]),
+    "comms_record_send_outcome": ("v", False, ["clinic_lock", "clinic_resolver"]),
+    "comms_reconcile_attempts": ("v", True, ["clinic_app", "clinic_resolver"]),
     "comms_schedule_reminders_v1": ("v", False, ["clinic_resolver"]),
     "configuration_guard": ("v", False, ["clinic_resolver"]),
     "consent_audit_scope": ("s", False, ["clinic_owner", "clinic_resolver"]),
@@ -507,6 +565,7 @@ POSTURE_OVERRIDES: Final = {
     "prescription_revocation_guard": ("v", False, ["clinic_resolver"]),
     "prescription_signature_callback_guard": ("v", False, ["clinic_resolver"]),
     "prescription_signature_guard": ("v", False, ["clinic_resolver"]),
+    "prescription_signature_sequence": ("v", False, ["clinic_resolver"]),
     "prescription_verify_allowance": ("v", True, ["clinic_app", "clinic_resolver"]),
     "prescription_verify_synthetic": ("s", False, ["clinic_resolver"]),
     "protected_tenant": ("s", False, ["clinic_owner", "clinic_resolver"]),
@@ -651,10 +710,47 @@ FUNCTION_SIGNATURES: Final = {
     ("ai_eval_verdict", "subject uuid"),
     ("ai_eval_activation_allowed", "candidate uuid, clinic uuid"),
     ("ai_eval_finalize", "clinic uuid, subject uuid"),
+    ("ai_eval_store", "clinic uuid, subject uuid, samples bytea, kek text"),
     ("ai_eval_model_gate", ""),
     ("ai_eval_record_guard", ""),
+    ("ai_rollout_authority", "subject uuid, requester uuid, approver uuid"),
+    ("ai_rollout_status", "subject uuid"),
+    ("ai_rollout_status_for", "clinic uuid, subject uuid"),
+    ("ai_rollout_bound", "subject uuid, clinic uuid, autonomy boolean"),
+    ("ai_rollout_admission", "candidate uuid, clinic uuid, autonomy boolean"),
+    ("ai_rollout_agent_allowed", "subject uuid"),
+    ("ai_rollout_guard", ""),
+    ("ai_evaluation_rollout_guard", ""),
+    ("ai_effect_source", "requested uuid, clinic uuid"),
+    ("ai_effect_allowed", "requested uuid, clinic uuid, observed jsonb"),
+    ("ai_effect_current", "requested uuid, clinic uuid"),
+    ("ai_authorize_retained_proposal", "requested uuid, clinic uuid, kek text"),
+    ("ai_retained_proposal_guard", ""),
+    (
+        "ai_authorize_effect",
+        "requested uuid, clinic uuid, receipt bytea, kek text",
+    ),
     ("ai_staff", "clinic uuid, purpose text, enrollment uuid"),
     ("ai_revenue_ancestry", "clinic uuid, kind text, requested uuid"),
+    ("insurance_guide_read_scope", "org uuid, clinic uuid"),
+    ("ai_archive_current", "requested uuid"),
+    ("ai_pending_choice", "relation_name text, requested uuid"),
+    ("ai_pending_visible", "relation_name text, requested uuid"),
+    (
+        "ai_pending_subject",
+        "org uuid, clinic uuid, enrolled uuid, visit uuid, pinned uuid, "
+        "issued timestamp with time zone, required boolean, scope_purpose text",
+    ),
+    (
+        "ai_pending_refusal",
+        "clinic uuid, requested uuid, purpose_name text, enrolled uuid, "
+        "visit uuid, appointment uuid, session_binding text, kek text",
+    ),
+    (
+        "ai_guide_consent",
+        "requested_clinic uuid, requested_guide uuid, requested_encounter uuid, "
+        "retained_input uuid, kek text",
+    ),
     ("ai_revenue_row", "clinic uuid, kind text, requested uuid"),
     ("ai_organization_policy", ""),
     ("ai_budget_usage", "requested_purpose text"),
@@ -766,6 +862,15 @@ FUNCTION_SIGNATURES: Final = {
         "requested_provider text, requested_reference text",
     ),
     ("comms_operation_scope", "requested_operation uuid"),
+    ("comms_adopt_late_reference", "reference text"),
+    ("comms_attempt_scope", "requested uuid, OUT status text, OUT account uuid"),
+    ("comms_claim_send_permit", "requested uuid"),
+    ("comms_close_unsent_attempt", "requested uuid, outcome text, reason text"),
+    (
+        "comms_record_send_outcome",
+        "requested uuid, outcome text, reference text, proof text",
+    ),
+    ("comms_reconcile_attempts", "requested_message uuid, requested_current uuid"),
     ("comms_operation_state_counts_v1", ""),
     ("comms_recover_pending_v1", ""),
     ("comms_schedule_reminders_v1", ""),
@@ -833,6 +938,7 @@ FUNCTION_SIGNATURES: Final = {
         "requested_provider text, requested_reference text",
     ),
     ("prescription_signature_guard", ""),
+    ("prescription_signature_sequence", ""),
     ("prescription_signature_scope", "requested_operation uuid"),
     (
         "prescription_verify",
@@ -933,8 +1039,32 @@ FUNCTION_RESULTS: Final = {
     ("ai_eval_verdict", "subject uuid"): "text",
     ("ai_eval_activation_allowed", "candidate uuid, clinic uuid"): "boolean",
     ("ai_eval_finalize", "clinic uuid, subject uuid"): "text",
+    ("ai_eval_store", "clinic uuid, subject uuid, samples bytea, kek text"): "void",
     ("ai_eval_model_gate", ""): "trigger",
     ("ai_eval_record_guard", ""): "trigger",
+    ("ai_rollout_authority", "subject uuid, requester uuid, approver uuid"): "text",
+    ("ai_rollout_status", "subject uuid"): "text",
+    ("ai_rollout_status_for", "clinic uuid, subject uuid"): "text",
+    ("ai_rollout_bound", "subject uuid, clinic uuid, autonomy boolean"): "boolean",
+    ("ai_rollout_admission", "candidate uuid, clinic uuid, autonomy boolean"): "uuid",
+    ("ai_rollout_agent_allowed", "subject uuid"): "boolean",
+    ("ai_rollout_guard", ""): "trigger",
+    ("ai_evaluation_rollout_guard", ""): "trigger",
+    (
+        "ai_effect_source",
+        "requested uuid, clinic uuid",
+    ): "TABLE(configuration_id uuid, purpose text, approval_id uuid)",
+    ("ai_effect_allowed", "requested uuid, clinic uuid, observed jsonb"): "boolean",
+    ("ai_effect_current", "requested uuid, clinic uuid"): "boolean",
+    (
+        "ai_authorize_retained_proposal",
+        "requested uuid, clinic uuid, kek text",
+    ): "boolean",
+    ("ai_retained_proposal_guard", ""): "trigger",
+    (
+        "ai_authorize_effect",
+        "requested uuid, clinic uuid, receipt bytea, kek text",
+    ): "boolean",
     **retention_catalog.RESULTS,
     **journal_catalog.RESULTS,
     **psp_catalog.RESULTS,
@@ -1003,6 +1133,25 @@ FUNCTION_RESULTS: Final = {
     ("scribe_draft_guard", ""): "trigger",
     ("ai_staff", "clinic uuid, purpose text, enrollment uuid"): "boolean",
     ("ai_revenue_ancestry", "clinic uuid, kind text, requested uuid"): "boolean",
+    ("insurance_guide_read_scope", "org uuid, clinic uuid"): "boolean",
+    ("ai_archive_current", "requested uuid"): "boolean",
+    ("ai_pending_choice", "relation_name text, requested uuid"): "boolean",
+    ("ai_pending_visible", "relation_name text, requested uuid"): "boolean",
+    (
+        "ai_pending_subject",
+        "org uuid, clinic uuid, enrolled uuid, visit uuid, pinned uuid, "
+        "issued timestamp with time zone, required boolean, scope_purpose text",
+    ): "boolean",
+    (
+        "ai_pending_refusal",
+        "clinic uuid, requested uuid, purpose_name text, enrolled uuid, "
+        "visit uuid, appointment uuid, session_binding text, kek text",
+    ): "boolean",
+    (
+        "ai_guide_consent",
+        "requested_clinic uuid, requested_guide uuid, requested_encounter uuid, "
+        "retained_input uuid, kek text",
+    ): "boolean",
     ("ai_revenue_row", "clinic uuid, kind text, requested uuid"): "boolean",
     ("ai_organization_policy", ""): "jsonb",
     ("ai_budget_usage", "requested_purpose text"): (
@@ -1182,6 +1331,21 @@ FUNCTION_RESULTS: Final = {
         "TABLE(status text, operation_count bigint, "
         "oldest_created_at timestamp with time zone)"
     ),
+    ("comms_adopt_late_reference", "reference text"): "uuid",
+    ("comms_attempt_scope", "requested uuid, OUT status text, OUT account uuid"): (
+        "record"
+    ),
+    ("comms_claim_send_permit", "requested uuid"): "text",
+    ("comms_close_unsent_attempt", "requested uuid, outcome text, reason text"): (
+        "boolean"
+    ),
+    (
+        "comms_record_send_outcome",
+        "requested uuid, outcome text, reference text, proof text",
+    ): "boolean",
+    ("comms_reconcile_attempts", "requested_message uuid, requested_current uuid"): (
+        "void"
+    ),
     ("comms_recover_pending_v1", ""): "SETOF uuid",
     ("comms_schedule_reminders_v1", ""): "trigger",
     ("configuration_guard", ""): "trigger",
@@ -1282,6 +1446,7 @@ FUNCTION_RESULTS: Final = {
         "actor_id uuid, provider text)"
     ),
     ("prescription_signature_guard", ""): "trigger",
+    ("prescription_signature_sequence", ""): "trigger",
     ("prescription_signature_scope", "requested_operation uuid"): (
         "TABLE(organization_id uuid, clinic_id uuid, actor_id uuid, provider text)"
     ),
@@ -1511,7 +1676,8 @@ def test_resolver_functions_have_exact_hardened_catalog_posture() -> None:
             name
             not in journal_catalog.INVOKERS
             | subscriptions_catalog.INVOKERS
-            | interop_catalog.INVOKERS,
+            | interop_catalog.INVOKERS
+            | {"insurance_guide_read_scope"},
             volatility,
             "u",
             [

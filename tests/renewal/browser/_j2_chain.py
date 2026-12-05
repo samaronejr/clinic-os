@@ -106,6 +106,20 @@ def clinical(case: Day, pages: dict[str, Page]) -> None:
             staff["organization"],
         )
         assert seeded["status"] == "seeded"
+        # Chart AI needs the visit's disclosure and the patient's own AI choice
+        # (current_ai_acceptance) before the brief is requested.
+        consented = _brief_command(
+            patch,
+            staff["dsn"],
+            "permission",
+            staff["organization"],
+            case.clinic,
+            administrator["id"],
+            staff["receptionist_id"],
+            staff["physician_a_id"],
+            str(case.facts["encounter_id"]),
+        )
+        assert consented == {"status": "consented"}
         _encounter(case, physician)
         _brief_post(
             physician,

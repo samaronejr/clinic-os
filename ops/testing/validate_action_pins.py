@@ -141,9 +141,17 @@ def _validate_job(name: str, block: list[str]) -> None:
         default=-1,
     )
     if first_consumer >= 0:
-        startup = joined.find("ops/testing/ci_postgres.sh up")
-        if startup < 0 or startup > first_consumer:
-            _fail(f"job {name} consumes PostgreSQL before claimed startup")
+        _fail(f"job {name} consumes PostgreSQL before claimed startup")
+    if name in {"test", "contracts", "worker-integration", "migration-upgrade"}:
+        expected_driver = f"python -m ops.testing.ci_hosted_gate {name} "
+        commands = [_field(step, "run") or "" for step in run_steps]
+        database_drivers = [
+            command
+            for command in commands
+            if expected_driver in command and " --database-lease " in command
+        ]
+        if len(database_drivers) != 1:
+            _fail(f"job {name} lacks one explicit claimed database driver")
 
 
 def _steps(block: list[str]) -> list[list[str]]:

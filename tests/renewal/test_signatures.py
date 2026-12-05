@@ -58,13 +58,14 @@ from apps.prescription.signing import (
     retry_dispatch,
     signature_status,
 )
+from apps.prescription.tasks import execute_signature
 from apps.tenancy.db import tenant_context
 from django.db import DatabaseError, connection, transaction
 from django.test import override_settings
 from psycopg.errors import CheckViolation
 
 from auth.stepup_test_support import verified_request
-from patient_service_support import runtime_role
+from otp_test_support import runtime_role
 from renewal.test_document_artifacts import ITEM, Scope, seed_rendered
 from renewal.test_encounters import physician_client
 
@@ -100,6 +101,21 @@ def _unavailable_provider(name: str) -> SyntheticSignatureProvider:
     raise SignatureProviderUnavailableError
 
 
+def run_signature_task(operation_id: UUID) -> None:
+    """Drive a committed operation through the real task in a non-broker test."""
+    with runtime_role():
+        execute_signature.apply(kwargs={"operation_id": str(operation_id)}, throw=True)
+
+
+def dispatch_prepared_document(graph: RbacGraph, document_id: UUID) -> None:
+    """Advance a document from the committed HTTP intent to provider acceptance."""
+    with runtime_role(), tenant_context(graph.physician, graph.organization_a):
+        operation = SignatureOperation.objects.get(
+            document_id=document_id, state="prepared"
+        )
+    run_signature_task(operation.pk)
+
+
 @dataclass
 class SigningSetup:
     graph: RbacGraph
@@ -109,17 +125,20 @@ class SigningSetup:
     request: HttpRequest
     provider: SyntheticSignatureProvider
 
-    def request_signature(self) -> SignatureOperation:
+    def enqueue_signature(self) -> SignatureOperation:
         with (
             runtime_role(),
             tenant_context(self.graph.physician, self.graph.organization_a),
         ):
-            operation = request_signature(
+            return request_signature(
                 request=self.request,
                 clinic_id=self.graph.clinic_a,
                 document_id=self.document.pk,
             )
-        # Dispatch runs on commit; the returned row reflects post-commit state.
+
+    def request_signature(self) -> SignatureOperation:
+        operation = self.enqueue_signature()
+        run_signature_task(operation.pk)
         return self.refresh(operation)
 
     def initiate(self) -> SignatureOperation:
@@ -441,7 +460,7 @@ def test_delayed_signature_requires_current_authorization(
 def test_stale_retry_requires_renewed_authorization(
     setup: SigningSetup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Re-dispatch after the deadline cannot turn expired authority into issuance."""
+    """A late broker task must not submit to the signer on expired authority."""
     graph = setup.graph
     operation = setup.initiate()
     setup.prepare(operation.pk)
@@ -450,13 +469,19 @@ def test_stale_retry_requires_renewed_authorization(
     _advance_clocks(monkeypatch, timedelta(minutes=10))
     with runtime_role(), tenant_context(graph.physician, graph.organization_a):
         retry_dispatch(clinic_id=graph.clinic_a, operation_id=operation.pk)
+    assert setup.refresh(operation).state == "prepared"
+
+    def unexpected_provider(name: str) -> SyntheticSignatureProvider:
+        pytest.fail("expired queued approval reached the provider boundary")
+
+    monkeypatch.setattr(signing, "signature_provider_for", unexpected_provider)
+    run_signature_task(operation.pk)
     operation = setup.refresh(operation)
-    assert operation.state == "signing"
-    headers, body = setup.callback(operation)
-    assert setup.receive(headers, body) == "applied"
-    operation = setup.refresh(operation)
-    assert operation.state == "failed"
-    assert operation.failure_reason == "authorization_expired"
+    assert (operation.state, operation.operation_id, operation.failure_reason) == (
+        "failed",
+        "",
+        "authorization_expired",
+    )
 
 
 def test_failed_physician_evidence_blocks_and_recovers(
@@ -627,6 +652,8 @@ def test_provider_timeout_rejection_and_unavailable_fail_closed(
     monkeypatch.setattr(signing, "signature_provider_for", _provider_for)
     recovered = setup.request_signature()
     assert recovered.state == "signing"
+    assert setup.initiate().pk == recovered.pk
+    assert setup.receive(*setup.callback(recovered, status="failed")) == "applied"
 
     monkeypatch.setattr(signing, "signature_provider_for", _unavailable_provider)
     stalled = setup.initiate()
@@ -674,9 +701,9 @@ def test_completed_output_is_immutable_and_original_bytes_survive_amendment(
             initiate_signature(clinic_id=graph.clinic_a, document_id=setup.document.pk)
 
 
-def test_abandon_recovers_live_operation(setup: SigningSetup) -> None:
+def test_abandon_recovers_only_known_predispatch_operation(setup: SigningSetup) -> None:
     graph = setup.graph
-    operation = setup.request_signature()
+    operation = setup.enqueue_signature()
     with (
         runtime_role(),
         tenant_context(graph.physician, graph.organization_a),
@@ -692,6 +719,13 @@ def test_abandon_recovers_live_operation(setup: SigningSetup) -> None:
     fresh = setup.request_signature()
     assert fresh.state == "signing"
     assert fresh.pk != operation.pk
+    with (
+        runtime_role(),
+        tenant_context(graph.physician, graph.organization_a),
+        pytest.raises(ClinicalConflictError),
+    ):
+        abandon_signature(clinic_id=graph.clinic_a, operation_id=fresh.pk)
+    assert setup.request_signature().pk == fresh.pk
 
 
 def test_non_issuer_and_cross_tenant_cannot_reach_operations(
@@ -813,6 +847,9 @@ def test_http_signing_flow_and_authenticated_callback(
             status_url = response.headers["Location"]
             page = client.get(status_url)
             assert page.status_code == 200
+            assert b'data-state="prepared"' in page.content
+            dispatch_prepared_document(rbac_graph, document.pk)
+            page = client.get(status_url)
             assert b'data-state="signing"' in page.content
         with (
             runtime_role(),
@@ -909,6 +946,7 @@ def test_http_failed_operation_recovers_through_rendered_controls(
             )
             assert response.status_code == 302
             status_url = response.headers["Location"]
+        dispatch_prepared_document(rbac_graph, document.pk)
         with (
             runtime_role(),
             tenant_context(rbac_graph.physician, rbac_graph.organization_a),
@@ -957,6 +995,9 @@ def test_http_failed_operation_recovers_through_rendered_controls(
             assert restarted.headers["Location"] != status_url
             fresh_page = client.get(restarted.headers["Location"])
             assert fresh_page.status_code == 200
+            assert b'data-state="prepared"' in fresh_page.content
+            dispatch_prepared_document(rbac_graph, document.pk)
+            fresh_page = client.get(restarted.headers["Location"])
             assert b'data-state="signing"' in fresh_page.content
         with (
             runtime_role(),

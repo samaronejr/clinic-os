@@ -49,7 +49,7 @@ from renewal.browser._navigation import (
     expect_document,
     goto_settled,
     reload_settled,
-    track_realtime,
+    track_background_refreshes,
 )
 from renewal.browser._page_wait import evaluate_js, wait_for_js
 from renewal.browser._protected import kek as protected_kek
@@ -87,6 +87,7 @@ from renewal.browser.test_document_verification import (
     SYNTHETIC_SECRET,
     _document_row,
     _operation_row,
+    drive_signature,
 )
 from renewal.browser.test_document_verification import _worker as delivery_worker
 from renewal.browser.test_encounter import press, press_in_view
@@ -345,11 +346,11 @@ def watch(case: Day, persona: str, page: Page) -> Page:
     """Record page errors and console errors for one persona's page.
 
     The page's realtime refreshes are quieted around every helper navigation
-    (``track_realtime``): a refresh cut off by the persona's own navigation is
+    (``track_background_refreshes``): a refresh cut off by its own navigation is
     logged by Firefox (htmx:sendAbort) and WebKit (htmx:sendError) as an error.
     """
     errors = case.errors.setdefault(persona, [])
-    track_realtime(page)
+    track_background_refreshes(page)
     page.set_default_timeout(TIMEOUT_MS)
     watch_page_errors(page, errors)
     page.on(
@@ -971,6 +972,7 @@ def sign_document(case: Day, physician: Page, anonymous: Page) -> str:
         signature_recovers(case, physician, review_url, document)
     else:
         press_stepped(physician, case.staff, "sign_document")
+        assert drive_signature(physician, case.staff, document) == "signing"
     signing_url = physician.url
     expect(physician.locator("[data-state]")).to_have_attribute("data-state", "signing")
     provider_signs(physician, case, document)
@@ -1006,7 +1008,10 @@ def signature_recovers(
         answer_challenge(physician, case.staff)
         results = concurrent_sign(physician, review_url)
     assert [status for status, _ in results] == [302, 302], results
-    assert operations(case.staff, document) == [("signing", "")]
+    assert operations(case.staff, document) == [("prepared", "")]
+    status_url = f"{case.base}{results[0][1]}"
+    goto_settled(physician, status_url)
+    assert drive_signature(physician, case.staff, document) == "signing"
     headers, body = failed_callback(case.staff, document)
     response = physician.request.post(
         f"{case.base}{CALLBACK_PATH}",
@@ -1018,6 +1023,7 @@ def signature_recovers(
     expect(physician.locator("[data-state]")).to_have_attribute("data-state", "failed")
     capture(case, physician, "signature-provider-failed")
     press_stepped(physician, case.staff, "restart_signature")
+    assert drive_signature(physician, case.staff, document) == "signing"
     assert operations(case.staff, document) == [
         ("failed", "provider_reported"),
         ("signing", ""),

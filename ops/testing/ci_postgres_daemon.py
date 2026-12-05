@@ -12,6 +12,7 @@ from typing import Final, Never
 from ops.testing.ci_postgres_controller import write_record
 from ops.testing.ci_postgres_runtime import ci_database_lease, write_environment
 from ops.testing.ci_postgres_settings import TEST_DATABASE_SETTINGS
+from ops.testing.pidfd_preflight import require_pidfd_at_startup
 from ops.testing.tls_export import public_ca_export
 from ops.testing.tls_materializer import materializer_lease
 
@@ -23,6 +24,7 @@ stop_state = {"requested": False}
 
 def main() -> int:
     """Create claims before resources, attest readiness, and reverse-clean."""
+    require_pidfd_at_startup()
     if len(sys.argv) != ARGUMENT_COUNT:
         _fail("invalid daemon invocation")
     root = Path(sys.argv[1])

@@ -6,6 +6,12 @@ from ai import (
     test_agent_execution,
     test_agent_guards,
     test_agent_staff_authority,
+    test_chart_consent,
+    test_guide_consent,
+    test_guide_visibility,
+    test_pending_output_boundary,
+    test_pending_output_structure,
+    test_pending_reader_matrix,
     test_revenue_cycle,
     test_vote_attestation,
 )
@@ -19,6 +25,9 @@ from ai.extraction_oracles import CASES as EXTRACTION_CASES
 from ai.extraction_oracles import SQL_PROTOCOL_ORACLES as EXTRACTION_PROTOCOLS
 from ai.front_desk_oracles import CASES as FRONT_DESK_CASES
 from ai.front_desk_oracles import SQL_PROTOCOL_ORACLES as FRONT_DESK_PROTOCOLS
+from ai.retained_oracles import ASR_CASES
+from ai.retained_oracles import CASES as RETAINED_EFFECT_CASES
+from ai.retained_oracles import SQL_PROTOCOL_ORACLES as RETAINED_EFFECT_PROTOCOLS
 from analytics.sql_oracles import CASES as ANALYTICS_CASES
 from analytics.sql_oracles import SQL_PROTOCOL_ORACLES as ANALYTICS_PROTOCOLS
 from billing.fiscal_oracles import CASES as FISCAL_CASES
@@ -28,6 +37,9 @@ from billing.journal_oracles import SQL_PROTOCOL_ORACLES as BILLING_PROTOCOLS
 from billing.psp_oracles import CASES as PSP_CASES
 from billing.psp_oracles import SQL_PROTOCOL_ORACLES as PSP_PROTOCOLS
 from comms import test_portal_messages
+from comms.test_inbox import (
+    test_attempt_reconciliation_refuses_outsiders_and_ordered_messages,
+)
 from crm.sql_oracles import CASES as CRM_CASES
 from crm.sql_oracles import SQL_PROTOCOL_ORACLES as CRM_PROTOCOLS
 from ehr.test_note_grant_lifecycle import (
@@ -356,6 +368,7 @@ SCRIBE_PROTOCOL_ORACLES = {
         "test_finalize_without_full_coverage_requires_explicit_disposition",
         "test_database_coverage_change_is_a_recoverable_transcript_conflict",
         "test_native_coverage_storage_has_per_version_and_recording_bounds",
+        *ASR_CASES,
     ],
     "clinic_app.scribe_assigned": [
         "test_native_capture_authority_refuses_inactive_actor",
@@ -425,6 +438,24 @@ PROTOCOL_ORACLES = {
     **{name: list(cases) for name, cases in INTEROP_PROTOCOLS.items()},
     **PSP_PROTOCOLS,
     **ANALYTICS_PROTOCOLS,
+    "clinic_app.ai_guide_consent": [
+        "test_finance_guide_binding_is_one_bit_and_never_rebinds"
+    ],
+    "clinic_app.ai_archive_current": ["test_pending_output_reader_matrix"],
+    "clinic_app.ai_pending_choice": ["test_pending_output_reader_matrix"],
+    "clinic_app.ai_pending_subject": [
+        "test_attachment_refresh_does_not_offer_refused_pending_candidate"
+    ],
+    "clinic_app.ai_pending_visible": [
+        "test_model_derived_inventory_matches_restrictive_select_and_privileged_export",
+        "test_pending_output_reader_matrix",
+    ],
+    "clinic_app.ai_pending_refusal": [
+        "test_revocation_fences_queued_work_and_retained_output"
+    ],
+    "clinic_app.insurance_guide_read_scope": [
+        "test_guide_bit_requires_the_same_staff_scope_as_the_visible_guide"
+    ],
     "clinic_app.ai_revenue_ancestry": [
         *REVENUE_BOUND_ORACLES,
         "test_sql_refuses_revenue_policy_versions_without_publisher_finance_automation",
@@ -441,6 +472,7 @@ PROTOCOL_ORACLES = {
     **EVALUATION_PROTOCOLS,
     **CARE_PROTOCOLS,
     **FRONT_DESK_PROTOCOLS,
+    **RETAINED_EFFECT_PROTOCOLS,
     "clinic_app.reception_display": ["test_reception_display_device_contract"],
     **EHR_PROTOCOLS,
     **dict.fromkeys(
@@ -513,6 +545,24 @@ PROTOCOL_ORACLES = {
     **{name: list(DELEGATE_CASES) for name in DELEGATE_PROTOCOLS},
     **{name: sorted(DATA_REQUEST_CASES) for name in DATA_REQUEST_PROTOCOLS},
     **PORTAL_PROTOCOLS,
+    "clinic_app.comms_claim_send_permit": [
+        "test_send_permit_is_claimed_only_through_its_resolver"
+    ],
+    "clinic_app.comms_adopt_late_reference": [
+        "test_a_dead_claimant_leaves_its_send_in_flight_for_any_successor"
+    ],
+    "clinic_app.comms_attempt_scope": [
+        "test_a_close_racing_a_claim_leaves_no_stale_claim"
+    ],
+    "clinic_app.comms_close_unsent_attempt": [
+        "test_settled_attempts_cannot_be_rewritten"
+    ],
+    "clinic_app.comms_record_send_outcome": [
+        "test_a_claimed_send_is_written_only_by_its_claim"
+    ],
+    "clinic_app.comms_reconcile_attempts": [
+        "test_attempt_reconciliation_refuses_outsiders_and_ordered_messages"
+    ],
     **{name: sorted(PORTAL_MESSAGE_CASES) for name in PORTAL_MESSAGE_PROTOCOLS},
     "clinic_app.teleconsult_mode_transition_audit": [
         "test_sql_guards_allow_and_deny_all_staff_roles",
@@ -573,6 +623,11 @@ def assert_executable_protocol_oracles(observed: dict[str, list[str]]) -> None:
                 for names in ENTERPRISE_PROTOCOLS.values()
                 for name in names
             ),
+            (
+                callable(RETAINED_EFFECT_CASES[name])
+                for cases in RETAINED_EFFECT_PROTOCOLS.values()
+                for name in cases
+            ),
         )
     )
     assert all(
@@ -611,7 +666,14 @@ def assert_executable_protocol_oracles(observed: dict[str, list[str]]) -> None:
     assert callable(test_bundle_issuance_requires_the_owner_login_for_every_role)
     assert all(callable(case) for case in DELEGATE_CASES.values())
     assert all(callable(case) for case in DATA_REQUEST_CASES.values())
-    assert all(callable(case) for case in PORTAL_MESSAGE_CASES.values())
+    # Portal messages and the inbox reconciliation oracle (one statement: bound).
+    assert all(
+        callable(case)
+        for case in (
+            *PORTAL_MESSAGE_CASES.values(),
+            test_attempt_reconciliation_refuses_outsiders_and_ordered_messages,
+        )
+    )
     assert all(
         callable(PORTAL_CASES[name])
         for names in PORTAL_PROTOCOLS.values()
@@ -677,6 +739,24 @@ def assert_executable_protocol_oracles(observed: dict[str, list[str]]) -> None:
         test_concurrent_real_sql_mode_calls_keep_the_actual_winning_authority
     )
     for module, names in (
+        (test_pending_reader_matrix, PROTOCOL_ORACLES["clinic_app.ai_archive_current"]),
+        (test_pending_reader_matrix, PROTOCOL_ORACLES["clinic_app.ai_pending_choice"]),
+        (test_chart_consent, PROTOCOL_ORACLES["clinic_app.ai_pending_refusal"]),
+        (
+            test_pending_output_boundary,
+            PROTOCOL_ORACLES["clinic_app.ai_pending_subject"],
+        ),
+        (
+            test_pending_output_structure,
+            [
+                "test_model_derived_inventory_matches_restrictive_select_and_privileged_export"
+            ],
+        ),
+        (test_guide_consent, PROTOCOL_ORACLES["clinic_app.ai_guide_consent"]),
+        (
+            test_guide_visibility,
+            PROTOCOL_ORACLES["clinic_app.insurance_guide_read_scope"],
+        ),
         (test_revenue_cycle, PROTOCOL_ORACLES["clinic_app.ai_revenue_row"]),
         (test_revenue_cycle, PROTOCOL_ORACLES["clinic_app.ai_revenue_ancestry"]),
         (test_vote_attestation, VOTE_ORACLES),

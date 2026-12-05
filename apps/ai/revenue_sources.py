@@ -7,18 +7,29 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from apps.ai.action_contracts import ActionInputError
+from django.db import connection
+
+from apps.ai.action_contracts import ActionInputError, ActionRefusedError, Refusal
 from apps.ai.action_payload import JSON, closed, digest_text, identifier
-from apps.ai.contracts import GatewayAccessDeniedError, GatewayInputError
+from apps.ai.action_validation import database_time
+from apps.ai.contracts import GatewayAccessDeniedError, GatewayInputError, Purpose
+from apps.ai.effects import check_invocation
+from apps.ai.models import AIArtifact
+from apps.ai.pending_access import clinic_workflow
+from apps.ai.pending_outputs import decisions_visible, key
+from apps.ai.pending_outputs import rows as pending_rows
+from apps.ai.policy import enabled_policy
 from apps.ai.revenue_contracts import MAX_ROWS, RevenueFacts, decode, parse_model_input
 from apps.billing.errors import BillingAccessDeniedError
 from apps.billing.models import InvoiceTerms, JournalEntry, SettlementAllocation
 from apps.billing.security import book_write
-from apps.identity.current_context import CurrentActorError
+from apps.core.secrets import secret_store
+from apps.identity.current_context import CurrentActorError, current_actor_id
 from apps.insurance.access import authority, clinic_write, scoped
 from apps.insurance.errors import InsuranceDeniedError
 from apps.insurance.guides import stored_facts
 from apps.insurance.models import Glosa, Guide
+from apps.tenancy.envelope import KEK_SECRET_NAME
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -35,6 +46,73 @@ def require_finance(*, clinic_id: UUID) -> UUID:
         return authority(clinic_id=clinic_id, permission="tiss.manage")
     except InsuranceDeniedError:
         raise GatewayAccessDeniedError from None
+
+
+@clinic_workflow
+def retained_output(
+    *, clinic_id: UUID, output_id: UUID
+) -> tuple[AIArtifact, RevenueContext]:
+    """Resolve the requester's exact current output before admitting any proposal."""
+    require_finance(clinic_id=clinic_id)
+    output = (
+        pending_rows(AIArtifact)
+        .select_related("invocation")
+        .filter(
+            pk=output_id,
+            clinic_id=clinic_id,
+            user_id=current_actor_id(),
+            purpose=Purpose.REVENUE_CYCLE.value,
+            kind="output",
+            expires_at__gt=database_time(),
+            purged_at__isnull=True,
+        )
+        .first()
+    )
+    # The admitted source check can take audit/guide locks that a later
+    # refusal also needs. Acquire the choice fence after the initial lookup,
+    # but *before* admitting that source; the render batch reuses it.
+    if (
+        output is None
+        or output.invocation is None
+        or not decisions_visible((key(output),), clinic_id=clinic_id)
+    ):
+        raise GatewayAccessDeniedError
+    check_invocation(clinic_id=clinic_id, invocation_id=output.invocation.pk)
+    # The input may disappear under restrictive RLS between the output SELECT
+    # and source validation. Treat that as a scoped denial, not an ORM error.
+    source = (
+        pending_rows(AIArtifact)
+        .filter(
+            pk=output.invocation.inputs_ref_id,
+            clinic_id=clinic_id,
+            user_id=current_actor_id(),
+            kind="input",
+            purpose=Purpose.REVENUE_CYCLE.value,
+        )
+        .first()
+    )
+    if source is None:
+        raise GatewayAccessDeniedError
+    context = recheck_pending_context(
+        clinic_id=clinic_id, content=source.content, retained_input=source.pk
+    )
+    enabled_policy(Purpose.REVENUE_CYCLE)
+    return output, context
+
+
+def proposal_invocation(
+    *, clinic_id: UUID, data: dict[str, JSON], capability: str
+) -> UUID | None:
+    """Recheck retained provenance even when a proposal key already exists."""
+    if capability != "revenue_cycle":
+        return None
+    subject = closed(data["subject"], {"kind", "id", "expected_state", "revision"})
+    if subject["kind"] != "ai_artifact":
+        raise ActionRefusedError(Refusal.SOURCE)
+    output, _context = retained_output(
+        clinic_id=clinic_id, output_id=identifier(subject["id"])
+    )
+    return output.invocation_id
 
 
 def _digest(value: object) -> str:
@@ -119,6 +197,12 @@ def retrieve_context(*, clinic_id: UUID, guide_id: UUID) -> RevenueContext:
     Guide procedure facts were bound to the actual completed encounter by the
     insurance service/trigger; this reader never opens the chart or membership.
     """
+    return _guide_context(clinic_id=clinic_id, guide_id=guide_id, retained_input=None)
+
+
+def _guide_context(
+    *, clinic_id: UUID, guide_id: UUID, retained_input: UUID | None
+) -> RevenueContext:
     require_finance(clinic_id=clinic_id)
     try:
         with (
@@ -126,8 +210,21 @@ def retrieve_context(*, clinic_id: UUID, guide_id: UUID) -> RevenueContext:
             book_write(clinic_id=clinic_id, permission="charge.read") as book,
         ):
             guide = scoped(model=Guide, clinic_id=clinic_id, identifier=guide_id)
-            if Guide.objects.filter(clinic_id=clinic_id, predecessor=guide).exists():
-                raise GatewayAccessDeniedError
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT clinic_app.ai_guide_consent(%s,%s,%s,%s,%s)",
+                    [
+                        clinic_id,
+                        guide.pk,
+                        guide.encounter_id,
+                        retained_input,
+                        secret_store().get_secret(KEK_SECRET_NAME)
+                        if retained_input is not None
+                        else None,
+                    ],
+                )
+                if cursor.fetchone() != (True,):
+                    raise GatewayAccessDeniedError
             procedures: list[JSON] = [
                 {
                     "table": p.table,
@@ -270,8 +367,19 @@ def retrieve_context(*, clinic_id: UUID, guide_id: UUID) -> RevenueContext:
 
 def recheck_context(*, clinic_id: UUID, content: str) -> RevenueContext:
     """Invalidate changed sources, new returns/allocations or a superseding guide."""
+    return recheck_pending_context(
+        clinic_id=clinic_id, content=content, retained_input=None
+    )
+
+
+def recheck_pending_context(
+    *, clinic_id: UUID, content: str, retained_input: UUID | None
+) -> RevenueContext:
+    """Reject an AI output superseded by a later source or patient receipt."""
     expected = parse_context(content)
-    current = retrieve_context(clinic_id=clinic_id, guide_id=expected.guide_id)
+    current = _guide_context(
+        clinic_id=clinic_id, guide_id=expected.guide_id, retained_input=retained_input
+    )
     if current.encode() != expected.encode():
         raise GatewayAccessDeniedError
     return current

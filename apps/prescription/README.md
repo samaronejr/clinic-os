@@ -119,6 +119,39 @@ entry. Drafts confer no signing authority, patient release, signature,
 RNDS/SNCR exchange or live readiness. Later issuance must separately require the
 approved category contract and fresh physician/signer verification.
 
+`SignatureOperation` in `prepared` is the signing outbox. A request or retry
+publishes only its local UUID after commit to `prescription.dispatch_signature`
+on `clinic-integrations`. The late-acknowledged task resolves stored scope,
+rechecks the approved document and calls the provider outside the transaction.
+The session lock uses the direct `locks` alias, not the transaction pool.
+Like the shared integration outbox, redelivery must not repeat a provider
+effect whose local receipt might not have committed. Signing's `begin` is a
+create-or-lookup keyed by the immutable local operation UUID: if the provider
+already accepted it, the same call returns the durable reference without
+submitting new work. An adapter without this provider-side guarantee cannot
+use the signing dispatch contract; messaging without an authoritative lookup
+instead retains the in-progress operation for reconciliation.
+The status page can show `prepared` until the worker has bound a provider
+reference; a failed publish or transient failure leaves the same operation
+available for an explicit retry. `signing` is acceptance, not issuance.
+The worker commits `dispatch_started` before `begin`. Once that boundary is
+crossed, local abandonment, a malformed reply or lost authority cannot free
+a new signing key. Pre-upgrade prepared rows conservatively count as possibly
+dispatched. The ordinary sign command resumes the existing key; for
+`signed_unverified`, its worker verifies the retained bytes instead of signing
+again. An unavailable verifier is not a negative verification. A retained
+candidate keeps the document's signing key until its verification verdict is
+recorded: an expired, stale or revoked approval refuses release only after that
+verdict, never in place of it.
+Each operation carries a database-assigned per-document `attempt_sequence`;
+the highest names the document's current operation, never `created_at`. The
+partial unique index `prescription_signature_settled_unique` allows at most one
+unresolved or verified operation per document, so a completed document refuses
+every new signing request and a second verified signature cannot be stored.
+Prescription 0017 numbered existing operations once (failed rows first, then
+the document's single unfailed row); 0018 fails closed on a document that
+already holds two.
+
 ## Issuance command and recorded SNCR allocation
 
 `issue_prescription(*, clinic_id, document_id, command_id)` derives the current

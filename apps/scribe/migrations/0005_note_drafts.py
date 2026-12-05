@@ -10,12 +10,14 @@ from django.db import migrations, models
 import apps.tenancy.fields
 from apps.ai.migrations._state_batch import SchemaStateBatch
 from apps.scribe.migrations._draft_sql import SQL
+from apps.tenancy.migrations._resumable_schema import (
+    GuardedMigration,
+    TransactionScript,
+)
 
 
-class Migration(migrations.Migration):
+class Migration(GuardedMigration):
     """Protected append-only drafts; irreversible, rollback requires restore."""
-
-    atomic = False
 
     dependencies: ClassVar = [
         ("ai", "0002_agent_execution"),
@@ -298,8 +300,7 @@ class Migration(migrations.Migration):
     ]
     operations: ClassVar = [
         SchemaStateBatch(
-            database_operations=_schema_operations,
+            database_operations=[*_schema_operations, TransactionScript(SQL)],
             state_operations=_schema_operations,
         ),
-        migrations.RunSQL(SQL),
     ]

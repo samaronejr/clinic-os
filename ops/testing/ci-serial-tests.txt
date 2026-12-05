@@ -34,7 +34,11 @@ server-state tests/auth/test_totp_device_isolation.py::test_totp_rls_migration_r
 server-state tests/ehr/test_ehr_migrations.py::test_migrated_accented_soap_note_amends_and_finalizes
 server-state tests/ehr/test_longitudinal_posture.py::test_longitudinal_contract_failure_rolls_back_new_schema
 server-state tests/patients/test_intake_migrations.py::test_populated_protected_migration_runs_on_real_schema
+server-state tests/infra/test_protected_migration_resume.py
+server-state tests/infra/test_migration_atomic_execution.py
 server-state tests/patients/test_survivor_confirmation_migration.py::test_survivor_confirmation_reverse_reapply_restores_exact_catalog
+server-state tests/comms/test_send_permit_migration.py::test_permit_backfill_runs_on_the_real_pre_permit_schema
+server-state tests/analytics/test_migrations.py::test_unused_analytics_reverses_and_reapplies_with_original_grants
 # Todo 7's session fixture identity.test_service_principals.agent_password
 # commits ALTER ROLE clinic_agent PASSWORD to a per-session secret and restores
 # the old one at session end (pg_authid): a real clinic_agent login even where no
@@ -51,6 +55,9 @@ server-state tests/ai/test_agent_isolation.py
 # explicitly. Keep the parallel catalog counters and fingerprints unchanged.
 server-state tests/ai/security/test_agency.py
 server-state tests/ai/security/test_budget_attacks.py
+# F5-consent's pending agent reader imports test_agent_execution's autouse
+# machine_login, so its one test requests the same fixture.
+server-state tests/ai/test_pending_agent_reader.py
 server-state tests/identity/test_decision_support_probes.py::test_decision_adapters_compose_with_primary_nonstaff_census
 server-state tests/identity/test_scribe_census.py::test_real_nonstaff_census_observes_the_note_reader
 server-state tests/ai/test_extraction_authority.py::test_extraction_census_observes_every_delegated_permission_root
@@ -60,6 +67,9 @@ server-state tests/retention/test_principal_migrations.py
 server-state tests/renewal/test_action_operations.py::test_service_principal_cannot_run_a_queued_action
 # The guard's own positive probe commits a value-identical ALTER ROLE.
 server-state tests/infra/test_ci_pytest.py::test_guard_flags_a_value_preserving_cluster_global_write
+# Exercises deliberate cluster-global role/parameter ACL drift and its revoke.
+server-state tests/infra/test_role_family_posture.py
+server-state tests/infra/test_routine_policy.py
 # Unqualified maintenance also analyzes shared pg_database/pg_authid. It resets
 # n_mod_since_analyze and increments manual analyze_count, invalidating the
 # parallel phase's committed-write window even when automatic counters stay put.
@@ -102,6 +112,7 @@ server-state tests/scheduling/test_agenda_board.py::test_a_physician_sees_only_t
 server-state tests/scheduling/test_agenda_board.py::test_arrival_and_cancellation_post_body_selectors_from_the_list
 server-state tests/scheduling/test_agenda_board.py::test_every_view_renders_the_authorized_board_once_without_url_selectors
 server-state tests/scheduling/test_agenda_board.py::test_filters_are_kept_server_side_and_a_hidden_booking_still_occupies
+server-state tests/scheduling/test_agenda_board.py::test_full_agenda_board_query_budget
 server-state tests/scheduling/test_agenda_board.py::test_other_unit_capacity_is_busy_without_any_patient_detail
 server-state tests/scheduling/test_agenda_board.py::test_owner_reads_the_board_without_booking_or_lifecycle_hooks
 server-state tests/scheduling/test_agenda_board.py::test_saved_views_reopen_their_filters_and_archive

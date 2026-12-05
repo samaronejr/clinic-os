@@ -59,9 +59,7 @@ def test_final_and_ci_suite_selectors_are_distinct_closed_inputs() -> None:
     assert FINAL_SUITES.read_bytes() == (
         b"availability\npatient\nruntime-https\nscheduling\n"
     )
-    assert CI_SUITES.read_bytes() == (
-        b"availability\nclinical-inbox\npatient\nscheduling\n"
-    )
+    assert CI_SUITES.read_bytes() == b"availability\npatient\nscheduling\n"
 
     sources = [
         ("100644", "0" * 40, source_path)
@@ -232,7 +230,7 @@ def test_supervisor_sets_subreaper_before_any_fork_and_owns_reaping() -> None:
 
     assert calls == [(supervisor.PR_SET_CHILD_SUBREAPER, 1)]
     source = Path(supervisor.__file__).read_text(encoding="utf-8")
-    assert source.index("require_subreaper") < source.index("os.fork(")
+    assert source.index("require_subreaper") < source.index("os.posix_spawn(")
     assert "os.waitpid(" in source
     assert "PR_SET_PDEATHSIG" in source
     assert "start_new_session" not in source

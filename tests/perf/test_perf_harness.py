@@ -11,21 +11,20 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
-import multiprocessing
 import os
 import random
 import re
-import subprocess
 import sys
 import time
 from contextlib import nullcontext
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 from apps.core import telemetry
+from django.db import connection
 from ops.perf import dataset, fairness_runs, report, scenarios
 from ops.perf.latency_model import (
     ModelParams,
@@ -41,16 +40,15 @@ from ops.perf.profiles import (
     target_for,
 )
 from ops.perf.report import ReportError, ScenarioResult
-from ops.perf.run import SLOW_MARKERS, main, run_profile
+from ops.perf.run import SLOW_MARKERS, main
 from ops.perf.runtime import slow_queries
 from ops.perf.stats import StatsInputError, percentile, summarize
 from ops.perf.threads import WorkerResult
+from ops.testing.pidfd_command import Command, run_text
 
 from core.test_fairness import fairness_broker, metered_broker
-from perf_rig_support import UnconfinedProcess
-
-if TYPE_CHECKING:
-    from pytest_django.fixtures import SettingsWrapper
+from database_urls import database_url_for_name
+from kek_proof_client import complete_profile
 
 __all__ = ["fairness_broker", "metered_broker"]
 
@@ -364,15 +362,9 @@ def test_locust_file_defines_staff_tasks_and_a_correct_totp() -> None:
         "from ops.perf.locustfile import totp; "
         "print(totp(b'12345678901234567890'.hex(), 59))"
     )
-    done = subprocess.run(  # noqa: S603 - fixed argv
+    done = run_text(
         [sys.executable, "-c", probe],
-        cwd=ROOT,
-        # This library probe must not monkey-patch SSL loaded by coverage startup.
-        env={**os.environ, "LOCUST_SKIP_MONKEY_PATCH": "1"},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
+        Command(60, cwd=ROOT, env={**os.environ, "LOCUST_SKIP_MONKEY_PATCH": "1"}),
     )
     assert done.returncode == 0, (
         f"Locust import probe exited {done.returncode}\n"
@@ -450,30 +442,29 @@ def test_injected_slow_query_is_recorded_as_a_failed_target(
 
 
 @GATED
+@pytest.mark.release_real_broker
 @pytest.mark.django_db(transaction=True)
 def test_full_run_reports_every_scenario_and_fairness(
     synthetic_secret_backend: Path,
     metered_broker: str,
-    monkeypatch: pytest.MonkeyPatch,
-    settings: SettingsWrapper,
 ) -> None:
-    # Exercise real scenarios and load workers; cgroup placement has its own tests.
-    runner = import_module("ops.perf.run")
-    monkeypatch.setattr(runner, "ResourceRig", nullcontext)
-    monkeypatch.setattr(runner, "resource_snapshot", dict)
-    monkeypatch.setattr(fairness_runs, "resource_snapshot", dict)
-    monkeypatch.setattr(
-        multiprocessing.get_context("spawn"), "Process", UnconfinedProcess
+    # The fairness fixture owns its real broker; the workload sees only this
+    # test database and synthetic key directory, never a host manager socket.
+    withhold = os.environ.get("CPI_T84_WITHHOLD_MEASURED_COMMIT") == "1"
+    dbname = str(connection.settings_dict["NAME"])
+    result = complete_profile(
+        {
+            "migration": database_url_for_name(
+                os.environ["MIGRATION_DATABASE_URL"], dbname
+            ),
+            "application": database_url_for_name(
+                os.environ["APP_DATABASE_URL"], dbname
+            ),
+            "broker": metered_broker,
+            "secrets": str(synthetic_secret_backend),
+            "withhold": withhold,
+        }
     )
-    realtime_url = metered_broker.rsplit("/", 1)[0] + "/1"
-    monkeypatch.setenv("CELERY_BROKER_URL", metered_broker)
-    monkeypatch.setenv("REALTIME_REDIS_URL", realtime_url)
-    monkeypatch.setenv("REALTIME_ENABLED", "true")
-    settings.CELERY_BROKER_URL = metered_broker
-    settings.REALTIME_REDIS_URL = realtime_url
-    settings.REALTIME_ENABLED = True
-    profile = dataclasses.replace(TINY, bulk_import=True, samples=12)
-    result = run_profile(profile, seed=9, only=None, fairness_trials=1)
     ids = {item["id"] for item in result["scenarios"]}
     assert ids == {
         "patient_search_blind_index",
@@ -499,7 +490,11 @@ def test_full_run_reports_every_scenario_and_fairness(
     assert imported["import_source_rows"] == 10_000
     assert imported["import_batch_rows"] == 1
     assert imported["import_rows_written_so_far"] > 0
-    assert imported["work_completed_during_saves"] > 0
+    if withhold:
+        assert imported["import_rows_written_so_far"] == 1
+    assert imported["work_completed_during_saves"] > 0, (
+        "no real import commit in the measured save window"
+    )
     flood = next(
         item
         for item in result["fairness"]
@@ -520,10 +515,9 @@ def test_full_run_reports_every_scenario_and_fairness(
     assert result["environment"]["broker_memory"]["used_memory_peak_bytes"] > 0
     assert (
         result["commit"]["sha"]
-        == subprocess.run(  # noqa: S603 - fixed argv
-            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],  # noqa: S607
-            capture_output=True,
-            text=True,
+        == run_text(
+            ("/usr/bin/git", "-C", str(ROOT), "rev-parse", "HEAD"),
+            Command(10),
             check=True,
         ).stdout.strip()
     )

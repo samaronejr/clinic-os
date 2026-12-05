@@ -263,6 +263,8 @@ def test_route_table_maps_task_modules_to_queues() -> None:
         assert routes[pattern]["queue"] == queue
     routed = celery_app.amqp.router.route({}, "comms.execute_operation")
     assert routed["queue"].name == "clinic-integrations"
+    routed = celery_app.amqp.router.route({}, "prescription.dispatch_signature")
+    assert routed["queue"].name == "clinic-integrations"
     routed = celery_app.amqp.router.route({}, "apps.ai.tasks.draft")
     assert routed["queue"].name == "ai-batch"
     routed = celery_app.amqp.router.route({}, "apps.interop.tasks.commit_batch")
@@ -737,6 +739,7 @@ def test_deferral_log_volume_is_bounded_by_closed_labels(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_empty_bucket_refusals_skip_database_and_emit_every_metric(
     metered_broker: str,
     frozen_clock: dict[str, float],
@@ -774,6 +777,41 @@ def test_empty_bucket_refusals_skip_database_and_emit_every_metric(
 
 
 @GATED
+@pytest.mark.release_real_broker
+def test_negative_preflight_does_not_rewrite_a_fresh_bucket_expiry(
+    metered_broker: str,
+    frozen_clock: dict[str, float],
+) -> None:
+    client = fairness._client()
+    key = f"{fairness._BUCKET_KEY_PREFIX}:{uuid4()}:ai-batch"
+    now = frozen_clock["t"]
+    args = (now, fairness.MAX_QUOTA_PER_MINUTE / 60.0, "expiry-proof")
+    client.hset(key, mapping={"tokens": 0, "touched": now})
+    seeded = client.hgetall(key)
+    # Use one Redis command-time snapshot to exercise an exactly equal
+    # deadline without relying on real-world arrivals in one millisecond.
+    check = (
+        "local function credit()\n"
+        + fairness._CREDIT_POSSIBLE_LUA
+        + """
+end
+redis.call('PEXPIRE', KEYS[1], 5000)
+assert(credit() == 0)
+local ttl = redis.call('PTTL', KEYS[1])
+for _ = 1, 64 do assert(credit() == 0) end
+return {redis.REDIS_VERSION_NUM or 0, ttl}
+"""
+    )
+    before = client.info("commandstats").get("cmdstat_pexpire", {}).get("calls", 0)
+    version, ttl = client.eval(check, 1, key, *args)
+    assert 119000 < ttl <= 120000
+    writes = client.info("commandstats")["cmdstat_pexpire"]["calls"] - before
+    assert writes == (2 if version >= 0x070200 else 66)
+    assert client.hgetall(key) == seeded
+
+
+@GATED
+@pytest.mark.release_real_broker
 def test_negative_preflight_never_refuses_when_actual_quota_admits(
     metered_broker: str,
     frozen_clock: dict[str, float],
@@ -807,6 +845,7 @@ def test_negative_preflight_never_refuses_when_actual_quota_admits(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_exhausted_bucket_observes_published_quota_increase_immediately(
     rbac_graph: RbacGraph,
     metered_broker: str,
@@ -837,6 +876,7 @@ def test_exhausted_bucket_observes_published_quota_increase_immediately(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_credited_bucket_observes_published_quota_decrease_immediately(
     rbac_graph: RbacGraph,
     metered_broker: str,
@@ -870,6 +910,7 @@ def test_credited_bucket_observes_published_quota_decrease_immediately(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_possible_credit_uses_fresh_quota_on_every_admission(
     metered_broker: str,
     frozen_clock: dict[str, float],
@@ -931,6 +972,7 @@ def test_redis_loss_after_preflight_retains_quota_and_outage_ordering(
 
 
 @GATED
+@pytest.mark.release_real_broker
 @pytest.mark.parametrize("available", [False, True])
 def test_contended_decision_rechecks_credit_without_reusing_authority(
     metered_broker: str,
@@ -1004,6 +1046,7 @@ def test_contended_decision_rechecks_credit_without_reusing_authority(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_expired_decision_slot_requires_fresh_authority(
     metered_broker: str,
     frozen_clock: dict[str, float],
@@ -1038,6 +1081,7 @@ def test_expired_decision_slot_requires_fresh_authority(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_token_bucket_enforces_per_org_quota(
     rbac_graph: RbacGraph,
     metered_broker: str,
@@ -1084,6 +1128,7 @@ def test_token_bucket_enforces_per_org_quota(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_token_bucket_refills_at_quota_rate(
     rbac_graph: RbacGraph,
     metered_broker: str,
@@ -1121,6 +1166,7 @@ def test_token_bucket_refills_at_quota_rate(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_concurrent_acquires_never_exceed_quota(
     rbac_graph: RbacGraph,
     metered_broker: str,
@@ -1160,6 +1206,7 @@ def test_concurrent_acquires_never_exceed_quota(
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_malformed_stored_quota_fails_closed(
     metered_broker: str,
     frozen_clock: dict[str, float],

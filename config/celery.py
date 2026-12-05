@@ -11,19 +11,16 @@ isolated and fail-open, while ``ai-batch`` and ``bulk`` are metered by the
 per-organization token buckets in ``apps.core.fairness``. Routes match task
 name prefixes; autodiscovered tasks are named by module path, so the
 ``apps.<app>.tasks.*`` entries route each domain's future tasks, and the
-explicit ``comms.*`` names keep the existing outbox tasks on the unchanged
-``clinic-integrations`` queue.
+explicit outbox names keep those tasks on the unchanged ``clinic-integrations``
+queue.
 """
 
 import logging
 import logging.config
-import os
 
 from celery import Celery
 from celery.signals import setup_logging
 from kombu import Queue  # type: ignore[import-untyped]
-
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.dev")
 
 # Worker-side log formats never include the message: they only apply if
 # Celery ever configures logging itself, which the receiver below prevents.
@@ -46,6 +43,7 @@ app.conf.update(
     task_routes={
         # Existing comms outbox tasks keep their queue; never renamed.
         "comms.*": {"queue": "clinic-integrations"},
+        "prescription.dispatch_signature": {"queue": "clinic-integrations"},
         # Future domain tasks route by module path (autodiscovered name).
         "apps.ehr.tasks.*": {"queue": "clinical"},
         "apps.scheduling.tasks.*": {"queue": "clinical"},

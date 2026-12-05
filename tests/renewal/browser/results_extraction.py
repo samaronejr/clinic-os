@@ -15,6 +15,7 @@ from PIL import Image
 from playwright.sync_api import expect
 
 from ai.test_extraction import pdf_fixture
+from renewal.browser._fixture_secrets import lock_dsn
 from renewal.browser._navigation import expect_document, goto_settled
 from renewal.browser.a11y_support import check_page
 from renewal.browser.engines import full_page_screenshot
@@ -31,11 +32,12 @@ SENTINEL = "SINTETICO-EXTRACTION-INJECTION"
 
 
 def fixture(
-    staff: dict[str, str], action: str, *, job_id: str = ""
+    staff: dict[str, str], action: str, *, job_id: str = "", **extra: str
 ) -> dict[str, object]:
     environment = {
         **os.environ,
         "APP_DATABASE_URL": staff["dsn"],
+        "LOCKS_DATABASE_URL": lock_dsn(),
         "DJANGO_SETTINGS_MODULE": "config.settings.base",
         "CLINIC_DATA_MODE": "synthetic",
         "PYTHONPATH": ".:tests",
@@ -61,7 +63,7 @@ def fixture(
         ],
         input=json.dumps(
             {key: staff[key] for key in ("organization", "clinic_a", "physician_a_id")}
-            | {"action": action, "job_id": job_id, "sentinel": SENTINEL}
+            | {"action": action, "job_id": job_id, "sentinel": SENTINEL, **extra}
         ),
         env=environment,
         check=False,
@@ -121,6 +123,17 @@ def collect(page: Page, staff: dict[str, str]) -> str:
     return job_id
 
 
+def confirm_value(page: Page, candidate: Locator, *, unit: str | None) -> None:
+    """Enter the PDF unit in the native form; dates do not have a unit field."""
+    unit_input = candidate.locator('input[name="manual_unit"]')
+    if unit is None:
+        expect(unit_input).to_have_count(0)
+    else:
+        expect(unit_input).to_have_value("")
+        unit_input.fill(unit)
+    post(page, candidate.locator('button[value="confirmed"]'))
+
+
 def presentation(page: Page, base: str, root: Path, *, javascript: bool) -> None:
     for width in (1280, 375, 320):
         page.set_viewport_size({"width": width, "height": 900})
@@ -159,6 +172,14 @@ def test_document_extraction_five_values_unreadable_and_injection(
     staff = availability_staff
     fixture(staff, "configure")
     identity = seed_result_patient(staff, "2041-06-13" if javascript else "2041-06-12")
+    # Where an earlier flow of the run published AI-assistance terms,
+    # extraction needs this patient's acceptance of the current version.
+    fixture(
+        staff,
+        "accept-ai",
+        enrollment=identity["enrollment"],
+        inviter=staff["receptionist_id"],
+    )
     _sign_in_physician(renewal_page, renewal_base_url, staff)
     browser = renewal_page.context.browser
     assert browser is not None
@@ -190,8 +211,14 @@ def test_document_extraction_five_values_unreadable_and_injection(
         job = collect(page, staff)
         expect(page.locator(".extraction-candidate")).to_have_count(5)
         presentation(page, renewal_base_url, root, javascript=javascript)
-        for confirmed in range(1, 6):
-            post(page, page.locator('button[value="confirmed"]:enabled').first)
+        for confirmed, unit in enumerate(
+            ("mg/dL", "g/dL", "mmol/L", "mmol/L", None), start=1
+        ):
+            confirm_value(
+                page,
+                page.locator(".extraction-candidate").nth(confirmed - 1),
+                unit=unit,
+            )
             expect(
                 page.get_by_text(_("Imported and confirmed"), exact=False)
             ).to_have_count(confirmed)

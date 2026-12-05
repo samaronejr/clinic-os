@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Never
@@ -58,6 +59,7 @@ class CiDatabaseLease:
     owner_password: str
     postgres_password: str
     super_password: str
+    lock_password: str
     database_host: str = SOURCE_DATABASE_HOST
 
 
@@ -123,12 +125,16 @@ def ci_database_lease(
     )
     _reserve(ledger, spec)
     container_id = ""
+    volume_created = False
+    network_created = False
     try:
         label = f"clinic.phase1a.claim={claim_id}"
         run_docker_command(("volume", "create", "--label", label, pgdata))
+        volume_created = True
         run_docker_command(
             ("network", "create", "--driver", "bridge", "--label", label, network)
         )
+        network_created = True
         container_id = _create_container(project, claim_id, service, environment)
         run_docker_command(("start", container_id))
         _wait(container_id)
@@ -144,13 +150,16 @@ def ci_database_lease(
             credentials.owner,
             credentials.postgres,
             credentials.runtime,
+            credentials.lock,
             database_host,
         )
     finally:
         if container_id:
             _remove_container(container_id)
-        _remove("network", network)
-        _remove("volume", pgdata)
+        if network_created:
+            _remove("network", network)
+        if volume_created:
+            _remove("volume", pgdata)
         reconcile_same_boot(ledger)
 
 
@@ -159,7 +168,10 @@ def write_environment(path: Path, lease: CiDatabaseLease) -> None:
     values = {
         "APP_DATABASE_URL": database_url("clinic_app", lease.app_password, lease),
         "CLINIC_APP_PASSWORD": lease.app_password,
+        "CLINIC_LOCK_PASSWORD": lease.lock_password,
+        "LOCKS_DATABASE_URL": database_url("clinic_lock", lease.lock_password, lease),
         "CLINIC_OWNER_PASSWORD": lease.owner_password,
+        "CLINIC_POSTURE_PASSWORD": secrets.token_urlsafe(24),
         "CLINIC_SUPER_PASSWORD": lease.super_password,
         "MIGRATION_DATABASE_URL": database_url(
             "clinic_owner", lease.owner_password, lease

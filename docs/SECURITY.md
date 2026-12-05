@@ -7,7 +7,7 @@ are in [RUNBOOK.md](RUNBOOK.md); architectural context is in
 
 ## Database roles and posture
 
-The bootstrap creates five roles with distinct duties (including ADR-019's machine role):
+The bootstrap separates runtime, migration, administration, and inspection:
 
 | Role | Login | Superuser | `rolbypassrls` | Intended use |
 | --- | --- | --- | --- | --- |
@@ -16,6 +16,7 @@ The bootstrap creates five roles with distinct duties (including ADR-019's machi
 | `clinic_agent` | yes (no default password) | no | **no** | NOINHERIT machine role; no ownership, staff membership, default DML, audit or key-table reads |
 | `clinic_resolver` | no | no | yes | narrowly privileged owner of fixed resolver/auth `SECURITY DEFINER` functions |
 | `clinic_super` | yes | yes | no (superuser still bypasses RLS) | local/CI database administration and test setup only, never application runtime |
+| `clinic_posture` | yes (no default password) | no | no | independent catalog inspection; needs `CONNECT`, not a runtime role, database owner, or privileged monitoring role |
 
 `clinic_app` is `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`. It receives
 the minimum tenant-table DML needed by the foundation, cannot log in as
@@ -316,6 +317,195 @@ database trust boundary, not as proof against a superuser.
 
 ## Secrets, encryption, and telemetry
 
+- Django binds values on the server on the default, lock and machine
+  connections. PostgreSQL receives placeholder SQL even for an idle backend's
+  last statement. This does not enable named prepared statements or change
+  transaction pooling (ADR-018).
+- Run `make db-bootstrap` before deploying this configuration, run
+  `make db-posture`, and recycle existing server sessions (including the lock
+  pool). Role defaults take effect on **login**, not on `SET ROLE`. Repeat
+  bootstrap and posture when provisioning a `clinic_agent_*` machine login;
+  PostgreSQL does not inherit another role's configuration.
+- Posture follows every membership edge of the app, owner and machine logins,
+  including SET-only and ADMIN-only paths. It rejects reachable superusers,
+  `CREATEROLE`, `REPLICATION`, `BYPASSRLS`, backend signaling, server file/program and
+  monitoring roles, and delegated parameter `SET`/`ALTER SYSTEM`. The only
+  bypass exception is the migration owner's path to the NOLOGIN
+  `clinic_resolver`; the same resolver is forbidden from any runtime login.
+- Posture enumerates **every row of `pg_database`**, including templates and
+  databases with no app `CONNECT`. It authenticates the supplied runtime URL
+  as `clinic_app` first. On that same selected endpoint, preserving TLS options,
+  it then logs into **each** database as `clinic_posture` with the independent
+  `CLINIC_POSTURE_PASSWORD`. It verifies both role identities and database
+  name/OID. A missing credential, closed database, HBA rejection, denied
+  catalog read, or wrong identity fails the gate. Use a direct single-cluster
+  endpoint with database creation, role changes and ACL changes quiescent:
+  separate read-only transactions do not form an atomic cluster snapshot.
+- Every installed `pg_catalog` or extension-schema routine with an explicit
+  ACL withholding `PUBLIC EXECUTE` is restricted. Original PostgreSQL and
+  extension ACLs in `pg_init_privs` remain authoritative even if a new
+  `PUBLIC` grant would otherwise remove the routine from the inventory.
+  Actual extension member namespaces are included, not just `extnamespace`.
+  The gate checks effective access through the whole family, including the
+  **local** edge from the current database's owner to `pg_database_owner`.
+  Runtime reachability of that owner role **itself** is forbidden, even
+  without another grant. Database ownership and ownership of *any* namespace
+  by a runtime-reachable role are checked in every target. Schema ownership
+  is an independent forbidden DDL capability, not a PostgreSQL membership
+  edge. Only the migration login may reach its intended owners. The scanner
+  closes the primary runtime transaction and connection after capturing the
+  authenticated endpoint, target inventory, configuration and login family,
+  before opening the first inspector peer. The endpoint and identity checks
+  remain in effect. No native routine or extension member has an exception.
+- The application schema also hosts extensions: migration-owned application
+  routines there are **not** exempt as a class. Every non-extension member
+  in `clinic_app` is protected independently of extension placement, initial
+  ACL and current PUBLIC access. Intended public extension routines still use
+  the extension policy. Exceptions use the exact OID-derived `regprocedure`
+  and `pg_get_function_identity_arguments(oid)`, owner and PG16 definition
+  digest. `ops/db/routine-exceptions.tsv` separates maximum EXECUTE grantees
+  from maximum grant-option grantees (`-` grants no delegation). A bare grant
+  is not authority to delegate. No current exception permits a grant option.
+  Private definer/migration helpers do not become staff or machine exceptions.
+  Unknown executable overloads, widened ACLs, changed definitions, ambiguous
+  policy rows, or exposure to an unintended runtime root fail closed.
+- Ownership is an independent source of delegation. Revoking all ordinary
+  privileges from both the owner and `PUBLIC` does not remove the owner's
+  implicit grant options (PostgreSQL 16, §5.7). In every database, a runtime
+  login or *any* role in its membership closure must not own a database,
+  schema, relation (including tables and sequences), type or large object.
+  Any runtime-reachable routine owner, in **any** namespace, requires the
+  exact reviewed signature, identity arguments, owner and definition **and**
+  authorization for the effective delegation. There are no such approvals
+  in the current policy. Merely being an approved EXECUTE grantee never
+  authorizes ownership. The scanner reads catalogs, not object contents.
+- Each exception cites creation of the surviving object, last installation of
+  its signature, and last definition. Audit these by observing the local OID
+  and its full identity after **each committed migration** in a clean replay;
+  renames are not new creations. The purpose distinguishes runtime callers,
+  internal definers and administrative grants (including restore-only
+  `clinic_super` on the exact `tenant_decrypt` overload). Never learn approval
+  from the installation under inspection.
+- The module-isolated handoff test runs the preceding populated migration
+  rehearsal, closes its clone, keeps that lease idle during an independent
+  fresh control, and sends the real Make/uv/verifier through the original
+  15-second deadline on the same cluster. Trace only fixed stages, monotonic
+  durations, backend counts/state/waits/transaction age/blocking, and process
+  scheduling counters; never SQL, connection strings or input values.
+  Before spawning, save the inherited `SIGCHLD` disposition, install `SIG_DFL`
+  (including when the old setting appears to be default), and restore it on
+  exit. The caller owns the only writer of a private lifeline pipe. If that
+  writer closes, the launcher tears down the entire job. Admission, exit
+  status and empty-domain confirmation are bytes; the caller receives no
+  pidfd and never pins or signals a process. Losing a Python constructor
+  result does not transfer or discard cleanup authority. Missing, incomplete
+  or invalid status is not evidence of an empty tree.
+  A fresh single-birth thread arms its final wait before creation. A lost
+  spawn return is resolved only among that thread's own children in the
+  unchanged process group; it never drains pytest's children. Admission
+  failures revoke the writer and wake the owner before the wait. Close joins
+  that same reap even after a birth-publication or terminal-read fault.
+  On the **first** close, a one-shot synchronous exception in an owner-held
+  operation still revokes the writer, joins the existing wait, and releases
+  the owner's descriptors before the original exception propagates. The
+  force deadline is sampled after revocation. An ambiguous terminal read
+  is not replayed as proof of empty. Under exclusive `SIG_DFL` the birth
+  thread consumes the direct child's status; with inherited `SIG_IGN` the
+  kernel can auto-reap it. The common guarantee is **no waitable launcher
+  remains**, not that Python consumed a status in both modes.
+  **Not claimed:** a Python signal-handler exception delivered *between*
+  statements, permanently stuck kernel work, or simultaneous loss of both
+  cleanup owners. Close does not install a signal mask or swap signal
+  handlers. Owner loss still closes the lifeline.
+  Only a declared stoppable browser accepts `STOP`. Its isolated launcher
+  requires Linux 6.9+ and probes actual pidfd process-group signal support
+  before permitting application exec. A failure refuses by name: no numeric
+  signal or silent hard-stop fallback. Bubblewrap keeps TERM ignored; the
+  trusted application-side exec resets and unblocks it. A normal request
+  signals the pinned original group once, with an absolute grace capped by
+  the session deadline. Startup before the application's handler is installed
+  is not a guarantee of a handled TERM. Lifeline EOF, owner loss or deadline
+  forces the remaining owned family; force confirmation still has the separate
+  five-second recovery bound. The application and its workers can drain
+  before the monitor reports their status; monitor exit alone is not empty.
+  With delegated cgroup v2, glibc creates the workload directly in an
+  exclusively created cgroup (`POSIX_SPAWN_SETCGROUP`, `CLONE_INTO_CGROUP`).
+  `setsid()` changes a session, not this membership. The launcher writes
+  `cgroup.kill`, observes `populated 0`, and drains its own children through
+  `ECHILD`. Before admission its independent ancestor already holds the same
+  private directory and control FDs. On launcher SIGKILL or OOM that ancestor
+  completes the same teardown and reports **launcher lost**, not success.
+  When delegation is mandatory, its absence is a pre-admission error named
+  `no-delegated-cgroup-v2`. Portable operation explicitly reports that name
+  and reaps adopted descendants through authenticated child handles instead.
+  **Residual without delegation:** if the launcher itself is killed while
+  descendants remain, those descendants may survive. Owner death alone does
+  not have that residual. The local certification gates require delegation.
+  No signal, including signal 0, uses a numeric PID or PGID. Close the procfs
+  sampling window before releasing ownership; database observations do not
+  hold that window open. Observer teardown has a separate bounded budget,
+  not an extension of the 15-second Make deadline. The trace locates observed
+  waits, not the historical cause of an unmeasured stall.
+- The orphan regression driver, Make/process probes, pooling helpers and
+  bounded renewal commands use handle-bound deadlines as well. The KEK
+  static gate (`python -m ops.testing.kek_signal_audit`) derives its Python,
+  shell and Make source census from the paths the KEK lane's own commits
+  changed, the fixed range from the lane base to the reviewed lane tip, read
+  at the audited revision; a working-tree run adds pending changes, renames
+  and new, non-ignored files. Lanes merged later are outside this census. A
+  lane file renamed, moved or deleted after that tip fails the audit instead
+  of leaving the census silently.
+  It rejects numeric signal APIs, unresolved process signal methods and
+  implicit `subprocess` signalling, including the untimed communication-error
+  path. This is lint on exact Git blobs, not a proof of native confinement.
+  Native setup runs in a separate, non-importable executable. The test-facing
+  client exposes no native object. A protected pytest, renewal/CI or client
+  process arms the strict native guard before its protected entry point loads;
+  importing a neutral utility or an ordinary perf workload does not arm it.
+  The guard refuses first-party imports of `ctypes`, `_ctypes`, `cffi` and
+  `_cffi_backend`, and the enumerated `ctypes` resolution/data events. The
+  original refusal guard is separate. This is a **tripwire, not a sandbox**:
+  it does not mediate the cffi backend, already-resolved native callables,
+  built-in `os`/`signal` operations, or exec'd helpers. Real fork/spawn
+  shared-memory proofs run as fixed, contained workloads returning typed facts
+  only. They do not receive a native grant in their pytest owner.
+  The locked psycopg binary provider's optional system-library finder is
+  not a permission to load native code. In an owner started without any FFI
+  module, that exact dependency import receives a deny-only namespace: it
+  has no finder, cannot resolve a symbol, and is never entered in `sys.modules`.
+  Unrecognized dependency bytes do not receive it. Renewal's fixed serving-role
+  query runs separately, so provisioning imports no database driver into the
+  owner. No loader or symbol lookup is exempted from the audit hook.
+  The prior recommendation to require “pytest has no children” was wrong.
+  Prove the complete **owned** family is no longer live or waitable and
+  no unrelated child is reaped: pin its actual direct recovery ancestor, inner
+  supervisor, live members and cgroup generation, require hangup after teardown,
+  targeted `ECHILD`, protocol and independent writer EOF, and preserve the
+  live and held-zombie foreign sentinels. Under inherited auto-reap or a
+  competing waiter, this shows no longer waitable, not who reaped it.
+  This claim is about reviewed KEK code, trusted boot/CPython and a private
+  non-escaping delegated job. It does not claim containment of hostile same-UID
+  tests or native extensions, every process on the host, external service
+  leases, survival after simultaneous loss of both cleanup owners, or an
+  unconditional teardown deadline during a kernel stall.
+- Give the inspector `CONNECT` on restricted databases; do not grant runtime
+  logins extra access for the check. On a stock PG16 cluster even a superuser
+  cannot connect to `template0` while `datallowconn` is false. With an explicit
+  inspection credential, administrative bootstrap revokes `PUBLIC` access,
+  checks the owner and remaining `CONNECT` grants, then allows connections in
+  the same transaction. The read-only verifier never changes a database to
+  make itself pass. If site policy requires `template0` closed, coordinate an
+  operator-managed audit window and restore the setting afterwards; while it
+  is closed, this all-database attestation is unavailable. Keep the inspector's
+  credential out of application environments and repeat for each runtime/lock cluster.
+- The bootstrap disables parameter logging for sampled statements and errors.
+  PostgreSQL 16 allows any login to override `log_parameter_max_length_on_error`
+  in its own session. The second control is `log_error_verbosity=terse`,
+  which the runtime cannot change; it omits error detail and context from
+  stderr/syslog. `db-posture` rejects CSV and JSON destinations, which write
+  those fields independently of verbosity. This covers core statement,
+  duration, sampling and bind-error reporting, not an untrusted superuser,
+  extension, proxy logger, or SQL function explicitly logging its arguments.
 - Copy `.env.example` only as a schema for local variables. Replace every
   placeholder locally; never commit `.env`, database URLs, credentials,
   session keys, OTP seeds, tokens, patient identifiers, or clinical data.

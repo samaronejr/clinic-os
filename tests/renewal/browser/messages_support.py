@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import os
 import secrets
@@ -15,8 +14,9 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import psycopg
+from apps.comms.inbound_providers import sign
 
-from renewal.browser._fixture_secrets import FixtureSecret, worker_dsn
+from renewal.browser._fixture_secrets import FixtureSecret, lock_dsn, worker_dsn
 from renewal.browser._protected import encrypt
 
 if TYPE_CHECKING:
@@ -44,9 +44,9 @@ class Provider:
         return f"/comms/webhooks/whatsapp/{self.account}/"
 
     def headers(self, body: bytes) -> dict[str, str]:
-        digest = hmac.digest(bytes.fromhex(self.key), body, hashlib.sha256).hex()
+        signature = sign(secret=bytes.fromhex(self.key), body=body)
         return {
-            "X-Hub-Signature-256": FixtureSecret("sha256=" + digest),
+            "X-Hub-Signature-256": FixtureSecret(signature),
             "Content-Type": "application/json",
         }
 
@@ -117,7 +117,40 @@ def seed_provider(staff: dict[str, str]) -> Provider:
     secret = Path(os.environ["CLINIC_SECRET_DIR"]) / f"comms-inbox-{account.hex}.secret"
     secret.write_text(key, encoding="ascii")
     secret.chmod(0o600)
+    _provision_mac_secret(staff, account)
     return Provider(account, staff, key, row[0])
+
+
+def _provision_mac_secret(staff: dict[str, str], account: UUID) -> None:
+    """Copy the account's secret into the database as the owner CLI does.
+
+    Since comms.0019 the database verifies webhook MACs with its own copy of the
+    secret (provision_comms_mac_secrets), and an account without one is refused.
+    """
+    env = {
+        **os.environ,
+        "APP_DATABASE_URL": staff["dsn"],
+        "LOCKS_DATABASE_URL": lock_dsn(),
+        "DJANGO_SETTINGS_MODULE": "config.settings.base",
+        "CLINIC_DATA_MODE": "synthetic",
+        "PYTHONPATH": str(Path.cwd()) + os.pathsep + str(Path.cwd() / "tests"),
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import django, json; django.setup(); "
+            "from apps.comms.mac_secrets import provision_mac_secrets; "
+            "print(json.dumps([str(a) for a in provision_mac_secrets()[1]]))",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert str(account) not in json.loads(result.stdout.splitlines()[-1])
 
 
 def message_body(
@@ -254,6 +287,7 @@ def run_worker(
     env = {
         **os.environ,
         "APP_DATABASE_URL": worker_dsn(),
+        "LOCKS_DATABASE_URL": lock_dsn(),
         "DJANGO_SETTINGS_MODULE": "config.settings.base",
         "CLINIC_DATA_MODE": "synthetic",
         "PYTHONPATH": str(Path.cwd()) + os.pathsep + str(Path.cwd() / "tests"),
@@ -311,6 +345,7 @@ def grant_messages(
     env = {
         **os.environ,
         "APP_DATABASE_URL": worker_dsn(),
+        "LOCKS_DATABASE_URL": lock_dsn(),
         "DJANGO_SETTINGS_MODULE": "config.settings.base",
         "CLINIC_DATA_MODE": "synthetic",
         "REALTIME_ENABLED": "true",

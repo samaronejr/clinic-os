@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 from apps.ai.models import AIArtifact, AIInvocation
+from apps.ai.pending_outputs import key
 from apps.core.fairness import DEFER_COUNTDOWN_SECONDS
 from apps.core.integration import execute_operation
 from apps.ehr.models import ClinicalDocumentVersion, DraftEditState
@@ -18,9 +19,11 @@ from apps.scribe.draft_contracts import (
     DraftConflictError,
     ReviewInput,
 )
+from apps.scribe.gateway import ScribeSyntheticProvider
 from apps.scribe.models import (
     AIDraft,
     ChunkTranscription,
+    DraftActionProposal,
     DraftSectionSuggestion,
     ReviewDecision,
 )
@@ -46,7 +49,6 @@ from scribe.test_transcript_runtime import accepted, permit_asr
 
 if TYPE_CHECKING:
     from apps.ai.contracts import ProviderRequest, ProviderResult
-    from apps.scribe.gateway import ScribeSyntheticProvider
 
     from rbac_fixtures import RbacGraph
 
@@ -76,7 +78,7 @@ def accept(scope: DraftWorld, suggestion: DraftSectionSuggestion) -> ReviewDecis
         clinic_id=graph.clinic_a,
         version_id=scope.version,
         review=ReviewInput(
-            suggestion.pk, version.revision, uuid4(), "accepted", version.soap
+            key(suggestion).pk, version.revision, uuid4(), "accepted", version.soap
         ),
     )
 
@@ -112,16 +114,47 @@ def test_generation_and_three_clinician_decisions_never_finalize_automatically(
                 clinic_id=graph.clinic_a, version_id=scope.version
             ).rows
         )
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT base_content FROM clinic_app.scribe_aidraft WHERE id=%s",
-                [queued.pk],
-            )
-            ciphertext = bytes(cursor.fetchone()[0])
-            assert (
-                json.loads(reveal(purpose="scribe.draft.base", envelope=ciphertext))
-                == queued.base_content
-            )
+    # Verify committed ciphertext without reading a raw draft in the reviews'
+    # fenced transaction. The three decisions above still run together.
+    with (
+        runtime_role(),
+        tenant_context(graph.physician, graph.organization_a),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            "SELECT base_content FROM clinic_app.scribe_aidraft WHERE id=%s",
+            [queued.pk],
+        )
+        ciphertext = bytes(cursor.fetchone()[0])
+        assert (
+            json.loads(reveal(purpose="scribe.draft.base", envelope=ciphertext))
+            == queued.base_content
+        )
+
+
+def test_source_backed_action_suggestion_is_retained_for_review(
+    draft_world: DraftWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = ScribeSyntheticProvider.complete
+
+    def suggest(
+        self: ScribeSyntheticProvider, *, request: ProviderRequest
+    ) -> ProviderResult:
+        output = original(self, request=request)
+        data = json.loads(output.content)
+        source = data["suggestions"][0]
+        data["proposals"] = [
+            {"kind": "task", "text": source["text"], "citations": source["citations"]}
+        ]
+        return replace(output, content=json.dumps(data))
+
+    monkeypatch.setattr(ScribeSyntheticProvider, "complete", suggest)
+    draft = generate(draft_world)
+    graph = draft_world.graph
+    with runtime_role(), tenant_context(graph.physician, graph.organization_a):
+        proposal = DraftActionProposal.objects.get(draft_id=draft.pk)
+        assert proposal.kind == "task"
+        assert proposal.citations
 
 
 def test_late_result_keeps_manual_edits_and_requires_explicit_replacement(
@@ -258,6 +291,7 @@ def test_transcript_successor_marks_pending_suggestions_stale_without_note_mutat
         )
         panel = read_review(clinic_id=graph.clinic_a, version_id=scope.version)
         assert all(row.state == "stale" for row in panel.rows)
+    with runtime_role(), tenant_context(graph.physician, graph.organization_a):
         suggestion = DraftSectionSuggestion.objects.get(
             draft=queued, section="subjective"
         )
@@ -355,8 +389,6 @@ def test_decoded_provider_result_is_rejected_before_any_projection(
     encoding: str,
     attack: str,
 ) -> None:
-    from apps.scribe.gateway import ScribeSyntheticProvider  # noqa: PLC0415
-
     scope, graph = draft_world, draft_world.graph
     original = ScribeSyntheticProvider.complete
 

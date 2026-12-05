@@ -1018,6 +1018,16 @@ FIXED_MATRIX: Final[dict[str, EventContract]] = {
             "change_rejected",
         )
     },
+    **{
+        f"ai.rollout.{state}": ("tenant", "clinic-os-web", "ai.rollout", state)
+        for state in (
+            "shadow",
+            "reviewed_live",
+            "monitored_autonomy",
+            "invalidated",
+            "killed",
+        )
+    },
     "ai.model.approved": (
         "system",
         "clinic-os-ops",
@@ -2283,6 +2293,12 @@ FIXED_MATRIX: Final[dict[str, EventContract]] = {
     ),
     "comms.message.queued": ("tenant", "clinic-os-web", "comms.message", "queued"),
     "comms.message.retried": ("tenant", "clinic-os-web", "comms.message", "retried"),
+    "comms.message.reconciled": (
+        "tenant",
+        "clinic-os-web",
+        "comms.message",
+        "reconciled",
+    ),
     "comms.template.created": (
         "tenant",
         "clinic-os-web",

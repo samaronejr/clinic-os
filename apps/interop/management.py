@@ -19,6 +19,8 @@ import rfc8785
 from django.db import DatabaseError, connection, transaction
 from django.db.models.functions import Now
 
+from apps.ai import request_scope
+from apps.ai.pending_outputs import ai_pending_visible, sealed_part_key
 from apps.audit.services import record_phase1_event
 from apps.comms.models import IntegrationOperation
 from apps.identity.current_context import CurrentActorError, require_permission
@@ -42,6 +44,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from datetime import datetime
 
+    from apps.ai.pending_outputs import RenderSelection
     from apps.interop.webhooks import JsonValue
 
 __all__ = (
@@ -571,16 +574,38 @@ def download_export_part(
     ).first()
     if job is None or part > job.part_count:
         raise InteropAccessDeniedError
-    row = OrganizationExportPart.objects.filter(
-        organization_id=organization_id, export_id=job.pk, part=part
-    ).first()
-    if row is None or row.data is None:
+    if request_scope.current() is not None and job.pending_origins != []:
+        # Ready archive origins are immutable. A general download endpoint is
+        # not a pending-output review surface, even when consent is current.
+        raise InteropAccessDeniedError
+    selector = sealed_part_key(
+        OrganizationExportPart,
+        organization_id=organization_id,
+        export_id=job.pk,
+        part=part,
+    )
+    if selector is None:
         raise InteropAccessDeniedError
     record_phase1_event(
         "interop.organization_export.downloaded",
         clinic_id=job.clinic_id,
         affected_record_id=job.pk,
     )
-    return ExportPartDownload(
-        job.pk, part, job.part_count, bytes(row.data), row.sha256, job.archive_sha256
-    )
+
+    def project(batch: RenderSelection) -> ExportPartDownload:
+        checked = batch.get(selector)
+        if checked is None:
+            raise InteropAccessDeniedError
+        row = checked.record
+        if row.data is None:
+            raise InteropAccessDeniedError
+        return ExportPartDownload(
+            job.pk,
+            part,
+            job.part_count,
+            bytes(row.data),
+            row.sha256,
+            job.archive_sha256,
+        )
+
+    return ai_pending_visible((selector,), project)

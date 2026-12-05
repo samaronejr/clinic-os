@@ -8,11 +8,13 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
-from apps.ai.contracts import GatewayAccessDeniedError, Purpose
+from apps.ai.contracts import GatewayAccessDeniedError, Price, Purpose
 from apps.ai.controls import set_organization_policy
 from apps.ai.extraction import collect_extraction, review_extraction, start_extraction
 from apps.ai.extraction_views import extraction_view
 from apps.ai.models import ExtractionCandidateRecord, ExtractionJob
+from apps.ai.owner import ModelTerms
+from apps.ai.pending_outputs import key
 from apps.ai.policy import OrganizationPolicy
 from apps.core.integration import execute_operation
 from apps.identity.clinic_configuration import latest_configuration
@@ -26,7 +28,8 @@ from django.test import RequestFactory
 from django.urls import resolve, reverse
 from django.utils import timezone
 
-from ai.support import DEFAULT_BUDGET, model, seed
+from ai.retained_rollout_support import authorize_native
+from ai.support import DEFAULT_BUDGET, activate_reviewed_model, seed
 from ai.test_extraction import pdf_fixture
 from auth.stepup_test_support import verified_request
 from ehr.test_autosave import as_actor
@@ -45,13 +48,35 @@ def extracted_job(
     monkeypatch: pytest.MonkeyPatch,
     *,
     data: bytes | None = None,
+    content_type: str = "application/pdf",
     world: World | None = None,
 ) -> ExtractionJob:
+    enable_extraction(rbac_graph, monkeypatch)
+    return collect_enabled_job(
+        rbac_graph, data=data, content_type=content_type, world=world
+    )
+
+
+def enable_extraction(
+    rbac_graph: RbacGraph,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    recorded_scan: bool = False,
+) -> None:
+    """Finish genuine model evaluation before any test injects a dispatch fault."""
     gateway = seed(rbac_graph, monkeypatch)
-    model(
+    activate_reviewed_model(
         organization=rbac_graph.organization_a,
         clinic=rbac_graph.clinic_a,
-        purpose=Purpose.EXTRACTION,
+        terms=ModelTerms(
+            purpose=Purpose.EXTRACTION,
+            provider="recorded_fixture" if recorded_scan else "synthetic",
+            model_id="extraction-fixture-v1" if recorded_scan else "synthetic-v1",
+            region="br-synthetic",
+            retention_terms="synthetic-no-retention",
+            training_terms="synthetic-no-training",
+            price=Price(3, 5, 1, 7),
+        ),
     )
     with as_actor(rbac_graph, gateway.administrator):
         configuration = latest_configuration(rbac_graph.clinic_a)
@@ -66,6 +91,16 @@ def extracted_job(
                 purpose_budgets=((Purpose.EXTRACTION.value, 10_000_000),),
             ),
         )
+
+
+def collect_enabled_job(
+    rbac_graph: RbacGraph,
+    *,
+    data: bytes | None = None,
+    content_type: str = "application/pdf",
+    world: World | None = None,
+) -> ExtractionJob:
+    """Drive real admission, dispatch and collection on the already-approved model."""
     world = ordered(rbac_graph) if world is None else world
     with as_actor(rbac_graph, rbac_graph.physician):
         result = ingest_result(
@@ -73,6 +108,7 @@ def extracted_job(
             submission=replace(
                 submission(world),
                 data=pdf_fixture(rotation=90) if data is None else data,
+                content_type=content_type,
             ),
         )
         job = start_extraction(
@@ -123,19 +159,26 @@ def test_five_confirmations_import_exact_values_without_acknowledgment(
                 candidate_id=rows[0].pk,
                 decision="confirmed",
             )
-        for row in rows:
+        for row, manual_unit in zip(
+            rows, ("mg/dL", "g/dL", "mmol/L", "mmol/L", None), strict=True
+        ):
             identifier = review_extraction(
-                clinic_id=rbac_graph.clinic_a, candidate_id=row.pk, decision="confirmed"
+                clinic_id=rbac_graph.clinic_a,
+                candidate_id=key(row).pk,
+                decision="confirmed",
+                manual_unit=manual_unit,
             )
             assert identifier is not None
             assert (
                 review_extraction(
                     clinic_id=rbac_graph.clinic_a,
-                    candidate_id=row.pk,
+                    candidate_id=key(row).pk,
                     decision="confirmed",
+                    manual_unit=manual_unit,
                 )
                 == identifier
             )
+    with as_actor(rbac_graph, rbac_graph.physician):
         observations = list(
             ResultObservation.objects.filter(version_id=job.result_version_id).order_by(
                 "position"
@@ -144,6 +187,13 @@ def test_five_confirmations_import_exact_values_without_acknowledgment(
         assert len(observations) == 5
         assert observations[0].source["value"] == "123,40"
         assert observations[0].source["parsed_value"] == "123.40"
+        assert [row.source["unit"] for row in observations] == [
+            "mg/dL",
+            "g/dL",
+            "mmol/L",
+            "mmol/L",
+            "",
+        ]
         assert all(row.source["provenance"] == "imported" for row in observations)
         assert all(
             row.source["confirmer"] == str(rbac_graph.physician) for row in observations
@@ -163,6 +213,7 @@ def test_extraction_sql_rechecks_inactive_and_foreign_actor(
             clinic_id=job.clinic_id,
             candidate_id=rows[0].pk,
             decision="confirmed",
+            manual_unit="mg/dL",
         )
     assert observation is not None
     query = (
@@ -192,8 +243,14 @@ def test_extraction_sql_rechecks_inactive_and_foreign_actor(
                 "set_config('app.current_tenant',%s,true)",
                 [str(rbac_graph.physician), str(tenant)],
             )
-            cursor.execute(query, arguments)
             allowed = active and tenant == rbac_graph.organization_a
+            if allowed:
+                assert authorize_native(
+                    invocation_id=job.invocation_id,
+                    clinic_id=job.clinic_id,
+                    purpose=Purpose.EXTRACTION,
+                )
+            cursor.execute(query, arguments)
             assert cursor.fetchone() == (allowed, allowed, allowed)
             if allowed:
                 continue
@@ -240,6 +297,7 @@ def test_native_extraction_reviews_exact_regions_and_refuses_invalid_commands(
                 "action": "rejected",
                 "job_id": str(job.pk),
                 "candidate_id": str(candidate.pk),
+                "manual_unit": "",
             },
             200,
         ),

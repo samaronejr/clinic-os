@@ -1,5 +1,38 @@
 # Governed synthetic AI gateway
 
+### Pending display and later use
+
+An earlier lookup supplies selectors, not permission to display or act. Before
+the final batch read, the renderer takes the shared side of the clinic's choice
+lock. The fresh row-policy query is a separate statement. A writer already in
+progress causes the selection to fail closed; a writer arriving after admission
+waits until the response transaction has built the bytes. The batch shares one
+lock across all rows. Rolling back a savepoint also discards its admission.
+Organization-wide archive reads take the shared organization lock; migration
+`0025_pending_export_choice_fence` takes its exclusive counterpart in each
+source-choice writer, without changing any table or function grants. The export
+resolver still independently authenticates its requester and rechecks all origins.
+Portable organization exports include only human-decided projections from the
+decision-bearing relations, not pending output or discarded proposal text.
+
+While a frame is active its typed formatters may read its rows. Calling back
+through a handle starts a fresh scoped read; a retained handle never reuses
+formatting authority. A missing or withdrawn item yields the same result as an
+unknown selector. Staff pages serialize synchronously, never as a pending
+stream. Provider sends, broker delivery and socket transmission happen outside
+the rendering transaction.
+
+The lock alone does not authorize Django to read pending fields. While a
+consent fence is held, an independent ORM read raises
+`PendingReadOutsideVisibilityError` before it returns a row or scalar. This
+also applies to populated relation and queryset caches: a serializer method,
+custom representation or template cannot borrow an active frame to load
+another instance. A checked row belongs to its issuing frame, even if the
+caller retains the Python object past commit. Workflow commands use
+clinic-scoped queries on their acting database alias. A pre-lock command row
+must be refreshed under RLS before use, and command access is suspended while
+a projection callback runs. These checks do not grant a database privilege.
+
 ## Revenue-cycle assistant (todo 60, AI-06)
 
 Default off: `revenue_cycle` has its own organization opt-in, evaluated model
@@ -50,6 +83,22 @@ algorithm. Approval and execution reload source bindings, policy, provider and
 authority; new returns, allocations, reversal, supersession, expiry or revocation
 refuse stale work. The direct draft bridge also requires the matching executing
 intent and authenticated human approval. Replays retain one receipt/effect.
+Revenue proposal admission, including an idempotent preview lookup, rechecks the
+retained output's original invocation permission and governed source identity.
+The new run retains that invocation; a successor model permission cannot revive
+its output. Native run and execution guards enforce the same original binding.
+
+Before a care or revenue proposal can validate or advance, PostgreSQL decrypts
+its actual immutable payload through the existing tenant envelope, verifies its
+digest and scope, and binds the cited retained source to the run's invocation.
+It also requires that invocation's fresh authenticated source evidence. Only the
+resolver can update the proposal's transaction receipt; raw runtime DML cannot
+mint it or pair an old payload with a different current invocation. Quorum,
+Finance authority, step-up verification and human approval remain independent.
+Migration `0017_retained_proposal_sources` adds only this receipt metadata.
+Historical revenue runs without an invocation cannot advance; fresh output and
+preview are required, with no inferred provenance backfill.
+
 An appeal has no new clinical assertions and remains an unsubmitted insurance
 draft; its separate human submission approval is unchanged. Its body is only
 the reviewed wording: source identifiers and digests stay in the artifact and
@@ -62,6 +111,11 @@ validator and todo-39 A3 approvals; no such command is authorized by AI-06.
 The native private/no-store review page is Finance > Revenue-cycle assistant.
 Selectors travel only in POST bodies with CSRF/TOTP and a manual workflow path.
 Audit/outbox/logs retain metadata only; all content remains encrypted.
+Finance > Create an administrative appeal draft is a separate, non-AI surface.
+It shows actual denied payer items under current `tiss.read` and `tiss.manage`.
+A person writes the appeal; the insurance command binds its bytes and command
+key to the denial. The only write is a draft, not approval, submission, journal
+posting or a coding change. Neither AI switch nor automation authority is needed.
 
 Migration `0010_revenue_cycle` follows AI 0009 and insurance 0001. It widens frozen
 vocabularies, adds the A1-only policy CHECK and installs exact Finance scope
@@ -131,6 +185,19 @@ Modification is a clinician's explicit choice to edit in the manual clinical
 record, not an automatic rewrite of the immutable model artifact. Refusals roll
 back their input, chart-read audit entries and publication callbacks.
 
+Both chart consumers (brief and decision support) also require the current
+patient `ai_assistance` acceptance **and** the exact encounter's informed,
+unrefused attestation before retrieval. Neither chart access nor clinician
+opt-in substitutes. The encrypted input pins the visit and original acceptance.
+Every input admission, dispatch recheck, direct artifact read and display uses
+that same current authority; subsequent acceptance never revives retained work.
+Unbound historical inputs are not grandfathered. A Today row binds only its
+own appointment's open encounter; the enrollment-only workspace requires
+exactly one open encounter. Neither searches for a favorable disclosure.
+If no visit can be bound, AI is unavailable and the manual chart is unchanged.
+Withdrawal and publication of replacement terms serialize with the gateway's
+final send lock. Patient-choice denials use a fixed, content-free audit reason.
+
 This is the binding contract for todo 38. All inference is offline simulation.
 No model configuration, organization opt-in, command, or test satisfies an
 external gate. Real adapters remain `real_enabled=False`. Live, sandbox, paid,
@@ -165,8 +232,10 @@ It stores purpose, capability key, provider/model, region and jurisdiction,
 retention/training terms, integer micro-BRL prices, version, review reference,
 primary/fallback route, timeout, and state. The DB permits only
 `draft -> approved -> active -> retired`, with retirement also possible before
-activation. Todo 47 additionally requires a passing, preregistered evaluation
-and an explicit clinic-owner change approval before activation. The platform
+activation. Todos 47 and 80 additionally require a passing, preregistered
+offline evaluation, an approved isolated shadow stage, a separately reviewed
+shadow receipt and an explicit clinic-owner permission for reviewed use before
+activation. The platform
 owner still performs the model-state transition. Terms never mutate; changes
 require a new version. Model review
 references are synthetic configuration approvals, not provider/EG approvals.
@@ -320,6 +389,16 @@ Python check because its key never enters PostgreSQL. Votes and proposals
 recorded before 0012 lack this evidence and cannot advance; reject them and
 propose again. Reversing is supported on an empty synthetic database only.
 
+Reading or approving a proposal is not permission to act on it later. The
+review response rereads its pending rows in one scoped batch. Before a vote,
+rejection, or execution, the acting transaction checks the original row through
+`ai_pending_visible` again. It holds a shared clinic decision lock until
+commit. If a patient withdrawal or visit refusal already holds the writer
+lock, the action is refused rather than waiting with source locks held. A
+choice change that starts later waits for the admitted decision to finish.
+`0024_pending_decision_fence` enforces this ordering at the existing database
+vote, transition, and review writers without granting any new privilege.
+
 ## Care coordination (todo 53, AI-05)
 
 `care_coordination` is a clinical gateway purpose (patient-scoped
@@ -337,9 +416,12 @@ treatment or messages a patient.
   most); each item is exactly `{kind, start_days, end_days}`, with days counted
   from the plan's approval. Proposable kinds are `return_window` and
   `staff_coordination` (administrative) and `order`, `questionnaire`,
-  `monitoring_task` (clinical). A referral destination or a patient
-  instruction is clinician-written free text, and a medication, dose or
-  procedure has no field at all: such an item is kept only as a refusal
+  `monitoring_task` (clinical). A kind and its exact window must also match
+  the independently reviewed facts for this complete synthetic plan text;
+  unknown text has no supported items. Collection checks the request against
+  the current finalized plan section before storing any proposal. A referral
+  destination or a patient instruction is clinician-written free text, and a
+  medication, dose or procedure has no field at all: such an item is kept only as a refusal
   (`kind_forbidden`, stored kind `unsupported` for invented kinds) without any
   model text, which stays in the encrypted gateway output until retention.
 - **`CareProposal` (`ai_careproposal`).** One row per model item: closed kind,
@@ -366,6 +448,11 @@ treatment or messages a patient.
 - **Clinician decisions.** A clinical item becomes a care action only when the
   patient's clinician accepts it through `add_care_action`, which records them
   as its approver; staff can only decline administrative items.
+- **Retained output.** Clinical acceptance and administrative proposal, approval
+  and execution recheck the originating bundle's exact invocation permission
+  and current governed source identity. A later model configuration or agent
+  permission cannot authorize an older bundle. The native care and agent guards
+  require the same authenticated invocation evidence before committing effects.
 - **Stale sources (scenario 8 variant).** A superseded plan, a changed plan
   revision or a source note that is no longer finalized makes every pending
   item stale at its next approval or acceptance, in the service and again in
@@ -405,6 +492,43 @@ restores the 0008 bodies. The same assistant answers replies in clinic-opened po
 threads. The live portal session supplies identity; every scheduling call
 separately requires its current `booking` operation. A messages-only session
 cannot gain booking authority through a challenge.
+
+The clinic must additionally hold the current evaluated configuration's
+`monitored_autonomy` permission before any automatic reply, verification grant,
+session, challenge, offer, appointment change or handoff. `shadow` and
+`reviewed_live` record only a closed `FrontDeskTurn` proposal (`proposed`, no
+reply). Their proposed tool names consume no action budget and execute nothing.
+Administrative expansion still requires the platform configuration to be active.
+An A2 policy is a further restriction, never a substitute for this permission.
+The thread's manual message and staff-resolution paths stay available.
+
+Each turn pins its immutable `ModelChangeRequest` through a composite
+organization/clinic foreign key. Python recomputes governed source bytes at
+admission and every effect. The source facts are authenticated through the
+existing tenant encryption boundary and bind their exact message or turn and
+database transaction. The resolver accepts only matching evaluated sources,
+current review authority, an available synthetic provider and the permitted
+stage. It stamps a transaction receipt on the existing turn; runtime has no
+write grant on it. No new key or permission registry is introduced.
+
+The native turn, article, verification, state, finish, reply-message and audit
+bridges recheck that receipt and pinned permission. Channel-issued booking
+sessions additionally require a current permitted turn in their transaction,
+so a direct database call cannot reuse a session after a kill or a stale
+permission. A new permission cannot rescue an old queued turn. Source proofs
+cannot be replayed across subjects or transactions, and callers cannot provide
+bare hashes or forge a GUC as a source receipt. PostgreSQL verifies application
+source evidence; the application reads the deployed files. The database does
+not claim to read the application host's filesystem.
+The permission predicate also requires READ COMMITTED: an older repeatable-read
+or serializable snapshot cannot continue from a pre-kill view of the controls.
+
+Migration `0015_front_desk_rollout` follows the preserved global-switch
+migration and `0014_staged_rollout`. It adds only turn metadata and scoped
+references, replaces the enqueue signature with its authenticated source
+receipt, and removes the old unbound entrypoint. No runtime write grant is
+added. Reverse refuses retained bound turns or proposals; after that history,
+rollback is restore or disable.
 
 - **Turn pipeline.** The comms inbound hook queues one `FrontDeskTurn` for each
   stored, supported inbound message inside the authenticated delivery
@@ -576,29 +700,46 @@ kill switches and after-commit outbox. No provider is called in a request.
 
 `ExtractionJob` retains the exact source SHA-256, patient enrollment, page
 rotations, requester and governed invocation. The DTO
-`extraction_contracts.ExtractionCandidate` retains field, raw text, exact source
-value, separately parsed exact string, explicit unit and reference interval,
+`extraction_contracts.ExtractionCandidate` retains field, transcription, exact
+source value, separately parsed exact string, unit field and reference interval,
 one-based page and bounding box. Coordinates are unrotated top-left normalized
 integers from 0 to 10000; highlights rotate with the rendered page. Candidate
 content is encrypted in `ExtractionCandidateRecord`; no content enters audit,
 outbox, task arguments or metering. Drafts expire with the seven-day synthetic
 gateway output; retention owns eventual purge. Confirmed provenance is retained.
 
-Decimal parsing requires pt-BR decimal comma. Dot-only separators, invalid dates,
-unknown or missing decimal units and unreadable regions stay ambiguous. Dates
-require DD/MM/YYYY and have no physical unit. No separator, unit, range,
-abnormality, identity factor or clinical interpretation is inferred.
-Only a candidate can become confirmed; ambiguous drafts may only be rejected.
+For **every PDF source**, including scanned PDFs and attachments, the candidate's
+unit is always empty. A clinician checks the number against the displayed source
+and types the unit exactly as printed into an empty field before confirming a
+lab value. Neither the proposal unit nor its transcribed suffix is copied into
+the review candidate. An AI unit or observation payload submitted to the form
+is refused; only the separate `manual_unit` input is accepted for PDF decimals.
+The filing resolver independently checks the stored document type, empty draft
+unit and explicit clinician-entry marker in the encrypted observation. Older
+pending PDF rows that do not meet the new contract cannot be confirmed; start a
+fresh extraction or use manual result entry. Dates remain unitless.
 
-The source-only synthetic adapter reads explicit PDF text lines
-`field: value unit [reference interval]`. This bounded offline fixture format
-is not general medical understanding. Raster-only pages receive an `Ilegível`
-region. `recorded_fixture` model `extraction-fixture-v1` additionally replays
-the exact synthetic PNG and reviewed regions in
+Decimal parsing requires pt-BR decimal syntax; dot-only separators and split
+numbers are not repaired. A whitespace-separated continuation (including a
+group followed by a decimal comma) stays unresolved in full, never as a shorter
+confirmable prefix. Dates require DD/MM/YYYY. For a PDF, collection and
+confirmation match the proposed value, field and interval against local PDF
+text layout at the cited box under current source authority. Text layout is
+not proof of visible content; the clinician must verify the value on the rendered
+page. Draft boxes are clipped before rounding. Provider boxes must still be
+valid normalized integers. Raster-only pages receive an `Ilegível` region.
+Ambiguous or unreadable values may only be rejected. No separator, unit, range,
+abnormality, identity factor or clinical interpretation is inferred.
+
+Image/OCR unit handling is unchanged: the `recorded_fixture` model
+`extraction-fixture-v1` replays the exact synthetic PNG and reviewed regions in
 `fixtures/document_extraction_v1.json`; another digest is refused.
+An image decimal's unit must match the reviewed transcription at its exact
+region; missing, unknown or contradictory units remain ambiguous.
 General OCR, sandbox, paid, live and real-provider legs remain **BLOCKED-ON-EG**.
 
-PDF tools are the existing `/usr/bin/pdfinfo`, `pdftotext` and `pdftoppm`.
+PDF tools are Poppler's `/usr/bin/pdfinfo`, `pdftotext` (value drafts and anchors),
+and `pdftoppm` (review preview).
 Each local process has a ten-second deadline, bounded pipe output, no shell,
 no network client, and discarded stderr. Plaintext travels only in memory.
 Documents are limited to 32 pages and 10 MiB; the existing gateway's 1 MiB
@@ -612,6 +753,9 @@ independently identity-matched result version with identical source bytes and
 enrollment. The clinician must first use the existing result ingestion and
 identity verification workflow. The resolver checks the same bindings, expiry,
 deterministic parse and exact encrypted confirmation payload independently.
+Confirmation also rechecks the originating invocation's pinned rollout permission
+and current source identity before filing. The confirmation resolver and imported
+observation guard independently require its authenticated transaction receipt.
 It shares the result-series correction/review fence. One confirmation creates
 one immutable `ResultObservation`, with `provenance="imported"`, confirmer,
 candidate id and page/bbox. Replays do not create another observation.
@@ -633,6 +777,8 @@ forge the bridge. The existing order observation ingestion rules remain intact
 for every row without that exact uncommitted resolver marker.
 It is non-atomic at the migration level and irreversible; rollback = restore.
 Recovery includes both new relations and their encryption keys.
+Migration `0020_manual_pdf_units` replaces only the filing resolver, without
+changing its signature, privileges or the clinical authority checks.
 
 `tests/ai/test_extraction.py` and `test_extraction_state.py` are database-free.
 `test_extraction_runtime.py`, exact posture, migration upgrade, catalog census
@@ -660,13 +806,47 @@ clinical errors, complete case-level citation/action correctness, twelve cases
 and four encounters. These are software-test thresholds, not EG-3 clinical
 thresholds selected after looking at a candidate.
 
+`domain-protocol-v2.json` preregisters typed inputs and expected domain outcomes
+without changing the engineering-v1 corpus or its original rubric. New protocol
+rows bind its digest; historical registrations do not acquire it retroactively.
+The ASR case scores final transcript words. Scribe suggestions, chart briefs,
+anchored extraction, plan actions, claim replies, catalog descriptors and decision
+support all use their production parsers. The offline front-desk leg compares
+the actual classifier, handoff and reviewed KB decision without sending a reply.
+The synthetic image adapter must abstain; the recorded OCR adapter is tested
+on the one exact reviewed PNG, not twelve independent real documents.
+
 `EvaluationRun` binds the exact configuration/version, model terms digest and
 prompt/retrieval/schema source hashes. Scoring uses only the registered synthetic
-providers through the unchanged `output_validation.call_provider` boundary,
+providers through the `output_validation.call_provider` boundary (front-desk
+routing is deterministic and needs no inference call),
 outside all transactions. It never executes agent tools. Observations and
 candidate output are encrypted with purpose `ai.evaluation.samples.v1`; they
 never enter metering, audit, task arguments or telemetry. Every run remains
-pending until independent structured human review completes.
+pending until its structured voting workflow completes. Each observation
+carries its producing run, stage, purpose, model configuration, source versions,
+protocol and corpus digests. Only the owner database scorer can issue a receipt.
+It scores outside a transaction, then locks the still-pending run and commits
+the SHA-256 of the **entire signed canonical packet** to a single-assignment
+column. The packet identifies the scorer source and records the scorer's
+digest of the ordered case inputs, including each available provider request
+and method. The native writer checks the packet bytes; it does not independently
+reconstruct those inputs. A `clinic_app` creator can insert a pending run with
+a NULL commitment. The same insert with a preset 32-byte value gets `23514` /
+`invalid evaluation receipt` and creates no row. The runtime cannot issue or
+update a commitment; even the owner cannot replace one already issued.
+The native writer locks the run, decrypts the submitted packet,
+checks its bytes against that owner-issued commitment, then validates its
+origin, ordered cases and observed failure count. Successful storage spends
+the receipt once; a caller with a genuine envelope cannot re-sign, relabel or
+replay the result. An existing unscored run without a commitment fails closed;
+scores stored before `ai.0022` are not back-certified. Those already-scored
+runs remain eligible to finish and support promotion under the existing review
+and activation rules; neither step requires a retroactive receipt. Issuance
+does not emit a separate audit event; `ai.evaluation.scored` records successful
+storage. A detached replay cannot be attached to a run. Scripted votes are
+explicitly marked at submission; their completion does not attest human review.
+Legacy votes are unattested.
 
 Two distinct assigned physicians submit immutable `EvaluationRating` rows.
 The run creator cannot occupy either rater slot or the adjudicator slot.
@@ -692,13 +872,15 @@ strata. A synthetic pass and zero observed critical errors are not safety or
 real-world performance claims. Real clinical thresholds, adjudication and lawful
 representative data remain EG-3/EG-11.
 
-`ModelChangeRequest` is requested/approved/rejected. Only a current clinic owner
+`ModelChangeRequest` retains requested/approved/rejected decisions and explicit
+invalidated/killed stops. Only a current clinic owner
 other than its requester can decide it. A single-owner clinic must appoint a
 second independent owner before an evaluated model change can activate; the
 manual clinical workflow remains available. This deliberately accepts the
 onboarding cost rather than a self-approval exception. Approval requires a
 passing, current, unsuperseded run. A separate
-database trigger refuses model activation without that decision; admission and
+database trigger refuses model activation without the reviewed-live decision;
+admission and
 dispatch require the calling clinic's own current approval and recheck current
 source hashes. A platform state transition needs at least one current clinic
 approval, but it does not admit any other clinic. Registering a newer protocol
@@ -721,6 +903,75 @@ additionally names a configuration and three reviewers. `finish`, `report`
 `ai_eval --help` lists the required scope options. Final platform activation
 continues through `ai_gateway model-state`; an evaluation command alone never
 activates a configuration.
+
+Todo 80 extends these same four relations, rather than adding a rollout
+registry. An `EvaluationRun` starts offline. Its independently approved
+`ModelChangeRequest` permits only shadow exposure (`none` for domain use).
+`ai_eval stage-run --change-id ...` creates another immutable evaluation run,
+bound by composite organization/clinic foreign keys to that approval and its
+same model, prompt, retrieval, schema, corpus and threshold registration.
+The existing synthetic runner can store its output only as encrypted evaluation
+observations. It has no domain adapter, tool executor, gateway invocation,
+output artifact or outbox projection. Normal inference and agent admission
+refuse every shadow-only configuration, including raw runtime writes.
+
+Two independent ratings and any required adjudication must finish that shadow
+receipt before a different current owner approves `reviewed_live` exposure
+(`human_review`). This grants no administrative autonomy. Only front-desk and
+analyst configurations can subsequently collect a reviewed-live monitoring
+receipt and obtain another explicit `monitored_autonomy` permission
+(`bounded_admin`). Existing agent policies, finite budgets, allowlisted tools,
+human approvals where required, provider checks and send revalidation continue
+to narrow that permission. Clinical, care and revenue configurations cannot
+obtain this expansion. The deterministic front-desk workflow retains its own
+versioned, bounded policy; this mechanism adds no tool to it.
+
+Each approval captures the exact current owner/clinical-review membership
+identities. Revocation, replacement, inactive humans, a superseding protocol,
+retirement or changed governed bytes invalidate the relevant approval and its
+descendants. `ai_eval stop --change-id ... --state invalidated|killed` retains
+the evidence and emits a registered audit event. A database-maintained global
+kill generation and retained organization disable snapshots permanently kill
+older stage permissions, even after reenabling. A new offline-to-shadow review
+is required. Ordinary budget edits do not create a new permission or revive an
+old one. Invocation and agent-run foreign keys pin the admitted permission;
+new permissions cannot rescue old queued work or retained output. Dispatch,
+settlement, display and agent effects recheck the pinned permission.
+
+Retained note acceptance, extraction confirmation, care acceptance or
+administrative reproposal, and analyst review provenance retain that same
+invocation ancestry. `effects.check_invocation` resolves only clinic-scoped
+configuration and permission metadata, computes fresh governed source identities,
+and supplies encrypted evidence through the existing tenant envelope. PostgreSQL
+checks the pinned permission, current human authority, source identity, provider
+and kill switches before stamping `AIInvocation.effect_xid` for this transaction.
+Runtime cannot write that column. Private native predicates require the stamp
+and recheck current permission before domain effects; a later permission cannot
+rescue an old invocation. Independent human charting and result workflows retain
+their existing authority.
+
+Migration `0016_retained_effects` adds only that invocation metadata
+and resolver column grant, preserving the previous global-switch and front-desk
+checks. Empty installations can reverse; retained effect receipts require restore.
+
+The governed identity covers all application/configuration Python and versioned
+JSON/SQL/Markdown resources plus the locked dependency definitions. Discovery
+is automatic, so a newly imported validator, dynamic bridge or fixture cannot
+escape an enumerated file list. The tradeoff is conservative shared
+invalidation across capabilities. The import-closure and each of F5's four
+omitted-file admission mutations are tested. The committed
+`evaluation/engineering-registration.json` pins the engineering threshold hash
+for later source-bound reports; it is not an EG-3 clinical registration.
+
+Migration `0014_staged_rollout` follows `0013_front_desk_global_switch` and adds
+only metadata and scoped references to the
+existing FORCE-RLS ledgers. It changes no table/column runtime grants and adds
+no encrypted field. Its RunSQL bodies and schema reverse on the owned empty
+database. The reverse operation refuses retained rollout evidence; after stage
+history, rollback = restore or disable the feature. Historical configurations
+without staged permission stay unavailable. Provider adapters
+remain synthetic/recorded only, and all live, clinical-owner, real-corpus and
+paid legs remain BLOCKED-ON-EG. IS-17 remains PENDING-EXTERNAL under EG-3/EG-11.
 
 Migration `0005_evaluation` adds four durable, FORCE-RLS relations, exact column
 grants, composite scope bindings, no-delete/truncate guards and resolver-owned

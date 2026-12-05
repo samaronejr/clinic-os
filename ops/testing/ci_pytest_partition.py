@@ -1,7 +1,7 @@
 """Deterministic, file-atomic partitions of the independent pytest reference.
 
 ``partition`` weights each test file by the committed duration table,
-``ci-pytest-durations.json`` beside this module: recorded milliseconds per
+``ci-pytest-durations.json`` beside this module: measured milliseconds per
 file and phase, with a fixed per-test fallback for a file the table does not
 know. ``DURATIONS_SHA256`` pins the table's bytes. Every shard, the driver and
 the per-version gate load the same table: one that changed without its pin
@@ -25,14 +25,14 @@ from ops.testing.isolation_common import IsolationError
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-SHARDS: Final = (1, 2, 3, 4)
+SHARDS: Final = tuple(range(1, 10))
 PYTHONS: Final = ("3.12", "3.13")
 PHASES: Final = ("parallel", "serial")
 ALGORITHM: Final = "file-duration-lpt-sha256-v2"
 NODE_ID_ENCODING: Final = "file+sha256"
 DURATIONS: Final = Path(__file__).with_name("ci-pytest-durations.json")
 DURATIONS_SHA256: Final = (
-    "3c68f24aa92076d40d9c50fe88451395dadb68715ed532a861330f41e8e8a5b1"
+    "6adf540d5150b0a7dcead98b140153fe20edb885e65d84601b9a78e59f01188a"
 )
 DURATIONS_SCHEMA: Final = 1
 DURATION_SOURCES: Final = ("local", "hosted")

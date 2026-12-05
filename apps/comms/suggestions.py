@@ -16,6 +16,10 @@ from typing import TYPE_CHECKING, Final
 
 from django.db import transaction
 
+from apps.ai.pending_access import clinic_workflow
+from apps.ai.pending_choice import pending_choice_allows
+from apps.ai.pending_outputs import decisions_visible, key
+from apps.ai.pending_outputs import rows as pending_rows
 from apps.audit.services import record_phase1_event
 from apps.comms.inbox_rules import MAX_BODY_CHARS
 from apps.comms.inbox_services import (
@@ -68,6 +72,10 @@ def request_suggestion(*, clinic_id: UUID, conversation_id: UUID) -> UUID:
     conversation, _ = _conversation(clinic_id, conversation_id, lock=True)
     if conversation.purpose == "marketing" or conversation.needs_clinician:
         raise InboxRefusedError(Reason.AI_NOT_ALLOWED)
+    if conversation.enrollment_id is not None and not pending_choice_allows(
+        clinic_id=clinic_id, enrollment_id=conversation.enrollment_id
+    ):
+        raise InboxRefusedError(Reason.AI_NOT_ALLOWED)
     inbound = (
         Message.objects.filter(conversation=conversation, direction="in")
         .order_by("-created_at", "-id")
@@ -75,8 +83,18 @@ def request_suggestion(*, clinic_id: UUID, conversation_id: UUID) -> UUID:
     )
     if inbound is None or not inbound.supported:
         raise InboxRefusedError(Reason.AI_NOT_ALLOWED)
-    live = SuggestedReply.objects.filter(in_reply_to=inbound, state="proposed").first()
+    live = (
+        pending_rows(SuggestedReply)
+        .filter(in_reply_to=inbound, state="proposed")
+        .first()
+    )
     if live is not None:
+        if conversation.enrollment_id is not None and not pending_choice_allows(
+            clinic_id=clinic_id,
+            enrollment_id=conversation.enrollment_id,
+            generated_at=live.created_at,
+        ):
+            raise InboxRefusedError(Reason.AI_NOT_ALLOWED)
         return live.pk
     if not classify_inbound(inbound.body).allow_ai_suggestion:
         raise InboxRefusedError(Reason.AI_NOT_ALLOWED)
@@ -94,7 +112,7 @@ def request_suggestion(*, clinic_id: UUID, conversation_id: UUID) -> UUID:
     text = draft.strip() if isinstance(draft, str) else ""
     if not 0 < len(text) <= MAX_BODY_CHARS or clinical_content_in_reply(text):
         raise InboxRefusedError(Reason.AI_DROPPED)
-    suggestion = SuggestedReply.objects.create(
+    suggestion = pending_rows(SuggestedReply).create(
         organization_id=conversation.organization_id,
         conversation=conversation,
         in_reply_to=inbound,
@@ -106,7 +124,8 @@ def request_suggestion(*, clinic_id: UUID, conversation_id: UUID) -> UUID:
 
 def _suggestion(clinic_id: UUID, suggestion_id: UUID) -> SuggestedReply:
     suggestion = (
-        SuggestedReply.objects.select_for_update()
+        pending_rows(SuggestedReply)
+        .select_for_update()
         .select_related("conversation")
         .filter(
             pk=suggestion_id,
@@ -115,11 +134,14 @@ def _suggestion(clinic_id: UUID, suggestion_id: UUID) -> SuggestedReply:
         )
         .first()
     )
-    if suggestion is None:
+    if suggestion is None or not decisions_visible(
+        (key(suggestion),), clinic_id=clinic_id
+    ):
         raise InboxAccessDeniedError
     return suggestion
 
 
+@clinic_workflow
 def use_suggestion(
     *,
     clinic_id: UUID,
@@ -130,6 +152,13 @@ def use_suggestion(
     """Send the human-reviewed text; ``body`` is what the reviewer finally chose."""
     with transaction.atomic():
         suggestion = _suggestion(clinic_id, suggestion_id)
+        enrollment = suggestion.conversation.enrollment_id
+        if enrollment is not None and not pending_choice_allows(
+            clinic_id=clinic_id,
+            enrollment_id=enrollment,
+            generated_at=suggestion.created_at,
+        ):
+            raise InboxRefusedError(Reason.AI_NOT_ALLOWED)
         receipt = send_message(
             clinic_id=clinic_id,
             conversation_id=suggestion.conversation_id,
@@ -149,6 +178,7 @@ def use_suggestion(
     return receipt
 
 
+@clinic_workflow
 def discard_suggestion(*, clinic_id: UUID, suggestion_id: UUID) -> None:
     """Reject a draft without penalty; nothing is sent."""
     with transaction.atomic():

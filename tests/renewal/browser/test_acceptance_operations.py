@@ -33,7 +33,7 @@ import renewal.browser.test_prescribing as prescribing
 import renewal.browser.test_results as results
 import renewal.browser.test_retention as retention
 import renewal.browser.test_scribe_capture as scribe
-from renewal.browser._fixture_secrets import new_totp_key
+from renewal.browser._fixture_secrets import lock_dsn, new_totp_key
 from renewal.browser._guardian_support import seed_evidence
 from renewal.browser._navigation import click_to_navigate, goto_settled, reload_settled
 from renewal.browser._page_wait import wait_for_js
@@ -48,6 +48,7 @@ from renewal.browser.flagship_support import (
 from renewal.browser.test_acceptance_clinical import rerun
 from renewal.browser.test_availability import _sign_in_physician
 from renewal.browser.test_billing import expect_state, seed_patient
+from renewal.browser.test_document_verification import drive_signature
 from renewal.browser.test_encounter import press_in_view
 from renewal.browser.test_encounter import seed as seed_encounter
 from renewal.browser.test_patient_access import _redeem
@@ -165,6 +166,7 @@ def test_s12_changed_prescription_bytes_refuse_the_stale_review(
         assert prescribing.operations(staff, reviewed) == []
         # Control: the already-rendered changed bytes can sign from their own review.
         press_in_view(editor, "sign_document")
+        assert drive_signature(editor, staff, fresh) == "signing"
         expect(editor.locator("[data-state]")).to_have_attribute(
             "data-state", "signing"
         )
@@ -617,6 +619,7 @@ def _subscription_event(
         env={
             **os.environ,
             "APP_DATABASE_URL": reference.dsn,
+            "LOCKS_DATABASE_URL": lock_dsn(),
             "DJANGO_SETTINGS_MODULE": "config.settings.base",
             "CLINIC_DATA_MODE": "synthetic",
         },

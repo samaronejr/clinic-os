@@ -646,6 +646,7 @@ def redis_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
 
 
 @GATED
+@pytest.mark.release_real_broker
 def test_redis_lua_bucket_bursts_refills_and_isolates_clients(
     redis_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

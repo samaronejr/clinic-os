@@ -30,12 +30,13 @@ from apps.ai.action_payload import parse_payload
 from apps.ai.action_validation import authority_snapshot, database_time
 from apps.ai.agent_policies import CARE_TOOLS
 from apps.ai.approvals import approve_action
-from apps.ai.artifacts import create_input, input_for, read_artifact
+from apps.ai.artifacts import create_input, input_for, read_invocation_output
 from apps.ai.care_contracts import CareRequest, parse_request, validate_reply
 from apps.ai.care_models import CareProposal
 from apps.ai.care_sources import (
+    care_choice_allows,
+    checked_item_source,
     instant_text,
-    item_digest,
     item_source,
     plan_is_current,
     plan_source,
@@ -48,8 +49,18 @@ from apps.ai.contracts import (
     Purpose,
     Usage,
 )
+from apps.ai.effects import check_invocation
 from apps.ai.execution import execute_action
 from apps.ai.models import AgentPolicyVersion, AIInvocation
+from apps.ai.pending_access import clinic_workflow, workflow
+from apps.ai.pending_outputs import (
+    RenderSelection,
+    ai_pending_visible,
+    decisions_visible,
+    key,
+    reselect,
+)
+from apps.ai.pending_outputs import rows as pending_rows
 from apps.ai.policy import enabled_policy
 from apps.ai.proposals import AgentContext, propose_action
 from apps.ai.services import invoke
@@ -69,6 +80,7 @@ if TYPE_CHECKING:
 
     from apps.ai.action_payload import JSON
     from apps.ai.attestations import StepUpEvidence
+    from apps.ai.pending_outputs import PendingKey
 
 __all__ = (
     "CareAccessDeniedError",
@@ -77,11 +89,13 @@ __all__ = (
     "ItemOutcome",
     "approve_care_bundle",
     "bundle_digest",
+    "bundle_fingerprint",
     "care_bundle",
     "collect_care_coordination",
     "decide_care_item",
     "pending_bundle",
     "request_care_coordination",
+    "visible_care_items",
 )
 
 BUDGET: Final = Budget(
@@ -167,19 +181,22 @@ def request_care_coordination(*, clinic_id: UUID, plan_id: UUID) -> CareBundle:
         parse_request(request.encode())
     except GatewayInputError:
         return CareBundle("unavailable", plan_id=plan.pk)
-    source = create_input(
-        clinic_id=clinic_id,
-        purpose=Purpose.CARE_COORDINATION,
-        patient_enrollment_id=plan.enrollment_id,
-        content=request.encode(),
-    )
-    result = invoke(
-        clinic_id=clinic_id,
-        purpose=Purpose.CARE_COORDINATION,
-        principal=current_actor_id(),
-        inputs_ref=source.pk,
-        budget=BUDGET,
-    )
+    try:
+        source = create_input(
+            clinic_id=clinic_id,
+            purpose=Purpose.CARE_COORDINATION,
+            patient_enrollment_id=plan.enrollment_id,
+            content=request.encode(),
+        )
+        result = invoke(
+            clinic_id=clinic_id,
+            purpose=Purpose.CARE_COORDINATION,
+            principal=current_actor_id(),
+            inputs_ref=source.pk,
+            budget=BUDGET,
+        )
+    except GatewayRefusedError:
+        return CareBundle("unavailable", plan_id=plan.pk)
     if result.invocation_id is None:
         return CareBundle("unavailable", plan_id=plan.pk)
     record_phase1_event(
@@ -190,9 +207,26 @@ def request_care_coordination(*, clinic_id: UUID, plan_id: UUID) -> CareBundle:
     return CareBundle("generating", result.invocation_id, plan.pk)
 
 
+def visible_care_items(items: Iterable[CareProposal]) -> tuple[CareProposal, ...]:
+    """Use only RLS-visible rows; staff need not read the clinician's input."""
+    allowed: dict[UUID, bool] = {}
+    visible = []
+    for item in items:
+        if item.state not in ("accepted", "approved", "rejected"):
+            if item.invocation_id not in allowed:
+                allowed[item.invocation_id] = care_choice_allows(
+                    item.plan, generated_at=item.created_at
+                )
+            if not allowed[item.invocation_id]:
+                continue
+        visible.append(item)
+    return tuple(visible)
+
+
 def _visible_items(clinic_id: UUID, invocation_id: UUID) -> tuple[CareProposal, ...]:
-    return tuple(
-        CareProposal.objects.filter(clinic_id=clinic_id, invocation_id=invocation_id)
+    return visible_care_items(
+        pending_rows(CareProposal)
+        .filter(clinic_id=clinic_id, invocation_id=invocation_id)
         .select_related("plan")
         .order_by("position")
     )
@@ -221,16 +255,21 @@ def _requested(
         if plan is None:
             raise _deny()
         require_clinician(clinic_id=clinic_id, enrollment_id=plan.enrollment_id)
-    except (GatewayAccessDeniedError, GatewayInputError, CurrentActorError):
+    except (
+        GatewayAccessDeniedError,
+        GatewayInputError,
+        GatewayRefusedError,
+        CurrentActorError,
+    ):
         raise _deny() from None
     return invocation, request, plan
 
 
 def _store(
-    *, invocation: AIInvocation, plan: CarePlan, output: str
+    *, invocation: AIInvocation, request: CareRequest, plan: CarePlan, output: str
 ) -> tuple[CareProposal, ...]:
     """Persist every model item as a pending proposal or a closed refusal."""
-    accepted, refused = validate_reply(output)
+    accepted, refused = validate_reply(output, request)
     anchor = plan.created_at
     rows: list[tuple[int, dict[str, object]]] = [
         (
@@ -261,7 +300,7 @@ def _store(
         for item in refused
     ]
     for position, terms in sorted(rows, key=lambda row: row[0]):
-        proposal = CareProposal.objects.create(
+        proposal = pending_rows(CareProposal).create(
             organization_id=plan.organization_id,
             clinic_id=plan.clinic_id,
             invocation=invocation,
@@ -284,6 +323,7 @@ def _store(
 
 
 @transaction.atomic
+@clinic_workflow
 def collect_care_coordination(*, clinic_id: UUID, invocation_id: UUID) -> CareBundle:
     """Turn the requester's finished run into reviewable proposals, once.
 
@@ -301,16 +341,24 @@ def collect_care_coordination(*, clinic_id: UUID, invocation_id: UUID) -> CareBu
         return CareBundle("generating", invocation.pk, plan.pk)
     if invocation.status != "succeeded":
         return CareBundle("unavailable", invocation.pk, plan.pk)
-    if plan.revision != request.plan_revision or not plan_is_current(plan):
+    if (
+        plan.revision != request.plan_revision
+        or plan.source_version_id != request.source_version_id
+        or not plan_is_current(plan)
+        or _plan_text(clinic_id=clinic_id, plan=plan) != request.text
+    ):
         return CareBundle("stale", invocation.pk, plan.pk)
     try:
-        output = read_artifact(clinic_id=clinic_id, artifact_id=invocation.output.pk)
-        items = _store(invocation=invocation, plan=plan, output=output)
+        output = read_invocation_output(
+            clinic_id=clinic_id, invocation_id=invocation.pk
+        )
+        items = _store(invocation=invocation, request=request, plan=plan, output=output)
     except (GatewayAccessDeniedError, GatewayInputError):
         return CareBundle("unavailable", invocation.pk, plan.pk)
     return CareBundle("ready", invocation.pk, plan.pk, items)
 
 
+@clinic_workflow
 def care_bundle(*, clinic_id: UUID, invocation_id: UUID) -> CareBundle:
     """Return the bundle rows the caller may see; none at all is the denial."""
     items = _visible_items(clinic_id, invocation_id)
@@ -320,16 +368,35 @@ def care_bundle(*, clinic_id: UUID, invocation_id: UUID) -> CareBundle:
 
 
 def bundle_digest(
-    *, clinic_id: UUID, invocation_id: UUID, items: Iterable[CareProposal]
+    *, clinic_id: UUID, invocation_id: UUID, items: Iterable[PendingKey[CareProposal]]
 ) -> str:
-    """Bind the exact previewed administrative effects, in position order."""
+    """Recheck the complete pending set independently at approval time."""
+    selectors = tuple(items)
+
+    def project(batch: RenderSelection) -> str:
+        checked = batch.many(selectors)
+        if len(checked) != len(selectors):
+            raise CareConflictError
+        return bundle_fingerprint(
+            clinic_id=clinic_id,
+            invocation_id=invocation_id,
+            hashes=(checked_item_source(item)["content_sha256"] for item in checked),
+        )
+
+    return ai_pending_visible(selectors, project, clinic_id=clinic_id)
+
+
+def bundle_fingerprint(
+    *, clinic_id: UUID, invocation_id: UUID, hashes: Iterable[JSON]
+) -> str:
+    """Bind the checked effects in position order without re-reading the rows."""
     return hashlib.sha256(
         rfc8785.dumps(
             {
                 "schema": "care-bundle-v1",
                 "clinic": str(clinic_id),
                 "invocation": str(invocation_id),
-                "items": [item_digest(item) for item in items],
+                "items": list(hashes),
             }
         )
     ).hexdigest()
@@ -339,8 +406,9 @@ def pending_bundle(*, clinic_id: UUID, invocation_id: UUID) -> tuple[CareProposa
     """Lock the pending administrative items a staff approver may preview."""
     if not _care_staff(clinic_id):
         raise _deny()
-    return tuple(
-        CareProposal.objects.select_for_update()
+    items = tuple(
+        pending_rows(CareProposal)
+        .select_for_update()
         .filter(
             clinic_id=clinic_id,
             invocation_id=invocation_id,
@@ -350,6 +418,9 @@ def pending_bundle(*, clinic_id: UUID, invocation_id: UUID) -> tuple[CareProposa
         .select_related("plan")
         .order_by("position")
     )
+    if items and not visible_care_items(items):
+        raise _deny()
+    return items
 
 
 def _decide(item: CareProposal, state: str, **links: object) -> CareProposal:
@@ -403,11 +474,22 @@ def _care_policy(clinic_id: UUID) -> AgentPolicyVersion:
 
 def _payload(*, item: CareProposal, policy: AgentPolicyVersion, attempt: UUID) -> str:
     """Build the closed action envelope for one exact administrative effect."""
+    with workflow(policy.clinic_id):
+        return _checked_payload(item, policy, attempt)
+
+
+def _checked_payload(
+    item: CareProposal, policy: AgentPolicyVersion, attempt: UUID
+) -> str:
+    item = reselect(item)
     provider = current_version("email", clinic_id=item.clinic_id)
     if provider is None or item.window_start is None or item.window_end is None:
         raise ActionRefusedError(Refusal.POLICY)
     now = database_time()
-    sources = sorted((plan_source(item.plan), item_source(item)), key=rfc8785.dumps)
+    sources = sorted(
+        (plan_source(item.plan), item_source(key(item), clinic_id=item.clinic_id)),
+        key=rfc8785.dumps,
+    )
     data: dict[str, JSON] = {
         "schema_version": 1,
         "action_id": str(uuid4()),
@@ -464,16 +546,16 @@ def _approve_item(
     policy: AgentPolicyVersion,
     attempt: UUID,
     step_up: Callable[[str], StepUpEvidence],
-) -> ItemOutcome:
+) -> tuple[Literal["approved", "stale", "refused"], str]:
     if item.plan.revision != item.plan_revision or not plan_is_current(item.plan):
         _stale(item)
-        return ItemOutcome(item.pk, "stale", Refusal.SOURCE.value)
+        return "stale", Refusal.SOURCE.value
     payload = parse_payload(_payload(item=item, policy=policy, attempt=attempt))
     proposal = propose_action(
         clinic_id=item.clinic_id, payload=payload, context=AgentContext()
     )
     if proposal.state != "validated":
-        return ItemOutcome(item.pk, "refused", proposal.reason_code)
+        return "refused", proposal.reason_code
     approve_action(
         clinic_id=item.clinic_id,
         proposal_id=proposal.pk,
@@ -485,16 +567,17 @@ def _approve_item(
         reason = result.reason.value if result.reason else Refusal.STATE.value
         if result.reason is Refusal.SOURCE:
             _stale(item)
-            return ItemOutcome(item.pk, "stale", reason)
-        return ItemOutcome(item.pk, "refused", reason)
+            return "stale", reason
+        return "refused", reason
     action = CareAction.objects.get(
         clinic_id=item.clinic_id, idempotency_key=uuid5(item.pk, "care-action")
     )
     _decide(item, "approved", action_proposal=proposal, care_action=action)
-    return ItemOutcome(item.pk, "approved")
+    return "approved", ""
 
 
 @transaction.atomic
+@clinic_workflow
 def approve_care_bundle(
     *,
     clinic_id: UUID,
@@ -511,8 +594,10 @@ def approve_care_bundle(
     or refused item never blocks the valid ones.
     """
     items = pending_bundle(clinic_id=clinic_id, invocation_id=invocation_id)
-    if not items or digest != bundle_digest(
-        clinic_id=clinic_id, invocation_id=invocation_id, items=items
+    if not decisions_visible(
+        map(key, items), clinic_id=clinic_id
+    ) or digest != bundle_digest(
+        clinic_id=clinic_id, invocation_id=invocation_id, items=map(key, items)
     ):
         raise CareConflictError
     policy = _care_policy(clinic_id)
@@ -521,11 +606,10 @@ def approve_care_bundle(
     for item in items:
         try:
             with transaction.atomic():
-                outcomes.append(
-                    _approve_item(
-                        item=item, policy=policy, attempt=attempt, step_up=step_up
-                    )
+                state, reason = _approve_item(
+                    item=item, policy=policy, attempt=attempt, step_up=step_up
                 )
+                outcomes.append(ItemOutcome(item.pk, state, reason))
         except ActionRefusedError as error:
             outcomes.append(ItemOutcome(item.pk, "refused", error.reason.value))
         except (ActionAccessDeniedError, ActionInputError):
@@ -550,6 +634,7 @@ def _accept(*, clinic_id: UUID, item: CareProposal) -> CareProposal:
     """Add the clinical action through the clinician's own care authority."""
     if item.audience != "clinical":
         raise CareConflictError
+    check_invocation(clinic_id=clinic_id, invocation_id=item.invocation_id)
     if (
         item.plan.revision != item.plan_revision
         or not plan_is_current(item.plan)
@@ -576,6 +661,7 @@ def _accept(*, clinic_id: UUID, item: CareProposal) -> CareProposal:
 
 
 @transaction.atomic
+@clinic_workflow
 def decide_care_item(
     *,
     clinic_id: UUID,
@@ -587,16 +673,19 @@ def decide_care_item(
     if decision not in ("accept", "reject") or type(expected_revision) is not int:
         raise CareConflictError
     item = (
-        CareProposal.objects.select_for_update()
+        pending_rows(CareProposal)
+        .select_for_update()
         .filter(pk=item_id, clinic_id=clinic_id)
         .select_related("plan")
         .first()
     )
-    if item is None:
+    if item is None or not decisions_visible((key(item),), clinic_id=clinic_id):
         raise _deny()
     _decider(clinic_id=clinic_id, item=item, decision=decision)
     if item.revision != expected_revision or item.state != "pending":
         raise CareConflictError
+    if not visible_care_items((item,)):
+        raise _deny()
     if decision == "reject":
         return _decide(item, "rejected")
     return _accept(clinic_id=clinic_id, item=item)
