@@ -9,7 +9,6 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
-from apps.ai import adapters as ai_adapters
 from apps.core import integration
 from apps.identity.enterprise_contract import TABLES as ENTERPRISE_TABLES
 from apps.identity.models import Clinic, Organization, User, UserClinicRole
@@ -20,6 +19,7 @@ from apps.tenancy.models import TenantProbe
 from django.db import connection, connections, transaction
 from django.test import Client
 
+import ai_provider_guard
 from database_urls import database_url_for_name
 from isolated_pg_fixtures import clean_posture_environment, migrated_pg_cluster
 from migration_rewind_guard import refuse_irreversible_rewinds
@@ -198,10 +198,6 @@ TAMPERING_BEFORE: pytest.StashKey[int] = pytest.StashKey()
 REFUSAL_ISSUES: pytest.StashKey[list[str]] = pytest.StashKey()
 REFUSAL_FAILED: pytest.StashKey[bool] = pytest.StashKey()
 REFUSAL_RECEIPTS: pytest.StashKey[list[object]] = pytest.StashKey()
-_AIProviders = dict[str, ai_adapters.ProviderProtocol]
-AI_PROVIDER_BEFORE: pytest.StashKey[tuple[_AIProviders, _AIProviders]] = (
-    pytest.StashKey()
-)
 EXIT_GATE: Final = "test_all_workspace_refusal_exits_are_executed"
 WORKER_RECEIPT: Final = "workspace_refusal_receipt"
 # The summary-line category for session-level guard failures.
@@ -297,8 +293,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    providers = ai_adapters._PROVIDERS
-    item.stash[AI_PROVIDER_BEFORE] = (providers, providers.copy())
+    ai_provider_guard.capture(item)
     observer = item.config.stash[REFUSAL_OBSERVER]
     item.stash[REFUSAL_BEFORE] = observer.stats.violations
     item.stash[REFUSAL_COUNTS] = observer.counters()
@@ -327,30 +322,6 @@ def workspace_refusal_guard(request: pytest.FixtureRequest) -> Iterator[None]:
     _check_observer(request.node)
 
 
-def _check_ai_providers(item: pytest.Item, report: pytest.TestReport) -> None:
-    # Compare identities after fixture teardown, not while scoped fakes are active.
-    original, before = item.stash[AI_PROVIDER_BEFORE]
-    current = ai_adapters._PROVIDERS
-    changed = sorted(
-        key
-        for key in before.keys() | current.keys()
-        if before.get(key) is not current.get(key)
-    )
-    if original is current and not changed:
-        return
-    details = [
-        f"{key} ({type(before.get(key)).__name__} -> {type(current.get(key)).__name__})"
-        for key in changed
-    ]
-    if original is not current:
-        details.append("registry object replaced")
-    message = f"{item.nodeid} leaked AI provider registrations: {', '.join(details)}"
-    if report.failed:
-        message = f"{report.longreprtext}\n{message}"
-    report.outcome = "failed"
-    report.longrepr = message
-
-
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[None]
@@ -359,7 +330,7 @@ def pytest_runtest_makereport(
     if call.when == "call":
         _check_observer(item)
     elif call.when == "teardown":
-        _check_ai_providers(item, report)
+        ai_provider_guard.check(item, report)
     observer = item.config.stash[REFUSAL_OBSERVER]
     issues = [
         *item.stash[REFUSAL_ISSUES],
