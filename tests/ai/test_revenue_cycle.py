@@ -16,7 +16,7 @@ from apps.ai.action_contracts import (
     Refusal,
 )
 from apps.ai.action_payload import closed, parse_payload
-from apps.ai.adapters import SyntheticProvider, register_provider
+from apps.ai.adapters import SyntheticProvider
 from apps.ai.agent_policies import PolicyTerms, publish_agent_policy
 from apps.ai.approvals import approve_action, reject_action
 from apps.ai.artifacts import read_artifact
@@ -72,6 +72,7 @@ from ai.revenue_support import (
     revenue_world,
     withdraw_finance_automation,
 )
+from ai.support import patch_provider
 from auth.stepup_test_support import verified_request
 from billing.journal_support import collected, finance_scope, finance_setup
 from identity.permission_support import (
@@ -233,8 +234,9 @@ class FabricatingProvider(SyntheticProvider):
 
 def test_fabricated_facts_and_upcoding_fail_before_output_storage(
     world: RevenueWorld,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    register_provider(FabricatingProvider())
+    patch_provider(monkeypatch, FabricatingProvider())
     with finance_scope(world.setup):
         review = request_revenue_cycle(
             clinic_id=world.setup.clinic_id, guide_id=world.cycle.guide.pk
@@ -554,7 +556,9 @@ def approve(
 
 
 def test_sentinels_never_reach_prompts_sinks_or_effect_records(
-    world: RevenueWorld, caplog: pytest.LogCaptureFixture
+    world: RevenueWorld,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     caplog.set_level(logging.INFO)
     setup = world.setup
@@ -565,7 +569,7 @@ def test_sentinels_never_reach_prompts_sinks_or_effect_records(
             prompts.append(request.content)
             return super().complete(request=request)
 
-    register_provider(RecordingProvider())
+    patch_provider(monkeypatch, RecordingProvider())
     xml = changed_return(world, injection=PAYER_SENTINEL)
     with finance_scope(setup):
         # Given: each SC-15 sentinel genuinely sits in a protected TISS source.

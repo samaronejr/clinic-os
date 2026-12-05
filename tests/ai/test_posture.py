@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from apps.ai import adapters
 from apps.ai.artifacts import create_input
 from apps.ai.contracts import Purpose
 from apps.ai.models import AICircuit, AIInvocation
@@ -32,7 +31,7 @@ from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 
 from ai.pending_boundary_inventory import inventory as pending_inventory
-from ai.support import DEFAULT_BUDGET, SENTINEL, enqueue, seed
+from ai.support import DEFAULT_BUDGET, SENTINEL, enqueue, patch_provider, seed
 from ai.test_gateway import TimeoutProvider
 from auth.stepup_test_support import create_role_actor
 from identity.permission_support import (
@@ -386,9 +385,7 @@ def test_closed_circuit_can_reopen_without_losing_history(
 ) -> None:
     # Given: a timed-out configuration whose first circuit an owner closed.
     world = seed(rbac_graph, monkeypatch)
-    provider = TimeoutProvider()
-    # The identity census calls this probe directly, without AI's autouse fixture.
-    monkeypatch.setitem(adapters._PROVIDERS, provider.key, provider)
+    patch_provider(monkeypatch, TimeoutProvider())
     first = enqueue(world)
     assert first.operation_id is not None
     with runtime_role():

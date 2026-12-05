@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
+from apps.ai import adapters
 from apps.ai.artifacts import create_input
 from apps.ai.contracts import Budget, Price, Purpose, Usage
 from apps.ai.controls import set_organization_policy
@@ -44,6 +45,13 @@ class GatewayWorld:
     administrator: UUID
     configuration: ModelConfiguration
     publications: list[tuple[dict[str, str], str, int]]
+
+
+def patch_provider(
+    monkeypatch: pytest.MonkeyPatch, provider: adapters.ProviderProtocol
+) -> None:
+    """Replace one test provider and restore its original registration on exit."""
+    monkeypatch.setitem(adapters._PROVIDERS, provider.key, provider)
 
 
 def model(

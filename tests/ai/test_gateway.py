@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from apps.ai.adapters import SyntheticProvider, register_provider
+from apps.ai.adapters import SyntheticProvider
 from apps.ai.artifacts import read_artifact
 from apps.ai.contracts import (
     GatewayAccessDeniedError,
@@ -28,7 +28,15 @@ from apps.tenancy.db import tenant_context
 from django.db import connection
 from django.http import HttpResponse
 
-from ai.support import DEFAULT_BUDGET, SENTINEL, enqueue, model, seed, set_policy
+from ai.support import (
+    DEFAULT_BUDGET,
+    SENTINEL,
+    enqueue,
+    model,
+    patch_provider,
+    seed,
+    set_policy,
+)
 from identity.permission_support import owner_context
 from patient_service_support import runtime_role
 
@@ -167,7 +175,7 @@ def test_timeout_opens_only_its_circuit_and_preserves_manual_work(
 ) -> None:
     # Given: a deterministic timeout, not a timer wait.
     world = seed(rbac_graph, monkeypatch)
-    register_provider(TimeoutProvider())
+    patch_provider(monkeypatch, TimeoutProvider())
     result = enqueue(world)
     assert result.operation_id is not None
     assert result.invocation_id is not None
@@ -209,7 +217,7 @@ def test_fallback_never_crosses_the_approved_jurisdiction(
 ) -> None:
     # Given: a timed-out primary and a separately reviewed fallback.
     world = seed(rbac_graph, monkeypatch)
-    register_provider(TimeoutProvider())
+    patch_provider(monkeypatch, TimeoutProvider())
     original = enqueue(world)
     assert original.operation_id is not None
     with runtime_role():

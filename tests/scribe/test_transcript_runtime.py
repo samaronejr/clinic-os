@@ -31,7 +31,7 @@ from apps.identity.clinic_configuration import latest_configuration
 from apps.identity.models import User
 from apps.intake.patient_access import patient_session_context
 from apps.providers.lifecycle import VersionInput, propose_version
-from apps.scribe.gateway import ScribeSyntheticProvider
+from apps.scribe.gateway import ScribeRecordedProvider, ScribeSyntheticProvider
 from apps.scribe.models import (
     AudioChunk,
     ChunkTranscription,
@@ -39,7 +39,6 @@ from apps.scribe.models import (
     TranscriptSegment,
     TranscriptVersion,
 )
-from apps.scribe.outbox import register_gateway
 from apps.scribe.services import (
     control_recording,
     finalize_transcript,
@@ -56,7 +55,7 @@ from django.contrib.sessions.backends.db import SessionStore
 from django.db import DatabaseError, connection, connections, transaction
 from django.test import RequestFactory
 
-from ai.support import model, seed
+from ai.support import model, patch_provider, seed
 from interop.support import org_admin
 from interop.test_org_export import _files, _jsonl, _mounted_archive
 from patient_service_support import runtime_role
@@ -76,9 +75,15 @@ def admit_interactive_work(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("apps.scribe.tasks.fair_acquire", lambda **_kwargs: True)
 
 
+def patch_scribe_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Scope the Scribe providers without repeating the other startup registrations."""
+    patch_provider(monkeypatch, ScribeSyntheticProvider())
+    patch_provider(monkeypatch, ScribeRecordedProvider())
+
+
 def permit_asr(graph: RbacGraph, scope: World, monkeypatch: pytest.MonkeyPatch) -> UUID:
     gateway = seed(graph, monkeypatch)
-    register_gateway()
+    patch_scribe_providers(monkeypatch)
     propose_version(
         "asr",
         version_input=VersionInput(

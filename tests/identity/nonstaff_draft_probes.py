@@ -40,7 +40,6 @@ from apps.scribe.drafting import (
     sources_for_draft,
 )
 from apps.scribe.models import AIDraft, DraftSectionSuggestion, RecordingSession
-from apps.scribe.outbox import register_gateway
 from apps.scribe.review_views import _command, note_review
 from apps.scribe.reviews import render_review, review_suggestion
 from apps.scribe.transcripts import read_transcript
@@ -54,7 +53,10 @@ from ehr.test_autosave import registration
 from identity.nonstaff_differential import DifferentialProbe
 from patient_service_support import runtime_role
 from renewal.scribe_review_fixture import seed as seed_review_sources
-from scribe.test_transcript_runtime import admit_interactive_work
+from scribe.test_transcript_runtime import (
+    admit_interactive_work,
+    patch_scribe_providers,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -232,7 +234,7 @@ def census_draft(data: NonstaffSubjects, graph: RbacGraph) -> DraftSubjects:
         ),
     ):
         admit_interactive_work._get_wrapped_function()(patch)
-        register_gateway()
+        patch_scribe_providers(patch)
         version = seed_review_sources(
             actor=graph.physician,
             clinic=graph.clinic_a,

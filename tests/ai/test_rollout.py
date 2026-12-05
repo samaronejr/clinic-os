@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from apps.ai.adapters import SyntheticProvider, register_provider
+from apps.ai.adapters import SyntheticProvider
 from apps.ai.contracts import GatewayAccessDeniedError, GatewayRefusedError, Purpose
 from apps.ai.evaluation import services
 from apps.ai.evaluation.runner import score_run
@@ -33,7 +33,7 @@ from ai.evaluation_support import (
     evaluation_world,
     review_world,
 )
-from ai.support import enqueue, model, seed, set_policy
+from ai.support import enqueue, model, patch_provider, seed, set_policy
 from identity.permission_support import owner_context
 from patient_service_support import runtime_role
 
@@ -394,7 +394,10 @@ def domain_counts(database_url: str) -> dict[str, tuple[int, str]]:
     ],
 )
 def test_each_forbidden_shadow_effect_has_zero_domain_side_effects(
-    rbac_graph: RbacGraph, effect: str, superuser_database_url: str
+    rbac_graph: RbacGraph,
+    effect: str,
+    superuser_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     world = evaluation_world(rbac_graph)
     set_global_switch(enabled=True, approved_regions=("br-synthetic",))
@@ -407,7 +410,7 @@ def test_each_forbidden_shadow_effect_has_zero_domain_side_effects(
                 result, content=json.dumps({"tool": effect, "argument": str(uuid4())})
             )
 
-    register_provider(EffectAttempt())
+    patch_provider(monkeypatch, EffectAttempt())
     before = domain_counts(superuser_database_url)
     observed = stage_world(world, shadow)
     assert observed.run.sample_results["tool_calls"] == 0
