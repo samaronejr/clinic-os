@@ -138,6 +138,22 @@ def _execution(
     return origin, job_id, started, finished
 
 
+def _artifacts_by_id(
+    artifacts: list[dict[str, object]],
+) -> dict[int, dict[str, object]]:
+    # Download uses the immutable ID. Validate it across the entire inventory,
+    # before a window filter could hide a second claim on the same ID.
+    indexed: dict[int, dict[str, object]] = {}
+    for item in artifacts:
+        artifact_id = item.get("id")
+        if type(artifact_id) is not int or artifact_id < 1:
+            _fail("invalid Actions artifact ID in the inventory")
+        if artifact_id in indexed:
+            _fail("duplicate Actions artifact ID in the inventory")
+        indexed[artifact_id] = item
+    return indexed
+
+
 def select_producers(
     names: dict[str, str],
     attempts: Sequence[list[dict[str, object]]],
@@ -150,6 +166,7 @@ def select_producers(
     if not attempts:
         _fail("missing Actions attempt inventory")
     histories = _job_histories(attempts, run_id=run_id, head=head)
+    indexed = _artifacts_by_id(artifacts)
     selected: dict[str, Producer] = {}
     for artifact, name in names.items():
         attempt, job_id, started, finished = _execution(
@@ -157,8 +174,8 @@ def select_producers(
         )
         # Actions supplies UTC timestamps in a common, sortable format.
         matches = [
-            item
-            for item in artifacts
+            (artifact_id, item)
+            for artifact_id, item in indexed.items()
             if item.get("name") == artifact
             and item.get("expired") is False
             and isinstance(created := item.get("created_at"), str)
@@ -166,7 +183,8 @@ def select_producers(
         ]
         if len(matches) != 1:
             _fail(f"expected one Actions artifact for {artifact}")
-        source = matches[0].get("workflow_run")
+        artifact_id, item = matches[0]
+        source = item.get("workflow_run")
         if (
             not isinstance(source, dict)
             or type(source.get("id")) is not int
@@ -176,9 +194,6 @@ def select_producers(
             _fail(
                 f"expected one Actions artifact for {artifact} from the executing run"
             )
-        artifact_id = matches[0].get("id")
-        if type(artifact_id) is not int or artifact_id < 1:
-            _fail(f"invalid Actions identity for {artifact}")
         selected[artifact] = {
             "attempt": attempt,
             "job_id": job_id,
@@ -209,6 +224,24 @@ def _response_json(stdout: bytes, endpoint: str) -> dict[str, object]:
     _fail(f"Actions metadata is malformed for {endpoint}")
 
 
+def _gh_capture(gh: str, endpoint: str) -> tuple[bytes, bytes, int | None]:
+    try:
+        process = subprocess.run(  # noqa: S603 - fixed CLI and same-repository endpoint.
+            (gh, "api", "--include", endpoint),
+            check=False,
+            capture_output=True,
+            timeout=45,
+        )
+    except subprocess.TimeoutExpired as error:
+        return error.output or b"", b"", None
+    except OSError:
+        _fail(
+            f"Actions metadata is unavailable for {endpoint}: "
+            "the Actions CLI could not be executed"
+        )
+    return process.stdout, process.stderr, process.returncode
+
+
 def _api(endpoint: str) -> dict[str, object]:
     """GET a same-repository Actions endpoint, retrying only transient failures."""
     gh = shutil.which("gh")
@@ -218,33 +251,23 @@ def _api(endpoint: str) -> dict[str, object]:
     for delay in (0, 1, 2, 4, 8):
         if delay:
             time.sleep(delay)
-        try:
-            process = subprocess.run(  # noqa: S603 - fixed CLI and same-repository endpoint.
-                (gh, "api", "--include", endpoint),
-                check=False,
-                capture_output=True,
-                timeout=45,
-            )
-        except subprocess.TimeoutExpired:
-            detail = "the Actions CLI timed out"
-            continue
-        except OSError:
-            detail = "the Actions CLI could not be executed"
-            break
-        # --include prints the response status before the headers and body,
-        # including on HTTP errors. Stderr can quote arbitrary response text.
-        line = _HTTP_STATUS.fullmatch(process.stdout.partition(b"\n")[0])
+        stdout, stderr, returncode = _gh_capture(gh, endpoint)
+        # --include prints the status before the body, so it may be known
+        # even after a timeout. Stderr can quote arbitrary response text.
+        line = _HTTP_STATUS.fullmatch(stdout.partition(b"\n")[0])
         if line is not None:
             status = int(line[1])
-            if status == HTTPStatus.OK and process.returncode == 0:
-                return _response_json(process.stdout, endpoint)
+            if status == HTTPStatus.OK and returncode == 0:
+                return _response_json(stdout, endpoint)
             detail = f"the Actions read failed with HTTP status {status}"
             if status not in _RETRYABLE_STATUS:
                 break
+        elif returncode is None:
+            detail = "the Actions CLI timed out"
         elif (
-            process.returncode == 1
-            and not process.stdout
-            and process.stderr.startswith(b"error connecting to ")
+            returncode == 1
+            and not stdout
+            and stderr.startswith(b"error connecting to ")
         ):
             detail = "the Actions API connection failed"
         else:

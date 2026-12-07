@@ -949,6 +949,42 @@ def test_actions_api_never_surfaces_a_body_only_secret(
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("placement", ["stderr", "stdout"])
+def test_actions_api_never_surfaces_the_original_r8_canary(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    placement: str,
+) -> None:
+    endpoint = (
+        "repos/samaronejr/clinic-os/actions/runs/47832897529"
+        "/attempts/2/jobs?per_page=100&page=1"
+    )
+    canary = f"synthetic-opaque-{len(endpoint)}-canary"
+    monkeypatch.setenv("GH_TOKEN", canary)
+    argv = ("/usr/bin/gh", "api", "--include", endpoint)
+    if placement == "stderr":
+        response = _gh_response(
+            502, stderr=f"gh: server diagnostic {canary} (HTTP 502)\n".encode()
+        )
+        expected_sleeps = [1, 2, 4, 8]
+        diagnostic = "HTTP status 502"
+    else:
+        response = subprocess.CompletedProcess(
+            argv, 1, stdout=json.dumps({"message": canary}).encode(), stderr=b""
+        )
+        expected_sleeps = []
+        diagnostic = "without an HTTP status"
+    calls, sleeps = _fake_gh(monkeypatch, [response])
+
+    with pytest.raises(IsolationError, match=diagnostic) as caught:
+        ci_pidfd_producers._api(endpoint)
+    assert canary not in "".join(traceback.format_exception(caught.value))
+    assert all(canary not in str(call) for call in calls)
+    assert all(canary not in output for output in capsys.readouterr())
+    assert calls == [argv] * (len(expected_sleeps) + 1)
+    assert sleeps == expected_sleeps
+
+
 def test_actions_api_retries_a_connection_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1064,6 +1100,9 @@ def _r8_inventory(
         }
 
     old, fresh, incident_artifacts = _r8_rows()
+    if problem == "duplicate-artifact-id":
+        # Change only the fresh row's ID; retain the old and new windows.
+        incident_artifacts[1]["id"] = incident_artifacts[0]["id"]
     ids = {name: 1000 + index for index, name in enumerate(sorted(set(names.values())))}
     original = {
         name: {**row(name, ids[name], window), "run_attempt": 1} for name in ids
@@ -1274,6 +1313,7 @@ def test_main_collects_every_producer_for_the_executing_attempt(
         (2, "dropped-rerun", "missing effective Actions job"),
         (2, "rerun-only-after-502", "missing effective Actions job"),
         (2, "missing-artifact", "expected one Actions artifact"),
+        (2, "duplicate-artifact-id", "duplicate Actions artifact ID in the inventory"),
         (2, "foreign-history-run", "does not match the executing run"),
         (2, "foreign-history-sha", "does not match the executing run"),
         (2, "permanent-403", "HTTP status 403"),
@@ -1315,6 +1355,36 @@ def test_actions_api_treats_a_cli_timeout_as_transient(
     assert ci_pidfd_producers._api("repos/example/actions/runs/1") == {"ok": True}
     assert len(calls) == 2
     assert sleeps == [1]
+
+
+@pytest.mark.parametrize("status", [403, 404, 502])
+@pytest.mark.parametrize(
+    "staged_success", [True, False], ids=["then-200", "persistent"]
+)
+def test_actions_api_keeps_known_status_when_body_times_out(
+    monkeypatch: pytest.MonkeyPatch, status: int, *, staged_success: bool
+) -> None:
+    endpoint = "repos/example/project/actions/runs/1234/attempts/2/jobs"
+    argv = ("/usr/bin/gh", "api", "--include", endpoint)
+    canary = "test-only-transport-canary"
+    partial = _gh_response(status, body=b"partial " + canary.encode())
+    replies: list[subprocess.CompletedProcess[bytes] | BaseException] = [
+        subprocess.TimeoutExpired(argv, 45, output=partial.stdout, stderr=b"")
+    ]
+    if staged_success:
+        replies.append(_gh_response(200, body=b'{"total_count":0,"jobs":[]}'))
+    calls, sleeps = _fake_gh(monkeypatch, replies)
+
+    if status == 502 and staged_success:
+        assert ci_pidfd_producers._api(endpoint) == {"total_count": 0, "jobs": []}
+    else:
+        with pytest.raises(IsolationError, match=f"HTTP status {status}") as caught:
+            ci_pidfd_producers._api(endpoint)
+        assert endpoint in str(caught.value)
+        assert canary not in "".join(traceback.format_exception(caught.value))
+    expected_sleeps = ([1] if staged_success else [1, 2, 4, 8]) if status == 502 else []
+    assert sleeps == expected_sleeps
+    assert calls == [argv] * (len(expected_sleeps) + 1)
 
 
 def test_actions_api_bounds_timeouts_without_surfacing_their_output(
