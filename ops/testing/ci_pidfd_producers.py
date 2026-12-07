@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -72,25 +73,27 @@ def select_producers(
     origins: dict[tuple[object, object], tuple[int, object]] = {}
     for number, jobs in enumerate(attempts, 1):
         for historical in jobs:
+            if historical.get("run_id") != run_id or historical.get("head_sha") != head:
+                _fail("Actions job inventory does not match the executing run")
             # GitHub can allocate a new job ID when projecting a successful job
             # into a later attempt. The original execution's start is unchanged.
             origins.setdefault(
                 (historical["name"], historical["started_at"]),
                 (number, historical["id"]),
             )
-    # The effective execution of every job is its latest listing. GitHub
-    # projects successful jobs into a rerun attempt's inventory, but a job
-    # absent there still ran: its binding comes from the latest attempt that
-    # lists it, so no producer is silently dropped on a partial projection.
-    effective: dict[object, dict[str, object]] = {}
-    for jobs in attempts:
-        for execution in jobs:
-            effective[execution["name"]] = execution
+    # Only the latest attempt's inventory describes the effective execution:
+    # GitHub projects successful jobs into it. A job absent there, or whose
+    # latest execution did not succeed, has no trustworthy producer window.
+    # Falling back to an earlier attempt would bind a stale or failed
+    # execution's artifact, so absence and non-success both refuse.
+    effective = {job["name"]: job for job in attempts[-1]}
     selected: dict[str, Producer] = {}
     for artifact, name in names.items():
         job = effective.get(name)
-        if job is None or job["run_id"] != run_id or job["head_sha"] != head:
+        if job is None:
             _fail(f"missing effective Actions job for {artifact}")
+        if job.get("conclusion") != "success":
+            _fail(f"effective Actions job for {artifact} did not succeed")
         started, finished = job["started_at"], job["completed_at"]
         if not isinstance(started, str) or not isinstance(finished, str):
             _fail(f"missing Actions execution window for {artifact}")
@@ -118,20 +121,40 @@ def select_producers(
     return selected
 
 
+_SERVER_ERRORS = range(500, 600)
+_STATUS = re.compile(r"^gh: (?P<message>.*?) \(HTTP (?P<status>\d{3})\)$")
+_TOKENISH = re.compile(r"(?:gh[posur]_|github_pat_)[A-Za-z0-9_]*|[A-Za-z0-9_+/=]{20,}")
+
+
+def _diagnostic(process: subprocess.CompletedProcess[bytes]) -> tuple[int | None, str]:
+    """Parse the CLI's one-line diagnostic into a status and a safe message.
+
+    Only stderr's first line is read: the CLI renders response fields into
+    it, so token-shaped runs are redacted before the text may reach a job
+    log. stdout is response body and is never surfaced.
+    """
+    lines = process.stderr.decode("utf-8", "replace").splitlines()
+    match = _STATUS.match(lines[0]) if lines else None
+    if match is None:
+        return None, "the Actions CLI failed without a status line"
+    redacted = _TOKENISH.sub("[redacted]", match["message"])
+    return int(match["status"]), f"gh: {redacted} (HTTP {match['status']})"
+
+
 def _api(endpoint: str) -> dict[str, object]:
     """GET one same-repository Actions endpoint through the gh CLI.
 
     The API intermittently answers transient server errors (observed: HTTP
     502 on the attempt jobs inventory), so one shot cannot carry a release
-    gate. Retry with a bounded backoff; a persistent failure still
-    terminates, surfacing the CLI's own error line instead of only its exit
-    status. The CLI never prints the token, and the endpoint path carries
-    only the repository coordinates.
+    gate. Only transient failures ride a bounded backoff: server errors,
+    timeouts and status-less connection errors. A client error such as 403
+    or 404 is permanent and refuses on the first response. Either way the
+    failure surfaces the parsed status line, never raw child output.
     """
     gh = shutil.which("gh")
     if gh is None:
         _fail("Actions metadata requires gh")
-    detail = "the Actions CLI produced no output"
+    detail = "the Actions CLI produced no diagnostic"
     for delay in (0, 1, 2, 4, 8):
         if delay:
             time.sleep(delay)
@@ -147,11 +170,9 @@ def _api(endpoint: str) -> dict[str, object]:
             continue
         if process.returncode == 0:
             return cast("dict[str, object]", json.loads(process.stdout))
-        detail = (
-            process.stderr.decode("utf-8", "replace").strip()
-            or process.stdout.decode("utf-8", "replace").strip()
-        )
-        detail = detail.replace("\n", " ")[:200]
+        status, detail = _diagnostic(process)
+        if status is not None and status not in _SERVER_ERRORS:
+            break
     _fail(f"Actions metadata is unavailable for {endpoint}: {detail}")
 
 
