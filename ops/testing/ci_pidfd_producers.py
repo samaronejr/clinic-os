@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Never, TypedDict, cast
 
@@ -77,7 +78,14 @@ def select_producers(
                 (historical["name"], historical["started_at"]),
                 (number, historical["id"]),
             )
-    effective = {job["name"]: job for job in attempts[-1]}
+    # The effective execution of every job is its latest listing. GitHub
+    # projects successful jobs into a rerun attempt's inventory, but a job
+    # absent there still ran: its binding comes from the latest attempt that
+    # lists it, so no producer is silently dropped on a partial projection.
+    effective: dict[object, dict[str, object]] = {}
+    for jobs in attempts:
+        for execution in jobs:
+            effective[execution["name"]] = execution
     selected: dict[str, Producer] = {}
     for artifact, name in names.items():
         job = effective.get(name)
@@ -111,16 +119,40 @@ def select_producers(
 
 
 def _api(endpoint: str) -> dict[str, object]:
+    """GET one same-repository Actions endpoint through the gh CLI.
+
+    The API intermittently answers transient server errors (observed: HTTP
+    502 on the attempt jobs inventory), so one shot cannot carry a release
+    gate. Retry with a bounded backoff; a persistent failure still
+    terminates, surfacing the CLI's own error line instead of only its exit
+    status. The CLI never prints the token, and the endpoint path carries
+    only the repository coordinates.
+    """
     gh = shutil.which("gh")
     if gh is None:
         _fail("Actions metadata requires gh")
-    process = subprocess.run(  # noqa: S603 - fixed CLI and same-repository endpoint.
-        (gh, "api", endpoint),
-        check=True,
-        capture_output=True,
-        timeout=45,
-    )
-    return cast("dict[str, object]", json.loads(process.stdout))
+    detail = "the Actions CLI produced no output"
+    for delay in (0, 1, 2, 4, 8):
+        if delay:
+            time.sleep(delay)
+        try:
+            process = subprocess.run(  # noqa: S603 - fixed CLI and same-repository endpoint.
+                (gh, "api", endpoint),
+                check=False,
+                capture_output=True,
+                timeout=45,
+            )
+        except subprocess.TimeoutExpired:
+            detail = "the Actions CLI timed out"
+            continue
+        if process.returncode == 0:
+            return cast("dict[str, object]", json.loads(process.stdout))
+        detail = (
+            process.stderr.decode("utf-8", "replace").strip()
+            or process.stdout.decode("utf-8", "replace").strip()
+        )
+        detail = detail.replace("\n", " ")[:200]
+    _fail(f"Actions metadata is unavailable for {endpoint}: {detail}")
 
 
 def _items(endpoint: str, field: str) -> list[dict[str, object]]:

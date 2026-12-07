@@ -11,13 +11,17 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
-from ops.testing import ci_hosted_gate
+from ops.testing import ci_hosted_gate, ci_pidfd_producers
 from ops.testing.ci_pidfd_producers import Producer, artifact_jobs, select_producers
 from ops.testing.ci_pytest_partition import PYTHONS, SHARDS
+from ops.testing.isolation_common import IsolationError
 from ops.testing.pidfd_preflight import CAPABILITIES, RECORD_NAME
 from ops.testing.renewal_acceptance import (
     PREFLIGHT_STEP,
@@ -262,6 +266,190 @@ def test_producer_selector_uses_original_artifact_for_carried_jobs() -> None:
         "renewal-first": {"attempt": 1, "job_id": 1, "artifact_id": 10},
         "renewal-second": {"attempt": 2, "job_id": 4, "artifact_id": 12},
     }
+
+
+def test_producer_selector_resolves_carried_jobs_from_earlier_attempts() -> None:
+    # A rerun attempt's inventory can project only the re-executed jobs.
+    # Jobs absent from it still ran: their binding comes from the latest
+    # attempt that lists them.
+    head = "a" * 40
+    first = {
+        "name": "first",
+        "id": 1,
+        "run_id": 1234,
+        "head_sha": head,
+        "started_at": "2026-11-28T10:00:00Z",
+        "completed_at": "2026-11-28T10:05:00Z",
+    }
+    second = {**first, "name": "second", "id": 2}
+    retried = {
+        **second,
+        "id": 4,
+        "started_at": "2026-11-28T11:00:00Z",
+        "completed_at": "2026-11-28T11:05:00Z",
+    }
+    artifact = {
+        "expired": False,
+        "created_at": "2026-11-28T10:04:00Z",
+        "workflow_run": {"id": 1234, "head_sha": head},
+    }
+    selected = select_producers(
+        {"renewal-first": "first", "renewal-second": "second"},
+        [[first, second], [retried]],
+        [
+            {**artifact, "name": "renewal-first", "id": 10},
+            {
+                **artifact,
+                "name": "renewal-second",
+                "created_at": "2026-11-28T11:04:00Z",
+                "id": 12,
+            },
+        ],
+        run_id=1234,
+        head=head,
+    )
+    assert selected == {
+        "renewal-first": {"attempt": 1, "job_id": 1, "artifact_id": 10},
+        "renewal-second": {"attempt": 2, "job_id": 4, "artifact_id": 12},
+    }
+
+
+@pytest.mark.parametrize(
+    ("mutation", "diagnostic"),
+    [
+        ("job-sha", "missing effective Actions job"),
+        ("job-run", "missing effective Actions job"),
+        ("artifact-sha", "expected one Actions artifact"),
+        ("artifact-run", "expected one Actions artifact"),
+    ],
+)
+def test_producer_selector_refuses_foreign_execution_identity(
+    mutation: str, diagnostic: str
+) -> None:
+    head = "a" * 40
+    job: dict[str, object] = {
+        "name": "first",
+        "id": 1,
+        "run_id": 1234,
+        "head_sha": head,
+        "started_at": "2026-11-28T10:00:00Z",
+        "completed_at": "2026-11-28T10:05:00Z",
+    }
+    artifact: dict[str, object] = {
+        "name": "renewal-first",
+        "id": 10,
+        "expired": False,
+        "created_at": "2026-11-28T10:04:00Z",
+        "workflow_run": {"id": 1234, "head_sha": head},
+    }
+    if mutation == "job-sha":
+        job["head_sha"] = "b" * 40
+    elif mutation == "job-run":
+        job["run_id"] = 42
+    elif mutation == "artifact-sha":
+        artifact["workflow_run"] = {"id": 1234, "head_sha": "b" * 40}
+    else:
+        artifact["workflow_run"] = {"id": 42, "head_sha": head}
+    with pytest.raises(IsolationError, match=diagnostic):
+        select_producers(
+            {"renewal-first": "first"},
+            [[job]],
+            [artifact],
+            run_id=1234,
+            head=head,
+        )
+
+
+def _fake_gh(
+    monkeypatch: pytest.MonkeyPatch,
+    responses: list[subprocess.CompletedProcess[bytes] | BaseException],
+) -> tuple[list[tuple[str, ...]], list[float]]:
+    """Install a deterministic gh CLI double; return (calls, sleep) records."""
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gh")
+    calls: list[tuple[str, ...]] = []
+    sleeps: list[float] = []
+
+    def run(
+        argv: tuple[str, ...], **kwargs: object
+    ) -> subprocess.CompletedProcess[bytes]:
+        calls.append(argv)
+        outcome = responses[min(len(calls) - 1, len(responses) - 1)]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    return calls, sleeps
+
+
+def test_actions_api_recovers_from_a_transient_server_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls, sleeps = _fake_gh(
+        monkeypatch,
+        [
+            subprocess.CompletedProcess(
+                ("gh",),
+                1,
+                stdout=b'{   "message": "Server Error" }\n',
+                stderr=b"gh: Server Error (HTTP 502)\n",
+            ),
+            subprocess.CompletedProcess(("gh",), 0, stdout=b'{"ok": true}', stderr=b""),
+        ],
+    )
+
+    assert ci_pidfd_producers._api("repos/example/actions/runs/1") == {"ok": True}
+    assert len(calls) == 2
+    assert sleeps == [1]
+    assert all(call[:2] == ("/usr/bin/gh", "api") and len(call) == 3 for call in calls)
+
+
+@pytest.mark.parametrize(
+    ("stderr", "message"),
+    [
+        (b"gh: Not Found (HTTP 404)\n", "Not Found (HTTP 404)"),
+        (b"gh: Forbidden (HTTP 403)\n", "Forbidden (HTTP 403)"),
+        (b"gh: Server Error (HTTP 502)\n", "Server Error (HTTP 502)"),
+        (b"", "documentation_url"),
+    ],
+)
+def test_actions_api_surfaces_the_cli_error_after_bounded_retries(
+    monkeypatch: pytest.MonkeyPatch, stderr: bytes, message: str
+) -> None:
+    endpoint = "repos/example/actions/runs/1/attempts/2/jobs"
+    stdout = (
+        b""
+        if stderr
+        else b'{"message": "endpoint missing", "documentation_url": "https://docs.github.com"}\n'
+    )
+    calls, sleeps = _fake_gh(
+        monkeypatch,
+        [subprocess.CompletedProcess(("gh",), 1, stdout=stdout, stderr=stderr)],
+    )
+
+    with pytest.raises(IsolationError) as caught:
+        ci_pidfd_producers._api(endpoint)
+    assert message in str(caught.value)
+    assert endpoint in str(caught.value)
+    assert len(calls) == 5
+    assert sleeps == [1, 2, 4, 8]
+
+
+def test_actions_api_treats_a_cli_timeout_as_transient(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls, sleeps = _fake_gh(
+        monkeypatch,
+        [
+            subprocess.TimeoutExpired(("gh",), 45),
+            subprocess.CompletedProcess(("gh",), 0, stdout=b'{"ok": true}', stderr=b""),
+        ],
+    )
+
+    assert ci_pidfd_producers._api("repos/example/actions/runs/1") == {"ok": True}
+    assert len(calls) == 2
+    assert sleeps == [1]
 
 
 @pytest.mark.parametrize("mutation", ["missing", "FAIL", "wrong-slot", "wrong-run"])
