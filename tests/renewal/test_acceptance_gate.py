@@ -230,6 +230,7 @@ def test_producer_selector_uses_original_artifact_for_carried_jobs() -> None:
         "name": "first",
         "id": 1,
         "run_id": 1234,
+        "run_attempt": 1,
         "head_sha": head,
         "conclusion": "success",
         "started_at": "2026-11-28T10:00:00Z",
@@ -239,6 +240,7 @@ def test_producer_selector_uses_original_artifact_for_carried_jobs() -> None:
     retried = {
         **second,
         "id": 4,
+        "run_attempt": 2,
         "started_at": "2026-11-28T11:00:00Z",
         "completed_at": "2026-11-28T11:05:00Z",
     }
@@ -249,7 +251,7 @@ def test_producer_selector_uses_original_artifact_for_carried_jobs() -> None:
     }
     selected = select_producers(
         {"renewal-first": "first", "renewal-second": "second"},
-        [[first, second], [{**first, "id": 3}, retried]],
+        [[first, second], [{**first, "id": 3, "run_attempt": 2}, retried]],
         [
             {**artifact, "name": "renewal-first", "id": 10},
             {**artifact, "name": "renewal-second", "id": 11},
@@ -287,6 +289,7 @@ def test_producer_selector_refuses_a_missing_or_unsuccessful_latest_execution(
         "name": "first",
         "id": 1,
         "run_id": 1234,
+        "run_attempt": 1,
         "head_sha": head,
         "conclusion": "failure",
         "started_at": "2026-11-28T10:00:00Z",
@@ -295,6 +298,7 @@ def test_producer_selector_refuses_a_missing_or_unsuccessful_latest_execution(
     rerun: dict[str, object] = {
         **first,
         "id": 3,
+        "run_attempt": 2,
         "started_at": "2026-11-28T11:00:00Z",
         "completed_at": "2026-11-28T11:05:00Z",
     }
@@ -308,7 +312,11 @@ def test_producer_selector_refuses_a_missing_or_unsuccessful_latest_execution(
         "name": "renewal-first",
         "id": 10,
         "expired": False,
-        "created_at": "2026-11-28T10:04:00Z",
+        # The failed rerun's own artifact exists for the failure case, so
+        # only the conclusion guard can refuse it.
+        "created_at": (
+            "2026-11-28T11:04:00Z" if latest == "failure" else "2026-11-28T10:04:00Z"
+        ),
         "workflow_run": {"id": 1234, "head_sha": head},
     }
     with pytest.raises(IsolationError, match=diagnostic):
@@ -331,6 +339,7 @@ def test_producer_selector_refuses_a_foreign_inventory_row(foreign: str) -> None
         "name": "first",
         "id": 1,
         "run_id": 1234,
+        "run_attempt": 1,
         "head_sha": head,
         "conclusion": "success",
         "started_at": "2026-11-28T10:00:00Z",
@@ -347,11 +356,61 @@ def test_producer_selector_refuses_a_foreign_inventory_row(foreign: str) -> None
     with pytest.raises(IsolationError, match="does not match the executing run"):
         select_producers(
             {"renewal-first": "first"},
-            [[foreign_row], [{**row, "id": 3}]],
+            [[foreign_row], [{**row, "id": 3, "run_attempt": 2}]],
             [artifact],
             run_id=1234,
             head=head,
         )
+
+
+def test_producer_selector_refuses_conflicting_latest_executions() -> None:
+    # The reviewer replay of the real incident rows: a contradictory same-run
+    # row carrying the failed attempt-1 window must never bind artifact
+    # 16074027862 over the fresh artifact 16079498245, whichever order the
+    # inventory returns the rows in.
+    run_id = 47832897529
+    head = "4ab4080b4bc26eb3bb700b8680a22dd0a4f30a86"
+    artifact = "renewal-browser-31"
+    name = (
+        "Renewal browser suites acceptance-scenarios,acceptance-scenarios@firefox"
+        ",acceptance-scenarios@webkit"
+    )
+    base = {"name": name, "run_id": run_id, "head_sha": head, "status": "completed"}
+    first = {
+        **base,
+        "run_attempt": 1,
+        "conclusion": "failure",
+        "id": 146676140113,
+        "started_at": "2026-12-07T14:50:22Z",
+        "completed_at": "2026-12-07T15:24:47Z",
+    }
+    fresh = {
+        **base,
+        "run_attempt": 2,
+        "conclusion": "success",
+        "id": 146763205043,
+        "started_at": "2026-12-07T15:44:28Z",
+        "completed_at": "2026-12-07T16:26:30Z",
+    }
+    conflict = {**first, "run_attempt": 2, "conclusion": "success", "id": 906}
+    meta = {
+        "name": artifact,
+        "expired": False,
+        "workflow_run": {"id": run_id, "head_sha": head},
+    }
+    artifacts = [
+        {**meta, "id": 16074027862, "created_at": "2026-12-07T15:24:44Z"},
+        {**meta, "id": 16079498245, "created_at": "2026-12-07T16:26:27Z"},
+    ]
+
+    assert select_producers(
+        {artifact: name}, [[first], [fresh]], artifacts, run_id=run_id, head=head
+    ) == {artifact: {"attempt": 2, "job_id": 146763205043, "artifact_id": 16079498245}}
+    for rows in ([conflict, fresh], [fresh, conflict]):
+        with pytest.raises(IsolationError, match="ambiguous effective Actions job"):
+            select_producers(
+                {artifact: name}, [[first], rows], artifacts, run_id=run_id, head=head
+            )
 
 
 @pytest.mark.parametrize(
@@ -371,6 +430,7 @@ def test_producer_selector_refuses_foreign_execution_identity(
         "name": "first",
         "id": 1,
         "run_id": 1234,
+        "run_attempt": 1,
         "head_sha": head,
         "conclusion": "success",
         "started_at": "2026-11-28T10:00:00Z",
@@ -446,20 +506,37 @@ def test_actions_api_recovers_from_a_transient_server_error(
     assert all(call[:2] == ("/usr/bin/gh", "api") and len(call) == 3 for call in calls)
 
 
-@pytest.mark.parametrize("status", [400, 403, 404])
+@pytest.mark.parametrize(
+    ("stderr", "status"),
+    [
+        (b"gh: Forbidden (HTTP 403)\n", 403),
+        (b"gh: Not Found (HTTP 404)\n", 404),
+        (b"gh: permanent failure (HTTP 400)\n", 400),
+        # The exact reviewer probe strings: the CLI renders the bare fallback
+        # when the response body has no message, and the response message can
+        # itself contain newlines ahead of the status.
+        (b"gh: HTTP 403\n", 403),
+        (b"gh: HTTP 404\n", 404),
+        (
+            b"gh: Organization policy requires additional authorization.\n"
+            b"Consult the owner. (HTTP 403)\n",
+            403,
+        ),
+    ],
+)
 def test_actions_api_refuses_a_client_error_without_retrying(
-    monkeypatch: pytest.MonkeyPatch, status: int
+    monkeypatch: pytest.MonkeyPatch, stderr: bytes, status: int
 ) -> None:
     endpoint = "repos/example/actions/runs/1/attempts/2/jobs"
-    stderr = f"gh: permanent failure (HTTP {status})\n".encode()
-    calls, sleeps = _fake_gh(
-        monkeypatch,
-        [subprocess.CompletedProcess(("gh",), 1, stdout=b"", stderr=stderr)],
+    failure = subprocess.CompletedProcess(("gh",), 1, stdout=b"", stderr=stderr)
+    success = subprocess.CompletedProcess(
+        ("gh",), 0, stdout=b'{"ok": true}', stderr=b""
     )
+    calls, sleeps = _fake_gh(monkeypatch, [failure, success])
 
     with pytest.raises(IsolationError) as caught:
         ci_pidfd_producers._api(endpoint)
-    assert f"permanent failure (HTTP {status})" in str(caught.value)
+    assert str(status) in str(caught.value)
     assert endpoint in str(caught.value)
     assert len(calls) == 1
     assert sleeps == []
@@ -483,18 +560,65 @@ def test_actions_api_surfaces_a_persistent_server_error_after_bounded_retries(
 
     with pytest.raises(IsolationError) as caught:
         ci_pidfd_producers._api(endpoint)
-    assert "Server Error (HTTP 502)" in str(caught.value)
+    assert "HTTP status 502" in str(caught.value)
     assert endpoint in str(caught.value)
     assert len(calls) == 5
     assert sleeps == [1, 2, 4, 8]
 
 
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "gho_fakeboundaryfixturefakeboundaryfixture",
+        "synth-opaque-repro-fake-credential",
+        "fakeOpaqueKey987",
+        "synthetic-opaque-72-canary",
+    ],
+)
 def test_actions_api_never_surfaces_token_material(
+    monkeypatch: pytest.MonkeyPatch, secret: str
+) -> None:
+    # Every secret shape the reviewer probes use, in the exact positions they
+    # place it: inside the CLI diagnostic, inside the response body, and in
+    # stderr for a failure that yields no parseable status at all.
+    endpoint = "repos/example/actions/runs/1"
+    responses = [
+        subprocess.CompletedProcess(
+            ("gh",),
+            1,
+            stdout=b'{"message": "' + secret.encode() + b'"}\n',
+            stderr=f"gh: diagnostic {secret} (HTTP 403)\n".encode(),
+        ),
+        subprocess.CompletedProcess(
+            ("gh",),
+            1,
+            stdout=b'{"message": "' + secret.encode() + b'"}\n',
+            stderr=f"gh: diagnostic {secret}\n".encode(),
+        ),
+    ]
+    for response in responses:
+        _calls, _sleeps = _fake_gh(monkeypatch, [response])
+        with pytest.raises(IsolationError) as caught:
+            ci_pidfd_producers._api(endpoint)
+        error = caught.value
+        assert secret not in str(error)
+        assert "documentation_url" not in str(error)
+        # The refusal must not chain: the raw failure must not survive in any
+        # rendered context or cause either.
+        assert error.__context__ is None
+        assert error.__cause__ is None
+        assert error.__suppress_context__
+
+
+def test_actions_api_never_surfaces_a_body_only_secret(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    secret = "gho_blockerproducertoken0000"  # noqa: S105 - synthetic fixture value
+    # stderr carries nothing parseable and nothing secret; the response body
+    # alone holds the secret. Any restoration of the stdout fallback fails
+    # this test.
+    secret = "synth-opaque-repro-fake-credential"  # noqa: S105 - synthetic fixture value
     endpoint = "repos/example/actions/runs/1"
-    calls, sleeps = _fake_gh(
+    calls, _sleeps = _fake_gh(
         monkeypatch,
         [
             subprocess.CompletedProcess(
@@ -504,25 +628,19 @@ def test_actions_api_never_surfaces_token_material(
                     '{"message": "endpoint missing", "documentation_url": '
                     f'"https://docs.github.com", "echo": "{secret}"}}\n'
                 ).encode(),
-                stderr=(
-                    f"gh: authentication failed for {secret} (HTTP 403)\n"
-                ).encode(),
+                stderr=b"",
             )
         ],
     )
 
     with pytest.raises(IsolationError) as caught:
         ci_pidfd_producers._api(endpoint)
-    message = str(caught.value)
-    assert secret not in message
-    assert "[redacted]" in message
-    assert "documentation_url" not in message
-    assert "(HTTP 403)" in message
+    assert secret not in str(caught.value)
+    assert "documentation_url" not in str(caught.value)
     assert len(calls) == 1
-    assert sleeps == []
 
 
-def test_actions_api_retries_a_status_less_cli_failure(
+def test_actions_api_retries_a_connection_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls, sleeps = _fake_gh(
@@ -530,17 +648,34 @@ def test_actions_api_retries_a_status_less_cli_failure(
         [
             subprocess.CompletedProcess(
                 ("gh",), 1, stdout=b"", stderr=b"error connecting to api.github.com\n"
-            )
+            ),
+            subprocess.CompletedProcess(("gh",), 0, stdout=b'{"ok": true}', stderr=b""),
+        ],
+    )
+
+    assert ci_pidfd_producers._api("repos/example/actions/runs/1") == {"ok": True}
+    assert len(calls) == 2
+    assert sleeps == [1]
+
+
+def test_actions_api_refuses_an_unclassifiable_failure_without_retrying(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An unknown exit without a parseable status and without the connection
+    # error shape is never assumed transient.
+    calls, sleeps = _fake_gh(
+        monkeypatch,
+        [
+            subprocess.CompletedProcess(("gh",), 1, stdout=b"", stderr=b""),
+            subprocess.CompletedProcess(("gh",), 0, stdout=b'{"ok": true}', stderr=b""),
         ],
     )
 
     with pytest.raises(IsolationError) as caught:
         ci_pidfd_producers._api("repos/example/actions/runs/1")
-    message = str(caught.value)
-    assert "error connecting" not in message
-    assert "without a status line" in message
-    assert len(calls) == 5
-    assert sleeps == [1, 2, 4, 8]
+    assert "without an HTTP status" in str(caught.value)
+    assert len(calls) == 1
+    assert sleeps == []
 
 
 def _collector_fixture(
@@ -576,14 +711,16 @@ def _collector_fixture(
         }
 
     ids = {name: 1000 + index for index, name in enumerate(sorted(set(names.values())))}
-    original = {name: row(name, ids[name], window) for name in ids}
+    original = {
+        name: {**row(name, ids[name], window), "run_attempt": 1} for name in ids
+    }
     first_attempt = list(original.values())
     projected = [
-        {**execution, "id": ids[name] + 5000}
+        {**execution, "id": ids[name] + 5000, "run_attempt": 2}
         for name, execution in original.items()
         if name != rerun_job
     ]
-    retried = row(rerun_job, 9000, rerun_window)
+    retried = {**row(rerun_job, 9000, rerun_window), "run_attempt": 2}
     artifacts = []
     for index, (artifact, name) in enumerate(sorted(names.items())):
         reran = name == rerun_job and attempt == 2
@@ -658,24 +795,32 @@ def test_main_collects_every_producer_for_the_executing_attempt(
 
     ci_pidfd_producers.main()
 
+    # The oracle is computed from the fixture's own id allocation, so
+    # swapping job ids and artifact ids, or rebinding producers to projected
+    # execution rows, fails these assertions.
+    rerun_job = sorted(set(names.values()))[0]
+    job_ids = {
+        name: 1000 + index for index, name in enumerate(sorted(set(names.values())))
+    }
+    artifact_ids = {
+        artifact: 2000 + index
+        for index, (artifact, _name) in enumerate(sorted(names.items()))
+    }
     written = json.loads(metadata.read_text(encoding="utf-8"))
     assert written["run_id"] == "1234"
     assert written["attempt"] == attempt
-    producers = written["artifacts"]
-    assert sorted(producers) == sorted(names)
-    for artifact, job in names.items():
-        producer = producers[artifact]
-        expected_attempt = (
-            2 if attempt == 2 and job == sorted(set(names.values()))[0] else 1
-        )
-        assert producer["attempt"] == expected_attempt
-        assert type(producer["job_id"]) is int
-        assert type(producer["artifact_id"]) is int
-    line = outputs.read_text(encoding="utf-8").strip()
-    ids = line.removeprefix("artifact-ids=").split(",")
-    assert sorted(int(value) for value in ids) == sorted(
-        producer["artifact_id"] for producer in producers.values()
+    assert written["artifacts"] == {
+        artifact: {
+            "attempt": 2 if attempt == 2 and job == rerun_job else 1,
+            "job_id": 9000 if attempt == 2 and job == rerun_job else job_ids[job],
+            "artifact_id": artifact_ids[artifact],
+        }
+        for artifact, job in names.items()
+    }
+    expected_line = "artifact-ids=" + ",".join(
+        str(artifact_ids[artifact]) for artifact in names
     )
+    assert outputs.read_text(encoding="utf-8") == expected_line + "\n"
 
 
 def test_actions_api_treats_a_cli_timeout_as_transient(

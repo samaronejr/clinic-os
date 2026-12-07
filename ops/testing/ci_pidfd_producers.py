@@ -35,7 +35,7 @@ SINGLETONS = ("contracts", "worker-integration", "migration-upgrade", "actionlin
 
 
 def _fail(message: str) -> Never:
-    raise IsolationError(message)
+    raise IsolationError(message) from None
 
 
 def artifact_jobs(workflow: str) -> dict[str, str]:
@@ -61,6 +61,54 @@ def artifact_jobs(workflow: str) -> dict[str, str]:
     return names
 
 
+def _latest_execution(
+    rows: list[dict[str, object]], artifact: str
+) -> dict[str, object]:
+    """Choose the one highest-attempt row for a job or refuse.
+
+    A missing attempt number means the row cannot be ordered; two rows
+    claiming the same latest attempt contradict each other, and row order in
+    the payload is not evidence.
+    """
+    top: int | None = None
+    highest: list[dict[str, object]] = []
+    for row in rows:
+        number = row.get("run_attempt")
+        if isinstance(number, bool) or not isinstance(number, int):
+            _fail(f"missing execution attempt in the Actions inventory for {artifact}")
+        if top is None or number > top:
+            top = number
+            highest = [row]
+        elif number == top:
+            highest.append(row)
+    if len(highest) != 1:
+        _fail(f"ambiguous effective Actions job for {artifact}")
+    return highest[0]
+
+
+def _origins(
+    attempts: Sequence[list[dict[str, object]]], *, run_id: int, head: str
+) -> dict[tuple[object, object], tuple[int, object]]:
+    """Map each execution's identity to its original attempt.
+
+    Every row in every inventory must belong to this run and head SHA:
+    GitHub can allocate a new job ID when projecting a successful job into a
+    later attempt, and the original execution's start is unchanged, so the
+    (name, started_at) identity resolves to the earliest listing. A foreign
+    row would let a carried job inherit another run's identity.
+    """
+    origins: dict[tuple[object, object], tuple[int, object]] = {}
+    for number, jobs in enumerate(attempts, 1):
+        for historical in jobs:
+            if historical.get("run_id") != run_id or historical.get("head_sha") != head:
+                _fail("Actions job inventory does not match the executing run")
+            origins.setdefault(
+                (historical["name"], historical["started_at"]),
+                (number, historical["id"]),
+            )
+    return origins
+
+
 def select_producers(
     names: dict[str, str],
     attempts: Sequence[list[dict[str, object]]],
@@ -70,28 +118,22 @@ def select_producers(
     head: str,
 ) -> dict[str, Producer]:
     """Bind each effective job's artifact to its real execution window."""
-    origins: dict[tuple[object, object], tuple[int, object]] = {}
-    for number, jobs in enumerate(attempts, 1):
-        for historical in jobs:
-            if historical.get("run_id") != run_id or historical.get("head_sha") != head:
-                _fail("Actions job inventory does not match the executing run")
-            # GitHub can allocate a new job ID when projecting a successful job
-            # into a later attempt. The original execution's start is unchanged.
-            origins.setdefault(
-                (historical["name"], historical["started_at"]),
-                (number, historical["id"]),
-            )
+    origins = _origins(attempts, run_id=run_id, head=head)
     # Only the latest attempt's inventory describes the effective execution:
-    # GitHub projects successful jobs into it. A job absent there, or whose
-    # latest execution did not succeed, has no trustworthy producer window.
-    # Falling back to an earlier attempt would bind a stale or failed
-    # execution's artifact, so absence and non-success both refuse.
-    effective = {job["name"]: job for job in attempts[-1]}
+    # GitHub projects successful jobs into it. A job absent there has no
+    # trustworthy producer window, and two rows claiming the same latest
+    # execution are a contradiction. Falling back to an earlier attempt or
+    # picking by row order can bind a stale or failed execution's artifact,
+    # so absence, ambiguity and non-success all refuse.
+    latest: dict[object, list[dict[str, object]]] = {}
+    for row in attempts[-1]:
+        latest.setdefault(row["name"], []).append(row)
     selected: dict[str, Producer] = {}
     for artifact, name in names.items():
-        job = effective.get(name)
-        if job is None:
+        rows = latest.get(name)
+        if not rows:
             _fail(f"missing effective Actions job for {artifact}")
+        job = _latest_execution(rows, artifact)
         if job.get("conclusion") != "success":
             _fail(f"effective Actions job for {artifact} did not succeed")
         started, finished = job["started_at"], job["completed_at"]
@@ -122,23 +164,30 @@ def select_producers(
 
 
 _SERVER_ERRORS = range(500, 600)
-_STATUS = re.compile(r"^gh: (?P<message>.*?) \(HTTP (?P<status>\d{3})\)$")
-_TOKENISH = re.compile(r"(?:gh[posur]_|github_pat_)[A-Za-z0-9_]*|[A-Za-z0-9_+/=]{20,}")
+_STATUS_EMBEDDED = re.compile(r"\(HTTP (\d{3})\)$")
+_STATUS_BARE = re.compile(r"^gh: HTTP (\d{3})$")
+_CONNECTION_PREFIX = "error connecting to "
 
 
-def _diagnostic(process: subprocess.CompletedProcess[bytes]) -> tuple[int | None, str]:
-    """Parse the CLI's one-line diagnostic into a status and a safe message.
+def _scan(stderr: bytes) -> tuple[int | None, bool]:
+    """Parse the HTTP status out of the CLI diagnostic.
 
-    Only stderr's first line is read: the CLI renders response fields into
-    it, so token-shaped runs are redacted before the text may reach a job
-    log. stdout is response body and is never surfaced.
+    The CLI renders the status two ways: appended to the response message as
+    a terminal ``(HTTP NNN)`` (possibly after embedded newlines), or as the
+    bare ``gh: HTTP NNN`` fallback when the body carried no message. Only the
+    status integer and the connection-error shape are ever extracted here;
+    no diagnostic text may reach a refusal message, because the response
+    message is attacker-influenced free-form text.
     """
-    lines = process.stderr.decode("utf-8", "replace").splitlines()
-    match = _STATUS.match(lines[0]) if lines else None
-    if match is None:
-        return None, "the Actions CLI failed without a status line"
-    redacted = _TOKENISH.sub("[redacted]", match["message"])
-    return int(match["status"]), f"gh: {redacted} (HTTP {match['status']})"
+    lines = stderr.decode("utf-8", "replace").splitlines()
+    for line in lines:
+        bare = _STATUS_BARE.match(line.strip())
+        if bare is not None:
+            return int(bare.group(1)), False
+        embedded = _STATUS_EMBEDDED.search(line.strip())
+        if embedded is not None:
+            return int(embedded.group(1)), False
+    return None, bool(lines) and lines[0].startswith(_CONNECTION_PREFIX)
 
 
 def _api(endpoint: str) -> dict[str, object]:
@@ -147,9 +196,12 @@ def _api(endpoint: str) -> dict[str, object]:
     The API intermittently answers transient server errors (observed: HTTP
     502 on the attempt jobs inventory), so one shot cannot carry a release
     gate. Only transient failures ride a bounded backoff: server errors,
-    timeouts and status-less connection errors. A client error such as 403
-    or 404 is permanent and refuses on the first response. Either way the
-    failure surfaces the parsed status line, never raw child output.
+    timeouts and connection errors. A client error such as 403 or 404 is
+    permanent and refuses on the first response, and an unclassifiable
+    failure is never assumed transient. Refusals are built from the
+    endpoint, the parsed status integer and fixed reason text only: no raw
+    child output is ever interpolated, so credentials echoed by the CLI or
+    the response body cannot reach the traceback.
     """
     gh = shutil.which("gh")
     if gh is None:
@@ -170,8 +222,15 @@ def _api(endpoint: str) -> dict[str, object]:
             continue
         if process.returncode == 0:
             return cast("dict[str, object]", json.loads(process.stdout))
-        status, detail = _diagnostic(process)
-        if status is not None and status not in _SERVER_ERRORS:
+        status, connection = _scan(process.stderr)
+        if status is not None:
+            detail = f"the Actions read failed with HTTP status {status}"
+            if status not in _SERVER_ERRORS:
+                break
+        elif connection:
+            detail = "the Actions API connection failed"
+        else:
+            detail = "the Actions CLI failed without an HTTP status"
             break
     _fail(f"Actions metadata is unavailable for {endpoint}: {detail}")
 
