@@ -9,8 +9,9 @@ import shutil
 import subprocess
 import sys
 import time
+from http import HTTPStatus
 from pathlib import Path
-from typing import TYPE_CHECKING, Never, TypedDict, cast
+from typing import TYPE_CHECKING, Never, TypedDict
 
 import yaml
 
@@ -61,52 +62,80 @@ def artifact_jobs(workflow: str) -> dict[str, str]:
     return names
 
 
-def _latest_execution(
-    rows: list[dict[str, object]], artifact: str
-) -> dict[str, object]:
-    """Choose the one highest-attempt row for a job or refuse.
-
-    A missing attempt number means the row cannot be ordered; two rows
-    claiming the same latest attempt contradict each other, and row order in
-    the payload is not evidence.
-    """
-    top: int | None = None
-    highest: list[dict[str, object]] = []
-    for row in rows:
-        number = row.get("run_attempt")
-        if isinstance(number, bool) or not isinstance(number, int):
-            _fail(f"missing execution attempt in the Actions inventory for {artifact}")
-        if top is None or number > top:
-            top = number
-            highest = [row]
-        elif number == top:
-            highest.append(row)
-    if len(highest) != 1:
-        _fail(f"ambiguous effective Actions job for {artifact}")
-    return highest[0]
-
-
-def _origins(
+def _job_histories(
     attempts: Sequence[list[dict[str, object]]], *, run_id: int, head: str
-) -> dict[tuple[object, object], tuple[int, object]]:
-    """Map each execution's identity to its original attempt.
-
-    Every row in every inventory must belong to this run and head SHA:
-    GitHub can allocate a new job ID when projecting a successful job into a
-    later attempt, and the original execution's start is unchanged, so the
-    (name, started_at) identity resolves to the earliest listing. A foreign
-    row would let a carried job inherit another run's identity.
-    """
-    origins: dict[tuple[object, object], tuple[int, object]] = {}
-    for number, jobs in enumerate(attempts, 1):
-        for historical in jobs:
-            if historical.get("run_id") != run_id or historical.get("head_sha") != head:
+) -> dict[str, dict[int, dict[str, object]]]:
+    histories: dict[str, dict[int, dict[str, object]]] = {}
+    for listing, jobs in enumerate(attempts, 1):
+        seen: set[tuple[str, int]] = set()
+        for row in jobs:
+            if (
+                type(row.get("run_id")) is not int
+                or row.get("run_id") != run_id
+                or row.get("head_sha") != head
+            ):
                 _fail("Actions job inventory does not match the executing run")
-            origins.setdefault(
-                (historical["name"], historical["started_at"]),
-                (number, historical["id"]),
-            )
-    return origins
+            name, number = row.get("name"), row.get("run_attempt")
+            if not isinstance(name, str) or not name:
+                _fail("missing job name in the Actions inventory")
+            if type(number) is not int:
+                _fail("missing execution attempt in the Actions inventory")
+            if not 1 <= number <= listing:
+                _fail("invalid execution attempt in the Actions inventory")
+            if (name, number) in seen:
+                _fail("ambiguous effective Actions job in the inventory")
+            seen.add((name, number))
+            history = histories.setdefault(name, {})
+            if number == listing:
+                history[number] = row
+            elif history.get(number) != row:
+                # A lower-attempt row is redundant only if it is the same
+                # evidence its own endpoint already supplied.
+                _fail("Actions job contradicts its original attempt inventory")
+    return histories
+
+
+def _execution(
+    history: dict[int, dict[str, object]], *, current: int, artifact: str
+) -> tuple[int, int, str, str]:
+    latest = max(history, default=0)
+    # A missing current row doesn't prove a carry, and a missing historical
+    # row could hide the true origin of the apparent execution window.
+    if latest != current or len(history) != current:
+        kind = "historical" if latest == current else "effective"
+        _fail(f"missing {kind} Actions job for {artifact}")
+    job = history[latest]
+    if job.get("conclusion") != "success":
+        _fail(f"effective Actions job for {artifact} did not succeed")
+    started, finished = job.get("started_at"), job.get("completed_at")
+    if (
+        not isinstance(started, str)
+        or not started
+        or not isinstance(finished, str)
+        or started > finished
+    ):
+        _fail(f"missing Actions execution window for {artifact}")
+
+    # A carry has a new job ID but the original window. Keep the first
+    # execution, not the newest claim, as the authority for that window.
+    origin = latest
+    for number, row in history.items():
+        if number == latest:
+            continue
+        previous_start, previous_end = row.get("started_at"), row.get("completed_at")
+        if previous_start == started:
+            if row.get("conclusion") != "success" or previous_end != finished:
+                _fail(f"conflicting Actions execution history for {artifact}")
+            origin = min(origin, number)
+        elif any(
+            isinstance(point, str) and point >= started
+            for point in (previous_start, previous_end)
+        ):
+            _fail(f"conflicting Actions execution history for {artifact}")
+    job_id = history[origin].get("id")
+    if type(job_id) is not int or job_id < 1:
+        _fail(f"invalid Actions identity for {artifact}")
+    return origin, job_id, started, finished
 
 
 def select_producers(
@@ -118,42 +147,37 @@ def select_producers(
     head: str,
 ) -> dict[str, Producer]:
     """Bind each effective job's artifact to its real execution window."""
-    origins = _origins(attempts, run_id=run_id, head=head)
-    # Only the latest attempt's inventory describes the effective execution:
-    # GitHub projects successful jobs into it. A job absent there has no
-    # trustworthy producer window, and two rows claiming the same latest
-    # execution are a contradiction. Falling back to an earlier attempt or
-    # picking by row order can bind a stale or failed execution's artifact,
-    # so absence, ambiguity and non-success all refuse.
-    latest: dict[object, list[dict[str, object]]] = {}
-    for row in attempts[-1]:
-        latest.setdefault(row["name"], []).append(row)
+    if not attempts:
+        _fail("missing Actions attempt inventory")
+    histories = _job_histories(attempts, run_id=run_id, head=head)
     selected: dict[str, Producer] = {}
     for artifact, name in names.items():
-        rows = latest.get(name)
-        if not rows:
-            _fail(f"missing effective Actions job for {artifact}")
-        job = _latest_execution(rows, artifact)
-        if job.get("conclusion") != "success":
-            _fail(f"effective Actions job for {artifact} did not succeed")
-        started, finished = job["started_at"], job["completed_at"]
-        if not isinstance(started, str) or not isinstance(finished, str):
-            _fail(f"missing Actions execution window for {artifact}")
+        attempt, job_id, started, finished = _execution(
+            histories.get(name, {}), current=len(attempts), artifact=artifact
+        )
+        # Actions supplies UTC timestamps in a common, sortable format.
         matches = [
             item
             for item in artifacts
-            if item["name"] == artifact
-            and not item["expired"]
-            and started <= str(item["created_at"]) <= finished
-            and isinstance(item["workflow_run"], dict)
-            and item["workflow_run"].get("id") == run_id
-            and item["workflow_run"].get("head_sha") == head
+            if item.get("name") == artifact
+            and item.get("expired") is False
+            and isinstance(created := item.get("created_at"), str)
+            and started <= created <= finished
         ]
         if len(matches) != 1:
             _fail(f"expected one Actions artifact for {artifact}")
-        attempt, job_id = origins[name, started]
-        artifact_id = matches[0]["id"]
-        if type(job_id) is not int or type(artifact_id) is not int:
+        source = matches[0].get("workflow_run")
+        if (
+            not isinstance(source, dict)
+            or type(source.get("id")) is not int
+            or source.get("id") != run_id
+            or source.get("head_sha") != head
+        ):
+            _fail(
+                f"expected one Actions artifact for {artifact} from the executing run"
+            )
+        artifact_id = matches[0].get("id")
+        if type(artifact_id) is not int or artifact_id < 1:
             _fail(f"invalid Actions identity for {artifact}")
         selected[artifact] = {
             "attempt": attempt,
@@ -163,46 +187,30 @@ def select_producers(
     return selected
 
 
-_SERVER_ERRORS = range(500, 600)
-_STATUS_EMBEDDED = re.compile(r"\(HTTP (\d{3})\)$")
-_STATUS_BARE = re.compile(r"^gh: HTTP (\d{3})$")
-_CONNECTION_PREFIX = "error connecting to "
+_RETRYABLE_STATUS = {
+    HTTPStatus.INTERNAL_SERVER_ERROR,
+    HTTPStatus.BAD_GATEWAY,
+    HTTPStatus.SERVICE_UNAVAILABLE,
+    HTTPStatus.GATEWAY_TIMEOUT,
+}
+_HTTP_STATUS = re.compile(rb"HTTP/[0-9]+(?:\.[0-9]+)? ([1-5][0-9]{2})(?: [^\r\n]*)?\r?")
+_HEADER_END = re.compile(rb"\r?\n\r?\n")
 
 
-def _scan(stderr: bytes) -> tuple[int | None, bool]:
-    """Parse the HTTP status out of the CLI diagnostic.
-
-    The CLI renders the status two ways: appended to the response message as
-    a terminal ``(HTTP NNN)`` (possibly after embedded newlines), or as the
-    bare ``gh: HTTP NNN`` fallback when the body carried no message. Only the
-    status integer and the connection-error shape are ever extracted here;
-    no diagnostic text may reach a refusal message, because the response
-    message is attacker-influenced free-form text.
-    """
-    lines = stderr.decode("utf-8", "replace").splitlines()
-    for line in lines:
-        bare = _STATUS_BARE.match(line.strip())
-        if bare is not None:
-            return int(bare.group(1)), False
-        embedded = _STATUS_EMBEDDED.search(line.strip())
-        if embedded is not None:
-            return int(embedded.group(1)), False
-    return None, bool(lines) and lines[0].startswith(_CONNECTION_PREFIX)
+def _response_json(stdout: bytes, endpoint: str) -> dict[str, object]:
+    _, *body = _HEADER_END.split(stdout, maxsplit=1)
+    if body:
+        try:
+            payload = json.loads(body[0])
+        except (ValueError, RecursionError):
+            _fail(f"Actions metadata is malformed for {endpoint}")
+        if isinstance(payload, dict):
+            return payload
+    _fail(f"Actions metadata is malformed for {endpoint}")
 
 
 def _api(endpoint: str) -> dict[str, object]:
-    """GET one same-repository Actions endpoint through the gh CLI.
-
-    The API intermittently answers transient server errors (observed: HTTP
-    502 on the attempt jobs inventory), so one shot cannot carry a release
-    gate. Only transient failures ride a bounded backoff: server errors,
-    timeouts and connection errors. A client error such as 403 or 404 is
-    permanent and refuses on the first response, and an unclassifiable
-    failure is never assumed transient. Refusals are built from the
-    endpoint, the parsed status integer and fixed reason text only: no raw
-    child output is ever interpolated, so credentials echoed by the CLI or
-    the response body cannot reach the traceback.
-    """
+    """GET a same-repository Actions endpoint, retrying only transient failures."""
     gh = shutil.which("gh")
     if gh is None:
         _fail("Actions metadata requires gh")
@@ -212,7 +220,7 @@ def _api(endpoint: str) -> dict[str, object]:
             time.sleep(delay)
         try:
             process = subprocess.run(  # noqa: S603 - fixed CLI and same-repository endpoint.
-                (gh, "api", endpoint),
+                (gh, "api", "--include", endpoint),
                 check=False,
                 capture_output=True,
                 timeout=45,
@@ -220,14 +228,24 @@ def _api(endpoint: str) -> dict[str, object]:
         except subprocess.TimeoutExpired:
             detail = "the Actions CLI timed out"
             continue
-        if process.returncode == 0:
-            return cast("dict[str, object]", json.loads(process.stdout))
-        status, connection = _scan(process.stderr)
-        if status is not None:
+        except OSError:
+            detail = "the Actions CLI could not be executed"
+            break
+        # --include prints the response status before the headers and body,
+        # including on HTTP errors. Stderr can quote arbitrary response text.
+        line = _HTTP_STATUS.fullmatch(process.stdout.partition(b"\n")[0])
+        if line is not None:
+            status = int(line[1])
+            if status == HTTPStatus.OK and process.returncode == 0:
+                return _response_json(process.stdout, endpoint)
             detail = f"the Actions read failed with HTTP status {status}"
-            if status not in _SERVER_ERRORS:
+            if status not in _RETRYABLE_STATUS:
                 break
-        elif connection:
+        elif (
+            process.returncode == 1
+            and not process.stdout
+            and process.stderr.startswith(b"error connecting to ")
+        ):
             detail = "the Actions API connection failed"
         else:
             detail = "the Actions CLI failed without an HTTP status"
@@ -237,14 +255,24 @@ def _api(endpoint: str) -> dict[str, object]:
 
 def _items(endpoint: str, field: str) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
+    total = None
     number = 1
     while True:
         page = _api(f"{endpoint}?per_page=100&page={number}")
-        new = cast("list[dict[str, object]]", page[field])
+        new = page.get(field)
+        count = page.get("total_count")
+        if (
+            type(count) is not int
+            or (total is not None and count != total)
+            or not isinstance(new, list)
+            or not all(isinstance(row, dict) for row in new)
+        ):
+            _fail(f"invalid Actions {field} inventory")
+        total = count
         items.extend(new)
-        if page["total_count"] == len(items):
+        if total == len(items):
             return items
-        if not new:
+        if not new or len(items) > total:
             _fail(f"incomplete Actions {field} inventory")
         number += 1
 
@@ -257,10 +285,13 @@ def main() -> None:
     attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
     endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run_id}"
     run = _api(endpoint)
-    head = run["head_sha"]
+    head = run.get("head_sha")
     if (
-        run["id"] != run_id
-        or run["run_attempt"] != attempt
+        type(run.get("id")) is not int
+        or run.get("id") != run_id
+        or type(run.get("run_attempt")) is not int
+        or run.get("run_attempt") != attempt
+        or attempt < 1
         or not isinstance(head, str)
     ):
         _fail("Actions run does not match the executing attempt")
