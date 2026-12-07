@@ -224,7 +224,7 @@ def _response_json(stdout: bytes, endpoint: str) -> dict[str, object]:
     _fail(f"Actions metadata is malformed for {endpoint}")
 
 
-def _gh_capture(gh: str, endpoint: str) -> tuple[bytes, bytes, int | None]:
+def _gh_capture(gh: str, endpoint: str) -> tuple[bytes, int | None]:
     try:
         process = subprocess.run(  # noqa: S603 - fixed CLI and same-repository endpoint.
             (gh, "api", "--include", endpoint),
@@ -233,17 +233,17 @@ def _gh_capture(gh: str, endpoint: str) -> tuple[bytes, bytes, int | None]:
             timeout=45,
         )
     except subprocess.TimeoutExpired as error:
-        return error.output or b"", b"", None
+        return error.output or b"", None
     except OSError:
         _fail(
             f"Actions metadata is unavailable for {endpoint}: "
             "the Actions CLI could not be executed"
         )
-    return process.stdout, process.stderr, process.returncode
+    return process.stdout, process.returncode
 
 
 def _api(endpoint: str) -> dict[str, object]:
-    """GET a same-repository Actions endpoint, retrying only transient failures."""
+    """GET a same-repository Actions endpoint with bounded retries."""
     gh = shutil.which("gh")
     if gh is None:
         _fail("Actions metadata requires gh")
@@ -251,7 +251,7 @@ def _api(endpoint: str) -> dict[str, object]:
     for delay in (0, 1, 2, 4, 8):
         if delay:
             time.sleep(delay)
-        stdout, stderr, returncode = _gh_capture(gh, endpoint)
+        stdout, returncode = _gh_capture(gh, endpoint)
         # --include prints the status before the body, so it may be known
         # even after a timeout. Stderr can quote arbitrary response text.
         line = _HTTP_STATUS.fullmatch(stdout.partition(b"\n")[0])
@@ -264,15 +264,12 @@ def _api(endpoint: str) -> dict[str, object]:
                 break
         elif returncode is None:
             detail = "the Actions CLI timed out"
-        elif (
-            returncode == 1
-            and not stdout
-            and stderr.startswith(b"error connecting to ")
-        ):
-            detail = "the Actions API connection failed"
         else:
             detail = "the Actions CLI failed without an HTTP status"
-            break
+            # A generic gh error with no response may be a transport failure.
+            # Do not infer retryability from stderr or accept unframed output.
+            if returncode != 1 or stdout:
+                break
     _fail(f"Actions metadata is unavailable for {endpoint}: {detail}")
 
 

@@ -985,36 +985,84 @@ def test_actions_api_never_surfaces_the_original_r8_canary(
     assert sleeps == expected_sleeps
 
 
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        b"error connecting to api.github.com\n",
+        (
+            b'Get "http://127.0.0.1:48295/local-ci-status-fixture": '
+            b"dial tcp 127.0.0.1:48295: connect: connection refused\n"
+        ),
+        (
+            b'Get "https://api.github.com/repos/example/project/actions/runs/1234'
+            b'/attempts/2/jobs": proxyconnect tcp: dial tcp 127.0.0.1:48295: '
+            b"connect: connection refused\n"
+        ),
+        b"read tcp 127.0.0.1:48295->127.0.0.1:443: read: connection reset by peer\n",
+        b"",
+    ],
+    ids=["dns", "b1-direct-refusal", "b1-proxy-refusal", "reset", "no-diagnostic"],
+)
 def test_actions_api_retries_a_connection_failure(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, stderr: bytes
 ) -> None:
+    endpoint = "repos/example/project/actions/runs/1234/attempts/2/jobs"
+    argv = ("/usr/bin/gh", "api", "--include", endpoint)
     calls, sleeps = _fake_gh(
         monkeypatch,
         [
+            subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=stderr),
             subprocess.CompletedProcess(
-                ("gh",), 1, stdout=b"", stderr=b"error connecting to api.github.com\n"
+                argv, 0, stdout=b'HTTP/2.0 200 OK\n\r\n{"ok":true}', stderr=b""
             ),
-            _gh_response(200, body=b'{"ok": true}'),
         ],
     )
 
-    assert ci_pidfd_producers._api("repos/example/actions/runs/1") == {"ok": True}
-    assert len(calls) == 2
+    assert ci_pidfd_producers._api(endpoint) == {"ok": True}
+    assert calls == [argv] * 2
     assert sleeps == [1]
 
 
 @pytest.mark.parametrize(
-    "stderr", [b"", b"invalid gh configuration\n", b"gh: Server Error (HTTP 502)\n"]
+    "stderr",
+    [b"", b"invalid gh configuration\n", b"gh: Server Error (HTTP 502)\n"],
+    ids=["silent", "configuration-diagnostic", "status-like-diagnostic"],
 )
-def test_actions_api_refuses_an_unclassifiable_failure_without_retrying(
+def test_actions_api_bounds_statusless_failures_without_trusting_stderr(
     monkeypatch: pytest.MonkeyPatch, stderr: bytes
 ) -> None:
-    # An unknown exit without a parseable status and without the connection
-    # error shape is never assumed transient.
+    endpoint = "repos/example/actions/runs/1"
+    calls, sleeps = _fake_gh(
+        monkeypatch,
+        [subprocess.CompletedProcess(("gh",), 1, stdout=b"", stderr=stderr)],
+    )
+
+    with pytest.raises(IsolationError, match="without an HTTP status") as caught:
+        ci_pidfd_producers._api(endpoint)
+    assert endpoint in str(caught.value)
+    assert not stderr or stderr.decode().strip() not in str(caught.value)
+    assert len(calls) == 5
+    assert sleeps == [1, 2, 4, 8]
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout"),
+    [(4, b""), (0, b""), (1, b'{"message":"Server Error"}')],
+    ids=["authentication-required", "missing-success-frame", "unframed-body"],
+)
+def test_actions_api_refuses_invalid_cli_results_without_retrying(
+    monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: bytes
+) -> None:
+    # Status-less exit 1 can be retried only when no response bytes arrived.
     calls, sleeps = _fake_gh(
         monkeypatch,
         [
-            subprocess.CompletedProcess(("gh",), 1, stdout=b"", stderr=stderr),
+            subprocess.CompletedProcess(
+                ("gh",),
+                returncode,
+                stdout=stdout,
+                stderr=b"gh: Server Error (HTTP 502)\n",
+            ),
             _gh_response(200, body=b'{"ok": true}'),
         ],
     )
