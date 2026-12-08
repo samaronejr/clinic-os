@@ -241,6 +241,7 @@ def test_producer_selector_uses_original_artifact_for_carried_jobs() -> None:
         "run_id": 1234,
         "run_attempt": 1,
         "head_sha": head,
+        "status": "completed",
         "conclusion": "success",
         "started_at": "2026-11-28T10:00:00Z",
         "completed_at": "2026-11-28T10:05:00Z",
@@ -301,6 +302,7 @@ def test_producer_selector_refuses_a_missing_or_unsuccessful_latest_execution(
         "run_id": 1234,
         "run_attempt": 1,
         "head_sha": head,
+        "status": "completed",
         "conclusion": "failure",
         "started_at": "2026-11-28T10:00:00Z",
         "completed_at": "2026-11-28T10:05:00Z",
@@ -355,6 +357,7 @@ def test_producer_selector_refuses_a_foreign_inventory_row(foreign: str) -> None
         "run_id": 1234,
         "run_attempt": 1,
         "head_sha": head,
+        "status": "completed",
         "conclusion": "success",
         "started_at": "2026-11-28T10:00:00Z",
         "completed_at": "2026-11-28T10:05:00Z",
@@ -504,6 +507,7 @@ def test_producer_selector_requires_an_unambiguous_successful_carry(
         "run_id": 33,
         "run_attempt": 1,
         "head_sha": head,
+        "status": "completed",
         "conclusion": "success",
         "started_at": "2026-12-07T10:00:00Z",
         "completed_at": "2026-12-07T10:01:00Z",
@@ -666,6 +670,7 @@ def test_producer_selector_refuses_foreign_execution_identity(
         "run_id": 1234,
         "run_attempt": 1,
         "head_sha": head,
+        "status": "completed",
         "conclusion": "success",
         "started_at": "2026-11-28T10:00:00Z",
         "completed_at": "2026-11-28T10:05:00Z",
@@ -693,6 +698,164 @@ def test_producer_selector_refuses_foreign_execution_identity(
             run_id=1234,
             head=head,
         )
+
+
+def _model_inventory(
+    schedules: tuple[tuple[int, ...], ...],
+) -> tuple[
+    list[list[dict[str, object]]],
+    list[dict[str, object]],
+    dict[str, str],
+    dict[str, Producer],
+]:
+    """Project histories from ground-truth execution labels, not timestamps."""
+    jobs: list[list[dict[str, object]]] = [[] for _ in schedules[0]]
+    artifacts: list[dict[str, object]] = []
+    names: dict[str, str] = {}
+    receipts: dict[str, Producer] = {}
+    for index, schedule in enumerate(schedules, 1):
+        job, artifact = f"job-{index}", f"artifact-{index}"
+        names[artifact] = job
+        final = schedule[-1]
+        for attempt, event in enumerate(schedule, 1):
+            jobs[attempt - 1].append(
+                {
+                    "name": job,
+                    "id": 100 * index + attempt,
+                    "run_id": 33,
+                    "run_attempt": attempt,
+                    "head_sha": "a" * 40,
+                    "status": "completed",
+                    "conclusion": "success" if event == final else "failure",
+                    "started_at": f"2026-12-07T{event:02d}:00:00Z",
+                    "completed_at": f"2026-12-07T{event:02d}:10:00Z",
+                }
+            )
+        artifacts.extend(
+            {
+                "name": artifact,
+                "id": 1000 * index + event,
+                "expired": False,
+                "created_at": f"2026-12-07T{event:02d}:05:00Z",
+                "workflow_run": {"id": 33, "head_sha": "a" * 40},
+            }
+            for event in sorted(set(schedule))
+        )
+        first = schedule.index(final) + 1
+        receipts[artifact] = {
+            "attempt": first,
+            "job_id": 100 * index + first,
+            "artifact_id": 1000 * index + final,
+        }
+    return jobs, artifacts, names, receipts
+
+
+def test_producer_reference_model_permuted_carries() -> None:
+    """2,048 independent positive histories with different listing orders."""
+    schedules = []
+    for transitions in product(range(2), repeat=5):
+        schedule = [1]
+        for fresh in transitions:
+            schedule.append(schedule[-1] + fresh)
+        schedules.append(tuple(schedule))
+    for left, right in product(schedules, repeat=2):
+        jobs, artifacts, names, receipts = _model_inventory((left, right))
+        for reverse in (False, True):
+            listings = [
+                rows[::-1] if bool(index % 2) == reverse else rows
+                for index, rows in enumerate(jobs)
+            ]
+            assert (
+                select_producers(
+                    names,
+                    listings,
+                    artifacts[::-1] if reverse else artifacts,
+                    run_id=33,
+                    head="a" * 40,
+                )
+                == receipts
+            )
+
+
+@pytest.mark.parametrize("schedule", [(2, 1, 2), (1, 2, 1), (1, 3, 2), (2, 2, 1)])
+def test_producer_reference_model_refuses_nonconsecutive_windows(
+    schedule: tuple[int, ...],
+) -> None:
+    jobs, artifacts, names, _ = _model_inventory((schedule,))
+    # All rows claim success: only chronology can reject the exact A,B,A probe.
+    for (row,) in jobs:
+        row["conclusion"] = "success"
+    with pytest.raises(IsolationError, match="conflicting Actions execution history"):
+        select_producers(names, jobs, artifacts, run_id=33, head="a" * 40)
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        "omit",
+        "tie",
+        "foreign-run",
+        "foreign-sha",
+        "shared-origin",
+        "reused-for-new-window",
+        "duplicate-artifact",
+        "in-progress-success",
+        "invalid-date",
+        "overlap",
+        "unexpected-upload",
+        "invalid-expired",
+        "expired-only",
+    ],
+)
+def test_producer_reference_model_rejects_single_field_corruption(
+    corruption: str,
+) -> None:
+    for carry, reverse in product((False, True), repeat=2):
+        jobs, artifacts, names, _ = _model_inventory(((1, 1 if carry else 2), (1, 3)))
+        last = jobs[-1][0]
+        chosen_artifact = artifacts[int(not carry)]
+        edits: dict[str, tuple[dict[str, object], str, object]] = {
+            "foreign-run": (last, "run_id", 34),
+            "foreign-sha": (last, "head_sha", "b" * 40),
+            "in-progress-success": (last, "status", "in_progress"),
+            "invalid-date": (last, "completed_at", "2026-02-31T10:00:00Z"),
+            "shared-origin": (jobs[0][1], "id", jobs[0][0]["id"]),
+            "reused-for-new-window": (jobs[-1][1], "id", jobs[0][1]["id"]),
+            "duplicate-artifact": (artifacts[-1], "id", artifacts[0]["id"]),
+            "overlap": (jobs[-1][1], "started_at", jobs[0][1]["completed_at"]),
+            "invalid-expired": (chosen_artifact, "expired", 0),
+            "expired-only": (chosen_artifact, "expired", True),
+        }
+        match corruption:
+            case "omit":
+                jobs[-1].remove(last)
+            case "tie":
+                jobs[-1].append({**last, "id": 12345})
+            case "unexpected-upload":
+                artifacts.append(
+                    {
+                        **chosen_artifact,
+                        "id": 9999,
+                        "created_at": "2026-12-07T09:00:00Z",
+                    }
+                )
+            case _:
+                row, field, value = edits[corruption]
+                row[field] = value
+        if reverse:
+            for rows in jobs:
+                rows.reverse()
+            artifacts.reverse()
+        with pytest.raises(IsolationError):
+            select_producers(names, jobs, artifacts, run_id=33, head="a" * 40)
+
+
+def test_distinct_artifacts_cannot_bind_one_origin_job_id() -> None:
+    jobs, artifacts, names, _ = _model_inventory(((1,),))
+    names["other-artifact"] = names["artifact-1"]
+    artifacts.append({**artifacts[0], "name": "other-artifact", "id": 9999})
+    with pytest.raises(IsolationError, match="job ID is bound to multiple"):
+        select_producers(names, jobs, artifacts, run_id=33, head="a" * 40)
 
 
 _End = ci_pidfd_producers._End
@@ -1204,6 +1367,7 @@ def _r8_inventory(
             "id": job_id,
             "run_id": _R8_RUN,
             "head_sha": _R8_HEAD,
+            "status": "completed",
             "conclusion": "success",
             "started_at": span[0],
             "completed_at": span[1],
@@ -1224,6 +1388,8 @@ def _r8_inventory(
     original[_R8_BROWSER] = (
         {**old, "conclusion": "success"} if attempt == 1 and not problem else old
     )
+    if problem == "shared-job-id":
+        original[broker]["id"] = fresh["id"]
     acceptance = {
         **row(
             "Renewal RC acceptance",
@@ -1275,9 +1441,9 @@ def _r8_inventory(
     for index, (artifact, name) in enumerate(sorted(names.items())):
         if artifact == _R8_ARTIFACT:
             artifacts.extend(
-                incident_artifacts
-                if problem != "missing-artifact"
-                else incident_artifacts[:1]
+                incident_artifacts[:1]
+                if attempt == 1 or problem == "missing-artifact"
+                else incident_artifacts
             )
             expected[artifact] = {
                 "attempt": attempt,
@@ -1303,9 +1469,20 @@ def _r8_inventory(
             "artifact_id": artifact_id,
         }
     expected = {artifact: expected[artifact] for artifact in names}
+    if problem == "unexplained-carry-upload":
+        broker_artifact = next(
+            row for row in artifacts if row["name"] == "renewal-worker-integration"
+        )
+        artifacts.append(
+            {**broker_artifact, "id": 999999, "created_at": "2026-12-07T16:26:27Z"}
+        )
 
     payload: dict[str, dict[str, object]] = {
-        "": {"id": _R8_RUN, "run_attempt": attempt, "head_sha": _R8_HEAD},
+        "": {
+            "id": _R8_RUN,
+            "run_attempt": attempt,
+            "head_sha": "not-a-commit" if problem == "invalid-head" else _R8_HEAD,
+        },
         "/attempts/1/jobs?per_page=100&page=1": {
             "total_count": len(first_attempt),
             "jobs": first_attempt,
@@ -1422,6 +1599,9 @@ def test_main_collects_every_producer_for_the_executing_attempt(
         (2, "rerun-only-after-502", "missing effective Actions job"),
         (2, "missing-artifact", "expected one Actions artifact"),
         (2, "duplicate-artifact-id", "duplicate Actions artifact ID in the inventory"),
+        (2, "shared-job-id", "job ID names different executions"),
+        (2, "unexplained-carry-upload", "no attested execution window"),
+        (2, "invalid-head", "run does not match the executing attempt"),
         (2, "foreign-history-run", "does not match the executing run"),
         (2, "foreign-history-sha", "does not match the executing run"),
         (2, "permanent-403", "HTTP status 403"),

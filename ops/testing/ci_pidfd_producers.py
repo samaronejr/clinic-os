@@ -9,6 +9,8 @@ import socket
 import ssl
 import sys
 import time
+from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum, auto
 from http import HTTPStatus
 from pathlib import Path
@@ -63,10 +65,24 @@ def artifact_jobs(workflow: str) -> dict[str, str]:
     return names
 
 
+def _remember_job_id(
+    identities: dict[int, tuple[str, object, object]],
+    name: str,
+    row: dict[str, object],
+) -> None:
+    job_id = row.get("id")
+    if type(job_id) is not int or job_id < 1:
+        _fail("invalid Actions job ID in the inventory")
+    identity = (name, row.get("started_at"), row.get("completed_at"))
+    if identities.setdefault(job_id, identity) != identity:
+        _fail("Actions job ID names different executions")
+
+
 def _job_histories(
     attempts: Sequence[list[dict[str, object]]], *, run_id: int, head: str
 ) -> dict[str, dict[int, dict[str, object]]]:
     histories: dict[str, dict[int, dict[str, object]]] = {}
+    identities: dict[int, tuple[str, object, object]] = {}
     for listing, jobs in enumerate(attempts, 1):
         seen: set[tuple[str, int]] = set()
         for row in jobs:
@@ -88,6 +104,7 @@ def _job_histories(
             seen.add((name, number))
             history = histories.setdefault(name, {})
             if number == listing:
+                _remember_job_id(identities, name, row)
                 history[number] = row
             elif history.get(number) != row:
                 # A lower-attempt row is redundant only if it is the same
@@ -96,47 +113,72 @@ def _job_histories(
     return histories
 
 
-def _execution(
+_UTC_INSTANT = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z"
+)
+
+
+def _instant(value: object) -> datetime | None:
+    if isinstance(value, str) and _UTC_INSTANT.fullmatch(value):
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            pass
+    return None
+
+
+@dataclass(frozen=True)
+class _Execution:
+    attempt: int
+    job_id: int
+    start: datetime
+    end: datetime
+    conclusion: str
+
+
+def _execution_row(row: dict[str, object], number: int, artifact: str) -> _Execution:
+    start = _instant(row.get("started_at"))
+    end = _instant(row.get("completed_at"))
+    conclusion, job_id = row.get("conclusion"), row.get("id")
+    if start is None or end is None or start > end:
+        _fail(f"invalid Actions execution window for {artifact}")
+    if (
+        row.get("status") != "completed"
+        or not isinstance(conclusion, str)
+        or not conclusion
+    ):
+        _fail(f"uncompleted Actions execution for {artifact}")
+    if type(job_id) is not int:
+        _fail(f"invalid Actions identity for {artifact}")
+    return _Execution(number, job_id, start, end, conclusion)
+
+
+def _executions(
     history: dict[int, dict[str, object]], *, current: int, artifact: str
-) -> tuple[int, int, str, str]:
-    latest = max(history, default=0)
+) -> list[_Execution]:
     # A missing current row doesn't prove a carry, and a missing historical
     # row could hide the true origin of the apparent execution window.
-    if latest != current or len(history) != current:
-        kind = "historical" if latest == current else "effective"
+    if current not in history or len(history) != current:
+        kind = "historical" if current in history else "effective"
         _fail(f"missing {kind} Actions job for {artifact}")
-    job = history[latest]
-    if job.get("conclusion") != "success":
+    if history[current].get("conclusion") != "success":
         _fail(f"effective Actions job for {artifact} did not succeed")
-    started, finished = job.get("started_at"), job.get("completed_at")
-    if (
-        not isinstance(started, str)
-        or not started
-        or not isinstance(finished, str)
-        or started > finished
-    ):
-        _fail(f"missing Actions execution window for {artifact}")
-
-    # A carry has a new job ID but the original window. Keep the first
-    # execution, not the newest claim, as the authority for that window.
-    origin = latest
-    for number, row in history.items():
-        if number == latest:
-            continue
-        previous_start, previous_end = row.get("started_at"), row.get("completed_at")
-        if previous_start == started:
-            if row.get("conclusion") != "success" or previous_end != finished:
+    executions: list[_Execution] = []
+    for number in range(1, current + 1):
+        candidate = _execution_row(history[number], number, artifact)
+        if executions:
+            previous = executions[-1]
+            if candidate.start == previous.start:
+                if (
+                    candidate.end != previous.end
+                    or candidate.conclusion != previous.conclusion
+                ):
+                    _fail(f"conflicting Actions execution history for {artifact}")
+                continue
+            if candidate.start <= previous.end:
                 _fail(f"conflicting Actions execution history for {artifact}")
-            origin = min(origin, number)
-        elif any(
-            isinstance(point, str) and point >= started
-            for point in (previous_start, previous_end)
-        ):
-            _fail(f"conflicting Actions execution history for {artifact}")
-    job_id = history[origin].get("id")
-    if type(job_id) is not int or job_id < 1:
-        _fail(f"invalid Actions identity for {artifact}")
-    return origin, job_id, started, finished
+        executions.append(candidate)
+    return executions
 
 
 def _artifacts_by_id(
@@ -155,6 +197,42 @@ def _artifacts_by_id(
     return indexed
 
 
+def _artifact_for(
+    artifact: str,
+    indexed: dict[int, dict[str, object]],
+    executions: Sequence[_Execution],
+    *,
+    run_id: int,
+    head: str,
+) -> int:
+    chosen = executions[-1]
+    matches: list[int] = []
+    for artifact_id, item in indexed.items():
+        if item.get("name") != artifact:
+            continue
+        created = _instant(item.get("created_at"))
+        expired = item.get("expired")
+        source = item.get("workflow_run")
+        if created is None or type(expired) is not bool:
+            _fail(f"invalid Actions artifact observation for {artifact}")
+        if (
+            not isinstance(source, dict)
+            or type(source.get("id")) is not int
+            or source.get("id") != run_id
+            or source.get("head_sha") != head
+        ):
+            _fail(
+                f"expected one Actions artifact for {artifact} from the executing run"
+            )
+        if not any(window.start <= created <= window.end for window in executions):
+            _fail(f"Actions artifact for {artifact} has no attested execution window")
+        if not expired and chosen.start <= created <= chosen.end:
+            matches.append(artifact_id)
+    if len(matches) != 1:
+        _fail(f"expected one Actions artifact for {artifact}")
+    return matches[0]
+
+
 def select_producers(
     names: dict[str, str],
     attempts: Sequence[list[dict[str, object]]],
@@ -169,36 +247,21 @@ def select_producers(
     histories = _job_histories(attempts, run_id=run_id, head=head)
     indexed = _artifacts_by_id(artifacts)
     selected: dict[str, Producer] = {}
+    bound: set[int] = set()
     for artifact, name in names.items():
-        attempt, job_id, started, finished = _execution(
+        executions = _executions(
             histories.get(name, {}), current=len(attempts), artifact=artifact
         )
-        # Actions supplies UTC timestamps in a common, sortable format.
-        matches = [
-            (artifact_id, item)
-            for artifact_id, item in indexed.items()
-            if item.get("name") == artifact
-            and item.get("expired") is False
-            and isinstance(created := item.get("created_at"), str)
-            and started <= created <= finished
-        ]
-        if len(matches) != 1:
-            _fail(f"expected one Actions artifact for {artifact}")
-        artifact_id, item = matches[0]
-        source = item.get("workflow_run")
-        if (
-            not isinstance(source, dict)
-            or type(source.get("id")) is not int
-            or source.get("id") != run_id
-            or source.get("head_sha") != head
-        ):
-            _fail(
-                f"expected one Actions artifact for {artifact} from the executing run"
-            )
+        chosen = executions[-1]
+        if chosen.job_id in bound:
+            _fail("Actions job ID is bound to multiple artifact producers")
+        bound.add(chosen.job_id)
         selected[artifact] = {
-            "attempt": attempt,
-            "job_id": job_id,
-            "artifact_id": artifact_id,
+            "attempt": chosen.attempt,
+            "job_id": chosen.job_id,
+            "artifact_id": _artifact_for(
+                artifact, indexed, executions, run_id=run_id, head=head
+            ),
         }
     return selected
 
@@ -452,6 +515,7 @@ def main() -> None:
         or run.get("run_attempt") != attempt
         or attempt < 1
         or not isinstance(head, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", head)
     ):
         _fail("Actions run does not match the executing attempt")
     attempts = [
