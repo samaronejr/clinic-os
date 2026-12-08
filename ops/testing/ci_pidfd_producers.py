@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 import os
 import re
-import socket
+import signal
 import ssl
 import sys
-import time
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum, auto
 from http import HTTPStatus
+from http.client import HTTPException, HTTPResponse, HTTPSConnection
 from pathlib import Path
 from typing import TYPE_CHECKING, Never, TypedDict
 
@@ -97,19 +97,13 @@ def _job_histories(
                 _fail("missing job name in the Actions inventory")
             if type(number) is not int:
                 _fail("missing execution attempt in the Actions inventory")
-            if not 1 <= number <= listing:
+            if number != listing:
                 _fail("invalid execution attempt in the Actions inventory")
             if (name, number) in seen:
                 _fail("ambiguous effective Actions job in the inventory")
             seen.add((name, number))
-            history = histories.setdefault(name, {})
-            if number == listing:
-                _remember_job_id(identities, name, row)
-                history[number] = row
-            elif history.get(number) != row:
-                # A lower-attempt row is redundant only if it is the same
-                # evidence its own endpoint already supplied.
-                _fail("Actions job contradicts its original attempt inventory")
+            _remember_job_id(identities, name, row)
+            histories.setdefault(name, {})[number] = row
     return histories
 
 
@@ -266,123 +260,16 @@ def select_producers(
     return selected
 
 
-_RETRYABLE_STATUS = {
-    HTTPStatus.INTERNAL_SERVER_ERROR,
-    HTTPStatus.BAD_GATEWAY,
-    HTTPStatus.SERVICE_UNAVAILABLE,
-    HTTPStatus.GATEWAY_TIMEOUT,
-}
 _HOST = "api.github.com"
-_TIMEOUT = 45.0
-_MAX_RESPONSE = 8 * 1024 * 1024
-_RECV_SIZE = 64 * 1024
-_STATUS_LINE = re.compile(rb"HTTP/1\.[01] ([1-5][0-9]{2}) [\t\x20-\x7e\x80-\xff]*\r\n")
-_FIELD_LINE = re.compile(rb"([!#$%&'*+\-.^_`|~0-9A-Za-z]+):([\t\x20-\x7e\x80-\xff]*)")
-_FRAMING_FIELDS = {b"content-length", b"transfer-encoding", b"content-encoding"}
+_HTTP_1_1 = 11
+_DEADLINE_SECONDS = 120.0
+_MAX_BODY = 8 * 1024 * 1024
+_PAGE_SIZE = 100
 _ENDPOINT = re.compile(
     r"repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[1-9][0-9]*"
     r"(?:(?:/attempts/[1-9][0-9]*/jobs|/artifacts)\?per_page=100&page=[1-9][0-9]*)?"
 )
 _TOKEN = re.compile(r"[A-Za-z0-9_.~+/-]+=*")
-
-
-class _End(Enum):
-    CLOSED = auto()
-    TIMEOUT = auto()
-    DROPPED = auto()
-    UNKNOWN = auto()
-
-
-class _Verdict(Enum):
-    ACCEPT = auto()
-    RETRY = auto()
-    REFUSE = auto()
-
-
-def _remaining(deadline: float) -> float:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise TimeoutError
-    return remaining
-
-
-def _connect(deadline: float) -> socket.socket:
-    context = ssl.create_default_context()
-    with socket.create_connection((_HOST, 443), _remaining(deadline)) as tcp:
-        tcp.settimeout(_remaining(deadline))
-        return context.wrap_socket(
-            tcp, server_hostname=_HOST, suppress_ragged_eofs=False
-        )
-
-
-def _exchange(request: bytes) -> tuple[bytes, _End]:
-    deadline = time.monotonic() + _TIMEOUT
-    received = bytearray()
-    try:
-        with _connect(deadline) as connection:
-            connection.settimeout(_remaining(deadline))
-            connection.sendall(request)
-            while len(received) <= _MAX_RESPONSE:
-                connection.settimeout(_remaining(deadline))
-                chunk = connection.recv(
-                    min(_RECV_SIZE, _MAX_RESPONSE + 1 - len(received))
-                )
-                if not chunk:
-                    return bytes(received), _End.CLOSED
-                received.extend(chunk)
-    except TimeoutError:
-        return bytes(received), _End.TIMEOUT
-    except ConnectionError:
-        return bytes(received), _End.DROPPED
-    except socket.gaierror as error:
-        if error.errno == socket.EAI_AGAIN:
-            return bytes(received), _End.DROPPED
-    except OSError:
-        pass
-    return bytes(received), _End.UNKNOWN
-
-
-def _head_fields(lines: bytes) -> dict[bytes, bytes] | None:
-    framing: dict[bytes, bytes] = {}
-    for line in lines.split(b"\r\n") if lines else ():
-        field = _FIELD_LINE.fullmatch(line)
-        if field is None:
-            return None
-        name = field[1].lower()
-        if name in _FRAMING_FIELDS:
-            if name in framing:
-                return None
-            framing[name] = field[2].strip(b" \t").lower()
-    length = framing.get(b"content-length")
-    transfer = framing.get(b"transfer-encoding")
-    if length is not None and (not length.isdigit() or transfer is not None):
-        return None
-    if (
-        transfer not in (None, b"chunked")
-        or framing.get(b"content-encoding", b"identity") != b"identity"
-    ):
-        return None
-    return framing
-
-
-def _unchunk(body: bytes) -> bytes | None:
-    # The collector accepts plain chunked framing, not extensions or trailers.
-    decoded = bytearray()
-    offset = 0
-    while (line_end := body.find(b"\r\n", offset)) != -1:
-        size_field = body[offset:line_end]
-        if not re.fullmatch(rb"[0-9a-fA-F]{1,8}", size_field):
-            return None
-        size = int(size_field, 16)
-        start = line_end + 2
-        stop = start + size
-        if body[stop : stop + 2] != b"\r\n":
-            return None
-        if not size:
-            return bytes(decoded) if stop + 2 == len(body) else None
-        decoded.extend(body[start:stop])
-        offset = stop + 2
-    return None
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -396,50 +283,7 @@ def _reject_constant(_value: str) -> Never:
     raise ValueError
 
 
-def _payload(body: bytes, framing: dict[bytes, bytes]) -> dict[str, object] | None:
-    if b"transfer-encoding" in framing:
-        decoded = _unchunk(body)
-    else:
-        length = framing.get(b"content-length")
-        if length is None or (length.lstrip(b"0") or b"0") != str(len(body)).encode():
-            return None
-        decoded = body
-    if decoded is None:
-        return None
-    try:
-        value = json.loads(
-            decoded.decode("utf-8"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_constant,
-        )
-    except (ValueError, RecursionError):
-        return None
-    return value if isinstance(value, dict) else None
-
-
-def _decide(
-    received: bytes, end: _End
-) -> tuple[_Verdict, int | None, dict[str, object] | None]:
-    line = _STATUS_LINE.match(received)
-    status = int(line[1]) if line else None
-    if end is _End.UNKNOWN or len(received) > _MAX_RESPONSE:
-        return _Verdict.REFUSE, status, None
-    if not received:
-        return _Verdict.RETRY, None, None
-    head, separator, body = received.partition(b"\r\n\r\n")
-    framing = _head_fields(head[line.end() :]) if line and separator else None
-    if framing is None:
-        return _Verdict.REFUSE, status, None
-    if status in _RETRYABLE_STATUS:
-        return _Verdict.RETRY, status, None
-    if status == HTTPStatus.OK and end is _End.CLOSED:
-        payload = _payload(body, framing)
-        if payload is not None:
-            return _Verdict.ACCEPT, status, payload
-    return _Verdict.REFUSE, status, None
-
-
-def _request(endpoint: str) -> bytes:
+def _headers(endpoint: str) -> dict[str, str]:
     token = os.environ.get("GH_TOKEN", "")
     if not _ENDPOINT.fullmatch(endpoint) or any(
         part in {".", ".."} for part in endpoint.split("/")
@@ -447,32 +291,97 @@ def _request(endpoint: str) -> bytes:
         _fail("invalid Actions metadata endpoint")
     if not _TOKEN.fullmatch(token):
         _fail("missing or invalid Actions API credential")
-    return (
-        f"GET /{endpoint} HTTP/1.1\r\n"
-        f"Host: {_HOST}\r\n"
-        f"Authorization: Bearer {token}\r\n"
-        "User-Agent: clinic-os-renewal-acceptance\r\n"
-        "Accept: application/vnd.github+json\r\n"
-        "X-GitHub-Api-Version: 2022-11-28\r\n"
-        "Accept-Encoding: identity\r\n"
-        "Connection: close\r\n\r\n"
-    ).encode("ascii")
+    return {
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "clinic-os-renewal-acceptance",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Connection": "close",
+    }
 
 
-def _api(endpoint: str) -> dict[str, object]:
-    """Read one authenticated Actions page, retrying only proved transients."""
-    request = _request(endpoint)
-    status = None
-    for delay in (0, 1, 2, 4, 8):
-        if delay:
-            time.sleep(delay)
-        verdict, status, payload = _decide(*_exchange(request))
-        if verdict is _Verdict.ACCEPT and payload is not None:
-            return payload
-        if verdict is _Verdict.REFUSE:
-            break
-    detail = f"HTTP status {status}" if status is not None else "no valid HTTP response"
-    _fail(f"Actions metadata is unavailable for {endpoint}: {detail}")
+def _framing(response: HTTPResponse) -> int | None:
+    lengths = response.headers.get_all("Content-Length", [])
+    encodings = response.headers.get_all("Content-Encoding", [])
+    transfers = response.headers.get_all("Transfer-Encoding", [])
+    if encodings and [value.strip().lower() for value in encodings] != ["identity"]:
+        raise ValueError
+    if response.chunked and not lengths and len(transfers) == 1:
+        return None
+    if (
+        len(lengths) != 1
+        or transfers
+        or not re.fullmatch(r"[0-9]+", lengths[0].strip())
+    ):
+        raise ValueError
+    length = int(lengths[0])
+    if length > _MAX_BODY:
+        raise ValueError
+    return length
+
+
+def _read_body(response: HTTPResponse, length: int | None) -> bytes:
+    # A sized stdlib read may return early on a short declared-length body.
+    body = response.read(_MAX_BODY + 1)
+    if len(body) > _MAX_BODY or (length is not None and len(body) != length):
+        raise ValueError
+    return body
+
+
+def _api(endpoint: str) -> tuple[dict[str, object], list[str]]:
+    """Read one same-repository Actions page, never following a server URL."""
+    headers = _headers(endpoint)
+    unavailable = f"Actions metadata is unavailable for {endpoint}"
+    try:
+        with closing(
+            HTTPSConnection(_HOST, context=ssl.create_default_context())
+        ) as connection:
+            connection.request("GET", f"/{endpoint}", headers=headers)
+            with connection.getresponse() as response:
+                if response.status != HTTPStatus.OK:
+                    _fail(f"{unavailable}: HTTP status {response.status}")
+                if response.version != _HTTP_1_1 or response.msg.defects:
+                    _fail(f"{unavailable}: malformed response")
+                length = _framing(response)
+                body = _read_body(response, length)
+                links = response.headers.get_all("Link", [])
+    except (OSError, HTTPException) as error:
+        _fail(f"{unavailable}: {type(error).__name__}")
+    except ValueError:
+        _fail(f"{unavailable}: malformed response")
+    try:
+        value = json.loads(
+            body.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
+        )
+    except (ValueError, RecursionError):
+        _fail(f"{unavailable}: malformed response")
+    if not isinstance(value, dict):
+        _fail(f"{unavailable}: malformed response")
+    return value, links
+
+
+_LINK = re.compile(
+    r"[ \t]*<[^<>\s]+>[ \t]*;[ \t]*rel[ \t]*=[ \t]*"
+    r'(?:"([a-z]+(?:[ \t]+[a-z]+)*)"|([a-z]+))[ \t]*',
+    re.IGNORECASE,
+)
+_RELATIONS = {"first", "prev", "next", "last"}
+
+
+def _has_next(links: Sequence[str]) -> bool:
+    seen: set[str] = set()
+    for header in links:
+        for link in re.split(r",(?=[ \t]*<)", header):
+            match = _LINK.fullmatch(link)
+            if not match:
+                _fail("invalid Actions pagination Link")
+            for rel in (match[1] or match[2]).lower().split():
+                if rel not in _RELATIONS or rel in seen:
+                    _fail("ambiguous Actions pagination Link")
+                seen.add(rel)
+    return "next" in seen
 
 
 def _items(endpoint: str, field: str) -> list[dict[str, object]]:
@@ -480,18 +389,23 @@ def _items(endpoint: str, field: str) -> list[dict[str, object]]:
     total = None
     number = 1
     while True:
-        page = _api(f"{endpoint}?per_page=100&page={number}")
+        page, links = _api(f"{endpoint}?per_page={_PAGE_SIZE}&page={number}")
         new = page.get(field)
         count = page.get("total_count")
         if (
             type(count) is not int
+            or count < 0
             or (total is not None and count != total)
             or not isinstance(new, list)
+            or len(new) > _PAGE_SIZE
             or not all(isinstance(row, dict) for row in new)
         ):
             _fail(f"invalid Actions {field} inventory")
         total = count
         items.extend(new)
+        next_page = _has_next(links)
+        if next_page == (total == len(items)):
+            _fail(f"contradictory Actions {field} pagination")
         if total == len(items):
             return items
         if not new or len(items) > total:
@@ -499,14 +413,9 @@ def _items(endpoint: str, field: str) -> list[dict[str, object]]:
         number += 1
 
 
-def main() -> None:
-    """Write the producer metadata and exact artifact IDs for hosted acceptance."""
-    require_pidfd_at_startup()
-    workflow, metadata, outputs = map(Path, sys.argv[1:])
-    run_id = int(os.environ["GITHUB_RUN_ID"])
-    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+def _collect(workflow: Path, run_id: int, attempt: int) -> dict[str, Producer]:
     endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run_id}"
-    run = _api(endpoint)
+    run, links = _api(endpoint)
     head = run.get("head_sha")
     if (
         type(run.get("id")) is not int
@@ -516,19 +425,40 @@ def main() -> None:
         or attempt < 1
         or not isinstance(head, str)
         or not re.fullmatch(r"[0-9a-f]{40}", head)
+        or _has_next(links)
     ):
         _fail("Actions run does not match the executing attempt")
     attempts = [
         _items(f"{endpoint}/attempts/{number}/jobs", "jobs")
         for number in range(1, attempt + 1)
     ]
-    producers = select_producers(
+    return select_producers(
         artifact_jobs(workflow.read_text(encoding="utf-8")),
         attempts,
         _items(f"{endpoint}/artifacts", "artifacts"),
         run_id=run_id,
         head=head,
     )
+
+
+def _arm_deadline() -> None:
+    # A kernel default action also ends a process blocked in native DNS or TLS.
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+    signal.setitimer(signal.ITIMER_REAL, _DEADLINE_SECONDS)
+
+
+def main() -> None:
+    """Write the producer metadata and exact artifact IDs for hosted acceptance."""
+    require_pidfd_at_startup()
+    workflow, metadata, outputs = map(Path, sys.argv[1:])
+    run_id = int(os.environ["GITHUB_RUN_ID"])
+    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+    _arm_deadline()
+    try:
+        producers = _collect(workflow, run_id, attempt)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
     with metadata.open("x", encoding="utf-8") as stream:
         json.dump(
             {

@@ -11,17 +11,20 @@ from __future__ import annotations
 
 import json
 import re
+import signal
 import socket
 import socketserver
 import ssl
+import subprocess
 import sys
 import time
 import traceback
 from contextlib import contextmanager
+from http.client import HTTPConnection, HTTPSConnection
 from itertools import product
 from pathlib import Path
 from threading import Event, Thread
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from ops.testing import ci_hosted_gate, ci_pidfd_producers
@@ -431,20 +434,19 @@ def _r8_rows() -> tuple[dict[str, object], dict[str, object], list[dict[str, obj
 
 
 @pytest.mark.parametrize("newest_first", [False, True], ids=["ascending", "descending"])
-def test_producer_selector_prefers_the_highest_attempt_in_either_order(
+def test_producer_selector_rejects_exact_lower_attempt_copy_in_either_order(
     *, newest_first: bool
 ) -> None:
     first, fresh, artifacts = _r8_rows()
     rows = [fresh, first] if newest_first else [first, fresh]
-    assert select_producers(
-        {_R8_ARTIFACT: _R8_BROWSER},
-        [[first], rows],
-        artifacts,
-        run_id=_R8_RUN,
-        head=_R8_HEAD,
-    ) == {
-        _R8_ARTIFACT: {"attempt": 2, "job_id": 146763205043, "artifact_id": 16079498245}
-    }
+    with pytest.raises(IsolationError, match="invalid execution attempt"):
+        select_producers(
+            {_R8_ARTIFACT: _R8_BROWSER},
+            [[first], rows],
+            artifacts,
+            run_id=_R8_RUN,
+            head=_R8_HEAD,
+        )
 
 
 @pytest.mark.parametrize(
@@ -488,8 +490,8 @@ def test_producer_selector_refuses_conflicting_latest_executions(
         ("missing-origin", "missing historical Actions job"),
         ("failed-origin", "conflicting Actions execution history"),
         ("two-latest", "ambiguous effective Actions job"),
-        ("wrong-attempt", "contradicts its original attempt"),
-        ("changed-older-copy", "contradicts its original attempt"),
+        ("wrong-attempt", "invalid execution attempt"),
+        ("changed-older-copy", "invalid execution attempt"),
         ("older-rows-ascending", "ambiguous effective Actions job"),
         ("older-rows-descending", "ambiguous effective Actions job"),
         ("contradictory-completion", "conflicting Actions execution history"),
@@ -858,204 +860,293 @@ def test_distinct_artifacts_cannot_bind_one_origin_job_id() -> None:
         select_producers(names, jobs, artifacts, run_id=33, head="a" * 40)
 
 
-_End = ci_pidfd_producers._End
-_Verdict = ci_pidfd_producers._Verdict
-_REAL_EXCHANGE = ci_pidfd_producers._exchange
-_PROBE_ENDPOINT = (
-    "repos/example/project/actions/runs/1234/attempts/2/jobs?per_page=100&page=1"
-)
-_ARCHIVED_ENDPOINT = (
-    "repos/samaronejr/clinic-os/actions/runs/47832897529"
-    "/attempts/2/jobs?per_page=100&page=1"
-)
-_BAD_403 = (
-    b"HTTP/1.1 403 Forbidden\r\nlocal-review-ill-formed-header-line\r\n"
-    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
-)
-_RETRY_STATUSES = {500, 502, 503, 504}
-
-
-def _http(status: int, body: bytes = b'{"ok":true}') -> bytes:
-    head = f"HTTP/1.1 {status} Result\r\nContent-Length: {len(body)}\r\n\r\n"
-    return head.encode() + body
-
-
-def _target(request: bytes) -> str:
-    return request.split(b" ", 2)[1].decode().removeprefix("/")
-
-
-def _wire_replies(
-    monkeypatch: pytest.MonkeyPatch, responses: list[tuple[bytes, _End]]
-) -> tuple[list[bytes], list[float]]:
-    calls: list[bytes] = []
-    delays: list[float] = []
-
-    def exchange(request: bytes) -> tuple[bytes, _End]:
-        calls.append(request)
-        return responses[min(len(calls) - 1, len(responses) - 1)]
-
-    monkeypatch.setattr(ci_pidfd_producers, "_exchange", exchange)
-    monkeypatch.setattr(time, "sleep", delays.append)
-    monkeypatch.setenv("GH_TOKEN", "synthetic-wire-credential")
-    return calls, delays
-
-
-def _model_status(status: int, *, valid_head: bool, complete: bool) -> _Verdict:
-    if valid_head and status in _RETRY_STATUSES:
-        return _Verdict.RETRY
-    if valid_head and complete and status == 200:
-        return _Verdict.ACCEPT
-    return _Verdict.REFUSE
-
-
-def test_actions_wire_status_reference_model() -> None:
-    """8,000 cells: 500 statuses x 4 head shapes x 4 typed ends."""
-    for status, shape, end in product(range(100, 600), range(4), _End):
-        lead = f"HTTP/1.1 {status} Result\r\n".encode()
-        data = (  # Last two shapes are unterminated and unframed.
-            _http(status),
-            lead + b"not-a-field\r\n\r\n",
-            lead + b"Content-Length: 11\r\n",
-            lead.replace(b"\r\n", b"\n") + b"\n",
-        )[shape]
-        complete = end is _End.CLOSED
-        verdict = (
-            _Verdict.REFUSE
-            if end is _End.UNKNOWN
-            else _model_status(status, valid_head=shape == 0, complete=complete)
+@pytest.mark.parametrize("job_id", [True, 1.0, "1", 0, -1])
+def test_selection_kills_loosening_positive_integer_job_ids(job_id: object) -> None:
+    first, fresh, artifacts = _r8_rows()
+    expected = {_R8_ARTIFACT: _R8_BROWSER}
+    with pytest.raises(IsolationError, match="invalid Actions job ID"):
+        select_producers(
+            expected,
+            [[first], [{**fresh, "id": job_id}]],
+            artifacts,
+            run_id=_R8_RUN,
+            head=_R8_HEAD,
         )
-        expected_status = status if shape != 3 else None
-        payload = {"ok": True} if verdict is _Verdict.ACCEPT else None
-        assert ci_pidfd_producers._decide(data, end) == (
-            verdict,
-            expected_status,
-            payload,
-        ), (status, shape, end)
+    with pytest.raises(IsolationError, match="invalid execution attempt"):
+        select_producers(
+            expected,
+            [[first], [fresh, {**first, "id": job_id}]],
+            artifacts,
+            run_id=_R8_RUN,
+            head=_R8_HEAD,
+        )
 
 
-def test_actions_wire_every_byte_prefix() -> None:
-    for status, end in product((200, 403, 502), _End):
-        frame = _http(status)
-        head_end = frame.index(b"\r\n\r\n") + 4
-        for cut in range(len(frame) + 1):
-            verdict = _Verdict.REFUSE
-            if end is not _End.UNKNOWN:
-                verdict = (
-                    _Verdict.RETRY
-                    if cut == 0
-                    else _model_status(
-                        status,
-                        valid_head=cut >= head_end,
-                        complete=cut == len(frame) and end is _End.CLOSED,
-                    )
+_LIST_ENDPOINT = "repos/samaronejr/clinic-os/actions/runs/47832897529/attempts/2/jobs"
+_ENDPOINT = _LIST_ENDPOINT + "?per_page=100&page=1"
+_SYNTHETIC_AUTH = "synthetic-wire-credential"
+_BAD_HEADER = b"local-review-malformed-header-canary\r\n"
+
+
+def _http(
+    status: int = 200,
+    body: bytes = b"{}",
+    *,
+    fields: bytes | None = None,
+    version: bytes = b"HTTP/1.1",
+) -> bytes:
+    if fields is None:
+        fields = f"Content-Length: {len(body)}\r\n".encode()
+    return version + f" {status} Fixture\r\n".encode() + fields + b"\r\n" + body
+
+
+def _chunked(body: bytes) -> bytes:
+    return f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n"
+
+
+@contextmanager
+def _peer(
+    frames: list[bytes],
+    *,
+    tls: ssl.SSLContext | None = None,
+    stalled: Event | None = None,
+) -> Iterator[tuple[int, list[bytes], list[int]]]:
+    requests: list[bytes] = []
+    connections: list[int] = []
+    release = Event()
+
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            connections.append(1)
+            self.request.settimeout(5)
+            try:
+                peer = (
+                    tls.wrap_socket(self.request, server_side=True)
+                    if tls
+                    else self.request
                 )
-            assert ci_pidfd_producers._decide(frame[:cut], end)[0] is verdict, (
-                status,
-                end,
-                cut,
-            )
+            except ssl.SSLError:
+                return
+            with peer, peer.makefile("rb") as stream:
+                request = bytearray()
+                while (line := stream.readline()) and line != b"\r\n":
+                    request.extend(line)
+                if not request:
+                    return
+                requests.append(bytes(request))
+                if len(requests) <= len(frames):
+                    peer.sendall(frames[len(requests) - 1])
+                if stalled is not None:
+                    stalled.set()
+                    release.wait(5)
+
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            yield server.server_address[1], requests, connections
+        finally:
+            release.set()
+            server.shutdown()
+            thread.join(timeout=5)
+            assert not thread.is_alive()
 
 
-_LENGTH = b"Content-Length: 2\r\n"
-_CHUNKED = b"Transfer-Encoding: chunked\r\n"
+@contextmanager
+def _http_fixture(
+    monkeypatch: pytest.MonkeyPatch,
+    frames: list[bytes],
+    *,
+    stalled: Event | None = None,
+) -> Iterator[tuple[list[bytes], list[int]]]:
+    with _peer(frames, stalled=stalled) as (port, requests, connections):
+
+        def connect(host: str, *, context: ssl.SSLContext) -> HTTPConnection:
+            assert host == "api.github.com"
+            assert context.check_hostname
+            assert context.verify_mode == ssl.CERT_REQUIRED
+            return HTTPConnection("127.0.0.1", port, timeout=2)
+
+        monkeypatch.setenv("GH_TOKEN", _SYNTHETIC_AUTH)
+        with monkeypatch.context() as local:
+            local.setattr(ci_pidfd_producers, "HTTPSConnection", connect)
+            yield requests, connections
+
+
+@pytest.mark.parametrize("chunked", [False, True], ids=["length", "chunked"])
+def test_https_accepts_complete_object_kills_length_only(
+    monkeypatch: pytest.MonkeyPatch, *, chunked: bool
+) -> None:
+    body = b'{"ok":true}'
+    frame = (
+        _http(body=_chunked(body), fields=b"Transfer-Encoding: chunked\r\n")
+        if chunked
+        else _http(body=body)
+    )
+    monkeypatch.setattr(ci_pidfd_producers, "_MAX_BODY", len(body))
+    with _http_fixture(monkeypatch, [frame]) as (requests, connections):
+        assert ci_pidfd_producers._api(_ENDPOINT) == ({"ok": True}, [])
+    assert len(requests) == len(connections) == 1
+    assert requests[0].startswith(f"GET /{_ENDPOINT} HTTP/1.1\r\n".encode())
+    assert b"Authorization: Bearer " + _SYNTHETIC_AUTH.encode() + b"\r\n" in requests[0]
+    assert requests[0].count(_SYNTHETIC_AUTH.encode()) == 1
 
 
 @pytest.mark.parametrize(
-    ("fields", "body", "payload"),
-    [
-        (_LENGTH, b"{}", {}),
-        (_CHUNKED, b"1\r\n{\r\n1\r\n}\r\n0\r\n\r\n", {}),
-        (_CHUNKED, b"2\r\n{}\r\n0\r\n", None),
-        (_CHUNKED, b"2\r\n{}\r\n0\r\n\r\nx", None),
-        (_CHUNKED, b"+2\r\n{}\r\n0\r\n\r\n", None),
-        (_CHUNKED, b"2;x=y\r\n{}\r\n0\r\n\r\n", None),
-        (_CHUNKED, b"2\r\n{}\r\n0\r\nTrailer: x\r\n\r\n", None),
-        (_LENGTH, b"{", None),
-        (_LENGTH, b"{}HTTP/1.1 200 OK\r\n\r\n", None),
-        (_LENGTH * 2, b"{}", None),
-        (_LENGTH + _CHUNKED, b"{}", None),
-        (_LENGTH + b"Content-Encoding: gzip\r\n", b"{}", None),
-        (_LENGTH + b"\tFolded: x\r\n", b"{}", None),
-        (b"Content-Length : 2\r\n", b"{}", None),
-        (b"Content-Length: +2\r\n", b"{}", None),
-        (b"Transfer-Encoding: gzip, chunked\r\n", b"{}", None),
-        (b"", b"{}", None),
-        (_LENGTH, b"[]", None),
-        (_LENGTH, b"\xff\xff", None),
-        (b"Content-Length: 19\r\n", b'{"a":{"x":1,"x":2}}', None),
-        (b"Content-Length: 11\r\n", b'{"x":[NaN]}', None),
-    ],
+    "status", [201, 204, 206, 302, 401, 403, 404, 408, 429, 500, 502, 503, 504]
 )
-def test_actions_http_framing(
-    fields: bytes, body: bytes, payload: dict[str, object] | None
+def test_https_terminal_status_kills_retry_and_status_widening(
+    monkeypatch: pytest.MonkeyPatch, status: int
 ) -> None:
-    frame = b"HTTP/1.1 200 OK\r\n" + fields + b"\r\n" + body
-    verdict = _Verdict.ACCEPT if payload is not None else _Verdict.REFUSE
-    assert ci_pidfd_producers._decide(frame, _End.CLOSED) == (verdict, 200, payload)
+    fields = (
+        b"Location: https://foreign.invalid/redirect\r\nContent-Length: 99999999\r\n"
+    )
+    with (
+        _http_fixture(monkeypatch, [_http(status, b"", fields=fields), _http()]) as (
+            requests,
+            connections,
+        ),
+        pytest.raises(IsolationError, match=f"HTTP status {status}"),
+    ):
+        ci_pidfd_producers._api(_ENDPOINT)
+    assert len(requests) == len(connections) == 1
 
 
-def test_actions_retry_sequence_reference_model(
+def test_https_stalled_502_kills_reading_error_body(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """All 729 six-event sequences; refusal and success are absorbing."""
-    events = {
-        "T": (b"", _End.DROPPED),
-        "P": (_BAD_403, _End.CLOSED),
-        "S": (_http(200), _End.CLOSED),
-    }
-    for seq in product(events, repeat=6):
-        terminal = next((i for i, v in enumerate(seq[:5]) if v != "T"), 4)
-        calls, delays = _wire_replies(monkeypatch, [events[v] for v in seq])
-        if seq[terminal] == "S":
-            assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
-        else:
-            with pytest.raises(IsolationError):
-                ci_pidfd_producers._api(_PROBE_ENDPOINT)
-        assert len(calls) == terminal + 1
-        assert delays == [1, 2, 4, 8][:terminal]
-
-
-@pytest.mark.parametrize("status", [400, 401, 403, 404, 408, 429, 501, 302, 206])
-@pytest.mark.parametrize("staged_success", [False, True])
-def test_actions_wire_known_refusal_is_final(
-    monkeypatch: pytest.MonkeyPatch, status: int, *, staged_success: bool
-) -> None:
-    refusal = (_http(status, b""), _End.CLOSED)
-    tail = [(_http(200), _End.CLOSED)] if staged_success else []
-    calls, delays = _wire_replies(monkeypatch, [refusal, *tail])
-    with pytest.raises(IsolationError, match=f"HTTP status {status}") as caught:
-        ci_pidfd_producers._api(_PROBE_ENDPOINT)
-    assert _PROBE_ENDPOINT in str(caught.value)
-    assert len(calls) == 1
-    assert not delays
+    stalled = Event()
+    with (
+        _http_fixture(
+            monkeypatch,
+            [_http(502, b"", fields=b"Content-Length: 1234\r\n"), _http()],
+            stalled=stalled,
+        ) as (requests, connections),
+        pytest.raises(IsolationError, match="HTTP status 502"),
+    ):
+        ci_pidfd_producers._api(_ENDPOINT)
+    assert stalled.is_set()
+    assert len(requests) == len(connections) == 1
 
 
 @pytest.mark.parametrize(
-    ("wire", "retry"),
+    "frame",
     [
-        (_http(502, b"HTTP/1.1 404 Not Found"), True),
-        (_http(503, b""), True),
-        (_http(403, b'{"message":"upstream (HTTP 502)\\nforbidden"}'), False),
-        (_BAD_403, False),
-        (_BAD_403.replace(b"403 Forbidden", b"502 Bad Gateway"), False),
-        (b"HTTP/1.1 502 Bad Gateway\r\n", False),
-        (b"HTTP/1.1 403 Forbidden\r\nX-Spoof: HTTP/1.1 200 OK\r\n\r\n", False),
-        (b"HTTP/1.1 403 upstream (HTTP 502)\r\n\r\n", False),
+        _http(
+            body=_chunked(b"{}"),
+            fields=b"Transfer-Encoding: chunked\r\n",
+            version=b"HTTP/1.0",
+        ),
+        _http(fields=b"Content-Length: 2\r\n" + _BAD_HEADER),
+        _http(fields=b"Content-Length: 3\r\n"),
+        _http(fields=b"Content-Length: 1\r\n"),
+        _http(body=b"2\r\n{}\r\n", fields=b"Transfer-Encoding: chunked\r\n"),
+        _http(
+            body=_chunked(b"{}"),
+            fields=b"Content-Length: 2\r\nTransfer-Encoding: chunked\r\n",
+        ),
+        _http(fields=b"Content-Length: 2\r\nContent-Length: 2\r\n"),
+        _http(fields=b"Content-Length: 2\r\nContent-Encoding: gzip\r\n"),
+        _http(fields=b""),
+        b"not HTTP",
+        b"",
+    ],
+    ids=[
+        "version",
+        "defects",
+        "short-valid-json",
+        "overlong-truncated-frame",
+        "no-zero-chunk",
+        "mixed",
+        "duplicate",
+        "encoding",
+        "no-framing",
+        "invalid-status",
+        "empty-close",
     ],
 )
-def test_actions_wire_spoofs_and_bad_heads(
-    monkeypatch: pytest.MonkeyPatch, wire: bytes, *, retry: bool
+def test_https_unsound_200_kills_version_defect_and_length_bypasses(
+    monkeypatch: pytest.MonkeyPatch, frame: bytes
 ) -> None:
-    calls, delays = _wire_replies(
-        monkeypatch, [(wire, _End.CLOSED), (_http(200), _End.CLOSED)]
+    with (
+        _http_fixture(monkeypatch, [frame, _http()]) as (requests, connections),
+        pytest.raises(IsolationError),
+    ):
+        ci_pidfd_producers._api(_ENDPOINT)
+    assert len(requests) == len(connections) == 1
+
+
+def test_https_length_boundary_is_first_framed_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _http_fixture(
+        monkeypatch, [_http(body=b"{} ", fields=b"Content-Length: 2\r\n")]
+    ) as (requests, connections):
+        assert ci_pidfd_producers._api(_ENDPOINT) == ({}, [])
+    assert len(requests) == len(connections) == 1
+
+
+@pytest.mark.parametrize("chunked", [False, True], ids=["length", "chunked"])
+def test_https_body_cap_kills_unbounded_read(
+    monkeypatch: pytest.MonkeyPatch, *, chunked: bool
+) -> None:
+    body = b"{} "
+    frame = (
+        _http(body=_chunked(body), fields=b"Transfer-Encoding: chunked\r\n")
+        if chunked
+        else _http(body=body)
     )
-    if retry:
-        assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
-    else:
-        with pytest.raises(IsolationError):
-            ci_pidfd_producers._api(_PROBE_ENDPOINT)
-    assert len(calls) == (2 if retry else 1)
-    assert delays == ([1] if retry else [])
+    monkeypatch.setattr(ci_pidfd_producers, "_MAX_BODY", len(body) - 1)
+    with (
+        _http_fixture(monkeypatch, [frame, _http()]) as (requests, connections),
+        pytest.raises(IsolationError, match="malformed response"),
+    ):
+        ci_pidfd_producers._api(_ENDPOINT)
+    assert len(requests) == len(connections) == 1
+
+
+@pytest.mark.parametrize(
+    "body", [b"[]", b'{"n":{"k":1,"k":2}}', b'{"n":NaN}', b"\xff", b"{}{}", b"{"]
+)
+def test_https_strict_object_kills_json_hook_removal(
+    monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    with (
+        _http_fixture(monkeypatch, [_http(body=body), _http()]) as (
+            requests,
+            connections,
+        ),
+        pytest.raises(IsolationError, match="malformed response"),
+    ):
+        ci_pidfd_producers._api(_ENDPOINT)
+    assert len(requests) == len(connections) == 1
+
+
+@pytest.mark.parametrize(
+    "error_type",
+    [
+        TimeoutError,
+        ConnectionRefusedError,
+        ConnectionResetError,
+        socket.gaierror,
+        ssl.SSLCertVerificationError,
+    ],
+)
+def test_https_typed_failure_kills_exception_retry_and_chaining(
+    monkeypatch: pytest.MonkeyPatch, error_type: type[OSError]
+) -> None:
+    calls: list[str] = []
+
+    def connect(host: str, **_kwargs: object) -> HTTPSConnection:
+        calls.append(host)
+        raise error_type(_SYNTHETIC_AUTH)
+
+    monkeypatch.setenv("GH_TOKEN", _SYNTHETIC_AUTH)
+    monkeypatch.setattr(ci_pidfd_producers, "HTTPSConnection", connect)
+    with pytest.raises(IsolationError, match=error_type.__name__) as caught:
+        ci_pidfd_producers._api(_ENDPOINT)
+    assert calls == ["api.github.com"]
+    assert _SYNTHETIC_AUTH not in "".join(traceback.format_exception(caught.value))
 
 
 @pytest.mark.parametrize(
@@ -1065,287 +1156,198 @@ def test_actions_wire_spoofs_and_bad_heads(
         "synth-opaque-repro-fake-credential",
         "fakeOpaqueKey987",
         "synthetic-opaque-72-canary",
-        f"synthetic-opaque-{len(_ARCHIVED_ENDPOINT)}-canary",
+        f"synthetic-opaque-{len(_ENDPOINT)}-canary",
     ],
-    ids=["github", "separator", "short", "72", "87"],
+    ids=["github-shape", "separator", "short", "72", "87"],
 )
-@pytest.mark.parametrize("placement", ["reason", "header", "body", "malformed"])
-def test_actions_wire_never_discloses_credentials(
+@pytest.mark.parametrize("placement", ["reason", "header", "body"])
+def test_https_secrecy_kills_rendering_response_or_token(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     canary: str,
     placement: str,
 ) -> None:
     opaque = canary.encode()
-    wire = {
-        "reason": b"HTTP/1.1 403 " + opaque + b"\r\n\r\n",
-        "header": b"HTTP/1.1 502 Bad Gateway\r\nX-Private: " + opaque + b"\r\n\r\n",
-        "body": _http(200, opaque),
-        "malformed": b"HTTP/1.1 403 Forbidden\r\n" + opaque + b"\r\n\r\n",
+    frame = {
+        "reason": b"HTTP/1.1 403 " + opaque + b"\r\nContent-Length: 0\r\n\r\n",
+        "header": _http(
+            502, b"", fields=b"X-Private: " + opaque + b"\r\nContent-Length: 0\r\n"
+        ),
+        "body": _http(body=opaque),
     }[placement]
-    calls, delays = _wire_replies(monkeypatch, [(wire, _End.CLOSED)])
-    monkeypatch.setenv("GH_TOKEN", canary)
-    try:
-        _ = int(canary)
-    except ValueError:
+    with _http_fixture(monkeypatch, [frame, _http()]) as (requests, connections):
+        monkeypatch.setenv("GH_TOKEN", canary)
         with pytest.raises(IsolationError) as caught:
-            ci_pidfd_producers._api(_PROBE_ENDPOINT)
-        assert canary not in "".join(traceback.format_exception(caught.value))
-    else:
-        pytest.fail("Expected a non-numeric synthetic canary")
+            ci_pidfd_producers._api(_ENDPOINT)
+    assert len(requests) == len(connections) == 1
+    assert requests[0].count(opaque) == 1
+    assert b"Authorization: Bearer " + opaque + b"\r\n" in requests[0]
+    assert canary not in "".join(traceback.format_exception(caught.value))
     assert all(canary not in stream for stream in capsys.readouterr())
-    assert len(calls) == (5 if placement == "header" else 1)
-    assert delays == ([1, 2, 4, 8] if placement == "header" else [])
-
-
-@contextmanager
-def _loopback(
-    monkeypatch: pytest.MonkeyPatch,
-    responses: list[tuple[tuple[bytes, ...], bool]],
-) -> Iterator[tuple[list[bytes], list[float]]]:
-    received: list[bytes] = []
-    delays: list[float] = []
-    release = Event()
-
-    class Handler(socketserver.StreamRequestHandler):
-        def handle(self) -> None:
-            request = bytearray()
-            while line := self.rfile.readline():
-                request.extend(line)
-                if line == b"\r\n":
-                    break
-            chunks, stall = responses[len(received)]
-            received.append(bytes(request))
-            for chunk in chunks:
-                self.request.sendall(chunk)
-            if stall:
-                release.wait(5)
-
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as server:
-        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
-        thread.start()
-        try:
-            monkeypatch.setattr(
-                ci_pidfd_producers,
-                "_connect",
-                lambda deadline: socket.create_connection(
-                    ("127.0.0.1", server.server_address[1]), 1
-                ),
-            )
-            monkeypatch.setattr(ci_pidfd_producers, "_TIMEOUT", 1.0)
-            monkeypatch.setattr(time, "sleep", delays.append)
-            monkeypatch.setenv("GH_TOKEN", "synthetic-wire-credential")
-            yield received, delays
-        finally:
-            release.set()
-            server.shutdown()
-            thread.join(timeout=5)
-            assert not thread.is_alive()
-
-
-@pytest.mark.parametrize("status", [200, 403, 404, 502])
-@pytest.mark.parametrize("full_head", [True, False])
-def test_actions_loopback_stalled_response(
-    monkeypatch: pytest.MonkeyPatch, status: int, *, full_head: bool
-) -> None:
-    line = f"HTTP/1.1 {status} Result\r\n".encode()
-    chunks = (line, b"Content-Length: 1000\r\n\r\npartial") if full_head else (line,)
-    with _loopback(monkeypatch, [(chunks, True), ((_http(200),), False)]) as (
-        received,
-        delays,
-    ):
-        if status == 502 and full_head:
-            assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
-            assert len(received) == 2
-            assert delays == [1]
-        else:
-            with pytest.raises(IsolationError, match=f"HTTP status {status}"):
-                ci_pidfd_producers._api(_PROBE_ENDPOINT)
-            assert len(received) == 1
-            assert not delays
-
-
-def test_actions_loopback_empty_close_then_chunked_success(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    chunks = (
-        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
-        b"b\r\n",
-        b'{"ok":true}\r\n0\r\n\r\n',
-    )
-    with _loopback(monkeypatch, [((), False), (chunks, False)]) as (requests, delays):
-        assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
-    assert len(requests) == 2
-    assert delays == [1]
-    assert requests[0] == requests[1]
-    assert requests[0] == (
-        f"GET /{_PROBE_ENDPOINT} HTTP/1.1\r\n".encode()
-        + b"Host: api.github.com\r\nAuthorization: Bearer synthetic-wire-credential\r\n"
-        + b"User-Agent: clinic-os-renewal-acceptance\r\n"
-        + b"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n"
-        + b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
-    )
-
-
-def test_actions_loopback_first_connect_refused_then_ready(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    with (
-        socket.socket() as unlistened,
-        _loopback(monkeypatch, [((_http(200),), False)]) as (requests, delays),
-    ):
-        unlistened.bind(("127.0.0.1", 0))
-        ready = ci_pidfd_producers._connect
-        dials = 0
-
-        def connect(deadline: float) -> socket.socket:
-            nonlocal dials
-            dials += 1
-            if dials == 1:
-                return socket.create_connection(
-                    ("127.0.0.1", unlistened.getsockname()[1]), 1
-                )
-            return ready(deadline)
-
-        monkeypatch.setattr(ci_pidfd_producers, "_connect", connect)
-        assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
-        assert dials == 2
-        assert len(requests) == 1
-        assert delays == [1]
-
-
-def test_actions_loopback_silent_timeout_retries(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    with _loopback(monkeypatch, [((), True), ((_http(200),), False)]) as (
-        requests,
-        delays,
-    ):
-        assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
-        assert len(requests) == 2
-        assert delays == [1]
-
-
-@pytest.mark.parametrize(
-    ("error", "end"),
-    [
-        (ConnectionRefusedError(), _End.DROPPED),
-        (ConnectionResetError(), _End.DROPPED),
-        (ConnectionAbortedError(), _End.DROPPED),
-        (BrokenPipeError(), _End.DROPPED),
-        (socket.gaierror(socket.EAI_AGAIN, "temporary"), _End.DROPPED),
-        (socket.gaierror(socket.EAI_NONAME, "permanent"), _End.UNKNOWN),
-        (TimeoutError(), _End.TIMEOUT),
-        (ssl.SSLCertVerificationError("synthetic verifier detail"), _End.UNKNOWN),
-        (ssl.SSLError(), _End.UNKNOWN),
-        (OSError(), _End.UNKNOWN),
-    ],
-)
-def test_actions_transport_end_is_typed(
-    monkeypatch: pytest.MonkeyPatch, error: OSError, end: _End
-) -> None:
-    def connect(_deadline: float) -> socket.socket:
-        raise error
-
-    monkeypatch.setattr(ci_pidfd_producers, "_connect", connect)
-    assert ci_pidfd_producers._exchange(b"request") == (b"", end)
-    assert ci_pidfd_producers._decide(b"", end)[0] is (
-        _Verdict.REFUSE if end is _End.UNKNOWN else _Verdict.RETRY
-    )
-
-
-def test_actions_tls_pins_host_and_verifies_certificates(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    observed = []
-
-    def dial(address: tuple[str, int], _timeout: float) -> socket.socket:
-        observed.append(address)
-        return socket.socket()
-
-    def wrap(
-        context: ssl.SSLContext,
-        sock: socket.socket,
-        *,
-        server_hostname: str,
-        suppress_ragged_eofs: bool,
-    ) -> socket.socket:
-        assert context.check_hostname
-        assert context.verify_mode == ssl.CERT_REQUIRED
-        assert server_hostname == "api.github.com"
-        assert not suppress_ragged_eofs
-        return sock.dup()
-
-    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9999")
-    monkeypatch.setattr(socket, "create_connection", dial)
-    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", wrap)
-    with ci_pidfd_producers._connect(time.monotonic() + 5):
-        assert observed == [("api.github.com", 443)]
 
 
 @pytest.mark.parametrize(
     ("endpoint", "credential"),
     [
-        (_PROBE_ENDPOINT, ""),
-        (_PROBE_ENDPOINT, "line\r\nInjection: x"),
-        ("https://elsewhere.invalid/", "synthetic"),
-        ("repos/../x/actions/runs/1", "synthetic"),
+        (_ENDPOINT, ""),
+        (_ENDPOINT, "invalid\r\nInserted: x"),
+        ("https://foreign.invalid/", _SYNTHETIC_AUTH),
+        ("repos/../x/actions/runs/1", _SYNTHETIC_AUTH),
     ],
 )
-def test_actions_rejects_bad_request_before_connecting(
+def test_https_request_guards_kill_unsafe_destination_or_credential(
     monkeypatch: pytest.MonkeyPatch, endpoint: str, credential: str
 ) -> None:
-    calls, delays = _wire_replies(monkeypatch, [(_http(200), _End.CLOSED)])
-    monkeypatch.setenv("GH_TOKEN", credential)
-    with pytest.raises(IsolationError):
-        ci_pidfd_producers._api(endpoint)
-    assert not calls
-    assert not delays
+    with _http_fixture(monkeypatch, [_http()]) as (requests, connections):
+        monkeypatch.setenv("GH_TOKEN", credential)
+        with pytest.raises(IsolationError):
+            ci_pidfd_producers._api(endpoint)
+    assert not requests
+    assert not connections
 
 
-def test_actions_wire_size_limit_is_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
-    with _loopback(monkeypatch, [((_http(502) + b"x" * 512,), False)]) as (
-        requests,
-        delays,
-    ):
-        monkeypatch.setattr(ci_pidfd_producers, "_MAX_RESPONSE", 256)
-        with pytest.raises(IsolationError, match="HTTP status 502"):
-            ci_pidfd_producers._api(_PROBE_ENDPOINT)
-        assert len(requests) == 1
-        assert not delays
+@pytest.fixture
+def loopback_tls(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> tuple[ssl.SSLContext, Path, str]:
+    key, certificate = (tmp_path / name for name in ("fixture.key", "fixture.crt"))
+    mode = str(request.param)
+    san = "foreign.invalid" if mode == "wrong-san" else "api.github.com"
+    subprocess.run(  # noqa: S603 - fixed OpenSSL and isolated synthetic files
+        (
+            "/usr/bin/openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            f"/CN={san}",
+            "-addext",
+            f"subjectAltName=DNS:{san}",
+            "-keyout",
+            str(key),
+            "-out",
+            str(certificate),
+        ),
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+    return context, certificate, mode
 
 
 @pytest.mark.parametrize(
-    ("second", "diagnostic"),
-    [
-        (b'{"total_count": 2, "jobs": [{"id": 2}]}', ""),
-        (b'{"total_count": 3, "jobs": [{"id": 2}]}', "invalid"),
-        (b'{"total_count": 2, "jobs": []}', "incomplete"),
-    ],
-    ids=["complete", "contradictory-count", "incomplete"],
+    "loopback_tls", ["trusted", "untrusted", "wrong-san"], indirect=True
 )
-def test_actions_inventory_requires_consistent_pages(
-    monkeypatch: pytest.MonkeyPatch, second: bytes, diagnostic: str
+def test_https_real_tls_kills_disabled_peer_verification(
+    monkeypatch: pytest.MonkeyPatch,
+    loopback_tls: tuple[ssl.SSLContext, Path, str],
 ) -> None:
-    endpoint = "repos/example/project/actions/runs/1/attempts/2/jobs"
-    calls, sleeps = _wire_replies(
-        monkeypatch,
-        [
-            (_http(200, b'{"total_count": 2, "jobs": [{"id": 1}]}'), _End.CLOSED),
-            (_http(200, second), _End.CLOSED),
-        ],
+    context, certificate, mode = loopback_tls
+    connect = socket.create_connection
+    verified_context = ssl.create_default_context
+    with _peer([_http()], tls=context) as (port, requests, connections):
+        addresses: list[tuple[str, int]] = []
+        server_names: list[str | None] = []
+        context.set_servername_callback(
+            lambda _socket, name, _context: server_names.append(name)
+        )
+
+        def route(
+            address: tuple[str, int],
+            timeout: float | None,
+            source: tuple[str, int] | None,
+        ) -> socket.socket:
+            addresses.append(address)
+            return connect(("127.0.0.1", port), timeout, source)
+
+        monkeypatch.setattr(socket, "create_connection", route)
+        if mode != "untrusted":
+            monkeypatch.setattr(
+                ssl,
+                "create_default_context",
+                lambda: verified_context(cafile=str(certificate)),
+            )
+        monkeypatch.setenv("GH_TOKEN", _SYNTHETIC_AUTH)
+        monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+        if mode == "trusted":
+            assert ci_pidfd_producers._api(_ENDPOINT) == ({}, [])
+        else:
+            with pytest.raises(IsolationError, match="SSLCertVerificationError"):
+                ci_pidfd_producers._api(_ENDPOINT)
+        assert addresses == [("api.github.com", 443)]
+        assert server_names == ["api.github.com"]
+        assert len(connections) == 1
+        assert len(requests) == int(mode == "trusted")
+
+
+_LISTING = f"https://api.github.com/repositories/1339065586/actions/runs/{_R8_RUN}/attempts/2/jobs"
+_NEXT_LINK = f'<{_LISTING}?per_page=100&page=2>; rel="next"'
+
+
+def _page(count: object, rows: list[object], *links: str) -> bytes:
+    body = json.dumps({"total_count": count, "jobs": rows}).encode()
+    fields = f"Content-Length: {len(body)}\r\n" + "".join(
+        f"Link: {link}\r\n" for link in links
     )
-    if diagnostic:
-        with pytest.raises(
-            IsolationError, match=f"{diagnostic} Actions jobs inventory"
-        ):
-            ci_pidfd_producers._items(endpoint, "jobs")
-    else:
-        assert ci_pidfd_producers._items(endpoint, "jobs") == [{"id": 1}, {"id": 2}]
-    assert [_target(call) for call in calls] == [
-        f"{endpoint}?per_page=100&page={page}" for page in (1, 2)
-    ]
-    assert sleeps == []
+    return _http(body=body, fields=fields.encode())
+
+
+@pytest.mark.parametrize(
+    ("frames", "count", "requests_expected"),
+    [
+        ([_page(0, [])], 0, 1),
+        ([_page(1, [{}])], 1, 1),
+        ([_page(1, [{}], "<https://foreign.invalid/next>; rel=prev")], 1, 1),
+        (
+            [
+                _page(2, [{}], _NEXT_LINK),
+                _page(2, [{}], f'<{_LISTING}>; rel="prev first"'),
+            ],
+            2,
+            2,
+        ),
+        ([_page(1, [{}], _NEXT_LINK)], None, 1),
+        ([_page(1, [{}], _NEXT_LINK.replace('"next"', "next"))], None, 1),
+        ([_page(1, [{}], _NEXT_LINK.replace('"next"', '"prev next"'))], None, 1),
+        ([_page(2, [{}])], None, 1),
+        ([_page(2, [{}], _NEXT_LINK, _NEXT_LINK)], None, 1),
+        ([_page(2, [{}], _NEXT_LINK), _page(3, [{}], _NEXT_LINK)], None, 2),
+        ([_page(2, [], _NEXT_LINK)], None, 1),
+        ([_page(1, [{}], "rel=prev")], None, 1),
+        ([_page(count=True, rows=[{}])], None, 1),
+        ([_page(-1, [])], None, 1),
+        ([_page(1, [{}, {}])], None, 1),
+        ([_page(1, [True])], None, 1),
+    ],
+)
+def test_actions_pagination_kills_count_only_or_link_only_completion(
+    monkeypatch: pytest.MonkeyPatch,
+    frames: list[bytes],
+    count: int | None,
+    requests_expected: int,
+) -> None:
+    with _http_fixture(monkeypatch, [*frames, _page(2, [{}])]) as (
+        requests,
+        connections,
+    ):
+        if count is None:
+            with pytest.raises(IsolationError):
+                ci_pidfd_producers._items(_LIST_ENDPOINT, "jobs")
+        else:
+            assert ci_pidfd_producers._items(_LIST_ENDPOINT, "jobs") == [{}] * count
+    assert len(requests) == len(connections) == requests_expected
+    for number, request in enumerate(requests, 1):
+        assert request.startswith(
+            f"GET /{_LIST_ENDPOINT}?per_page=100&page={number} HTTP/1.1".encode()
+        )
 
 
 _SECOND_JOBS = "/attempts/2/jobs?per_page=100&page=1"
@@ -1492,7 +1494,10 @@ def _r8_inventory(
     if attempt == 2:
         second_attempt = {
             "dropped-rerun": [*projected, next_acceptance],
-            "rerun-only-after-502": [fresh, next_acceptance],
+            "rerun-only": [fresh, next_acceptance],
+            "bool-job-id": [*projected, {**fresh, "id": True}, next_acceptance],
+            "float-job-id": [*projected, {**fresh, "id": 1.0}, next_acceptance],
+            "lower-attempt-job": [*projected, fresh, old, next_acceptance],
             "stale-projection": [
                 *projected,
                 {
@@ -1510,71 +1515,87 @@ def _r8_inventory(
     return expected, payload
 
 
-def _collector_fixture(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    *,
-    attempt: int,
-    problem: str = "",
-) -> tuple[dict[str, Producer], Path, Path, list[str], list[float]]:
-    expected, payload = _r8_inventory(attempt, problem)
-    base = f"repos/samaronejr/clinic-os/actions/runs/{_R8_RUN}"
-    reads: list[str] = []
-    sleeps: list[float] = []
-
-    def exchange(request: bytes) -> tuple[bytes, _End]:
-        endpoint = _target(request)
-        assert endpoint.startswith(base)
-        suffix = endpoint[len(base) :]
-        reads.append(suffix)
-        if suffix == _SECOND_JOBS:
-            if problem == "permanent-403":
-                return _http(403, b""), _End.CLOSED
-            if (
-                problem in {"", "rerun-only-after-502"}
-                and reads.count(_SECOND_JOBS) == 1
-            ):
-                return _http(502, b""), _End.CLOSED
-        body = json.dumps(payload[suffix]).encode()
-        return _http(200, body), _End.CLOSED
-
-    monkeypatch.setattr(ci_pidfd_producers, "_exchange", exchange)
-    monkeypatch.setattr(time, "sleep", sleeps.append)
+def _publisher_inputs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, attempt: int
+) -> tuple[Path, Path]:
     monkeypatch.setattr(ci_pidfd_producers, "require_pidfd_at_startup", lambda: None)
     monkeypatch.setenv("GITHUB_RUN_ID", str(_R8_RUN))
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", str(attempt))
     monkeypatch.setenv("GITHUB_REPOSITORY", "samaronejr/clinic-os")
     monkeypatch.setenv("GITHUB_SHA", "b" * 40)
-    monkeypatch.setenv("GH_TOKEN", "synthetic-wire-credential")
     metadata = tmp_path / "producers.json"
-    outputs = tmp_path / "github-output"
-    outputs.write_text("")
+    output = tmp_path / "github-output"
+    output.touch()
     monkeypatch.setattr(
         sys,
         "argv",
         [
-            "ci_pidfd_producers",
+            "producer",
             str(REPOSITORY / ".github/workflows/ci.yml"),
             str(metadata),
-            str(outputs),
+            str(output),
         ],
     )
-    return expected, metadata, outputs, reads, sleeps
+    return metadata, output
+
+
+def _watch_publisher(
+    monkeypatch: pytest.MonkeyPatch, sinks: tuple[Path, Path]
+) -> list[Path]:
+    opened: list[Path] = []
+    real_open = Path.open
+
+    def watch(path: Path, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401 - forward the pathlib call unchanged
+        if path in sinks:
+            opened.append(path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", watch)
+    return opened
+
+
+def _stub_alarm(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    timers: list[float] = []
+
+    def setitimer(which: int, value: float) -> None:
+        assert which == signal.ITIMER_REAL
+        timers.append(value)
+
+    monkeypatch.setattr(signal, "setitimer", setitimer)
+    monkeypatch.setattr(
+        ci_pidfd_producers,
+        "_arm_deadline",
+        lambda: setitimer(signal.ITIMER_REAL, 120.0),
+    )
+    return timers
+
+
+def _inventory_frames(pages: dict[str, dict[str, object]], attempt: int) -> list[bytes]:
+    keys = ["", "/attempts/1/jobs?per_page=100&page=1"]
+    if attempt == 2:
+        keys.append(_SECOND_JOBS)
+    keys.append(_ARTIFACTS)
+    return [_http(body=json.dumps(pages[key]).encode()) for key in keys]
 
 
 @pytest.mark.parametrize("attempt", [1, 2])
 def test_main_collects_every_producer_for_the_executing_attempt(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, attempt: int
 ) -> None:
-    expected, metadata, outputs, reads, sleeps = _collector_fixture(
-        monkeypatch, tmp_path, attempt=attempt
-    )
+    expected, pages = _r8_inventory(attempt, "")
+    sinks = _publisher_inputs(monkeypatch, tmp_path, attempt)
+    opened = _watch_publisher(monkeypatch, sinks)
+    timers = _stub_alarm(monkeypatch)
+    with _http_fixture(monkeypatch, _inventory_frames(pages, attempt)) as (
+        requests,
+        connections,
+    ):
+        ci_pidfd_producers.main()
 
-    ci_pidfd_producers.main()
-
-    written = json.loads(metadata.read_text(encoding="utf-8"))
+    assert opened == list(sinks)
+    assert timers == [120.0, 0]
+    written = json.loads(sinks[0].read_text(encoding="utf-8"))
     assert len(written["artifacts"]) == 56
-    assert len({producer["artifact_id"] for producer in expected.values()}) == 56
     assert written == {
         "run_id": str(_R8_RUN),
         "attempt": attempt,
@@ -1582,11 +1603,11 @@ def test_main_collects_every_producer_for_the_executing_attempt(
         "artifacts": expected,
     }
     expected_line = "artifact-ids=" + ",".join(
-        str(producer["artifact_id"]) for producer in expected.values()
+        str(row["artifact_id"]) for row in expected.values()
     )
-    assert outputs.read_text(encoding="utf-8") == expected_line + "\n"
-    assert reads.count(_SECOND_JOBS) == (2 if attempt == 2 else 0)
-    assert sleeps == ([1] if attempt == 2 else [])
+    assert sinks[1].read_text(encoding="utf-8") == expected_line + "\n"
+    assert len(requests) == len(connections) == attempt + 2
+    assert sum(_SECOND_JOBS.encode() in request for request in requests) == attempt - 1
 
 
 @pytest.mark.parametrize(
@@ -1596,7 +1617,7 @@ def test_main_collects_every_producer_for_the_executing_attempt(
         (1, "legacy-fields-missing", "missing execution attempt"),
         (2, "stale-projection", "conflicting Actions execution history"),
         (2, "dropped-rerun", "missing effective Actions job"),
-        (2, "rerun-only-after-502", "missing effective Actions job"),
+        (2, "rerun-only", "missing effective Actions job"),
         (2, "missing-artifact", "expected one Actions artifact"),
         (2, "duplicate-artifact-id", "duplicate Actions artifact ID in the inventory"),
         (2, "shared-job-id", "job ID names different executions"),
@@ -1604,7 +1625,9 @@ def test_main_collects_every_producer_for_the_executing_attempt(
         (2, "invalid-head", "run does not match the executing attempt"),
         (2, "foreign-history-run", "does not match the executing run"),
         (2, "foreign-history-sha", "does not match the executing run"),
-        (2, "permanent-403", "HTTP status 403"),
+        (2, "bool-job-id", "invalid Actions job ID"),
+        (2, "float-job-id", "invalid Actions job ID"),
+        (2, "lower-attempt-job", "invalid execution attempt"),
     ],
 )
 def test_main_never_publishes_unproved_producer_evidence(
@@ -1614,60 +1637,215 @@ def test_main_never_publishes_unproved_producer_evidence(
     problem: str,
     diagnostic: str,
 ) -> None:
-    _expected, metadata, outputs, reads, sleeps = _collector_fixture(
-        monkeypatch, tmp_path, attempt=attempt, problem=problem
-    )
-
-    with pytest.raises(IsolationError, match=diagnostic):
+    _expected, pages = _r8_inventory(attempt, problem)
+    sinks = _publisher_inputs(monkeypatch, tmp_path, attempt)
+    opened = _watch_publisher(monkeypatch, sinks)
+    timers = _stub_alarm(monkeypatch)
+    with (
+        _http_fixture(monkeypatch, _inventory_frames(pages, attempt)),
+        pytest.raises(IsolationError, match=diagnostic),
+    ):
         ci_pidfd_producers.main()
-
-    assert not metadata.exists()
-    assert outputs.read_text(encoding="utf-8") == ""
-    if problem == "permanent-403":
-        assert reads[-1] == _SECOND_JOBS
-        assert _ARTIFACTS not in reads
-    assert sleeps == ([1] if problem == "rerun-only-after-502" else [])
+    assert not opened
+    assert timers == [120.0, 0]
 
 
 @pytest.mark.parametrize(
-    ("failures", "status", "backoff"),
+    ("frame", "diagnostic"),
     [
-        ((_BAD_403,), 403, []),
-        ((_BAD_403.replace(b"403 Forbidden", b"502 Bad Gateway"),), 502, []),
-        ((_http(502), _http(404)), 404, [1]),
-        ((_http(502),) * 5, 502, [1, 2, 4, 8]),
+        (_http(403, b"", fields=_BAD_HEADER), "HTTP status 403"),
+        (_http(502, b"", fields=_BAD_HEADER), "HTTP status 502"),
+        (_http(502, b"", fields=b"Content-Length: 0\r\n"), "HTTP status 502"),
+        (_http(fields=b"Content-Length: 3\r\n"), "malformed response"),
     ],
-    ids=["malformed-403", "malformed-502", "retry-then-404", "exhausted"],
+    ids=["malformed-403", "malformed-502", "valid-502", "short-valid-json"],
 )
-def test_main_wire_refusal_never_opens_outputs(
+def test_main_wire_refusal_kills_retry_and_early_sink_open(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    failures: tuple[bytes, ...],
-    status: int,
-    backoff: list[int],
+    frame: bytes,
+    diagnostic: str,
 ) -> None:
-    _expected, metadata, output, _reads, _sleeps = _collector_fixture(
-        monkeypatch, tmp_path, attempt=2
-    )
     _unused, pages = _r8_inventory(2, "")
-    frames = [
-        _http(200, json.dumps(pages[suffix]).encode())
-        for suffix in ("", "/attempts/1/jobs?per_page=100&page=1")
-    ]
-    staged_success = _http(200, json.dumps(pages[_SECOND_JOBS]).encode())
-    monkeypatch.setattr(ci_pidfd_producers, "_exchange", _REAL_EXCHANGE)
+    sinks = _publisher_inputs(monkeypatch, tmp_path, 2)
+    opened = _watch_publisher(monkeypatch, sinks)
+    timers = _stub_alarm(monkeypatch)
+    frames = _inventory_frames(pages, 2)
+    frames.insert(2, frame)
     with (
-        _loopback(
-            monkeypatch,
-            [((frame,), False) for frame in (*frames, *failures, staged_success)],
-        ) as (requests, delays),
-        pytest.raises(IsolationError, match=f"HTTP status {status}"),
+        _http_fixture(monkeypatch, frames) as (requests, connections),
+        pytest.raises(IsolationError, match=diagnostic),
     ):
         ci_pidfd_producers.main()
-    assert len(requests) == len(frames) + len(failures)
-    assert delays == backoff
-    assert not metadata.exists()
-    assert output.read_bytes() == b""
+    assert not opened
+    assert timers == [120.0, 0]
+    assert len(requests) == len(connections) == 3
+
+
+def test_main_contradictory_artifact_page_kills_ignoring_next(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _unused, pages = _r8_inventory(2, "")
+    sinks = _publisher_inputs(monkeypatch, tmp_path, 2)
+    opened = _watch_publisher(monkeypatch, sinks)
+    _stub_alarm(monkeypatch)
+    frames = _inventory_frames(pages, 2)
+    body = json.dumps(pages[_ARTIFACTS]).encode()
+    frames[-1] = _http(
+        body=body,
+        fields=(
+            (
+                f"Content-Length: {len(body)}\r\n"
+                "Link: <https://foreign.invalid/ignored>; rel=next\r\n"
+            ).encode()
+        ),
+    )
+    conflict = {**_r8_rows()[2][-1], "id": 300000}
+    frames.append(
+        _http(body=json.dumps({"total_count": 57, "artifacts": [conflict]}).encode())
+    )
+    with (
+        _http_fixture(monkeypatch, frames) as (requests, connections),
+        pytest.raises(
+            IsolationError, match="contradictory Actions artifacts pagination"
+        ),
+    ):
+        ci_pidfd_producers.main()
+    assert not opened
+    assert len(requests) == len(connections) == 4
+
+
+@pytest.mark.parametrize("reject", [False, True])
+def test_main_deadline_order_kills_late_arm_or_late_disarm(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, reject: bool
+) -> None:
+    sinks = _publisher_inputs(monkeypatch, tmp_path, 1)
+    events: list[str] = []
+    active = False
+    open_path = Path.open
+    run = {"id": _R8_RUN, "run_attempt": 1, "head_sha": _R8_HEAD}
+
+    def timer(which: int, seconds: float) -> None:
+        nonlocal active
+        assert which == signal.ITIMER_REAL
+        assert seconds in (0, 120.0)
+        active = bool(seconds)
+        events.append("arm" if active else "disarm")
+
+    def api(_endpoint: str) -> tuple[dict[str, object], list[str]]:
+        assert active
+        events.append("network")
+        if reject:
+            ci_pidfd_producers._fail("fixture failure")
+        return run, []
+
+    def watch(path: Path, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401 - forward pathname I/O
+        if path in sinks:
+            assert not active
+            events.append(path.name)
+        return open_path(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", watch)
+    monkeypatch.setattr(signal, "setitimer", timer)
+    monkeypatch.setattr(
+        ci_pidfd_producers, "_arm_deadline", lambda: timer(signal.ITIMER_REAL, 120.0)
+    )
+    monkeypatch.setattr(ci_pidfd_producers, "_api", api)
+    monkeypatch.setattr(ci_pidfd_producers, "_items", lambda *_: [])
+    monkeypatch.setattr(ci_pidfd_producers, "select_producers", lambda *_a, **_kw: {})
+    if reject:
+        with pytest.raises(IsolationError, match="fixture failure"):
+            ci_pidfd_producers.main()
+    else:
+        ci_pidfd_producers.main()
+    assert events == [
+        "arm",
+        "network",
+        "disarm",
+        *([] if reject else [p.name for p in sinks]),
+    ]
+
+
+_ALARM_CHILD = """
+import os, signal, socket, sys
+from http.client import HTTPConnection
+from pathlib import Path
+from threading import Event
+from ops.testing import ci_pidfd_producers as p
+
+mode, port = sys.argv[1:3]
+sys.argv = ["producer", *sys.argv[3:]]
+metadata, output = map(Path, sys.argv[2:])
+real_open = Path.open
+def open_path(path, *args, **kwargs):
+    if path in (metadata, output):
+        print("UNSAFE OPEN", flush=True)
+    return real_open(path, *args, **kwargs)
+Path.open = open_path
+signal.signal(signal.SIGALRM, signal.SIG_IGN)
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+p._DEADLINE_SECONDS = 0.45
+p.require_pidfd_at_startup = lambda: None
+if mode == "addresses":
+    real_socket = socket.socket
+    stop = Event()
+    addresses = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", n))
+        for n in (1, 2)
+    ]
+    socket.getaddrinfo = lambda *args, **kwargs: addresses
+    class Dial(real_socket):
+        def connect(self, address):
+            print(f"address {address[1]}", flush=True)
+            if address[1] == 1:
+                raise ConnectionRefusedError
+            stop.wait(4)
+            raise TimeoutError
+    socket.socket = Dial
+else:
+    p.HTTPSConnection = lambda host, *, context: HTTPConnection("127.0.0.1", int(port))
+p.main()
+"""
+
+
+@pytest.mark.parametrize("mode", ["silent", "addresses"])
+def test_process_alarm_kills_inherited_mask_handler_and_per_address_budget(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str
+) -> None:
+    sinks = _publisher_inputs(monkeypatch, tmp_path, 1)
+    monkeypatch.setenv("GH_TOKEN", _SYNTHETIC_AUTH)
+    stalled = Event()
+    with _peer([b""], stalled=stalled) as (port, requests, _connections):
+        start = time.monotonic()
+        result = subprocess.run(  # noqa: S603 - fixed interpreter and synthetic local probe
+            (
+                sys.executable,
+                "-B",
+                "-c",
+                _ALARM_CHILD,
+                mode,
+                str(port),
+                str(REPOSITORY / ".github/workflows/ci.yml"),
+                *(str(path) for path in sinks),
+            ),
+            cwd=REPOSITORY,
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+        elapsed = time.monotonic() - start
+    assert result.returncode == -signal.SIGALRM
+    assert elapsed < 4
+    assert "UNSAFE OPEN" not in result.stdout
+    if mode == "addresses":
+        assert result.stdout.splitlines() == ["address 1", "address 2"]
+    else:
+        assert stalled.is_set()
+        assert len(requests) == 1
+    assert not sinks[0].exists()
+    assert sinks[1].read_bytes() == b""
 
 
 @pytest.mark.parametrize("mutation", ["missing", "FAIL", "wrong-slot", "wrong-run"])
