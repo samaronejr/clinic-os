@@ -11,12 +11,17 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
-import subprocess
+import socket
+import socketserver
+import ssl
 import sys
 import time
 import traceback
+from contextlib import contextmanager
+from itertools import product
 from pathlib import Path
+from threading import Event, Thread
+from typing import TYPE_CHECKING
 
 import pytest
 from ops.testing import ci_hosted_gate, ci_pidfd_producers
@@ -35,6 +40,9 @@ from ops.testing.renewal_runner import SUITES
 from ops.testing.validate_action_pins import SNAPSHOT
 
 from infra.ci_shard_support import write_python_artifacts
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 pytest_plugins = ("gate_environment_support",)
 pytestmark = pytest.mark.usefixtures("unchanged_process_environment")
@@ -687,407 +695,461 @@ def test_producer_selector_refuses_foreign_execution_identity(
         )
 
 
-def _fake_gh(
-    monkeypatch: pytest.MonkeyPatch,
-    responses: list[subprocess.CompletedProcess[bytes] | BaseException],
-) -> tuple[list[tuple[str, ...]], list[float]]:
-    """Install a deterministic gh CLI double; return (calls, sleep) records."""
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gh")
-    calls: list[tuple[str, ...]] = []
-    sleeps: list[float] = []
-
-    def run(
-        argv: tuple[str, ...], **kwargs: object
-    ) -> subprocess.CompletedProcess[bytes]:
-        calls.append(argv)
-        outcome = responses[min(len(calls) - 1, len(responses) - 1)]
-        if isinstance(outcome, BaseException):
-            raise outcome
-        if kwargs.get("check"):
-            outcome.check_returncode()
-        return outcome
-
-    monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(time, "sleep", sleeps.append)
-    return calls, sleeps
-
-
-def _gh_response(
-    status: int, *, body: bytes = b"", stderr: bytes = b""
-) -> subprocess.CompletedProcess[bytes]:
-    # gh writes LF after the status line and CRLF after each header.
-    headers = f"HTTP/2.0 {status} Status\nContent-Type: application/json\r\n\r\n"
-    return subprocess.CompletedProcess(
-        ("gh",), int(status != 200), headers.encode() + body, stderr
-    )
-
-
-_TRUE_403 = (
-    b"Policy check saw an upstream error (HTTP 502)\nAccess to this run is forbidden."
+_End = ci_pidfd_producers._End
+_Verdict = ci_pidfd_producers._Verdict
+_REAL_EXCHANGE = ci_pidfd_producers._exchange
+_PROBE_ENDPOINT = (
+    "repos/example/project/actions/runs/1234/attempts/2/jobs?per_page=100&page=1"
 )
-_TRUE_502 = b"Prior check gave a status (HTTP 404)\nGateway failure."
-
-
-@pytest.mark.parametrize(
-    ("status", "stderr"),
-    [
-        (502, b"gh: Server Error (HTTP 502)\n"),
-        (503, b"gh: HTTP 503\n"),
-        (502, b"gh: " + _TRUE_502 + b" (HTTP 502)\n"),
-    ],
-    ids=["502", "bare-503", "502-with-404-message"],
+_ARCHIVED_ENDPOINT = (
+    "repos/samaronejr/clinic-os/actions/runs/47832897529"
+    "/attempts/2/jobs?per_page=100&page=1"
 )
-def test_actions_api_recovers_from_a_transient_server_error(
-    monkeypatch: pytest.MonkeyPatch, status: int, stderr: bytes
-) -> None:
-    endpoint = "repos/example/project/actions/runs/1234/attempts/2/jobs"
-    calls, sleeps = _fake_gh(
-        monkeypatch,
-        [
-            _gh_response(
-                status,
-                body=json.dumps({"message": stderr.decode()}).encode(),
-                stderr=stderr,
-            ),
-            _gh_response(200, body=b'{"ok": true}'),
-        ],
-    )
-
-    assert ci_pidfd_producers._api(endpoint) == {"ok": True}
-    assert calls == [("/usr/bin/gh", "api", "--include", endpoint)] * 2
-    assert sleeps == [1]
-
-
-@pytest.mark.parametrize(
-    "staged_success", [True, False], ids=["then-200", "persistent"]
+_BAD_403 = (
+    b"HTTP/1.1 403 Forbidden\r\nlocal-review-ill-formed-header-line\r\n"
+    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
 )
-@pytest.mark.parametrize(
-    ("stderr", "status"),
-    [
-        (b"gh: Forbidden (HTTP 403)\n", 403),
-        (b"gh: Not Found (HTTP 404)\n", 404),
-        (b"gh: permanent failure (HTTP 400)\n", 400),
-        # The exact reviewer probe strings: the CLI renders the bare fallback
-        # when the response body has no message, and the response message can
-        # itself contain newlines ahead of the status.
-        (b"gh: HTTP 403\n", 403),
-        (b"gh: HTTP 404\n", 404),
-        (
-            b"gh: Organization policy requires additional authorization.\n"
-            b"Consult the owner. (HTTP 403)\n",
-            403,
-        ),
-        (b"gh: " + _TRUE_403 + b" (HTTP 403)\n", 403),
-    ],
-    ids=[
-        "403",
-        "404",
-        "400",
-        "bare-403",
-        "bare-404",
-        "multiline-403",
-        "403-with-502-message",
-    ],
-)
-def test_actions_api_refuses_a_client_error_without_retrying(
-    monkeypatch: pytest.MonkeyPatch, stderr: bytes, status: int, *, staged_success: bool
-) -> None:
-    endpoint = "repos/example/project/actions/runs/1234/attempts/2/jobs"
-    message = stderr.removeprefix(b"gh: ").removesuffix(f" (HTTP {status})\n".encode())
-    failure = _gh_response(
-        status, body=json.dumps({"message": message.decode()}).encode(), stderr=stderr
-    )
-    replies: list[subprocess.CompletedProcess[bytes] | BaseException] = [failure]
-    if staged_success:
-        replies.append(_gh_response(200, body=b'{"ok": true}'))
-    calls, sleeps = _fake_gh(monkeypatch, replies)
-
-    with pytest.raises(IsolationError) as caught:
-        ci_pidfd_producers._api(endpoint)
-    assert f"HTTP status {status}" in str(caught.value)
-    assert endpoint in str(caught.value)
-    assert len(calls) == 1
-    assert sleeps == []
+_RETRY_STATUSES = {500, 502, 503, 504}
 
 
-def test_actions_api_stops_at_a_client_error_after_a_retry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls, sleeps = _fake_gh(
-        monkeypatch,
-        [
-            _gh_response(502, stderr=b"gh: HTTP 502\n"),
-            _gh_response(404, stderr=b"gh: HTTP 404\n"),
-            _gh_response(200, body=b'{"ok": true}'),
-        ],
-    )
-    with pytest.raises(IsolationError, match="HTTP status 404"):
-        ci_pidfd_producers._api(
-            "repos/example/project/actions/runs/1234/attempts/2/jobs"
+def _http(status: int, body: bytes = b'{"ok":true}') -> bytes:
+    head = f"HTTP/1.1 {status} Result\r\nContent-Length: {len(body)}\r\n\r\n"
+    return head.encode() + body
+
+
+def _target(request: bytes) -> str:
+    return request.split(b" ", 2)[1].decode().removeprefix("/")
+
+
+def _wire_replies(
+    monkeypatch: pytest.MonkeyPatch, responses: list[tuple[bytes, _End]]
+) -> tuple[list[bytes], list[float]]:
+    calls: list[bytes] = []
+    delays: list[float] = []
+
+    def exchange(request: bytes) -> tuple[bytes, _End]:
+        calls.append(request)
+        return responses[min(len(calls) - 1, len(responses) - 1)]
+
+    monkeypatch.setattr(ci_pidfd_producers, "_exchange", exchange)
+    monkeypatch.setattr(time, "sleep", delays.append)
+    monkeypatch.setenv("GH_TOKEN", "synthetic-wire-credential")
+    return calls, delays
+
+
+def _model_status(status: int, *, valid_head: bool, complete: bool) -> _Verdict:
+    if valid_head and status in _RETRY_STATUSES:
+        return _Verdict.RETRY
+    if valid_head and complete and status == 200:
+        return _Verdict.ACCEPT
+    return _Verdict.REFUSE
+
+
+def test_actions_wire_status_reference_model() -> None:
+    """8,000 cells: 500 statuses x 4 head shapes x 4 typed ends."""
+    for status, shape, end in product(range(100, 600), range(4), _End):
+        lead = f"HTTP/1.1 {status} Result\r\n".encode()
+        data = (  # Last two shapes are unterminated and unframed.
+            _http(status),
+            lead + b"not-a-field\r\n\r\n",
+            lead + b"Content-Length: 11\r\n",
+            lead.replace(b"\r\n", b"\n") + b"\n",
+        )[shape]
+        complete = end is _End.CLOSED
+        verdict = (
+            _Verdict.REFUSE
+            if end is _End.UNKNOWN
+            else _model_status(status, valid_head=shape == 0, complete=complete)
         )
-    assert len(calls) == 2
-    assert sleeps == [1]
+        expected_status = status if shape != 3 else None
+        payload = {"ok": True} if verdict is _Verdict.ACCEPT else None
+        assert ci_pidfd_producers._decide(data, end) == (
+            verdict,
+            expected_status,
+            payload,
+        ), (status, shape, end)
 
 
-def test_actions_api_refuses_a_nontransient_server_status(
+def test_actions_wire_every_byte_prefix() -> None:
+    for status, end in product((200, 403, 502), _End):
+        frame = _http(status)
+        head_end = frame.index(b"\r\n\r\n") + 4
+        for cut in range(len(frame) + 1):
+            verdict = _Verdict.REFUSE
+            if end is not _End.UNKNOWN:
+                verdict = (
+                    _Verdict.RETRY
+                    if cut == 0
+                    else _model_status(
+                        status,
+                        valid_head=cut >= head_end,
+                        complete=cut == len(frame) and end is _End.CLOSED,
+                    )
+                )
+            assert ci_pidfd_producers._decide(frame[:cut], end)[0] is verdict, (
+                status,
+                end,
+                cut,
+            )
+
+
+_LENGTH = b"Content-Length: 2\r\n"
+_CHUNKED = b"Transfer-Encoding: chunked\r\n"
+
+
+@pytest.mark.parametrize(
+    ("fields", "body", "payload"),
+    [
+        (_LENGTH, b"{}", {}),
+        (_CHUNKED, b"1\r\n{\r\n1\r\n}\r\n0\r\n\r\n", {}),
+        (_CHUNKED, b"2\r\n{}\r\n0\r\n", None),
+        (_CHUNKED, b"2\r\n{}\r\n0\r\n\r\nx", None),
+        (_CHUNKED, b"+2\r\n{}\r\n0\r\n\r\n", None),
+        (_CHUNKED, b"2;x=y\r\n{}\r\n0\r\n\r\n", None),
+        (_CHUNKED, b"2\r\n{}\r\n0\r\nTrailer: x\r\n\r\n", None),
+        (_LENGTH, b"{", None),
+        (_LENGTH, b"{}HTTP/1.1 200 OK\r\n\r\n", None),
+        (_LENGTH * 2, b"{}", None),
+        (_LENGTH + _CHUNKED, b"{}", None),
+        (_LENGTH + b"Content-Encoding: gzip\r\n", b"{}", None),
+        (_LENGTH + b"\tFolded: x\r\n", b"{}", None),
+        (b"Content-Length : 2\r\n", b"{}", None),
+        (b"Content-Length: +2\r\n", b"{}", None),
+        (b"Transfer-Encoding: gzip, chunked\r\n", b"{}", None),
+        (b"", b"{}", None),
+        (_LENGTH, b"[]", None),
+        (_LENGTH, b"\xff\xff", None),
+        (b"Content-Length: 19\r\n", b'{"a":{"x":1,"x":2}}', None),
+        (b"Content-Length: 11\r\n", b'{"x":[NaN]}', None),
+    ],
+)
+def test_actions_http_framing(
+    fields: bytes, body: bytes, payload: dict[str, object] | None
+) -> None:
+    frame = b"HTTP/1.1 200 OK\r\n" + fields + b"\r\n" + body
+    verdict = _Verdict.ACCEPT if payload is not None else _Verdict.REFUSE
+    assert ci_pidfd_producers._decide(frame, _End.CLOSED) == (verdict, 200, payload)
+
+
+def test_actions_retry_sequence_reference_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls, sleeps = _fake_gh(
-        monkeypatch,
-        [
-            _gh_response(501, stderr=b"gh: HTTP 501\n"),
-            _gh_response(200, body=b'{"ok": true}'),
-        ],
-    )
-    with pytest.raises(IsolationError, match="HTTP status 501"):
-        ci_pidfd_producers._api("repos/example/actions/runs/1")
-    assert len(calls) == 1
-    assert sleeps == []
+    """All 729 six-event sequences; refusal and success are absorbing."""
+    events = {
+        "T": (b"", _End.DROPPED),
+        "P": (_BAD_403, _End.CLOSED),
+        "S": (_http(200), _End.CLOSED),
+    }
+    for seq in product(events, repeat=6):
+        terminal = next((i for i, v in enumerate(seq[:5]) if v != "T"), 4)
+        calls, delays = _wire_replies(monkeypatch, [events[v] for v in seq])
+        if seq[terminal] == "S":
+            assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
+        else:
+            with pytest.raises(IsolationError):
+                ci_pidfd_producers._api(_PROBE_ENDPOINT)
+        assert len(calls) == terminal + 1
+        assert delays == [1, 2, 4, 8][:terminal]
 
 
-@pytest.mark.parametrize(
-    "spoofed", [False, True], ids=["plain", "502-with-404-message"]
-)
-def test_actions_api_surfaces_a_persistent_server_error_after_bounded_retries(
-    monkeypatch: pytest.MonkeyPatch, *, spoofed: bool
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 408, 429, 501, 302, 206])
+@pytest.mark.parametrize("staged_success", [False, True])
+def test_actions_wire_known_refusal_is_final(
+    monkeypatch: pytest.MonkeyPatch, status: int, *, staged_success: bool
 ) -> None:
-    endpoint = "repos/example/actions/runs/1/attempts/2/jobs"
-    message = _TRUE_502 if spoofed else b"Server Error"
-    calls, sleeps = _fake_gh(
-        monkeypatch,
-        [
-            _gh_response(
-                502,
-                body=json.dumps({"message": message.decode()}).encode(),
-                stderr=b"gh: " + message + b" (HTTP 502)\n",
-            )
-        ],
-    )
-
-    with pytest.raises(IsolationError) as caught:
-        ci_pidfd_producers._api(endpoint)
-    assert "HTTP status 502" in str(caught.value)
-    assert endpoint in str(caught.value)
-    assert len(calls) == 5
-    assert sleeps == [1, 2, 4, 8]
+    refusal = (_http(status, b""), _End.CLOSED)
+    tail = [(_http(200), _End.CLOSED)] if staged_success else []
+    calls, delays = _wire_replies(monkeypatch, [refusal, *tail])
+    with pytest.raises(IsolationError, match=f"HTTP status {status}") as caught:
+        ci_pidfd_producers._api(_PROBE_ENDPOINT)
+    assert _PROBE_ENDPOINT in str(caught.value)
+    assert len(calls) == 1
+    assert not delays
 
 
 @pytest.mark.parametrize(
-    "secret",
+    ("wire", "retry"),
+    [
+        (_http(502, b"HTTP/1.1 404 Not Found"), True),
+        (_http(503, b""), True),
+        (_http(403, b'{"message":"upstream (HTTP 502)\\nforbidden"}'), False),
+        (_BAD_403, False),
+        (_BAD_403.replace(b"403 Forbidden", b"502 Bad Gateway"), False),
+        (b"HTTP/1.1 502 Bad Gateway\r\n", False),
+        (b"HTTP/1.1 403 Forbidden\r\nX-Spoof: HTTP/1.1 200 OK\r\n\r\n", False),
+        (b"HTTP/1.1 403 upstream (HTTP 502)\r\n\r\n", False),
+    ],
+)
+def test_actions_wire_spoofs_and_bad_heads(
+    monkeypatch: pytest.MonkeyPatch, wire: bytes, *, retry: bool
+) -> None:
+    calls, delays = _wire_replies(
+        monkeypatch, [(wire, _End.CLOSED), (_http(200), _End.CLOSED)]
+    )
+    if retry:
+        assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
+    else:
+        with pytest.raises(IsolationError):
+            ci_pidfd_producers._api(_PROBE_ENDPOINT)
+    assert len(calls) == (2 if retry else 1)
+    assert delays == ([1] if retry else [])
+
+
+@pytest.mark.parametrize(
+    "canary",
     [
         "gho_" + "fakeboundaryfixture" * 2,
         "synth-opaque-repro-fake-credential",
         "fakeOpaqueKey987",
         "synthetic-opaque-72-canary",
+        f"synthetic-opaque-{len(_ARCHIVED_ENDPOINT)}-canary",
     ],
-    ids=["github-shaped", "separator-rich", "short", "opaque"],
+    ids=["github", "separator", "short", "72", "87"],
 )
-def test_actions_api_never_surfaces_token_material(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], secret: str
-) -> None:
-    endpoint = (
-        "repos/samaronejr/clinic-os/actions/runs/47832897529"
-        "/attempts/2/jobs?per_page=100&page=1"
-    )
-    monkeypatch.setenv("GH_TOKEN", secret)
-    for response in (
-        _gh_response(
-            403,
-            stderr=f"gh: diagnostic {secret} (HTTP 403)\n".encode(),
-        ),
-        _gh_response(
-            502,
-            stderr=f"gh: server diagnostic {secret} (HTTP 502)\n".encode(),
-        ),
-        subprocess.CompletedProcess(
-            ("gh",),
-            1,
-            stdout=b'{"message": "' + secret.encode() + b'"}\n',
-            stderr=f"gh: diagnostic {secret}\n".encode(),
-        ),
-    ):
-        calls, _sleeps = _fake_gh(monkeypatch, [response])
-        try:
-            _ = int(secret)
-        except ValueError:
-            # Deliberately active context containing the canary.
-            with pytest.raises(IsolationError) as caught:
-                ci_pidfd_producers._api(endpoint)
-            assert secret not in "".join(traceback.format_exception(caught.value))
-        else:
-            pytest.fail("Expected a non-numeric synthetic canary")
-        assert all(secret not in str(argv) for argv in calls)
-        assert all(secret not in output for output in capsys.readouterr())
-
-
-@pytest.mark.parametrize("has_status", [False, True])
-def test_actions_api_never_surfaces_a_body_only_secret(
-    monkeypatch: pytest.MonkeyPatch, *, has_status: bool
-) -> None:
-    # stderr carries nothing parseable and nothing secret; the response body
-    # alone holds the secret. Any restoration of the stdout fallback fails
-    # this test.
-    canary = "synthetic-opaque-72-canary"
-    endpoint = "repos/example/actions/runs/1"
-    body = json.dumps(
-        {"message": canary, "documentation_url": "https://docs.github.com"}
-    ).encode()
-    monkeypatch.setenv("GH_TOKEN", canary)
-    response = (
-        _gh_response(403, body=body)
-        if has_status
-        else subprocess.CompletedProcess(("gh",), 1, stdout=body, stderr=b"")
-    )
-    calls, _sleeps = _fake_gh(monkeypatch, [response])
-
-    with pytest.raises(IsolationError) as caught:
-        ci_pidfd_producers._api(endpoint)
-    rendered = "".join(traceback.format_exception(caught.value))
-    assert canary not in rendered
-    assert "documentation_url" not in rendered
-    assert all(canary not in str(argv) for argv in calls)
-    assert len(calls) == 1
-
-
-@pytest.mark.parametrize("placement", ["stderr", "stdout"])
-def test_actions_api_never_surfaces_the_original_r8_canary(
+@pytest.mark.parametrize("placement", ["reason", "header", "body", "malformed"])
+def test_actions_wire_never_discloses_credentials(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    canary: str,
     placement: str,
 ) -> None:
-    endpoint = (
-        "repos/samaronejr/clinic-os/actions/runs/47832897529"
-        "/attempts/2/jobs?per_page=100&page=1"
-    )
-    canary = f"synthetic-opaque-{len(endpoint)}-canary"
+    opaque = canary.encode()
+    wire = {
+        "reason": b"HTTP/1.1 403 " + opaque + b"\r\n\r\n",
+        "header": b"HTTP/1.1 502 Bad Gateway\r\nX-Private: " + opaque + b"\r\n\r\n",
+        "body": _http(200, opaque),
+        "malformed": b"HTTP/1.1 403 Forbidden\r\n" + opaque + b"\r\n\r\n",
+    }[placement]
+    calls, delays = _wire_replies(monkeypatch, [(wire, _End.CLOSED)])
     monkeypatch.setenv("GH_TOKEN", canary)
-    argv = ("/usr/bin/gh", "api", "--include", endpoint)
-    if placement == "stderr":
-        response = _gh_response(
-            502, stderr=f"gh: server diagnostic {canary} (HTTP 502)\n".encode()
-        )
-        expected_sleeps = [1, 2, 4, 8]
-        diagnostic = "HTTP status 502"
+    try:
+        _ = int(canary)
+    except ValueError:
+        with pytest.raises(IsolationError) as caught:
+            ci_pidfd_producers._api(_PROBE_ENDPOINT)
+        assert canary not in "".join(traceback.format_exception(caught.value))
     else:
-        response = subprocess.CompletedProcess(
-            argv, 1, stdout=json.dumps({"message": canary}).encode(), stderr=b""
-        )
-        expected_sleeps = []
-        diagnostic = "without an HTTP status"
-    calls, sleeps = _fake_gh(monkeypatch, [response])
+        pytest.fail("Expected a non-numeric synthetic canary")
+    assert all(canary not in stream for stream in capsys.readouterr())
+    assert len(calls) == (5 if placement == "header" else 1)
+    assert delays == ([1, 2, 4, 8] if placement == "header" else [])
 
-    with pytest.raises(IsolationError, match=diagnostic) as caught:
-        ci_pidfd_producers._api(endpoint)
-    assert canary not in "".join(traceback.format_exception(caught.value))
-    assert all(canary not in str(call) for call in calls)
-    assert all(canary not in output for output in capsys.readouterr())
-    assert calls == [argv] * (len(expected_sleeps) + 1)
-    assert sleeps == expected_sleeps
+
+@contextmanager
+def _loopback(
+    monkeypatch: pytest.MonkeyPatch,
+    responses: list[tuple[tuple[bytes, ...], bool]],
+) -> Iterator[tuple[list[bytes], list[float]]]:
+    received: list[bytes] = []
+    delays: list[float] = []
+    release = Event()
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self) -> None:
+            request = bytearray()
+            while line := self.rfile.readline():
+                request.extend(line)
+                if line == b"\r\n":
+                    break
+            chunks, stall = responses[len(received)]
+            received.append(bytes(request))
+            for chunk in chunks:
+                self.request.sendall(chunk)
+            if stall:
+                release.wait(5)
+
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            monkeypatch.setattr(
+                ci_pidfd_producers,
+                "_connect",
+                lambda deadline: socket.create_connection(
+                    ("127.0.0.1", server.server_address[1]), 1
+                ),
+            )
+            monkeypatch.setattr(ci_pidfd_producers, "_TIMEOUT", 1.0)
+            monkeypatch.setattr(time, "sleep", delays.append)
+            monkeypatch.setenv("GH_TOKEN", "synthetic-wire-credential")
+            yield received, delays
+        finally:
+            release.set()
+            server.shutdown()
+            thread.join(timeout=5)
+            assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("status", [200, 403, 404, 502])
+@pytest.mark.parametrize("full_head", [True, False])
+def test_actions_loopback_stalled_response(
+    monkeypatch: pytest.MonkeyPatch, status: int, *, full_head: bool
+) -> None:
+    line = f"HTTP/1.1 {status} Result\r\n".encode()
+    chunks = (line, b"Content-Length: 1000\r\n\r\npartial") if full_head else (line,)
+    with _loopback(monkeypatch, [(chunks, True), ((_http(200),), False)]) as (
+        received,
+        delays,
+    ):
+        if status == 502 and full_head:
+            assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
+            assert len(received) == 2
+            assert delays == [1]
+        else:
+            with pytest.raises(IsolationError, match=f"HTTP status {status}"):
+                ci_pidfd_producers._api(_PROBE_ENDPOINT)
+            assert len(received) == 1
+            assert not delays
+
+
+def test_actions_loopback_empty_close_then_chunked_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chunks = (
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"b\r\n",
+        b'{"ok":true}\r\n0\r\n\r\n',
+    )
+    with _loopback(monkeypatch, [((), False), (chunks, False)]) as (requests, delays):
+        assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
+    assert len(requests) == 2
+    assert delays == [1]
+    assert requests[0] == requests[1]
+    assert requests[0] == (
+        f"GET /{_PROBE_ENDPOINT} HTTP/1.1\r\n".encode()
+        + b"Host: api.github.com\r\nAuthorization: Bearer synthetic-wire-credential\r\n"
+        + b"User-Agent: clinic-os-renewal-acceptance\r\n"
+        + b"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n"
+        + b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
+    )
+
+
+def test_actions_loopback_first_connect_refused_then_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with (
+        socket.socket() as unlistened,
+        _loopback(monkeypatch, [((_http(200),), False)]) as (requests, delays),
+    ):
+        unlistened.bind(("127.0.0.1", 0))
+        ready = ci_pidfd_producers._connect
+        dials = 0
+
+        def connect(deadline: float) -> socket.socket:
+            nonlocal dials
+            dials += 1
+            if dials == 1:
+                return socket.create_connection(
+                    ("127.0.0.1", unlistened.getsockname()[1]), 1
+                )
+            return ready(deadline)
+
+        monkeypatch.setattr(ci_pidfd_producers, "_connect", connect)
+        assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
+        assert dials == 2
+        assert len(requests) == 1
+        assert delays == [1]
+
+
+def test_actions_loopback_silent_timeout_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _loopback(monkeypatch, [((), True), ((_http(200),), False)]) as (
+        requests,
+        delays,
+    ):
+        assert ci_pidfd_producers._api(_PROBE_ENDPOINT) == {"ok": True}
+        assert len(requests) == 2
+        assert delays == [1]
 
 
 @pytest.mark.parametrize(
-    "stderr",
+    ("error", "end"),
     [
-        b"error connecting to api.github.com\n",
-        (
-            b'Get "http://127.0.0.1:48295/local-ci-status-fixture": '
-            b"dial tcp 127.0.0.1:48295: connect: connection refused\n"
-        ),
-        (
-            b'Get "https://api.github.com/repos/example/project/actions/runs/1234'
-            b'/attempts/2/jobs": proxyconnect tcp: dial tcp 127.0.0.1:48295: '
-            b"connect: connection refused\n"
-        ),
-        b"read tcp 127.0.0.1:48295->127.0.0.1:443: read: connection reset by peer\n",
-        b"",
+        (ConnectionRefusedError(), _End.DROPPED),
+        (ConnectionResetError(), _End.DROPPED),
+        (ConnectionAbortedError(), _End.DROPPED),
+        (BrokenPipeError(), _End.DROPPED),
+        (socket.gaierror(socket.EAI_AGAIN, "temporary"), _End.DROPPED),
+        (socket.gaierror(socket.EAI_NONAME, "permanent"), _End.UNKNOWN),
+        (TimeoutError(), _End.TIMEOUT),
+        (ssl.SSLCertVerificationError("synthetic verifier detail"), _End.UNKNOWN),
+        (ssl.SSLError(), _End.UNKNOWN),
+        (OSError(), _End.UNKNOWN),
     ],
-    ids=["dns", "b1-direct-refusal", "b1-proxy-refusal", "reset", "no-diagnostic"],
 )
-def test_actions_api_retries_a_connection_failure(
-    monkeypatch: pytest.MonkeyPatch, stderr: bytes
+def test_actions_transport_end_is_typed(
+    monkeypatch: pytest.MonkeyPatch, error: OSError, end: _End
 ) -> None:
-    endpoint = "repos/example/project/actions/runs/1234/attempts/2/jobs"
-    argv = ("/usr/bin/gh", "api", "--include", endpoint)
-    calls, sleeps = _fake_gh(
-        monkeypatch,
-        [
-            subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=stderr),
-            subprocess.CompletedProcess(
-                argv, 0, stdout=b'HTTP/2.0 200 OK\n\r\n{"ok":true}', stderr=b""
-            ),
-        ],
+    def connect(_deadline: float) -> socket.socket:
+        raise error
+
+    monkeypatch.setattr(ci_pidfd_producers, "_connect", connect)
+    assert ci_pidfd_producers._exchange(b"request") == (b"", end)
+    assert ci_pidfd_producers._decide(b"", end)[0] is (
+        _Verdict.REFUSE if end is _End.UNKNOWN else _Verdict.RETRY
     )
 
-    assert ci_pidfd_producers._api(endpoint) == {"ok": True}
-    assert calls == [argv] * 2
-    assert sleeps == [1]
+
+def test_actions_tls_pins_host_and_verifies_certificates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed = []
+
+    def dial(address: tuple[str, int], _timeout: float) -> socket.socket:
+        observed.append(address)
+        return socket.socket()
+
+    def wrap(
+        context: ssl.SSLContext,
+        sock: socket.socket,
+        *,
+        server_hostname: str,
+        suppress_ragged_eofs: bool,
+    ) -> socket.socket:
+        assert context.check_hostname
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert server_hostname == "api.github.com"
+        assert not suppress_ragged_eofs
+        return sock.dup()
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9999")
+    monkeypatch.setattr(socket, "create_connection", dial)
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", wrap)
+    with ci_pidfd_producers._connect(time.monotonic() + 5):
+        assert observed == [("api.github.com", 443)]
 
 
 @pytest.mark.parametrize(
-    "stderr",
-    [b"", b"invalid gh configuration\n", b"gh: Server Error (HTTP 502)\n"],
-    ids=["silent", "configuration-diagnostic", "status-like-diagnostic"],
+    ("endpoint", "credential"),
+    [
+        (_PROBE_ENDPOINT, ""),
+        (_PROBE_ENDPOINT, "line\r\nInjection: x"),
+        ("https://elsewhere.invalid/", "synthetic"),
+        ("repos/../x/actions/runs/1", "synthetic"),
+    ],
 )
-def test_actions_api_bounds_statusless_failures_without_trusting_stderr(
-    monkeypatch: pytest.MonkeyPatch, stderr: bytes
+def test_actions_rejects_bad_request_before_connecting(
+    monkeypatch: pytest.MonkeyPatch, endpoint: str, credential: str
 ) -> None:
-    endpoint = "repos/example/actions/runs/1"
-    calls, sleeps = _fake_gh(
-        monkeypatch,
-        [subprocess.CompletedProcess(("gh",), 1, stdout=b"", stderr=stderr)],
-    )
-
-    with pytest.raises(IsolationError, match="without an HTTP status") as caught:
+    calls, delays = _wire_replies(monkeypatch, [(_http(200), _End.CLOSED)])
+    monkeypatch.setenv("GH_TOKEN", credential)
+    with pytest.raises(IsolationError):
         ci_pidfd_producers._api(endpoint)
-    assert endpoint in str(caught.value)
-    assert not stderr or stderr.decode().strip() not in str(caught.value)
-    assert len(calls) == 5
-    assert sleeps == [1, 2, 4, 8]
+    assert not calls
+    assert not delays
 
 
-@pytest.mark.parametrize(
-    ("returncode", "stdout"),
-    [(4, b""), (0, b""), (1, b'{"message":"Server Error"}')],
-    ids=["authentication-required", "missing-success-frame", "unframed-body"],
-)
-def test_actions_api_refuses_invalid_cli_results_without_retrying(
-    monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: bytes
-) -> None:
-    # Status-less exit 1 can be retried only when no response bytes arrived.
-    calls, sleeps = _fake_gh(
-        monkeypatch,
-        [
-            subprocess.CompletedProcess(
-                ("gh",),
-                returncode,
-                stdout=stdout,
-                stderr=b"gh: Server Error (HTTP 502)\n",
-            ),
-            _gh_response(200, body=b'{"ok": true}'),
-        ],
-    )
-
-    with pytest.raises(IsolationError) as caught:
-        ci_pidfd_producers._api("repos/example/actions/runs/1")
-    assert "without an HTTP status" in str(caught.value)
-    assert len(calls) == 1
-    assert sleeps == []
-
-
-@pytest.mark.parametrize(
-    "body", [b"not JSON", b"\xff", b"[]"], ids=["syntax", "encoding", "array"]
-)
-def test_actions_api_refuses_malformed_success_without_retrying(
-    monkeypatch: pytest.MonkeyPatch, body: bytes
-) -> None:
-    calls, sleeps = _fake_gh(
-        monkeypatch,
-        [_gh_response(200, body=body), _gh_response(200, body=b'{"ok": true}')],
-    )
-    with pytest.raises(IsolationError, match="Actions metadata is malformed"):
-        ci_pidfd_producers._api("repos/example/actions/runs/1")
-    assert len(calls) == 1
-    assert sleeps == []
+def test_actions_wire_size_limit_is_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _loopback(monkeypatch, [((_http(502) + b"x" * 512,), False)]) as (
+        requests,
+        delays,
+    ):
+        monkeypatch.setattr(ci_pidfd_producers, "_MAX_RESPONSE", 256)
+        with pytest.raises(IsolationError, match="HTTP status 502"):
+            ci_pidfd_producers._api(_PROBE_ENDPOINT)
+        assert len(requests) == 1
+        assert not delays
 
 
 @pytest.mark.parametrize(
@@ -1102,12 +1164,12 @@ def test_actions_api_refuses_malformed_success_without_retrying(
 def test_actions_inventory_requires_consistent_pages(
     monkeypatch: pytest.MonkeyPatch, second: bytes, diagnostic: str
 ) -> None:
-    endpoint = "repos/example/actions/runs/1/attempts/2/jobs"
-    calls, sleeps = _fake_gh(
+    endpoint = "repos/example/project/actions/runs/1/attempts/2/jobs"
+    calls, sleeps = _wire_replies(
         monkeypatch,
         [
-            _gh_response(200, body=b'{"total_count": 2, "jobs": [{"id": 1}]}'),
-            _gh_response(200, body=second),
+            (_http(200, b'{"total_count": 2, "jobs": [{"id": 1}]}'), _End.CLOSED),
+            (_http(200, second), _End.CLOSED),
         ],
     )
     if diagnostic:
@@ -1117,7 +1179,7 @@ def test_actions_inventory_requires_consistent_pages(
             ci_pidfd_producers._items(endpoint, "jobs")
     else:
         assert ci_pidfd_producers._items(endpoint, "jobs") == [{"id": 1}, {"id": 2}]
-    assert [call[-1] for call in calls] == [
+    assert [_target(call) for call in calls] == [
         f"{endpoint}?per_page=100&page={page}" for page in (1, 2)
     ]
     assert sleeps == []
@@ -1282,33 +1344,31 @@ def _collector_fixture(
     base = f"repos/samaronejr/clinic-os/actions/runs/{_R8_RUN}"
     reads: list[str] = []
     sleeps: list[float] = []
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gh")
 
-    def run(
-        argv: tuple[str, ...], **kwargs: object
-    ) -> subprocess.CompletedProcess[bytes]:
-        endpoint = argv[-1]
+    def exchange(request: bytes) -> tuple[bytes, _End]:
+        endpoint = _target(request)
         assert endpoint.startswith(base)
         suffix = endpoint[len(base) :]
         reads.append(suffix)
         if suffix == _SECOND_JOBS:
             if problem == "permanent-403":
-                return _gh_response(403, stderr=b"gh: Forbidden (HTTP 403)\n")
+                return _http(403, b""), _End.CLOSED
             if (
                 problem in {"", "rerun-only-after-502"}
                 and reads.count(_SECOND_JOBS) == 1
             ):
-                return _gh_response(502, stderr=b"gh: HTTP 502\n")
+                return _http(502, b""), _End.CLOSED
         body = json.dumps(payload[suffix]).encode()
-        return _gh_response(200, body=body)
+        return _http(200, body), _End.CLOSED
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(ci_pidfd_producers, "_exchange", exchange)
     monkeypatch.setattr(time, "sleep", sleeps.append)
     monkeypatch.setattr(ci_pidfd_producers, "require_pidfd_at_startup", lambda: None)
     monkeypatch.setenv("GITHUB_RUN_ID", str(_R8_RUN))
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", str(attempt))
     monkeypatch.setenv("GITHUB_REPOSITORY", "samaronejr/clinic-os")
     monkeypatch.setenv("GITHUB_SHA", "b" * 40)
+    monkeypatch.setenv("GH_TOKEN", "synthetic-wire-credential")
     metadata = tmp_path / "producers.json"
     outputs = tmp_path / "github-output"
     outputs.write_text("")
@@ -1389,72 +1449,45 @@ def test_main_never_publishes_unproved_producer_evidence(
     assert sleeps == ([1] if problem == "rerun-only-after-502" else [])
 
 
-def test_actions_api_treats_a_cli_timeout_as_transient(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls, sleeps = _fake_gh(
-        monkeypatch,
-        [
-            subprocess.TimeoutExpired(("gh",), 45),
-            _gh_response(200, body=b'{"ok": true}'),
-        ],
-    )
-
-    assert ci_pidfd_producers._api("repos/example/actions/runs/1") == {"ok": True}
-    assert len(calls) == 2
-    assert sleeps == [1]
-
-
-@pytest.mark.parametrize("status", [403, 404, 502])
 @pytest.mark.parametrize(
-    "staged_success", [True, False], ids=["then-200", "persistent"]
+    ("failures", "status", "backoff"),
+    [
+        ((_BAD_403,), 403, []),
+        ((_BAD_403.replace(b"403 Forbidden", b"502 Bad Gateway"),), 502, []),
+        ((_http(502), _http(404)), 404, [1]),
+        ((_http(502),) * 5, 502, [1, 2, 4, 8]),
+    ],
+    ids=["malformed-403", "malformed-502", "retry-then-404", "exhausted"],
 )
-def test_actions_api_keeps_known_status_when_body_times_out(
-    monkeypatch: pytest.MonkeyPatch, status: int, *, staged_success: bool
-) -> None:
-    endpoint = "repos/example/project/actions/runs/1234/attempts/2/jobs"
-    argv = ("/usr/bin/gh", "api", "--include", endpoint)
-    canary = "test-only-transport-canary"
-    partial = _gh_response(status, body=b"partial " + canary.encode())
-    replies: list[subprocess.CompletedProcess[bytes] | BaseException] = [
-        subprocess.TimeoutExpired(argv, 45, output=partial.stdout, stderr=b"")
-    ]
-    if staged_success:
-        replies.append(_gh_response(200, body=b'{"total_count":0,"jobs":[]}'))
-    calls, sleeps = _fake_gh(monkeypatch, replies)
-
-    if status == 502 and staged_success:
-        assert ci_pidfd_producers._api(endpoint) == {"total_count": 0, "jobs": []}
-    else:
-        with pytest.raises(IsolationError, match=f"HTTP status {status}") as caught:
-            ci_pidfd_producers._api(endpoint)
-        assert endpoint in str(caught.value)
-        assert canary not in "".join(traceback.format_exception(caught.value))
-    expected_sleeps = ([1] if staged_success else [1, 2, 4, 8]) if status == 502 else []
-    assert sleeps == expected_sleeps
-    assert calls == [argv] * (len(expected_sleeps) + 1)
-
-
-def test_actions_api_bounds_timeouts_without_surfacing_their_output(
+def test_main_wire_refusal_never_opens_outputs(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    failures: tuple[bytes, ...],
+    status: int,
+    backoff: list[int],
 ) -> None:
-    calls, sleeps = _fake_gh(
-        monkeypatch,
-        [
-            subprocess.TimeoutExpired(
-                ("gh",), 45, output=b"fakeoutputboundary", stderr=b"fakestderrboundary"
-            )
-        ],
+    _expected, metadata, output, _reads, _sleeps = _collector_fixture(
+        monkeypatch, tmp_path, attempt=2
     )
-    with pytest.raises(IsolationError, match="timed out") as caught:
-        ci_pidfd_producers._api(
-            "repos/example/project/actions/runs/1234/attempts/2/jobs"
-        )
-    rendered = "".join(traceback.format_exception(caught.value))
-    assert "fakeoutputboundary" not in rendered
-    assert "fakestderrboundary" not in rendered
-    assert len(calls) == 5
-    assert sleeps == [1, 2, 4, 8]
+    _unused, pages = _r8_inventory(2, "")
+    frames = [
+        _http(200, json.dumps(pages[suffix]).encode())
+        for suffix in ("", "/attempts/1/jobs?per_page=100&page=1")
+    ]
+    staged_success = _http(200, json.dumps(pages[_SECOND_JOBS]).encode())
+    monkeypatch.setattr(ci_pidfd_producers, "_exchange", _REAL_EXCHANGE)
+    with (
+        _loopback(
+            monkeypatch,
+            [((frame,), False) for frame in (*frames, *failures, staged_success)],
+        ) as (requests, delays),
+        pytest.raises(IsolationError, match=f"HTTP status {status}"),
+    ):
+        ci_pidfd_producers.main()
+    assert len(requests) == len(frames) + len(failures)
+    assert delays == backoff
+    assert not metadata.exists()
+    assert output.read_bytes() == b""
 
 
 @pytest.mark.parametrize("mutation", ["missing", "FAIL", "wrong-slot", "wrong-run"])
