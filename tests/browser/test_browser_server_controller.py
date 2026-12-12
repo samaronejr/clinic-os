@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import http.client
 import os
+import signal
 import socket
 import subprocess
 from contextlib import ExitStack
@@ -14,13 +15,27 @@ from ops.testing import browser_server_controller as controller
 from ops.testing import browser_server_supervisor as supervisor
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from ops.testing.kill_domain_client import Process
 
 
+@pytest.fixture
+def caller_mask() -> Iterator[set[int | signal.Signals]]:
+    original = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    expected = (original | {signal.SIGUSR1}) - {signal.SIGINT, signal.SIGTERM}
+    signal.pthread_sigmask(signal.SIG_SETMASK, expected)
+    try:
+        yield expected
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, original)
+
+
 def test_controller_keeps_port_bound_through_gunicorn_handoff(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caller_mask: set[int | signal.Signals],
 ) -> None:
     for name in controller.REQUIRED_ENVIRONMENT:
         monkeypatch.setenv(name, "synthetic")
@@ -84,6 +99,7 @@ def test_controller_keeps_port_bound_through_gunicorn_handoff(
         monkeypatch.setattr(controller, "export_artifacts", lambda *_: {})
 
         assert controller.run_suite("patient", ["patient"]) == os.EX_OK
+        assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == caller_mask
         assert started[0].returncode is not None
 
 
