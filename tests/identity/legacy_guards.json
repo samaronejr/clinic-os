@@ -1549,8 +1549,11 @@
       "signals": [
         "scope_name"
       ],
-      "kind": "provider",
-      "reason": "Provider capability, authenticated callback bootstrap or anonymous verification/rate-limit boundary; no legacy staff-role decision."
+      "kind": "delegated",
+      "reason": "Provider capability, authenticated callback bootstrap or anonymous verification/rate-limit boundary; no legacy staff-role decision. The conservative call graph reaches the provider reader; only its explicit-clinic fallback branch needs stored clinic membership.",
+      "enforced_by": [
+        "apps.providers.services._capability_for"
+      ]
     },
     {
       "symbol": "apps.billing.allocation_splits.allocate_proportionally",
@@ -1741,8 +1744,11 @@
       "signals": [
         "scope_name"
       ],
-      "kind": "data_operation",
-      "reason": "Fiscal record/state/provider validation with no reachable stored staff read. The public finance mutation boundary separately requires the exact clinic's settlement.post permission; recorded providers remain offline."
+      "kind": "delegated",
+      "reason": "Fiscal record/state/provider validation with no reachable stored staff read. The public finance mutation boundary separately requires the exact clinic's settlement.post permission; recorded providers remain offline. The conservative call graph reaches the provider reader; only its explicit-clinic fallback branch needs stored clinic membership.",
+      "enforced_by": [
+        "apps.providers.services._capability_for"
+      ]
     },
     {
       "symbol": "apps.billing.fiscal_policy.require_transition",
@@ -1844,8 +1850,11 @@
       "signals": [
         "scope_name"
       ],
-      "kind": "provider",
-      "reason": "Recorded-provider eligibility or authenticated stored-scope recording bootstrap, with no caller staff-role decision. Raw-byte authentication precedes scope resolution; provider and outbox regressions execute this boundary."
+      "kind": "delegated",
+      "reason": "Recorded-provider eligibility or authenticated stored-scope recording bootstrap, with no caller staff-role decision. Raw-byte authentication precedes scope resolution; provider and outbox regressions execute this boundary. The conservative call graph reaches the provider reader; only its explicit-clinic fallback branch needs stored clinic membership.",
+      "enforced_by": [
+        "apps.providers.services._capability_for"
+      ]
     },
     {
       "symbol": "apps.billing.psp_posting.apply_psp_evidence",
@@ -1897,8 +1906,11 @@
       "signals": [
         "resolver"
       ],
-      "kind": "provider",
-      "reason": "Recorded-provider eligibility or authenticated stored-scope recording bootstrap, with no caller staff-role decision. Raw-byte authentication precedes scope resolution; provider and outbox regressions execute this boundary."
+      "kind": "delegated",
+      "reason": "Recorded-provider eligibility or authenticated stored-scope recording bootstrap, with no caller staff-role decision. Raw-byte authentication precedes scope resolution; provider and outbox regressions execute this boundary. The conservative call graph reaches the provider reader; only its explicit-clinic fallback branch needs stored clinic membership.",
+      "enforced_by": [
+        "apps.providers.services._capability_for"
+      ]
     },
     {
       "symbol": "apps.billing.psp_observer.append_observation",
@@ -1948,6 +1960,17 @@
       ],
       "kind": "provider",
       "reason": "Retains or reads PSP observations under stored intent scope; this is not a staff-role decision. The real-role observation and offboarding tests exercise delivery ordering and the non-staff credential."
+    },
+    {
+      "symbol": "apps.billing.psp_storage.require_lookup_version",
+      "signals": [
+        "scope_name"
+      ],
+      "kind": "delegated",
+      "reason": "Eligibility of the pinned version under the stored PSP intent scope. The observer already rechecks the binding when loading the intent; this helper makes no new staff-role decision. The conservative call graph reaches the provider reader; only its explicit-clinic fallback branch needs stored clinic membership.",
+      "enforced_by": [
+        "apps.providers.services._capability_for"
+      ]
     },
     {
       "symbol": "apps.billing.psp_storage.resolve_intent",
@@ -2203,8 +2226,11 @@
       "signals": [
         "resolver"
       ],
-      "kind": "provider",
-      "reason": "Resolves the stored scope of a signed provider delivery. The account proof is authenticated before this runs, and clinic_app.comms_resolve_inbound again requires the stored digest to match and refuses any staff user, patient session or already-set principal; it reads no staff table and the context never borrows a staff actor. test_forged_webhook_is_rejected_before_any_scope_query and test_payload_naming_another_account_or_clinic_is_ignored in tests/comms/test_inbox.py cover it."
+      "kind": "delegated",
+      "reason": "Resolves the stored scope of a signed provider delivery. The account proof is authenticated before this runs, and clinic_app.comms_resolve_inbound again requires the stored digest to match and refuses any staff user, patient session or already-set principal; it reads no staff table and the context never borrows a staff actor. test_forged_webhook_is_rejected_before_any_scope_query and test_payload_naming_another_account_or_clinic_is_ignored in tests/comms/test_inbox.py cover it. The conservative call graph reaches the provider reader; only its explicit-clinic fallback branch needs stored clinic membership.",
+      "enforced_by": [
+        "apps.providers.services._capability_for"
+      ]
     },
     {
       "symbol": "apps.comms.inbox_queries.care_team_patients",
@@ -6717,8 +6743,11 @@
       "signals": [
         "scope_name"
       ],
-      "kind": "provider",
-      "reason": "Requires activated qualified-signing and independent-verification capabilities plus the live runtime gate. It reads provider lifecycle state, not staff membership, and does not grant clinical authority."
+      "kind": "delegated",
+      "reason": "Requires activated qualified-signing and independent-verification capabilities plus the live runtime gate. It reads provider lifecycle state, not staff membership, and does not grant clinical authority. The conservative call graph reaches the provider reader; only its explicit-clinic fallback branch needs stored clinic membership.",
+      "enforced_by": [
+        "apps.providers.services._capability_for"
+      ]
     },
     {
       "symbol": "apps.prescription.signing._document_for_signing",
@@ -6841,8 +6870,11 @@
       "signals": [
         "resolver"
       ],
-      "kind": "provider",
-      "reason": "Provider capability, authenticated callback bootstrap or anonymous verification/rate-limit boundary; no legacy staff-role decision."
+      "kind": "delegated",
+      "reason": "Provider capability, authenticated callback bootstrap or anonymous verification/rate-limit boundary; no legacy staff-role decision. The conservative call graph reaches the provider reader; only its explicit-clinic fallback branch needs stored clinic membership.",
+      "enforced_by": [
+        "apps.providers.services._capability_for"
+      ]
     },
     {
       "symbol": "apps.prescription.verification.patient_document_download",
@@ -7149,6 +7181,28 @@
         "apps.identity.management.base.assert_owner_database_role"
       ],
       "reason": "Platform-level owner-connection lifecycle, not a staff-role grant. Each entry directly checks the executable database-role guard; lifecycle and system-chain transitions are covered by tests/providers/test_capability_lifecycle.py."
+    },
+    {
+      "symbol": "apps.providers.services._capability_for",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.providers.services._capability_for#cut1"
+      ],
+      "reason": "The enterprise role oracle enters scoped provider selection. The provider and PSP regressions assert that a readable platform row cannot authorize an explicit clinic without its exact active membership."
+    },
+    {
+      "symbol": "apps.providers.services.patient_capability_status",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.providers.services.patient_capability_status#cut1"
+      ],
+      "reason": "The native patient data-request page enters the session-bound provider projection; the sharing-information oracle verifies clinic precedence, foreign exclusion and no credentials."
     },
     {
       "symbol": "apps.realtime.authorization._patient_topics",
@@ -11710,6 +11764,8 @@
     "apps.prescription.views.draft_workspace",
     "apps.prescription.views.review_view",
     "apps.prescription.views.signing_status_view",
+    "apps.providers.services._capability_for#cut1",
+    "apps.providers.services.patient_capability_status#cut1",
     "apps.realtime.authorization._patient_topics#observed",
     "apps.realtime.authorization._staff_topics",
     "apps.realtime.hooks.permission_changed#observed",
@@ -15698,6 +15754,7 @@
           "clinic_app.patient_channel_preferences",
           "clinic_app.patient_data_requests",
           "clinic_app.patient_session_overview",
+          "clinic_app.providers_patient_status",
           "clinic_app.questionnaire_patient_enrollment",
           "clinic_app.record_delegate_access",
           "clinic_app.retention_records_session",
@@ -28938,6 +28995,11 @@
           "clinic_app.prescription_signatureoperation:signature_read",
           "clinic_app.prescription_signatureoperation:signature_update",
           "clinic_app.prescription_sncrnumberallocation:issuer_read",
+          "clinic_app.providers_activationrecord:provider_read",
+          "clinic_app.providers_capabilityapproval:provider_read",
+          "clinic_app.providers_capabilityversion:provider_read",
+          "clinic_app.providers_healthevent:provider_read",
+          "clinic_app.providers_providercapability:provider_read",
           "clinic_app.retention_artifactpurge:purge_read",
           "clinic_app.retention_legalhold:hold_insert",
           "clinic_app.retention_legalhold:hold_read",
@@ -29123,7 +29185,8 @@
         ],
         "policies": [],
         "resolvers": [
-          "clinic_app.enterprise_support_overview"
+          "clinic_app.enterprise_support_overview",
+          "clinic_app.providers_support_status"
         ]
       },
       "kind": "domain_protocol",
@@ -30072,6 +30135,75 @@
         "test_a_close_racing_a_claim_leaves_no_stale_claim"
       ],
       "reason": "Tells the clinic_lock session one message attempt's status and provider account in the session's tenant; no staff authority and no table access for the lock role."
+    },
+    "clinic_app.providers_clinic_member": {
+      "discovery": {
+        "signatures": [
+          {
+            "arguments": "requested_clinic uuid",
+            "returns": "bool",
+            "set_returning": false,
+            "security_definer": true
+          }
+        ],
+        "migrations": [
+          "apps/providers/migrations/_capability_scope_sql.py"
+        ],
+        "policies": [
+          "clinic_app.providers_providercapability:provider_read"
+        ],
+        "resolvers": []
+      },
+      "kind": "domain_protocol",
+      "probes": [
+        "test_populated_registry_is_private_to_the_authorized_clinic"
+      ],
+      "reason": "Exact active clinic membership enforced by the five relations; the real-role probe includes foreign, same-organization sibling, absent, and forged selectors."
+    },
+    "clinic_app.providers_patient_status": {
+      "discovery": {
+        "signatures": [
+          {
+            "arguments": "",
+            "returns": "record",
+            "set_returning": true,
+            "security_definer": true
+          }
+        ],
+        "migrations": [
+          "apps/providers/migrations/_capability_scope_sql.py"
+        ],
+        "policies": [],
+        "resolvers": []
+      },
+      "kind": "domain_protocol",
+      "probes": [
+        "test_sharing_information_projects_the_provider_registry_without_secrets"
+      ],
+      "reason": "Patient enrollment authority, exact-clinic override preference over the shared default, and a key/state-only SQL projection."
+    },
+    "clinic_app.providers_support_status": {
+      "discovery": {
+        "signatures": [
+          {
+            "arguments": "requested_grant uuid, requested_clinic uuid, requested_session bytea",
+            "returns": "record",
+            "set_returning": true,
+            "security_definer": true
+          }
+        ],
+        "migrations": [
+          "apps/providers/migrations/_capability_scope_sql.py"
+        ],
+        "policies": [],
+        "resolvers": []
+      },
+      "kind": "domain_protocol",
+      "probes": [
+        "test_support_is_masked_and_purpose_bound",
+        "test_jit_expiry_uses_a_clock_not_a_wait"
+      ],
+      "reason": "Current authorized support grant and verified session permit a masked capability overview; a stale or foreign grant cannot read it."
     }
   },
   "sql_method": [

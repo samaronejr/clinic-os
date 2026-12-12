@@ -184,6 +184,9 @@ PROBES = {
     "clinic_app.has_permission(text,uuid,uuid)": Probe(
         "SELECT clinic_app.has_permission('staff.clinic', %(clinic)s, NULL)"
     ),
+    "clinic_app.providers_clinic_member(uuid)": Probe(
+        "SELECT clinic_app.providers_clinic_member(%(clinic)s)"
+    ),
     "clinic_app.user_has_org(uuid)": Probe(
         "SELECT clinic_app.user_has_org(%(organization)s)"
     ),

@@ -367,6 +367,16 @@ PLATFORM_READ_ONLY_RELATIONS: Final = {
         "runtime selects approved versions without obtaining write authority"
     ),
 }
+# The synthetic logical archive still refuses non-seed registry data. These
+# mixed-scope tables must nevertheless retain FORCE RLS and SELECT-only runtime
+# grants on the freshly migrated source and target.
+SCOPED_PROVIDER_RELATIONS: Final = (
+    "providers_activationrecord",
+    "providers_capabilityapproval",
+    "providers_capabilityversion",
+    "providers_healthevent",
+    "providers_providercapability",
+)
 SEQUENCE_TARGETS: Final = {
     "audit_event_seq_seq": ("audit_event", "seq"),
     "otp_static_staticdevice_id_seq": ("otp_static_staticdevice", "id"),
@@ -386,9 +396,9 @@ REQUIRED_EMPTY: Final = (
     "providers_healthevent",
     "tenancy_tenantprobe",
 )
-# Platform registry rows seeded by migration ``providers.0001`` under fresh
-# surrogate keys: the target's migrations recreate them, and the rehearsal
-# requires the source registry to equal the target's before any mutation.
+# Only platform seed rows are recreated under fresh surrogate keys. The
+# rehearsal compares the full source registry to that seed, so overrides and
+# post-seed versions fail the source gate rather than silently being dropped.
 TARGET_SEEDED_RELATIONS: Final = (
     "prescription_prescriptionclasspolicy",
     "providers_capabilityversion",
@@ -417,10 +427,8 @@ TARGET_OWNED_RELATIONS: Final[dict[str, str]] = {
     "django_content_type": "framework state recreated by target migrations",
     "django_migrations": "target migration leaf set must equal the source",
     "django_session": "sessions are never restored; users sign in again",
-    **dict.fromkeys(
-        TARGET_SEEDED_RELATIONS,
-        "platform provider registry seeded by target migrations; not tenant data",
-    ),
+    "providers_capabilityversion": "target migration seed; exact equality required",
+    "providers_providercapability": "target migration seed; overrides are refused",
 }
 EXCLUDED_RELATIONS: Final = (
     *TARGET_OWNED_RELATIONS,

@@ -569,6 +569,7 @@ POSTURE_OVERRIDES: Final = {
     "prescription_verify_allowance": ("v", True, ["clinic_app", "clinic_resolver"]),
     "prescription_verify_synthetic": ("s", False, ["clinic_resolver"]),
     "protected_tenant": ("s", False, ["clinic_owner", "clinic_resolver"]),
+    "providers_support_status": ("v", True, ["clinic_app", "clinic_resolver"]),
     "questionnaire_immutable": ("v", False, ["clinic_resolver"]),
     "questionnaire_receipt": ("v", False, ["clinic_resolver"]),
     "questionnaire_response_guard": ("v", False, ["clinic_resolver"]),
@@ -954,6 +955,12 @@ FUNCTION_SIGNATURES: Final = {
         "operation_ref text, not_before timestamp with time zone",
     ),
     ("protected_tenant", ""),
+    ("providers_clinic_member", "requested_clinic uuid"),
+    ("providers_patient_status", ""),
+    (
+        "providers_support_status",
+        "requested_grant uuid, requested_clinic uuid, requested_session bytea",
+    ),
     (
         "questionnaire_completion",
         "requested_clinic uuid, requested_enrollment uuid",
@@ -1468,6 +1475,12 @@ FUNCTION_RESULTS: Final = {
         "operation_ref text, not_before timestamp with time zone",
     ): "boolean",
     ("protected_tenant", ""): "uuid",
+    ("providers_clinic_member", "requested_clinic uuid"): "boolean",
+    ("providers_patient_status", ""): "TABLE(capability_key text, state text)",
+    (
+        "providers_support_status",
+        "requested_grant uuid, requested_clinic uuid, requested_session bytea",
+    ): "TABLE(capability_key text, state text)",
     (
         "questionnaire_completion",
         "requested_clinic uuid, requested_enrollment uuid",

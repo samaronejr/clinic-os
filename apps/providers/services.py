@@ -29,49 +29,61 @@ from collections.abc import Mapping
 from uuid import UUID
 
 from config.settings.contracts import LIVE_DATA_MODE, resolved_data_mode
+from django.db import connection
+from django.db.models import BooleanField, F, Q
+from django.db.models.expressions import RawSQL
 from ops.release import profiles
 from ops.release.activation import LiveModeHaltedError, require_live_runtime
 
 from apps.providers.models import CapabilityVersion, ProviderCapability
 
-__all__ = ("current_version", "is_live")
+__all__ = ("current_version", "is_live", "patient_capability_status")
 
 
 def _capability_for(key: str, clinic_id: UUID | None) -> ProviderCapability | None:
-    """Return the clinic override when present, else the platform row."""
-    capabilities = ProviderCapability.objects.select_related("current_version")
-    if clinic_id is not None:
-        scoped = capabilities.filter(key=key, clinic_id=clinic_id).first()
-        if scoped is not None:
-            return scoped
-    return capabilities.filter(key=key, clinic_id__isnull=True).first()
+    """Select a clinic override or an authorized platform fallback."""
+    capabilities = ProviderCapability.objects.select_related("current_version").filter(
+        key=key
+    )
+    if clinic_id is None:
+        return capabilities.filter(clinic_id__isnull=True).first()
+    if type(clinic_id) is not UUID:
+        return None
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_user")
+        role = cursor.fetchone()
+    if role == ("clinic_app",):
+        # Check membership in the same snapshot as selection. A hidden
+        # override must not be mistaken for absence and enable a default.
+        capabilities = capabilities.filter(
+            RawSQL(
+                "clinic_app.providers_clinic_member(%s)",
+                (clinic_id,),
+                output_field=BooleanField(),
+            )
+        )
+    elif role != ("clinic_owner",):
+        return None
+    return (
+        capabilities.filter(Q(clinic_id=clinic_id) | Q(clinic_id__isnull=True))
+        .order_by(F("clinic_id").asc(nulls_last=True))
+        .first()
+    )
 
 
 def current_version(
     key: str, *, clinic_id: UUID | None = None
 ) -> CapabilityVersion | None:
-    """Return the capability's current version, or None when unregistered."""
+    """Resolve the current version without granting authority from shared data."""
     capability = _capability_for(key, clinic_id)
     if capability is None:
         return None
     return capability.current_version
 
 
-def is_live(
-    key: str,
-    *,
-    clinic_id: UUID | None,
-    environment: Mapping[str, str] | None = None,
-) -> bool:
-    """Return True only when the capability may serve real traffic now.
-
-    Fails closed on unknown keys, unknown scopes, non-activated states,
-    non-live or absent data modes and halted live runtimes. ``clinic_id``
-    selects a per-clinic override row when one exists and falls back to
-    the platform row; ``None`` evaluates the platform row directly.
-    """
+def _live_environment(environment: Mapping[str, str] | None) -> dict[str, str] | None:
     if environment is not None and not isinstance(environment, Mapping):
-        return False
+        return None
     # Snapshot the runtime environment ONCE so a caller mutating the
     # injected mapping between the registry read and the runtime check
     # cannot degrade ``require_live_runtime`` into its non-live no-op.
@@ -84,11 +96,14 @@ def is_live(
     # absent or invalid instead of leaking AttributeError.
     settings_mode = resolved_data_mode() if environment is None else mode
     if mode != LIVE_DATA_MODE or settings_mode != LIVE_DATA_MODE:
-        return False
-    if clinic_id is not None and type(clinic_id) is not UUID:
-        return False
-    version = current_version(key, clinic_id=clinic_id)
-    if version is None or version.state != CapabilityVersion.State.ACTIVATED:
+        return None
+    return runtime_environment
+
+
+def _state_is_live(
+    key: str, state: str | None, runtime_environment: Mapping[str, str]
+) -> bool:
+    if state != CapabilityVersion.State.ACTIVATED:
         return False
     try:
         require_live_runtime(runtime_environment)
@@ -98,3 +113,46 @@ def is_live(
         runtime_environment.get(profiles.PROFILE_ENV, profiles.DEFAULT_LIVE_PROFILE)
     )
     return profile is not None and key in profile.providers
+
+
+def is_live(
+    key: str,
+    *,
+    clinic_id: UUID | None,
+    environment: Mapping[str, str] | None = None,
+) -> bool:
+    """Return True only when the capability may serve real traffic now.
+
+    Fails closed on unknown keys, malformed arguments, non-activated states,
+    non-live or absent data modes and halted live runtimes. ``clinic_id``
+    requires clinic authority to select an override or fall back to the
+    platform row. ``None`` evaluates the platform row directly.
+    """
+    runtime_environment = _live_environment(environment)
+    if runtime_environment is None or (
+        clinic_id is not None and type(clinic_id) is not UUID
+    ):
+        return False
+    version = current_version(key, clinic_id=clinic_id)
+    return version is not None and _state_is_live(
+        key, version.state, runtime_environment
+    )
+
+
+def patient_capability_status() -> tuple[tuple[str, str, bool], ...]:
+    """Project only key, state and live status for the current patient session."""
+    runtime_environment = _live_environment(None)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT capability_key, state FROM clinic_app.providers_patient_status() "
+            "ORDER BY capability_key"
+        )
+        return tuple(
+            (
+                key,
+                state or "unregistered",
+                runtime_environment is not None
+                and _state_is_live(key, state, runtime_environment),
+            )
+            for key, state in cursor.fetchall()
+        )

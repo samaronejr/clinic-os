@@ -13,6 +13,7 @@ from apps.identity.enterprise_access import (
     support_diagnostics,
 )
 from apps.identity.models import SupportAccessGrant
+from apps.providers import lifecycle
 from django.test import override_settings
 from django.utils import timezone
 
@@ -30,6 +31,15 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_support_is_masked_and_purpose_bound(rbac_graph: RbacGraph) -> None:
     # Given an explicit customer-admin approval under actual recent TOTP.
     setup = enterprise_setup(rbac_graph)
+    for key, clinic in (
+        ("synthetic_support_local", rbac_graph.clinic_a),
+        ("synthetic_support_foreign", rbac_graph.clinic_b),
+    ):
+        lifecycle.propose_version(
+            key,
+            clinic_id=clinic,
+            version_input=lifecycle.VersionInput(provider="synthetic-not-a-status"),
+        )
     with permission_context(rbac_graph, rbac_graph.clinic_admin):
         grant = approve_support_access(
             clinic_id=rbac_graph.clinic_a,
@@ -50,6 +60,12 @@ def test_support_is_masked_and_purpose_bound(rbac_graph: RbacGraph) -> None:
     assert result.clinical_write is False
     assert result.providers
     assert all(set(row) == {"capability", "state"} for row in result.providers)
+    assert {"capability": "synthetic_support_local", "state": "researched"} in (
+        result.providers
+    )
+    assert all(
+        row["capability"] != "synthetic_support_foreign" for row in result.providers
+    )
 
 
 @override_settings(CLINIC_ENTERPRISE_SYNTHETIC=True)

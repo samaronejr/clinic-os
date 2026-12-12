@@ -7,7 +7,6 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, TypedDict
 
 from django.db import connection, transaction
-from django.db.models import Q
 from django.db.models.functions import Now
 from django.utils import timezone
 
@@ -16,7 +15,6 @@ from apps.identity import enterprise_authority as clock
 from apps.identity.enterprise_authority import GovernanceDeniedError, admin_scope
 from apps.identity.models import SupportAccessGrant
 from apps.identity.session_inventory import session_hash
-from apps.providers.models import ProviderCapability
 from apps.tenancy.db import clear_connection_tenant_gucs
 
 if TYPE_CHECKING:
@@ -121,12 +119,13 @@ def support_diagnostics(
     """Authenticate the stored session/grant without entering a staff tenant context."""
     if connection.in_atomic_block:
         raise GovernanceDeniedError
+    session = session_hash(session_key)
     clear_connection_tenant_gucs()
     try:
         with transaction.atomic(durable=True), connection.cursor() as cursor:
             cursor.execute(
                 "SELECT * FROM clinic_app.enterprise_support_scope(%s,%s,%s)",
-                [grant_id, clinic_id, session_hash(session_key)],
+                [grant_id, clinic_id, session],
             )
             row = cursor.fetchone()
             if row is None or clock.utc_now() >= row[2]:
@@ -138,27 +137,21 @@ def support_diagnostics(
                 "set_config('app.current_user_id','',true)",
                 [str(organization_id), str(grant_id)],
             )
+            cursor.execute(
+                "SELECT capability_key, state "
+                "FROM clinic_app.providers_support_status(%s,%s,%s)",
+                [grant_id, clinic_id, session],
+            )
             providers = tuple(
-                MaskedProvider(
-                    capability=provider.key,
-                    state=(
-                        provider.current_version.state
-                        if provider.current_version is not None
-                        else "unavailable"
-                    ),
-                )
-                for provider in ProviderCapability.objects.filter(
-                    Q(clinic_id=clinic_id) | Q(clinic_id__isnull=True)
-                )
-                .select_related("current_version")
-                .order_by("key", "id")
+                MaskedProvider(capability=key, state=state or "unavailable")
+                for key, state in cursor.fetchall()
             )
             # Aggregates only, re-verified against the same session and grant.
             cursor.execute(
                 "SELECT signal,channel,state,item_count,oldest_at FROM "
                 "clinic_app.enterprise_support_overview(%s,%s,%s) "
                 "ORDER BY signal,channel,state",
-                [grant_id, clinic_id, session_hash(session_key)],
+                [grant_id, clinic_id, session],
             )
             overview = cursor.fetchall()
             # Attribute this fixed audit append to the authenticated named user.

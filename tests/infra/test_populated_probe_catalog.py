@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
+from apps.providers.rls import CUSTOM_RLS_TABLES as MIXED_PROVIDER_TABLES
 from apps.subscriptions.models import Entitlement, Plan
 from apps.tenancy.models import TenantScopedModel
 from django.apps import apps
@@ -17,11 +20,13 @@ from infra.populated_probe import (
 )
 from infra.populated_probe_inventory import inventory
 
+if TYPE_CHECKING:
+    from infra.populated_probe_inventory import Probe
+
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_live_tenant_and_policy_relations_must_be_mapped() -> None:
-    rows = inventory()
+def _require_complete_map(rows: tuple[Probe, ...]) -> None:
     tables = {row.relation for row in rows}
     assert len(rows) == len(tables), "duplicate relation in populated probe map"
     required = {
@@ -40,7 +45,20 @@ def test_live_tenant_and_policy_relations_must_be_mapped() -> None:
     # Unchanged SQL-only discarded drafts predate this wave; that relation has
     # its own posture test and is not a model.
     required.remove("ehr_discarded_content")
-    assert tables == required
+    required.update(MIXED_PROVIDER_TABLES)
+    assert tables == required, (sorted(required - tables), sorted(tables - required))
+
+
+def test_live_tenant_and_policy_relations_must_be_mapped() -> None:
+    _require_complete_map(inventory())
+
+
+@pytest.mark.parametrize("relation", sorted(MIXED_PROVIDER_TABLES))
+def test_completeness_refuses_a_missing_mixed_provider_relation(relation: str) -> None:
+    with pytest.raises(AssertionError, match=relation):
+        _require_complete_map(
+            tuple(row for row in inventory() if row.relation != relation)
+        )
 
 
 def test_operation_map_matches_effective_runtime_privileges() -> None:

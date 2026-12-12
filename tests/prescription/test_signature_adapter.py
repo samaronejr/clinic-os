@@ -55,6 +55,8 @@ from apps.prescription.signature_verification import (
     VerificationRequest,
 )
 from apps.prescription.verification import release_document
+from apps.providers import lifecycle
+from apps.providers import services as provider_services
 from apps.tenancy.db import tenant_context
 from django.db import (
     DatabaseError,
@@ -66,8 +68,9 @@ from django.db import (
 from django.test import override_settings
 from django.urls import reverse
 
+from identity.permission_support import permission_context
 from patient_service_support import runtime_role
-from provider_gate_support import seed_capabilities
+from provider_gate_support import APPROVER, activate_capability, seed_capabilities
 from renewal.test_document_artifacts import ITEM
 from renewal.test_encounters import physician_client
 from renewal.test_signatures import NOW, SigningSetup, owner_scope
@@ -75,6 +78,10 @@ from renewal.test_signatures import setup as signing_setup
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+    from pytest_django.fixtures import SettingsWrapper
+
+    from rbac_fixtures import RbacGraph
 
 __all__ = ("signing_setup",)
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -92,6 +99,39 @@ EXPECTATION = VerificationRequest(
     approval_digest="a" * 64,
     not_before=NOW,
 )
+
+
+def test_signing_never_uses_the_default_over_a_revoked_or_hidden_clinic_override(
+    rbac_graph: RbacGraph, settings: SettingsWrapper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_capabilities()
+    graph = rbac_graph
+    key = "qualified_signing"
+    activate_capability(key)
+    activate_capability("signature_verification")
+    lifecycle.propose_version(
+        key,
+        clinic_id=graph.clinic_a,
+        version_input=lifecycle.VersionInput(provider="synthetic-clinic"),
+    )
+    lifecycle.revoke_version(
+        key, clinic_id=graph.clinic_a, decision=APPROVER, reason="Synthetic test"
+    )
+    calls: list[object] = []
+    monkeypatch.setattr(provider_services, "require_live_runtime", calls.append)
+    monkeypatch.setenv("CLINIC_DATA_MODE", "live")
+    monkeypatch.setenv("CLINIC_RELEASE_PROFILE", "regulated-rx-live")
+    settings.CLINIC_DATA_MODE = "live"
+    with permission_context(graph, graph.clinic_admin):
+        require_live_signing_capabilities(clinic_id=graph.clinic_b)
+        with pytest.raises(SignatureProviderUnavailableError):
+            require_live_signing_capabilities(clinic_id=graph.clinic_a)
+    with (
+        permission_context(graph, graph.physician),
+        pytest.raises(SignatureProviderUnavailableError),
+    ):
+        require_live_signing_capabilities(clinic_id=graph.clinic_a)
+    assert len(calls) == 2
 
 
 @pytest.fixture(autouse=True)

@@ -59,6 +59,7 @@ from apps.intake.patient_access import (
     end_patient_session,
     patient_session_context,
 )
+from apps.providers import lifecycle
 from apps.providers.models import ProviderCapability
 from apps.retention.services import (
     patient_released_records,
@@ -712,6 +713,16 @@ def test_sharing_information_projects_the_provider_registry_without_secrets(
     assert activated.state == "activated"
     with setup_context(rbac_graph.organization_a):
         keys = set(ProviderCapability.objects.values_list("key", flat=True))
+    lifecycle.propose_version(
+        "asr",
+        clinic_id=rbac_graph.clinic_a,
+        version_input=lifecycle.VersionInput(provider="synthetic-session-override"),
+    )
+    lifecycle.propose_version(
+        "synthetic_sharing_foreign",
+        clinic_id=rbac_graph.clinic_b,
+        version_input=lifecycle.VersionInput(provider="synthetic-not-for-this-session"),
+    )
     with runtime_role(), patient_session_context(world.patient_session_id):
         entries = sharing_information()
     assert entries
@@ -724,6 +735,7 @@ def test_sharing_information_projects_the_provider_registry_without_secrets(
     assert not any(entry.live for entry in entries)
     states = {entry.capability_key: entry.state for entry in entries}
     assert states["llm_inference"] == "activated"
+    assert states["asr"] == "researched"
     with pytest.raises(PatientAccessDeniedError), runtime_role():
         sharing_information()
 

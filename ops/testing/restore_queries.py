@@ -14,6 +14,7 @@ from ops.testing.restore_contract import (
     EXCLUDED_RELATIONS,
     PLATFORM_READ_ONLY_RELATIONS,
     REQUIRED_EMPTY,
+    SCOPED_PROVIDER_RELATIONS,
 )
 
 EQUALITY_RELATIONS: Final = DOMAIN_RELATIONS
@@ -34,6 +35,7 @@ RLS_RELATIONS: Final = tuple(
                 )
             ),
             "tenancy_tenantprobe",
+            *SCOPED_PROVIDER_RELATIONS,
         )
     )
 )
@@ -85,6 +87,10 @@ CLOSED_TO_APP_RELATIONS: Final = (
 # (identity 0050) keeps no runtime or ambient-owner read path, so its exact
 # owner is clinic_resolver. Every other table and sequence is clinic_owner's.
 RESOLVER_OWNED_RELATIONS: Final = ("identity_totpsecret",)
+_PROVIDER_NAMES: Final = ",".join(f"'{name}'" for name in SCOPED_PROVIDER_RELATIONS)
+_READ_ONLY_NAMES: Final = ",".join(
+    f"'{name}'" for name in (*PLATFORM_READ_ONLY_RELATIONS, *SCOPED_PROVIDER_RELATIONS)
+)
 POSTURE_SQL: Final = f"""
 
 WITH violations AS (
@@ -115,21 +121,25 @@ WITH violations AS (
       AND c.relname IN ({",".join(f"'{name}'" for name in RLS_RELATIONS)})
       AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
     UNION ALL
-    -- Exact global platform relations have no tenant column. Preserve their
-    -- SELECT-only runtime contract instead of pretending they are tenant rows.
-    SELECT 'acl-platform:' || c.relname || ':' || privilege.privilege_type
+    -- Keep SELECT-only runtime grants on global catalogs and the scoped registry.
+    SELECT CASE
+        WHEN c.relname IN ({_PROVIDER_NAMES})
+            THEN 'acl-provider:' ELSE 'acl-platform:' END
+        || c.relname || ':' || privilege.privilege_type
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     CROSS JOIN (VALUES
       ('SELECT'),('INSERT'),('UPDATE'),('DELETE'),
       ('TRUNCATE'),('REFERENCES'),('TRIGGER')
     ) AS privilege(privilege_type)
     WHERE n.nspname='clinic_app' AND c.relkind='r'
-      AND c.relname IN (
-        {",".join(f"'{name}'" for name in PLATFORM_READ_ONLY_RELATIONS)}
-      )
-      AND pg_catalog.has_table_privilege(
-        'clinic_app', c.oid, privilege.privilege_type)
-        <> (privilege.privilege_type = 'SELECT')
+      AND c.relname IN ({_READ_ONLY_NAMES})
+      AND (pg_catalog.has_table_privilege(
+              'clinic_app', c.oid, privilege.privilege_type)
+              <> (privilege.privilege_type = 'SELECT')
+           OR CASE WHEN privilege.privilege_type IN ('INSERT','UPDATE','REFERENCES')
+              THEN pg_catalog.has_any_column_privilege(
+                  'clinic_app', c.oid, privilege.privilege_type)
+              ELSE false END)
     UNION ALL
     -- Role-attribute drift: the bootstrap contract pins exactly these flags;
     -- a restored or drifted role with extra privilege fails closed here.
@@ -185,15 +195,15 @@ WITH violations AS (
       AND pg_catalog.has_table_privilege(
         'clinic_app', c.oid, privilege.privilege_type)
     UNION ALL
-    -- PUBLIC grants on any domain relation are illegitimate: tenant
-    -- isolation must come from RLS policies, not table-level exposure.
+    -- PUBLIC grants on domain or scoped provider relations are illegitimate.
     SELECT 'acl-public:' || c.relname || ':' || acl.privilege_type
     FROM pg_class c
     JOIN pg_namespace n ON n.oid=c.relnamespace
     CROSS JOIN LATERAL aclexplode(c.relacl) acl
     WHERE n.nspname='clinic_app' AND c.relkind='r'
       AND c.relname IN (
-        {",".join(f"'{name}'" for name in DOMAIN_RELATIONS)}
+        {",".join(f"'{name}'" for name in DOMAIN_RELATIONS)},
+        {_PROVIDER_NAMES}
       )
       AND acl.grantee = 0::pg_catalog.oid
 )

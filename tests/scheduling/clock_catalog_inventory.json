@@ -9690,6 +9690,7 @@
       "constraint:providers_capabilityversion.providers_capability_capability_id_c894e3fe_fk_providers",
       "constraint:providers_capabilityversion.providers_capabilityversion_approval_pairing",
       "constraint:providers_capabilityversion.providers_capabilityversion_state_vocab",
+      "policy:providers_capabilityversion.provider_read",
       "trigger:providers_capabilityversion.agent_send_mutation",
       "trigger:providers_capabilityversion.providers_version_transition"
     ]
@@ -10902,6 +10903,7 @@
     "via": [
       "constraint:providers_providercapability.providers_capability_key_format",
       "constraint:providers_providercapability.providers_providerca_current_version_id_c23bdbfc_fk_providers",
+      "policy:providers_providercapability.provider_read",
       "trigger:providers_providercapability.agent_send_mutation",
       "trigger:providers_providercapability.providers_capability_binding"
     ]
@@ -10909,7 +10911,8 @@
   "constraint:providers_capabilityversion.providers_capability_approval_id_9444454d_fk_providers": {
     "direct": {},
     "via": [
-      "constraint:providers_capabilityapproval.providers_capability_capability_id_ddc94e6c_fk_providers"
+      "constraint:providers_capabilityapproval.providers_capability_capability_id_ddc94e6c_fk_providers",
+      "policy:providers_capabilityapproval.provider_read"
     ]
   },
   "constraint:providers_capabilityversion.providers_capability_capability_id_c894e3fe_fk_providers": {
@@ -10917,6 +10920,7 @@
     "via": [
       "constraint:providers_providercapability.providers_capability_key_format",
       "constraint:providers_providercapability.providers_providerca_current_version_id_c23bdbfc_fk_providers",
+      "policy:providers_providercapability.provider_read",
       "trigger:providers_providercapability.agent_send_mutation",
       "trigger:providers_providercapability.providers_capability_binding"
     ]
@@ -10946,6 +10950,7 @@
       "constraint:providers_capabilityversion.providers_capability_capability_id_c894e3fe_fk_providers",
       "constraint:providers_capabilityversion.providers_capabilityversion_approval_pairing",
       "constraint:providers_capabilityversion.providers_capabilityversion_state_vocab",
+      "policy:providers_capabilityversion.provider_read",
       "trigger:providers_capabilityversion.agent_send_mutation",
       "trigger:providers_capabilityversion.providers_version_transition"
     ]
@@ -16350,6 +16355,8 @@
       "policy:ai_aiinvocation.ai_owner",
       "policy:ai_modelchangerequest.evaluation_owner",
       "policy:ai_modelchangerequest.evaluation_staff",
+      "policy:providers_capabilityversion.provider_read",
+      "policy:providers_providercapability.provider_read",
       "trigger:ai_aiartifact.ai_artifact_guard",
       "trigger:ai_aicircuit.ai_circuit_guard",
       "trigger:ai_aiinvocation.ai_invocation_guard",
@@ -16983,6 +16990,8 @@
       "policy:ai_modelchangerequest.evaluation_owner",
       "policy:ai_modelchangerequest.evaluation_staff",
       "policy:identity_clinic.tenant_isolation",
+      "policy:providers_capabilityversion.provider_read",
+      "policy:providers_providercapability.provider_read",
       "trigger:ai_aicircuit.ai_circuit_guard",
       "trigger:ai_gatewayswitch.agent_send_mutation",
       "trigger:ai_gatewayswitch.ai_switch_guard",
@@ -22847,6 +22856,8 @@
       "policy:identity_ssoconnection.enterprise_owner",
       "policy:identity_ssoconnection.enterprise_read",
       "policy:identity_ssoconnection.enterprise_update",
+      "policy:providers_capabilityversion.provider_read",
+      "policy:providers_providercapability.provider_read",
       "trigger:identity_scimtoken.enterprise_guard",
       "trigger:identity_scimtoken.enterprise_no_truncate",
       "trigger:identity_ssoconnection.enterprise_guard",
@@ -23007,6 +23018,8 @@
       "policy:identity_userclinicrole.tenant_isolation",
       "policy:intake_patientclinicenrollment.interop_import_visibility",
       "policy:intake_patientclinicenrollment.tenant_isolation",
+      "policy:providers_capabilityversion.provider_read",
+      "policy:providers_providercapability.provider_read",
       "policy:workflows_task.workflow_insert",
       "policy:workflows_task.workflow_owner",
       "policy:workflows_task.workflow_read",
@@ -26821,14 +26834,43 @@
       "constraint:providers_capabilityversion.providers_capability_capability_id_c894e3fe_fk_providers",
       "constraint:providers_capabilityversion.providers_capabilityversion_approval_pairing",
       "constraint:providers_capabilityversion.providers_capabilityversion_state_vocab",
+      "policy:providers_capabilityversion.provider_read",
       "trigger:providers_capabilityversion.agent_send_mutation",
       "trigger:providers_capabilityversion.providers_version_transition"
+    ]
+  },
+  "function:clinic_app.providers_clinic_member(uuid)": {
+    "direct": {},
+    "via": [
+      "constraint:identity_clinic.identity_clinic_organization_id_f645cafc_fk_identity_",
+      "constraint:identity_clinic.identity_clinic_timezone_nonblank",
+      "constraint:identity_userclinicrole.identity_userclinicr_clinic_id_d02c889e_fk_identity_",
+      "constraint:identity_userclinicrole.identity_userclinicr_organization_id_fadd3a07_fk_identity_",
+      "constraint:identity_userclinicrole.identity_userclinicrole_org_clinic_fk",
+      "constraint:identity_userclinicrole.identity_userclinicrole_user_id_f253a70d_fk_identity_user_id",
+      "constraint:identity_userclinicrole.identity_userclinicrole_workflow_bundle_version_check",
+      "constraint:identity_userclinicrole.identity_workflow_bundle_version",
+      "function:pg_catalog.current_setting(text)",
+      "function:pg_catalog.current_setting(text, boolean)",
+      "policy:identity_clinic.tenant_isolation",
+      "policy:identity_userclinicrole.tenant_isolation",
+      "trigger:identity_user.agent_send_mutation",
+      "trigger:identity_user.ehr_note_recipient_deactivated",
+      "trigger:identity_user.identity_password_session_rejection",
+      "trigger:identity_userclinicrole.agent_send_mutation",
+      "trigger:identity_userclinicrole.ehr_note_recipient_revoked",
+      "trigger:identity_userclinicrole.enterprise_unit_membership",
+      "trigger:identity_userclinicrole.identity_membership_session_rejection",
+      "trigger:identity_userclinicrole.pending_membership_guard",
+      "trigger:identity_userclinicrole.subscription_membership_created",
+      "trigger:identity_userclinicrole.workflows_bundle_selection_guard"
     ]
   },
   "function:clinic_app.providers_version_transition_v1()": {
     "direct": {},
     "via": [
-      "constraint:providers_capabilityapproval.providers_capability_capability_id_ddc94e6c_fk_providers"
+      "constraint:providers_capabilityapproval.providers_capability_capability_id_ddc94e6c_fk_providers",
+      "policy:providers_capabilityapproval.provider_read"
     ]
   },
   "function:clinic_app.questionnaire_patient_enrollment()": {
@@ -29786,6 +29828,8 @@
       "policy:ehr_encounter.setup_tenant",
       "policy:intake_patientclinicenrollment.interop_import_visibility",
       "policy:intake_patientclinicenrollment.tenant_isolation",
+      "policy:providers_capabilityversion.provider_read",
+      "policy:providers_providercapability.provider_read",
       "policy:scribe_captureepoch.capture_insert",
       "policy:scribe_captureepoch.capture_read",
       "policy:scribe_captureepoch.capture_update",
@@ -30652,6 +30696,8 @@
       "policy:ehr_encounter.clinical_lock",
       "policy:ehr_encounter.clinical_read",
       "policy:ehr_encounter.setup_tenant",
+      "policy:providers_capabilityversion.provider_read",
+      "policy:providers_providercapability.provider_read",
       "policy:teleconsult_teleconsultsession.setup_tenant",
       "policy:teleconsult_teleconsultsession.teleconsult_session_insert",
       "policy:teleconsult_teleconsultsession.teleconsult_session_read",
@@ -37596,6 +37642,37 @@
       "function:pg_catalog.current_setting(text, boolean)",
       "function:pg_catalog.texteq(text, text)",
       "function:pg_catalog.uuid_eq(uuid, uuid)"
+    ]
+  },
+  "policy:providers_capabilityapproval.provider_read": {
+    "direct": {},
+    "via": [
+      "constraint:providers_providercapability.providers_capability_key_format",
+      "constraint:providers_providercapability.providers_providerca_current_version_id_c23bdbfc_fk_providers",
+      "function:clinic_app.enterprise_staff_context()",
+      "function:pg_catalog.uuid_eq(uuid, uuid)",
+      "policy:providers_providercapability.provider_read",
+      "trigger:providers_providercapability.agent_send_mutation",
+      "trigger:providers_providercapability.providers_capability_binding"
+    ]
+  },
+  "policy:providers_capabilityversion.provider_read": {
+    "direct": {},
+    "via": [
+      "constraint:providers_providercapability.providers_capability_key_format",
+      "constraint:providers_providercapability.providers_providerca_current_version_id_c23bdbfc_fk_providers",
+      "function:clinic_app.enterprise_staff_context()",
+      "function:pg_catalog.uuid_eq(uuid, uuid)",
+      "policy:providers_providercapability.provider_read",
+      "trigger:providers_providercapability.agent_send_mutation",
+      "trigger:providers_providercapability.providers_capability_binding"
+    ]
+  },
+  "policy:providers_providercapability.provider_read": {
+    "direct": {},
+    "via": [
+      "function:clinic_app.enterprise_staff_context()",
+      "function:clinic_app.providers_clinic_member(uuid)"
     ]
   },
   "policy:retention_artifactpurge.purge_owner": {

@@ -24,6 +24,7 @@ from apps.ai.tasks import run_operation
 from apps.comms.models import IntegrationOperation
 from apps.core.integration import execute_operation
 from apps.identity.current_context import require_permission
+from apps.providers import lifecycle
 from apps.tenancy.db import tenant_context
 from django.db import connection
 from django.http import HttpResponse
@@ -39,6 +40,7 @@ from ai.support import (
 )
 from identity.permission_support import owner_context
 from patient_service_support import runtime_role
+from provider_gate_support import APPROVER
 
 if TYPE_CHECKING:
     from rbac_fixtures import RbacGraph
@@ -128,6 +130,35 @@ def test_budget_exhaustion_refuses_before_outbox_publication(
     assert result.invocation_id is None
     assert result.message_key
     assert not world.publications
+
+
+def test_revoked_clinic_provider_cancels_a_queued_call_without_platform_fallback(
+    rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = seed(rbac_graph, monkeypatch)
+    result = enqueue(world)
+    assert result.operation_id is not None
+    key = world.configuration.capability_key
+    clinic = rbac_graph.clinic_a
+    lifecycle.propose_version(
+        key,
+        clinic_id=clinic,
+        version_input=lifecycle.VersionInput(provider="synthetic", region="synthetic"),
+    )
+    lifecycle.revoke_version(
+        key, clinic_id=clinic, decision=APPROVER, reason="Synthetic test"
+    )
+    with runtime_role():
+        assert execute_operation(result.operation_id) == "cancelled"
+    denied = enqueue(world)
+    assert denied.operation_id is None
+    assert denied.message_key
+    assert len(world.publications) == 1
+    with (
+        runtime_role(),
+        tenant_context(rbac_graph.shared_user, rbac_graph.organization_a),
+    ):
+        assert not AIArtifact.objects.filter(kind="output").exists()
 
 
 @pytest.mark.parametrize("global_stop", [False, True])

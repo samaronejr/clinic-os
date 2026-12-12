@@ -144,11 +144,11 @@ class PspSendAdapter:
                 )
                 if cursor.fetchone() != (True,):
                     raise PermanentSendError
-            require_psp_sandbox(
-                clinic_id=prepared.scope.clinic_id,
-                method=prepared.request.method,
-                version_id=prepared.version_id,
-            )
+                require_psp_sandbox(
+                    clinic_id=prepared.scope.clinic_id,
+                    method=prepared.request.method,
+                    version_id=prepared.version_id,
+                )
             # Do not start a new remote effect with no provisioned way to
             # observe this key if the process dies before recording acceptance.
             load_intent(replace(prepared.scope, observer=True))

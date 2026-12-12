@@ -1,7 +1,9 @@
 """Provider capability lifecycle registry.
 
-Platform-level (non-tenant) tables owned by ``clinic_owner``; the runtime
-role ``clinic_app`` holds SELECT only. The state machine on
+Mixed platform defaults and clinic overrides owned by ``clinic_owner``.
+The runtime role ``clinic_app`` holds SELECT only, limited by FORCE RLS
+to platform rows and overrides (including their history) for an authorized
+clinic. The state machine on
 ``CapabilityVersion.state`` is enforced by a database transition trigger
 (``providers_version_transition_v1``), never by application code alone:
 

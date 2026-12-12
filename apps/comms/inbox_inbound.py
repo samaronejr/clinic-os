@@ -22,7 +22,6 @@ from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
 from apps.audit.services import record_phase1_event
-from apps.comms.capabilities import channel_capability
 from apps.comms.inbound_providers import (
     MAX_BODY_BYTES,
     InboundMessage,
@@ -52,6 +51,7 @@ from apps.comms.models import (
 from apps.comms.triage import classify_inbound
 from apps.core.integration import hold_subject_mutation_lock
 from apps.core.secrets import SecretUnavailableError, secret_store
+from apps.providers.services import is_live
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -124,13 +124,13 @@ def authenticate(*, account_id: UUID, headers: Mapping[str, str], body: bytes) -
     return key
 
 
-def _channel_enabled(channel: str) -> bool:
+def _channel_enabled(channel: str, *, clinic_id: UUID) -> bool:
     """Synthetic channels run only in synthetic mode; real ones need the registry."""
     synthetic = (
         settings.CLINIC_DATA_MODE == "synthetic"
         and channel in settings.COMMS_SYNTHETIC_CHANNELS
     )
-    return synthetic or channel_capability(channel).real_enabled
+    return synthetic or is_live(channel, clinic_id=clinic_id)
 
 
 def transaction_proof(*, key: str, account_id: UUID, xact: str) -> str:
@@ -158,7 +158,7 @@ def inbound_context(*, account_id: UUID, proof: str) -> Iterator[ResolvedAccount
         if row is None:
             raise InboundRejectedError
         account = ResolvedAccount(account_id, *row)
-        if not _channel_enabled(account.channel):
+        if not _channel_enabled(account.channel, clinic_id=account.clinic_id):
             raise InboundRejectedError
         cursor.execute(
             "SELECT set_config('app.current_tenant', %s, true), "

@@ -119,6 +119,18 @@ def load_intent(scope: PspScope) -> PspIntent:
         return intent
 
 
+def require_lookup_version(*, scope: PspScope, intent: PspIntent) -> None:
+    """Verify the staff lookup; observer loading already rechecks the binding."""
+    if not scope.observer:
+        with stored_context(scope):
+            require_psp_sandbox(
+                clinic_id=scope.clinic_id,
+                method=intent.method,
+                version_id=intent.capability_version_id,
+                lookup_only=True,
+            )
+
+
 def status_event_id(status: PaymentStatus | None) -> str:
     """Exact repeated status lookups converge without consuming later facts."""
     payload = asdict(status) if status is not None else None
@@ -341,12 +353,7 @@ class DatabasePaymentEventStore:
             return None
         try:
             intent = load_intent(self.scope)
-            require_psp_sandbox(
-                clinic_id=self.scope.clinic_id,
-                method=intent.method,
-                version_id=intent.capability_version_id,
-                lookup_only=True,
-            )
+            require_lookup_version(scope=self.scope, intent=intent)
         except PaymentUnavailableError:
             return None
         return payment_request(intent)

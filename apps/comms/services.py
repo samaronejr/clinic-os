@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Final
 
 from django.utils import timezone
 
-from apps.comms.capabilities import template_enabled
+from apps.comms.capabilities import channel_suspended, template_enabled
 from apps.comms.models import AppointmentReminder
 from apps.intake.models import PatientContact
 
@@ -49,6 +49,7 @@ def reminder_send_eligible(scope: OperationScope) -> bool:
         and preference.opted_in
         and preference.version == reminder.preference_version
         and template_enabled(operation.channel, reminder.template_version)
+        and not channel_suspended(operation.channel, clinic_id=scope.clinic_id)
         and PatientContact.objects.filter(
             organization_id=scope.organization_id,
             patient_id=appointment.patient_id,

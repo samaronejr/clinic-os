@@ -10,10 +10,11 @@ synthetic receipt into live approval.
 
 from dataclasses import dataclass
 from typing import Final
+from uuid import UUID
 
 from django.conf import settings
 
-from apps.providers.services import is_live
+from apps.providers.services import current_version, is_live
 
 CHANNELS: Final = ("email", "sms", "whatsapp")
 
@@ -39,6 +40,12 @@ def channel_capability(channel: str) -> ChannelCapability:
         synthetic_enabled=enabled,
         real_enabled=is_live(channel, clinic_id=None),
     )
+
+
+def channel_suspended(channel: str, *, clinic_id: UUID) -> bool:
+    """Veto a configured fixture when the effective provider was withdrawn."""
+    version = current_version(channel, clinic_id=clinic_id)
+    return version is not None and version.state in {"degraded", "revoked"}
 
 
 def template_enabled(channel: str, version: int) -> bool:

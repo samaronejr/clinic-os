@@ -13,13 +13,14 @@ from apps.billing.psp_contracts import (
     PaymentUnavailableError,
 )
 from apps.billing.psp_flow import receive_event
-from apps.billing.psp_gate import require_psp_rehearsal, require_psp_sandbox
+from apps.billing.psp_gate import require_psp_rehearsal
 from apps.billing.psp_policy import classify_payment, match_statement
 from apps.billing.psp_services import payment_request
 from apps.billing.psp_storage import (
     DatabasePaymentEventStore,
     load_intent,
     record_status,
+    require_lookup_version,
     resolve_intent,
     status_event_id,
 )
@@ -64,12 +65,7 @@ def reconcile_psp_intent(*, intent_id: UUID) -> str:
         return "unknown" if scope.observer else "rejected"
     request = payment_request(intent)
     try:
-        require_psp_sandbox(
-            clinic_id=scope.clinic_id,
-            method=request.method,
-            version_id=intent.capability_version_id,
-            lookup_only=True,
-        )
+        require_lookup_version(scope=scope, intent=intent)
         authoritative = payment_provider(intent.provider).lookup(request=request)
     except (PaymentLookupError, PaymentUnavailableError):
         authoritative = None
@@ -91,16 +87,11 @@ def reconcile_psp_statement(*, intent_id: UUID) -> tuple[str, ...]:
         return ("rejected",)
     try:
         intent = load_intent(scope)
+        require_lookup_version(scope=scope, intent=intent)
         client: PaymentProvider = payment_provider(intent.provider)
     except PaymentUnavailableError:
         return ("unknown",) if scope.observer else ("rejected",)
     request = payment_request(intent)
-    require_psp_sandbox(
-        clinic_id=scope.clinic_id,
-        method=request.method,
-        version_id=intent.capability_version_id,
-        lookup_only=True,
-    )
     try:
         status = client.lookup(request=request)
     except PaymentLookupError:

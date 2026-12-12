@@ -86,7 +86,7 @@ def test_every_mitigation_has_a_passing_mapped_test(tmp_path: Path) -> None:
     assert report["uncovered"] == []
     assert report["partial"] == PARTIAL
     assert report["gaps"] == GAPS
-    assert report["covered"] == len(mitigations) - len(PARTIAL) - len(GAPS) == 98
+    assert report["covered"] == len(mitigations) - len(PARTIAL) - len(GAPS) == 99
     assert report["complete"] is True
 
 

@@ -58,6 +58,8 @@ from apps.core.integration import (
 )
 from apps.identity.models import UserClinicRole
 from apps.intake.contacts import save_contact_destination, verify_contact
+from apps.providers import lifecycle
+from apps.providers import services as provider_services
 from django.contrib.messages import get_messages
 from django.contrib.messages.middleware import MessageMiddleware
 from django.contrib.sessions.backends.signed_cookies import SessionStore
@@ -93,6 +95,7 @@ from interop.support import org_admin
 from interop.test_org_export import _files, _jsonl, _mounted_archive
 from patient_http_support import receptionist_client
 from patient_service_support import runtime_role
+from provider_gate_support import APPROVER
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -800,6 +803,73 @@ def test_replayed_event_is_acknowledged_once_without_a_second_message(
     with owner_context(world.graph.organization_a):
         assert Message.objects.count() == 1
         assert InboundEvent.objects.count() == 1
+
+
+def test_callback_cannot_use_a_shared_live_capability_for_its_stored_clinic(
+    world: InboxWorld, settings: SettingsWrapper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "whatsapp"
+    lifecycle.propose_version(
+        key, version_input=lifecycle.VersionInput(provider="synthetic-platform")
+    )
+    lifecycle.approve_version(key, decision=APPROVER)
+    lifecycle.activate_version(key, decision=APPROVER)
+    lifecycle.propose_version(
+        key,
+        clinic_id=world.graph.clinic_a,
+        version_input=lifecycle.VersionInput(provider="synthetic-clinic"),
+    )
+    lifecycle.revoke_version(
+        key, clinic_id=world.graph.clinic_a, decision=APPROVER, reason="Synthetic test"
+    )
+    gate_calls: list[object] = []
+    monkeypatch.setattr(provider_services, "require_live_runtime", gate_calls.append)
+    monkeypatch.setenv("CLINIC_DATA_MODE", "live")
+    settings.CLINIC_DATA_MODE = "live"
+    with runtime_role():
+        assert not provider_services.is_live(key, clinic_id=None)
+    # No current profile grants WhatsApp. Nonetheless the shared activated row
+    # reached the external gate, while the authenticated clinic callback must not.
+    assert len(gate_calls) == 1
+    with pytest.raises(InboundRejectedError):
+        world.receive(world.message_body(text="Sintético"))
+    assert len(gate_calls) == 1
+    with owner_context(world.graph.organization_a):
+        assert not InboundEvent.objects.exists()
+        assert not Message.objects.exists()
+
+
+def test_revoked_clinic_channel_cancels_send_despite_shared_default(
+    world: InboxWorld,
+) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Sintético"))
+    message_id = _send(graph, _only_conversation(graph).pk, body="Olá").message_id
+    key = "whatsapp"
+    lifecycle.propose_version(
+        key, version_input=lifecycle.VersionInput(provider="synthetic-platform")
+    )
+    lifecycle.approve_version(key, decision=APPROVER)
+    lifecycle.activate_version(key, decision=APPROVER)
+    lifecycle.propose_version(
+        key,
+        clinic_id=graph.clinic_a,
+        version_input=lifecycle.VersionInput(provider="synthetic-clinic"),
+    )
+    lifecycle.revoke_version(
+        key, clinic_id=graph.clinic_a, decision=APPROVER, reason="Synthetic test"
+    )
+    with owner_context(graph.organization_a):
+        operation = IntegrationOperation.objects.get(subject_id=message_id)
+    with (
+        patch.object(inbox_adapters.WhatsAppInboxAdapter, "send") as dispatch,
+        runtime_role(),
+    ):
+        assert execute_operation(operation.pk) == "cancelled"
+    dispatch.assert_not_called()
+    with owner_context(graph.organization_a):
+        operation.refresh_from_db()
+    assert operation.provider_reference is None
 
 
 def test_payload_naming_another_account_or_clinic_is_ignored(
