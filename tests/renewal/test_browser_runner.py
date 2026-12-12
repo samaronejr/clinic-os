@@ -2427,7 +2427,15 @@ def test_ci_interruption_stops_later_gates_and_exits_130(
     for name in runner.CI_GATES[1:]:
         monkeypatch.setattr(runner, f"_gate_{name.replace('-', '_')}", gate(name))
     artifact_root = _private(tmp_path / "artifacts")
-    assert runner.main(["ci", "--artifact-root", str(artifact_root)]) == 130
+    signals = (signal.SIGINT, signal.SIGTERM)
+    handlers = tuple(map(signal.getsignal, signals))
+    try:
+        assert runner.main(["ci", "--artifact-root", str(artifact_root)]) == 130
+        assert tuple(map(signal.getsignal, signals)) == handlers
+    finally:
+        for signum, handler in zip(signals, handlers, strict=True):
+            if handler is not None:
+                signal.signal(signum, handler)
     assert calls == ["static"]
     report = json.loads((artifact_root / "ci-report.json").read_text())
     assert report["ok"] is False
