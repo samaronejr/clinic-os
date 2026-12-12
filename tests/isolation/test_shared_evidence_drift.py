@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from typing import TYPE_CHECKING, Final, cast
 
 import pytest
@@ -48,6 +49,8 @@ def test_manifest_rejects_regular_entry_drift(
 ) -> None:
     # Given: immutable bytes and lstat metadata for one protected regular file.
     evidence_root, record = _tree(tmp_path)
+    record.chmod(0o640)
+    assert stat.S_IMODE(record.stat().st_mode) == 0o640
     expected = capture_manifest(evidence_root, attempt_id=ATTEMPT_ID)
 
     # When: one protected regular-file identity dimension drifts.
@@ -133,6 +136,8 @@ def test_manifest_rejects_nested_entry_drift(
 def test_manifest_rejects_nested_directory_mode_drift(tmp_path: Path) -> None:
     # Given: the protected nested directory's mode is part of the baseline.
     evidence_root, record = _tree(tmp_path)
+    record.parent.chmod(0o750)
+    assert stat.S_IMODE(record.parent.stat().st_mode) == 0o750
     expected = capture_manifest(evidence_root, attempt_id=ATTEMPT_ID)
 
     # When: only the nested directory mode changes.
