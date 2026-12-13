@@ -218,7 +218,10 @@ def contrast(page: Page) -> float:
         return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
       };
       const style = getComputedStyle(element);
-      return (luminance(style.backgroundColor) + .05) / (luminance(style.color) + .05);
+      // WCAG ratio is lighter over darker, so dark themes (light text) count too.
+      const [high, low] = [luminance(style.backgroundColor), luminance(style.color)]
+        .sort((a, b) => b - a);
+      return (high + .05) / (low + .05);
     }""")
     )
 

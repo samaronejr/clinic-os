@@ -224,7 +224,7 @@
 }
 
 .contacts-status--verified {
-  color: var(--color-success, #1f6b3a);
+  color: var(--color-success);
   font-weight: var(--weight-label);
 }
 

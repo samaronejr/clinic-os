@@ -710,7 +710,7 @@ msgid "Refund"
 msgstr "Reembolso"
 
 msgid "Refund and payout sending is a local rehearsal. No real money is moved. PSP and live legs remain BLOCKED-ON-EG."
-msgstr "O envio de reembolsos e repasses é uma simulação local. Nenhum dinheiro real é movimentado. As etapas com PSP e dinheiro real permanecem BLOCKED-ON-EG."
+msgstr "O envio de reembolsos e repasses é uma simulação local. Nenhum dinheiro real é movimentado. As etapas com PSP e dinheiro real continuam bloqueadas até as aprovações externas exigidas."
 
 msgid "Refunds and chargebacks"
 msgstr "Reembolsos e contestações"
@@ -4608,6 +4608,10 @@ msgctxt "task owner"
 msgid "Owner"
 msgstr "Responsável"
 
+msgctxt "suspense owner"
+msgid "Owner"
+msgstr "Responsável"
+
 msgid "Patient enrollment"
 msgstr "Vínculo do paciente"
 
@@ -6481,8 +6485,11 @@ msgstr "Frequência cardíaca (/min)"
 msgid "Respiratory rate (/min)"
 msgstr "Frequência respiratória (/min)"
 
-msgid "Temperature (Cel)"
+msgid "Temperature (°C)"
 msgstr "Temperatura (°C)"
+
+msgid "No unit"
+msgstr "Sem unidade"
 
 msgid "Oxygen saturation (%)"
 msgstr "Saturação de oxigênio (%)"
@@ -6744,9 +6751,6 @@ msgstr "Planos de cuidado"
 
 msgid "Forms"
 msgstr "Formulários"
-
-msgid "Disabled sections are unavailable in this release."
-msgstr "As seções desabilitadas não estão disponíveis nesta versão."
 
 msgid "Clinical notes"
 msgstr "Notas clínicas"
@@ -9998,7 +10002,7 @@ msgid "Defined metrics, visible denominators and accountable decisions."
 msgstr "Indicadores definidos, denominadores visíveis e decisões com responsável."
 
 msgid "Synthetic analyst only. Real providers remain BLOCKED-ON-EG. Cross-clinic benchmarking is disabled."
-msgstr "Somente analista sintético. Provedores reais permanecem BLOCKED-ON-EG. Comparações entre unidades estão desabilitadas."
+msgstr "Somente analista sintético. Provedores reais continuam bloqueados até as aprovações externas exigidas. Comparações entre unidades estão desabilitadas."
 
 msgid "Dates use the clinic timezone. Balance metrics and staff usage support totals only."
 msgstr "As datas usam o fuso da unidade. Saldos, ocupação e uso da equipe aceitam somente totais."
@@ -10056,9 +10060,6 @@ msgstr "Período"
 
 msgid "Unresolved"
 msgstr "Não resolvidos"
-
-msgid "BRL centavos"
-msgstr "centavos de real"
 
 msgid "No current authorized snapshot. Refresh the selected metric."
 msgstr "Sem dados salvos para a autorização atual. Atualize o indicador selecionado."
@@ -10121,7 +10122,7 @@ msgid "Review discrepancies and administrative appeal drafts against their exact
 msgstr "Revise divergências e rascunhos administrativos de recursos de glosa com suas fontes financeiras exatas."
 
 msgid "Synthetic rehearsal. No real model, payment or submission is authorized. BLOCKED-ON-EG."
-msgstr "Simulação sintética. Nenhum modelo real, pagamento ou envio está autorizado. BLOCKED-ON-EG."
+msgstr "Simulação sintética. Nenhum modelo real, pagamento ou envio está autorizado; o uso real depende de aprovações externas."
 
 msgid "Clinical supporting evidence is not retrieved. Missing evidence means not found in the supplied sources, never absence of care."
 msgstr "Evidências clínicas de apoio não são consultadas. Evidência pendente significa que não foi encontrada nas fontes fornecidas, nunca ausência de atendimento."
@@ -11600,16 +11601,6 @@ msgstr "Registros de uso de IA anteriores"
 msgid "Synthetic engineering fixtures and scripted review are not representative clinical validation. Zero observed critical errors is a gate, not a safety claim. Real-world performance and clinical thresholds require EG-3/EG-11."
 msgstr "Casos sintéticos de engenharia e revisão simulada não constituem validação clínica representativa. A ausência de erros críticos observados é um critério, não uma afirmação de segurança. O desempenho no mundo real e os limiares clínicos exigem EG-3/EG-11."
 
-msgctxt "suspense owner"
-msgid "Owner"
-msgstr "Responsável"
-
-msgid "Temperature (°C)"
-msgstr "Temperatura (°C)"
-
-msgid "No unit"
-msgstr "Sem unidade"
-
 msgid "Problems and allergies"
 msgstr "Problemas e alergias"
 
@@ -11781,3 +11772,12 @@ msgstr "Esta é a única tela que mostra o destino completo de %(name)s. Salvar 
 
 msgid "Try again"
 msgstr "Tentar novamente"
+
+msgid "Temperature (Cel)"
+msgstr "Temperatura (°C)"
+
+msgid "Disabled sections are unavailable in this release."
+msgstr "As seções desabilitadas não estão disponíveis nesta versão."
+
+msgid "BRL centavos"
+msgstr "centavos de real"

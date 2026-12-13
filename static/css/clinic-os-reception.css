@@ -46,6 +46,14 @@
   margin-top: 0;
 }
 
+/* Disclosure toggles keep the 44px target (DESIGN.md Target Floor Rule) and
+   their native marker, so they stay list items padded to the floor. */
+.reception summary {
+  min-block-size: var(--control-height);
+  padding-block: var(--space-3);
+  cursor: pointer;
+}
+
 .reception-arrival,
 .reception-queue-row,
 .reception-room {
