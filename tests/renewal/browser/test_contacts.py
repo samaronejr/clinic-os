@@ -429,7 +429,23 @@ def test_receptionist_verifies_chooses_and_revokes_a_channel(
     expect(page.locator(".feedback--success")).to_contain_text(
         gettext("Destination verified for automated messages.")
     )
-    expect(item.locator(".contacts-status--verified")).to_have_text(gettext("Verified"))
+    verified = item.locator(".contacts-status--verified")
+    expect(verified).to_have_text(gettext("Verified"))
+    assert verified.evaluate(
+        """badge => {
+          const rules = [...document.styleSheets].flatMap(s => [...s.cssRules])
+            .filter(r => r.selectorText === '.contacts-status--verified');
+          const ref = document.createElement('span');
+          badge.parentNode.appendChild(ref);
+          ref.style.color = 'var(--color-success)';
+          const expected = getComputedStyle(ref).color;
+          ref.remove();
+          const style = getComputedStyle(badge);
+          return rules.length === 1 && rules[0].style.color === 'var(--color-success)'
+            && style.getPropertyValue('--color-success').trim().length > 0
+            && style.color === expected;
+        }"""
+    )
     _capture(page, root, f"manage-verified-{width}")
 
     _choose_and_revoke(page, value, width, contacts_staff, root)
