@@ -7,11 +7,15 @@ from uuid import uuid4
 
 from playwright.sync_api import expect
 
+from renewal.browser._navigation import expect_document
+
 if TYPE_CHECKING:
     from playwright.sync_api import Locator, Page
 
 
-def submit(page: Page, button: Locator, *, status: int = 200) -> None:
+def submit(
+    page: Page, button: Locator, *, status: int = 200, keyboard: bool = False
+) -> None:
     """Subscribe before the native command and await its actual rendered response."""
     before = page.locator("#patient-workspace").get_attribute("data-workspace-render")
     token = uuid4().hex
@@ -32,7 +36,14 @@ def submit(page: Page, button: Locator, *, status: int = 200) -> None:
     with page.expect_response(
         lambda response: response.url == url and response.request.method == "POST"
     ) as pending:
-        button.click()
+        if keyboard:
+            with expect_document(
+                page, wait_until="boosted_post" if enhanced else "load"
+            ):
+                expect(button).to_be_focused()
+                page.keyboard.press("Enter")
+        else:
+            button.click()
     assert pending.value.status == status
     expect(page.locator("#patient-workspace")).not_to_have_attribute(
         "data-workspace-render", before or ""
@@ -46,3 +57,51 @@ def submit(page: Page, button: Locator, *, status: int = 200) -> None:
 def tab(page: Page, key: str) -> None:
     """Navigate through the same native form command as a clinician."""
     submit(page, page.locator(f'button[name="tab"][value="{key}"]'))
+
+
+def keyboard_section(page: Page, key: str, width: int) -> None:
+    """Reach and activate a section with the visible navigation control."""
+    tabs = page.locator('#patient-workspace button[name="tab"]')
+    target = page.locator(f'#patient-workspace button[name="tab"][value="{key}"]')
+    picker = page.locator("#patient-workspace-section")
+    if width < 768:
+        expect(target).to_be_hidden()
+        expect(picker).to_be_visible()
+        index = picker.evaluate(
+            "(el,key) => [...el.options].findIndex(o => o.value === key)", key
+        )
+        assert index > 0
+        picker.focus()
+        page.keyboard.press("Home")
+        for _ in range(index):
+            page.keyboard.press("ArrowDown")
+        expect(picker).to_have_value(key)
+        page.keyboard.press("Tab")
+        button = page.locator(".patient-workspace-select button[type=submit]")
+    else:
+        expect(picker).to_be_hidden()
+        tabs.first.focus()
+        for _ in range(tabs.count()):
+            if target.evaluate("el => el === document.activeElement"):
+                break
+            page.keyboard.press("Tab")
+        button = target
+    expect(button).to_be_focused()
+    assert button.evaluate(
+        """el => {
+          const style = getComputedStyle(el);
+          return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2;
+        }"""
+    )
+    submit(page, button, keyboard=True)
+    expect(target).to_have_attribute("aria-current", "page")
+    expect(picker).to_have_value(key)
+
+
+def populated_plan(page: Page) -> Locator:
+    """The synthetic return plan has one real action, never an empty-state row."""
+    rows = page.locator("[data-workspace-plan] tbody tr")
+    expect(rows).to_have_count(1)
+    expect(rows.locator('th[scope="row"]')).to_be_visible()
+    expect(rows.locator("td")).to_have_count(2)
+    return rows
