@@ -105,3 +105,41 @@ def populated_plan(page: Page) -> Locator:
     expect(rows.locator('th[scope="row"]')).to_be_visible()
     expect(rows.locator("td")).to_have_count(2)
     return rows
+
+
+def long_conversation(page: Page) -> Locator:
+    """Stress the translated action name without putting a message body in the chart."""
+    rows = page.locator('[aria-labelledby="workspace-messages-caption"] tbody tr')
+    expect(rows).to_have_count(1)
+    label = rows.locator("button .visually-hidden")
+    expect(label).to_have_count(1)
+    assert label.evaluate(
+        """el => {
+          const name = el.textContent.trim();
+          if (!name.length) return false;
+          el.textContent = ' ' + Array(12).fill(name).join(' · ');
+          return el.textContent.trim().length >= 256;
+        }"""
+    )
+    assert rows.evaluate("row => row.scrollWidth <= row.clientWidth")
+    return rows
+
+
+def palette_returns_to_section(page: Page, key: str, width: int) -> None:
+    """Escape restores the actual opener, including the native phone select."""
+    opener = page.locator(
+        "#patient-workspace-section"
+        if width < 768
+        else f'#patient-workspace button[name="tab"][value="{key}"]'
+    )
+    opener.focus()
+    handle = opener.element_handle()
+    page.keyboard.press("Control+k")
+    dialog = page.locator("dialog[open]")
+    expect(dialog).to_have_count(1)
+    page.keyboard.press("Escape")
+    if dialog.count():
+        page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    expect(opener).to_be_focused()
+    assert handle.evaluate("node => node === document.activeElement")
