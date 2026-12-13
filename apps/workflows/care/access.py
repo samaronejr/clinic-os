@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 from uuid import UUID, uuid5
 
 from django.db import connection
+from django.db.models import Prefetch
 
 from apps.audit.services import record_phase1_event
 from apps.identity.current_context import (
@@ -26,6 +27,14 @@ from apps.workflows.validation import WorkflowConflictError, canonical
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from datetime import datetime
+
+    class EnrollmentPlan(Protocol):
+        """Fields exposed by the ordered enrollment prefetch."""
+
+        state: str
+        created_at: datetime
+        ordered_actions: list[CareAction]
 
 
 COMMAND_PURPOSE: Final = "workflows.care.command.v1"
@@ -71,6 +80,29 @@ def require_observer(*, clinic_id: UUID, enrollment_id: UUID) -> UUID:
         )
     except CurrentActorError:
         return require_clinician(clinic_id=clinic_id, enrollment_id=enrollment_id)
+
+
+def enrollment_plans(
+    *, clinic_id: UUID, enrollment_id: UUID, limit: int
+) -> tuple[EnrollmentPlan, ...]:
+    """Read one patient's plans, newest first, under the plan read rule.
+
+    The same ``tasks.view`` check as ``load_plan``; RLS still scopes the rows.
+    """
+    require_permission("tasks.view", clinic_id=clinic_id)
+    return tuple(
+        CarePlan.objects.filter(clinic_id=clinic_id, enrollment_id=enrollment_id)
+        .prefetch_related(
+            Prefetch(
+                "actions",
+                queryset=CareAction.objects.order_by("window_start", "pk").defer(
+                    "instruction"
+                ),
+                to_attr="ordered_actions",
+            )
+        )
+        .order_by("-created_at")[:limit]
+    )
 
 
 def load_plan(*, clinic_id: UUID, plan_id: UUID) -> CarePlan:

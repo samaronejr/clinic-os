@@ -59,6 +59,16 @@ CODES: Final = MappingProxyType(
     }
 )
 
+# The stored unit stays the UCUM code; screens print the symbol people read.
+UNIT_SYMBOLS: Final = MappingProxyType(
+    {"mm[Hg]": "mmHg", "Cel": "°C", "kg/m2": "kg/m²", "1": ""}
+)
+
+
+def unit_symbol(unit: str) -> str:
+    """Return the printed symbol of a stored UCUM unit (empty when unitless)."""
+    return UNIT_SYMBOLS.get(unit, unit)
+
 
 def decimal_string(value: str) -> str:
     """Preserve decimal precision, accepting one comma or point, never a float."""

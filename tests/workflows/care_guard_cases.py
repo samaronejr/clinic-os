@@ -326,6 +326,20 @@ def care_cases() -> tuple[GuardCase, ...]:
             ),
         ),
         GuardCase(
+            PKG + "access.enrollment_plans",
+            "tasks.view",
+            lambda w: access.enrollment_plans(
+                clinic_id=w.clinic, enrollment_id=w.care.plan_enrollment, limit=1
+            ),
+            check=lambda rows, w: (
+                isinstance(rows, tuple)
+                and len(rows) == 1
+                and isinstance(rows[0], CarePlan)
+                and rows[0].pk == w.care.plan
+            ),
+            control_role="physician",
+        ),
+        GuardCase(
             PKG + "access.load_plan",
             "tasks.view",
             lambda w: access.load_plan(clinic_id=w.clinic, plan_id=w.care.plan),

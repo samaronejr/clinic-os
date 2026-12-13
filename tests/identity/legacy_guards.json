@@ -2235,10 +2235,10 @@
       "signals": [
         "actor",
         "denial",
-        "permission"
+        "resolver"
       ],
       "kind": "delegated",
-      "reason": "The role decision is visible_purposes, which this function calls first and which yields no purpose, hence the inbox denial, for an actor without a role that opens one; care threads additionally pass require_permission clinical.read per patient before a row is listed. visible_purposes is executed for every stored role in tests/identity/legacy_comms_boundaries.py.",
+      "reason": "The role decision is visible_purposes, which this function calls first and which yields no purpose, hence the inbox denial, for an actor without a role that opens one; the list SQL also requires clinic_app.has_permission for clinical.read on each care thread's clinic and enrollment. visible_purposes is executed for every stored role in tests/identity/legacy_comms_boundaries.py.",
       "enforced_by": [
         "apps.comms.inbox_queries.visible_purposes"
       ]
@@ -6341,6 +6341,18 @@
       "reason": "Task-50 result-download oracles execute this released-source boundary (unreleased, unknown and staff contexts share one denial) through the cut1 census."
     },
     {
+      "symbol": "apps.orders.queries._current_matches",
+      "signals": [
+        "denial",
+        "permission",
+        "resolver"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.orders.queries._current_matches#cut1"
+      ]
+    },
+    {
       "symbol": "apps.orders.queries.patient_sources",
       "signals": [
         "resolver"
@@ -6353,9 +6365,7 @@
     {
       "symbol": "apps.orders.queries.result_rows",
       "signals": [
-        "denial",
-        "permission",
-        "resolver"
+        "permission"
       ],
       "kind": "direct",
       "probes": [
@@ -11181,6 +11191,29 @@
       ],
       "kind": "presentation",
       "reason": "Display only: asks whether a send's claim outlived its session so the thread shows the staff hold; clinic_app.comms_claim_abandoned reads lock state and no tenant data."
+    },
+    {
+      "symbol": "apps.ehr.workspace_presenter._section_open",
+      "signals": [
+        "permission"
+      ],
+      "kind": "delegated",
+      "reason": "Offers a workspace section only when the owning app's read rule admits the actor: require_permission result.read for this patient (orders), require_permission tasks.view (care coordination) or an inbox purpose from visible_purposes (comms); a refused section is omitted and a direct request gets the unknown-section denial. Authorized and denied cases execute in tests/ehr/test_workspace_sections_authz.py.",
+      "enforced_by": [
+        "clinic_app.has_permission",
+        "apps.comms.inbox_queries.visible_purposes"
+      ]
+    },
+    {
+      "symbol": "apps.workflows.care.access.enrollment_plans",
+      "signals": [
+        "permission"
+      ],
+      "kind": "delegated",
+      "reason": "Reads one enrollment's care plans after require_permission tasks.view, the same plan read rule as load_plan; RLS still scopes the rows. Authorized (bundle v2) and denied (narrowed tasks.view) cases execute in tests/ehr/test_workspace_sections_authz.py.",
+      "enforced_by": [
+        "clinic_app.has_permission"
+      ]
     }
   ],
   "probes": [
@@ -11670,6 +11703,7 @@
     "apps.orders.ordering.progress_order#cut1",
     "apps.orders.patient_results._audit#cut1",
     "apps.orders.patient_results.patient_result_file#cut1",
+    "apps.orders.queries._current_matches#cut1",
     "apps.orders.queries.patient_sources#cut1",
     "apps.orders.queries.result_rows#cut1",
     "apps.orders.review.acknowledge_result#cut1",

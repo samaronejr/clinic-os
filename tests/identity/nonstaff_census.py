@@ -43,6 +43,7 @@ from identity.nonstaff_realtime_probes import realtime_probes
 from identity.nonstaff_revenue_probes import revenue_probes
 from identity.nonstaff_states import CareScope, ReplayScope
 from identity.nonstaff_subjects import seed_nonstaff
+from identity.nonstaff_workspace_probes import workspace_probes
 from identity.permission_support import owner_context
 
 if TYPE_CHECKING:
@@ -114,6 +115,7 @@ def run_nonstaff_census(
             *evaluation_probes(graph, data.actor.pk),
             *care_probes(graph),
             *revenue_probes(graph),
+            *workspace_probes(data, graph),
         ]:
             probes.setdefault(probe.symbol, []).append(probe)
         return assert_behavioral_classifications(

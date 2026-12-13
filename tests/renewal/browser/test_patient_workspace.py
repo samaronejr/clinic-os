@@ -101,6 +101,25 @@ def _patient(staff: dict[str, str], day: str) -> dict[str, str]:
     return data
 
 
+def _offer_plans(staff: dict[str, str]) -> None:
+    """Move the physician to workflow bundle v2 before they sign in.
+
+    Care plans follow the workflow bundle (tasks.view), so the Plans section is
+    offered only on a v2 membership. Any membership UPDATE revokes the user's
+    live sessions (identity_membership_session_rejection), so suites that seed
+    a patient mid-session through ``_patient`` must never reach this.
+    """
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant',%s,true)", [staff["organization"]]
+        )
+        conn.execute(
+            "UPDATE clinic_app.identity_userclinicrole SET workflow_bundle_version=2 "
+            "WHERE clinic_id=%s AND user_id=%s",
+            [staff["clinic_a"], staff["physician_a_id"]],
+        )
+
+
 @pytest.fixture
 def specialty_patient(
     availability_staff: dict[str, str],
@@ -222,6 +241,7 @@ def test_vitals_trend_invalid_unit_and_workspace_tabs(
 ) -> None:
     page, staff = renewal_page, availability_staff
     data = _patient(staff, "2038-06-12")
+    _offer_plans(staff)
     _sign_in_physician(page, renewal_base_url, staff)
     url = f"{renewal_base_url}/ehr/clinics/{staff['clinic_a']}/patient-workspace/"
     assert (

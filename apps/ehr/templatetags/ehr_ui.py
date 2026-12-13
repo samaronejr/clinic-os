@@ -6,7 +6,7 @@ from django import template
 from django.utils.translation import gettext_lazy as _
 
 from apps.ehr.longitudinal_access import patient_scope
-from apps.ehr.longitudinal_values import CODES
+from apps.ehr.longitudinal_values import CODES, unit_symbol
 from apps.ehr.services import ClinicalAccessDeniedError
 from apps.ehr.workspace_forms import ROUTE_CHOICES
 
@@ -44,6 +44,12 @@ def observation_label(value: str) -> str:
     """Look up the label from the installed immutable local vocabulary."""
     code = CODES.get(value)
     return str(code.label) if code is not None else str(_("Observation"))
+
+
+@register.filter
+def observation_unit(value: str) -> str:
+    """Print the symbol of a stored UCUM unit (37,5 °C, never 37,5 Cel)."""
+    return unit_symbol(value)
 
 
 @register.filter

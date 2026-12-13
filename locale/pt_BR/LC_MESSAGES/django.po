@@ -3801,6 +3801,7 @@ msgstr "A operadora recusou esta cobertura ou autorização."
 msgid "Complete the required payer checks before confirming."
 msgstr "Conclua as verificações exigidas pela operadora antes de confirmar."
 
+
 msgid "Operations"
 msgstr "Operações"
 
@@ -9821,6 +9822,7 @@ msgstr "Link de cartão de ensaio, não pagável"
 msgid "Installments agreed by the clinic: %(count)s."
 msgstr "Parcelas acordadas pela clínica: %(count)s."
 
+
 msgid "Utilization"
 msgstr "Ocupação"
 
@@ -10470,6 +10472,8 @@ msgid "Your emergency access log | Clinic OS"
 msgstr "Seu registro de acesso emergencial | Clinic OS"
 
 # Public website and help center (todo 70)
+
+
 msgid "Website"
 msgstr "Site"
 
@@ -10659,6 +10663,7 @@ msgstr "Próximo passo"
 msgid "Screen looks different?"
 msgstr "A tela está diferente?"
 
+
 msgid "Related guides"
 msgstr "Guias relacionados"
 
@@ -10764,6 +10769,7 @@ msgstr "“Vamos nos ver de novo em trinta dias, com os exames de sangue.”"
 msgid "follow-up in 30 days with blood tests."
 msgstr "retorno em 30 dias com exames de sangue."
 
+
 msgid "Illustration with fictional content."
 msgstr "Ilustração com conteúdo fictício."
 
@@ -10823,6 +10829,7 @@ msgstr "O que a Clinic Ops faz pela recepção, pelos médicos, pela gestão e p
 
 msgid "One workspace for the whole clinic day."
 msgstr "Um espaço de trabalho para o dia inteiro da clínica."
+
 
 msgid "Status legend"
 msgstr "Legenda de situação"
@@ -10884,6 +10891,7 @@ msgstr "Cada teleconsulta fica vinculada a um atendimento, ao seu médico, ao se
 msgid "Managers"
 msgstr "Gestão"
 
+
 msgid "Team and access"
 msgstr "Equipe e acessos"
 
@@ -10895,6 +10903,7 @@ msgstr "Os valores ficam em centavos inteiros e um envio repetido nunca cria uma
 
 msgid "Metrics have versioned definitions: a changed formula becomes a new version instead of an edit."
 msgstr "As métricas têm definições versionadas: uma fórmula alterada vira uma nova versão, e não uma edição."
+
 
 msgid "Online booking"
 msgstr "Agendamento online"
@@ -10962,6 +10971,7 @@ msgstr "As aprovações jurídica, de privacidade, de incidentes, de rotação d
 msgid "Recovery is proven only as a logical restore; provider point-in-time recovery and encrypted provider backups are not verified yet."
 msgstr "A recuperação só foi comprovada como restauração lógica; a recuperação pontual e os backups criptografados do provedor ainda não foram verificados."
 
+
 msgid "Found a security problem? Tell the team through the contact page and leave all patient data out of the message."
 msgstr "Encontrou um problema de segurança? Avise a equipe pela página de contato e deixe qualquer dado de paciente fora da mensagem."
 
@@ -10976,6 +10986,7 @@ msgstr "Envie um convite para cada perfil. O acesso só começa depois que a pes
 
 msgid "Sign in and protect your account"
 msgstr "Entrar e proteger a sua conta"
+
 
 msgid "Choose theme and density"
 msgstr "Escolher tema e densidade"
@@ -11022,6 +11033,7 @@ msgstr "Agendar online como paciente"
 msgid "Use your clinic's booking code and private invitation to choose a time, without sharing the reason for your visit."
 msgstr "Use o código de agendamento e o convite privado da sua clínica para escolher um horário, sem informar o motivo da consulta."
 
+
 msgid "In this version, invitation emails are simulations. No real message leaves until an email provider is approved."
 msgstr "Nesta versão, os e-mails de convite são simulações. Nenhuma mensagem real sai até um provedor de e-mail ser aprovado."
 
@@ -11055,11 +11067,13 @@ msgstr "Finalizar na Clinic Ops não é uma assinatura digital."
 msgid "The patient agreed to the recording and, separately, to AI processing."
 msgstr "O paciente concordou com a gravação e, separadamente, com o processamento por IA."
 
+
 msgid "In this version, transcription and suggestions come from a simulated model. Real models are switched on only after approval."
 msgstr "Nesta versão, a transcrição e as sugestões vêm de um modelo simulado. Modelos reais só são ativados após aprovação."
 
 msgid "You can always continue the note manually, without AI."
 msgstr "Você sempre pode continuar a nota manualmente, sem IA."
+
 
 msgid "Enter the person's email and role, then press {control}."
 msgstr "Informe o e-mail e o perfil da pessoa e pressione {control}."
@@ -11076,11 +11090,13 @@ msgstr "Os itens feitos ficam marcados como concluídos. O progresso fica no ser
 msgid "Enter your clinic username and password and press {control}."
 msgstr "Informe o seu usuário e a sua senha da clínica e pressione {control}."
 
+
 msgid "A private QR code appears. Scan it once with the app."
 msgstr "Aparece um QR code privado. Escaneie uma única vez com o aplicativo."
 
 msgid "Type the current six-digit code and press {control}."
 msgstr "Digite o código atual de seis dígitos e pressione {control}."
+
 
 msgid "Before a sensitive action, type a new code and press {control}."
 msgstr "Antes de uma ação sensível, digite um código novo e pressione {control}."
@@ -11118,6 +11134,7 @@ msgstr "Encontre o paciente e, na linha dele, pressione {control}."
 msgid "Choose the physician, type the start and end inside an offered window and press {control}."
 msgstr "Escolha o médico, digite o início e o fim dentro de um período oferecido e pressione {control}."
 
+
 msgid "To check the day, open the agenda and press {control}."
 msgstr "Para conferir o dia, abra a agenda e pressione {control}."
 
@@ -11132,6 +11149,7 @@ msgstr "O painel da sala de espera mostra só a senha e o código da sala."
 
 msgid "Find your next patient and press {control}."
 msgstr "Encontre o seu próximo paciente e pressione {control}."
+
 
 msgid "When the note is complete, press {control}."
 msgstr "Quando a nota estiver completa, pressione {control}."
@@ -11171,6 +11189,7 @@ msgstr "Revise a transcrição e pressione {control}."
 
 msgid "Back in the encounter, press {control}."
 msgstr "De volta ao atendimento, pressione {control}."
+
 
 msgid "Compare each suggestion with its source, then press {control} or reject it."
 msgstr "Compare cada sugestão com a fonte e pressione {control} ou rejeite."
@@ -11772,12 +11791,3 @@ msgstr "Esta é a única tela que mostra o destino completo de %(name)s. Salvar 
 
 msgid "Try again"
 msgstr "Tentar novamente"
-
-msgid "Temperature (Cel)"
-msgstr "Temperatura (°C)"
-
-msgid "Disabled sections are unavailable in this release."
-msgstr "As seções desabilitadas não estão disponíveis nesta versão."
-
-msgid "BRL centavos"
-msgstr "centavos de real"
