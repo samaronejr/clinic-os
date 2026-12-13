@@ -354,6 +354,7 @@ msgstr "Voltar ao atendimento"
 
 msgid "Invalid decision-support request."
 msgstr "Solicitação de apoio à decisão inválida."
+
 msgid "Receipt (not a tax invoice)"
 msgstr "Recibo (não é nota fiscal)"
 
@@ -1211,6 +1212,7 @@ msgstr "Informe um número finito."
 
 msgid "Questions are configuration, not medical advice. Branches use only a previous answer and a fixed comparison; no expressions or calculated answers. Assigned questionnaires retain their original version."
 msgstr "As perguntas são configurações, não orientação médica. As ramificações usam somente uma resposta anterior e uma comparação fixa, sem expressões nem respostas calculadas. Os questionários atribuídos mantêm a versão original."
+
 msgid "Consultation audio"
 msgstr "Áudio da consulta"
 
@@ -3799,7 +3801,6 @@ msgstr "A operadora recusou esta cobertura ou autorização."
 msgid "Complete the required payer checks before confirming."
 msgstr "Conclua as verificações exigidas pela operadora antes de confirmar."
 
-
 msgid "Operations"
 msgstr "Operações"
 
@@ -5498,6 +5499,7 @@ msgstr "Revisar registros preservados em %(clinic)s"
 msgctxt "gender identity"
 msgid "Other"
 msgstr "Outra"
+
 # Plan item 27: EHR autosave, conflict compare, episodes and unscheduled encounters.
 msgid "__ADDED__ added · __REMOVED__ removed"
 msgstr "__ADDED__ adicionada(s) · __REMOVED__ removida(s)"
@@ -6457,6 +6459,7 @@ msgstr "Atualizando a recepção..."
 
 msgid "Connection unavailable. No update has been confirmed. Refresh when you reconnect."
 msgstr "Conexão indisponível. Nenhuma atualização foi confirmada. Atualize a página quando a conexão voltar."
+
 msgid "Origin"
 msgstr "Origem"
 
@@ -7556,6 +7559,7 @@ msgstr "Sua autorização profissional mudou. Nenhum documento foi emitido."
 
 msgid "Confirm your current clinical scope before trying again."
 msgstr "Confirme seu escopo clínico atual antes de tentar novamente."
+
 msgid "Simple prescription"
 msgstr "Receita simples"
 
@@ -9813,7 +9817,6 @@ msgstr "Link de cartão de ensaio, não pagável"
 msgid "Installments agreed by the clinic: %(count)s."
 msgstr "Parcelas acordadas pela clínica: %(count)s."
 
-
 msgid "Utilization"
 msgstr "Ocupação"
 
@@ -10466,8 +10469,6 @@ msgid "Your emergency access log | Clinic OS"
 msgstr "Seu registro de acesso emergencial | Clinic OS"
 
 # Public website and help center (todo 70)
-
-
 msgid "Website"
 msgstr "Site"
 
@@ -10657,7 +10658,6 @@ msgstr "Próximo passo"
 msgid "Screen looks different?"
 msgstr "A tela está diferente?"
 
-
 msgid "Related guides"
 msgstr "Guias relacionados"
 
@@ -10763,7 +10763,6 @@ msgstr "“Vamos nos ver de novo em trinta dias, com os exames de sangue.”"
 msgid "follow-up in 30 days with blood tests."
 msgstr "retorno em 30 dias com exames de sangue."
 
-
 msgid "Illustration with fictional content."
 msgstr "Ilustração com conteúdo fictício."
 
@@ -10823,7 +10822,6 @@ msgstr "O que a Clinic Ops faz pela recepção, pelos médicos, pela gestão e p
 
 msgid "One workspace for the whole clinic day."
 msgstr "Um espaço de trabalho para o dia inteiro da clínica."
-
 
 msgid "Status legend"
 msgstr "Legenda de situação"
@@ -10885,7 +10883,6 @@ msgstr "Cada teleconsulta fica vinculada a um atendimento, ao seu médico, ao se
 msgid "Managers"
 msgstr "Gestão"
 
-
 msgid "Team and access"
 msgstr "Equipe e acessos"
 
@@ -10897,7 +10894,6 @@ msgstr "Os valores ficam em centavos inteiros e um envio repetido nunca cria uma
 
 msgid "Metrics have versioned definitions: a changed formula becomes a new version instead of an edit."
 msgstr "As métricas têm definições versionadas: uma fórmula alterada vira uma nova versão, e não uma edição."
-
 
 msgid "Online booking"
 msgstr "Agendamento online"
@@ -10965,7 +10961,6 @@ msgstr "As aprovações jurídica, de privacidade, de incidentes, de rotação d
 msgid "Recovery is proven only as a logical restore; provider point-in-time recovery and encrypted provider backups are not verified yet."
 msgstr "A recuperação só foi comprovada como restauração lógica; a recuperação pontual e os backups criptografados do provedor ainda não foram verificados."
 
-
 msgid "Found a security problem? Tell the team through the contact page and leave all patient data out of the message."
 msgstr "Encontrou um problema de segurança? Avise a equipe pela página de contato e deixe qualquer dado de paciente fora da mensagem."
 
@@ -10980,7 +10975,6 @@ msgstr "Envie um convite para cada perfil. O acesso só começa depois que a pes
 
 msgid "Sign in and protect your account"
 msgstr "Entrar e proteger a sua conta"
-
 
 msgid "Choose theme and density"
 msgstr "Escolher tema e densidade"
@@ -11027,7 +11021,6 @@ msgstr "Agendar online como paciente"
 msgid "Use your clinic's booking code and private invitation to choose a time, without sharing the reason for your visit."
 msgstr "Use o código de agendamento e o convite privado da sua clínica para escolher um horário, sem informar o motivo da consulta."
 
-
 msgid "In this version, invitation emails are simulations. No real message leaves until an email provider is approved."
 msgstr "Nesta versão, os e-mails de convite são simulações. Nenhuma mensagem real sai até um provedor de e-mail ser aprovado."
 
@@ -11061,13 +11054,11 @@ msgstr "Finalizar na Clinic Ops não é uma assinatura digital."
 msgid "The patient agreed to the recording and, separately, to AI processing."
 msgstr "O paciente concordou com a gravação e, separadamente, com o processamento por IA."
 
-
 msgid "In this version, transcription and suggestions come from a simulated model. Real models are switched on only after approval."
 msgstr "Nesta versão, a transcrição e as sugestões vêm de um modelo simulado. Modelos reais só são ativados após aprovação."
 
 msgid "You can always continue the note manually, without AI."
 msgstr "Você sempre pode continuar a nota manualmente, sem IA."
-
 
 msgid "Enter the person's email and role, then press {control}."
 msgstr "Informe o e-mail e o perfil da pessoa e pressione {control}."
@@ -11084,13 +11075,11 @@ msgstr "Os itens feitos ficam marcados como concluídos. O progresso fica no ser
 msgid "Enter your clinic username and password and press {control}."
 msgstr "Informe o seu usuário e a sua senha da clínica e pressione {control}."
 
-
 msgid "A private QR code appears. Scan it once with the app."
 msgstr "Aparece um QR code privado. Escaneie uma única vez com o aplicativo."
 
 msgid "Type the current six-digit code and press {control}."
 msgstr "Digite o código atual de seis dígitos e pressione {control}."
-
 
 msgid "Before a sensitive action, type a new code and press {control}."
 msgstr "Antes de uma ação sensível, digite um código novo e pressione {control}."
@@ -11128,7 +11117,6 @@ msgstr "Encontre o paciente e, na linha dele, pressione {control}."
 msgid "Choose the physician, type the start and end inside an offered window and press {control}."
 msgstr "Escolha o médico, digite o início e o fim dentro de um período oferecido e pressione {control}."
 
-
 msgid "To check the day, open the agenda and press {control}."
 msgstr "Para conferir o dia, abra a agenda e pressione {control}."
 
@@ -11143,7 +11131,6 @@ msgstr "O painel da sala de espera mostra só a senha e o código da sala."
 
 msgid "Find your next patient and press {control}."
 msgstr "Encontre o seu próximo paciente e pressione {control}."
-
 
 msgid "When the note is complete, press {control}."
 msgstr "Quando a nota estiver completa, pressione {control}."
@@ -11183,7 +11170,6 @@ msgstr "Revise a transcrição e pressione {control}."
 
 msgid "Back in the encounter, press {control}."
 msgstr "De volta ao atendimento, pressione {control}."
-
 
 msgid "Compare each suggestion with its source, then press {control} or reject it."
 msgstr "Compare cada sugestão com a fonte e pressione {control} ou rejeite."
@@ -11613,3 +11599,185 @@ msgstr "Registros de uso de IA anteriores"
 
 msgid "Synthetic engineering fixtures and scripted review are not representative clinical validation. Zero observed critical errors is a gate, not a safety claim. Real-world performance and clinical thresholds require EG-3/EG-11."
 msgstr "Casos sintéticos de engenharia e revisão simulada não constituem validação clínica representativa. A ausência de erros críticos observados é um critério, não uma afirmação de segurança. O desempenho no mundo real e os limiares clínicos exigem EG-3/EG-11."
+
+msgctxt "suspense owner"
+msgid "Owner"
+msgstr "Responsável"
+
+msgid "Temperature (°C)"
+msgstr "Temperatura (°C)"
+
+msgid "No unit"
+msgstr "Sem unidade"
+
+msgid "Problems and allergies"
+msgstr "Problemas e alergias"
+
+msgid "Attachments"
+msgstr "Anexos"
+
+msgid "Synthetic prescription"
+msgstr "Prescrição sintética"
+
+msgid "Current source versions filed for this patient. Acknowledgment and release happen in Results."
+msgstr "Versões atuais das fontes registradas para este paciente. A revisão e a liberação são feitas em Resultados."
+
+msgid "No result is filed for this patient yet."
+msgstr "Nenhum resultado registrado para este paciente."
+
+msgid "Open Results"
+msgstr "Abrir Resultados"
+
+msgid "Care plans start from a finalized note. Their actions are assigned and closed in care coordination and tasks."
+msgstr "Os planos de cuidado nascem de uma nota finalizada. As ações são atribuídas e concluídas na coordenação do cuidado e nas tarefas."
+
+msgid "Care plan"
+msgstr "Plano de cuidado"
+
+msgid "No action in this plan."
+msgstr "Nenhuma ação neste plano."
+
+msgid "No care plan for this patient. A plan starts from a finalized note."
+msgstr "Nenhum plano de cuidado para este paciente. Um plano nasce de uma nota finalizada."
+
+msgid "Conversations with this patient that you may open. Replies are written in Messages."
+msgstr "Conversas com este paciente que você pode abrir. As respostas são escritas em Mensagens."
+
+msgid "Conversations"
+msgstr "Conversas"
+
+msgid "No conversation with this patient. A conversation starts in Messages with a verified contact."
+msgstr "Nenhuma conversa com este paciente. Uma conversa começa em Mensagens com um contato verificado."
+
+msgctxt "care action state"
+msgid "Open"
+msgstr "Aberta"
+
+msgctxt "care action state"
+msgid "Assigned"
+msgstr "Atribuída"
+
+msgctxt "care action state"
+msgid "Overdue"
+msgstr "Atrasada"
+
+msgctxt "care action state"
+msgid "Done"
+msgstr "Concluída"
+
+msgctxt "care action state"
+msgid "Cancelled"
+msgstr "Cancelada"
+
+msgctxt "care plan state"
+msgid "Active"
+msgstr "Ativo"
+
+msgctxt "care plan state"
+msgid "Superseded"
+msgstr "Substituído"
+
+msgid "Record section"
+msgstr "Seção do prontuário"
+
+msgid "Open section"
+msgstr "Abrir seção"
+
+msgid "Add address"
+msgstr "Adicionar endereço"
+
+msgid "Add contact"
+msgstr "Adicionar contato"
+
+msgid "Add document"
+msgstr "Adicionar documento"
+
+msgid "Add membership"
+msgstr "Adicionar convênio"
+
+msgid "Addresses"
+msgstr "Endereços"
+
+msgid "Authenticator enrollment QR code"
+msgstr "Código QR para cadastrar o aplicativo autenticador"
+
+msgid "Changed fields"
+msgstr "Campos alterados"
+
+msgid "Check the entered values and try again."
+msgstr "Confira os valores informados e tente novamente."
+
+msgid "Correction history"
+msgstr "Histórico de correções"
+
+msgid "Demographics"
+msgstr "Dados cadastrais"
+
+msgid "Emergency contacts"
+msgstr "Contatos de emergência"
+
+msgid "Finance access includes only the billing identity."
+msgstr "O acesso financeiro inclui somente a identificação de cobrança."
+
+msgid "Insurance memberships"
+msgstr "Convênios"
+
+msgid "Leave optional fields blank or record why they are unanswered. Corrections preserve earlier versions."
+msgstr "Deixe os campos opcionais em branco ou registre por que estão sem resposta. Correções preservam as versões anteriores."
+
+msgid "New address"
+msgstr "Novo endereço"
+
+msgid "New emergency contact"
+msgstr "Novo contato de emergência"
+
+msgid "New insurance membership"
+msgstr "Novo convênio"
+
+msgid "No corrections recorded."
+msgstr "Nenhuma correção registrada."
+
+msgid "No documents recorded."
+msgstr "Nenhum documento registrado."
+
+msgid "Patient identity"
+msgstr "Identidade do paciente"
+
+msgid "Patient identity · Clinic OS"
+msgstr "Identidade do paciente · Clinic OS"
+
+msgid "Patient registration"
+msgstr "Cadastro do paciente"
+
+msgid "Patient registration · Clinic OS"
+msgstr "Cadastro do paciente · Clinic OS"
+
+msgid "Remove address"
+msgstr "Remover endereço"
+
+msgid "Remove contact"
+msgstr "Remover contato"
+
+msgid "Remove document"
+msgstr "Remover documento"
+
+msgid "Remove membership"
+msgstr "Remover convênio"
+
+msgid "Save address"
+msgstr "Salvar endereço"
+
+msgid "Save contact"
+msgstr "Salvar contato"
+
+msgid "Save correction"
+msgstr "Salvar correção"
+
+msgid "Save membership"
+msgstr "Salvar convênio"
+
+msgid "This is the only screen that shows the full destination for %(name)s. Saving a new value requires a new verification before automated messages can use it."
+msgstr "Esta é a única tela que mostra o destino completo de %(name)s. Salvar um novo valor exige uma nova verificação antes que mensagens automáticas possam usá-lo."
+
+msgid "Try again"
+msgstr "Tentar novamente"

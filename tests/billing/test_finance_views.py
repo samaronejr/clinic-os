@@ -26,7 +26,7 @@ from django.http import HttpResponse
 from django.test import Client, override_settings
 from django.urls import path, reverse
 from django.utils import timezone
-from django.utils.translation import gettext
+from django.utils.translation import gettext, pgettext
 
 from billing.journal_support import (
     FinanceSetup,
@@ -104,6 +104,41 @@ def test_finance_renders_posted_bigint_aggregate_balances_as_exact_reais(
         assert response.status_code == 200
         assert b"R$ 10,01" in response.content
         assert gettext("Bank").encode() in response.content
+
+
+def test_finance_suspense_rows_name_the_owner_in_its_finance_context(
+    finance_setup: FinanceSetup,
+) -> None:
+    # Given: an open suspense item owned by a real scoped staff member.
+    with finance_scope(finance_setup):
+        post_entry(
+            book_id=finance_setup.book_id,
+            source_fact=SourceFact("manual", uuid4()),
+            lines=(
+                Line(
+                    "suspense",
+                    "debit",
+                    2500,
+                    owner_id=finance_setup.graph.clinic_admin,
+                    due_on=date(2035, 1, 1),
+                ),
+                Line("bank", "credit", 2500),
+            ),
+        )
+    with staff_client(finance_setup.graph.clinic_admin) as client:
+        response = client.get(
+            reverse("billing:finance", kwargs={"clinic_id": finance_setup.clinic_id})
+        )
+    # Then: the populated pt-BR row reads the suspense-owner context, not the
+    # account holder's ("Titular") or a bare English msgid.
+    html = response.content.decode()
+    assert response.status_code == 200
+    assert "R$ 25,00" in html
+    owner = pgettext("suspense owner", "Owner")
+    assert owner == "Respons\u00e1vel"
+    assert f"- {owner} {finance_setup.graph.clinic_admin}" in html
+    assert "- Owner " not in html
+    assert f"- {pgettext('account owner', 'Owner')} " not in html
 
 
 def test_every_native_action_has_exactly_one_command_handler() -> None:

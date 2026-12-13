@@ -43,7 +43,7 @@
   <section aria-labelledby="exceptions-title">
     <h2 id="exceptions-title">{% trans "Exceptions" %}</h2>
     {% for row in exceptions %}<p class="feedback">{{ row.pk|truncatechars:12 }}: {{ row.state|money_state }} - {{ row.amount_minor|minor_brl }}</p>{% empty %}<p>{% trans "No observed or quarantined receipt in the recent list." %}</p>{% endfor %}
-    {% for row in suspense_lines %}<p class="feedback">{{ "suspense"|account_label }}: {{ row.amount_minor|minor_brl }} - {% trans "Owner" %} {{ row.owner_id }} - {% trans "Due" %} {{ row.due_on|date:"d/m/Y" }}</p>{% endfor %}
+    {% for row in suspense_lines %}<p class="feedback">{{ "suspense"|account_label }}: {{ row.amount_minor|minor_brl }} - {% trans "Owner" context "suspense owner" %} {{ row.owner_id }} - {% trans "Due" %} {{ row.due_on|date:"d/m/Y" }}</p>{% endfor %}
     <p class="hint">{% trans "An unknown refund or payout keeps its reservation. Reconcile evidence; do not send it again." %}</p>
   </section>
   {% include "billing/partials/finance_outgoing.html" %}
