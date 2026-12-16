@@ -3,7 +3,7 @@
   <h1 id="finance-title">{% trans "Finance" %}</h1>
   <p class="lede">{% trans "Close the day from verified money and a sealed journal." %}</p>
   <p class="feedback feedback--muted" role="status">{% trans "Refund and payout sending is a local rehearsal. No real money is moved. PSP and live legs remain BLOCKED-ON-EG." %}</p>
-  <div class="actions">
+  <div class="actions actions--stack">
     <a class="button button--secondary" href="{% url 'billing:finance' clinic_id %}" hx-get="{% url 'billing:finance' clinic_id %}" hx-target="#finance-content" hx-swap="outerHTML">{% trans "Refresh stored balances" %}</a>
     {% if can_read %}<a class="button button--quiet" href="{% url 'billing:charges' clinic_id %}">{% trans "Charges" %}</a>{% endif %}
     {% if can_review_revenue %}<a class="button button--secondary" data-manual-claim-link href="{% url 'ai:manual-claims' clinic_id %}">{% trans "Create an administrative appeal draft" %}</a>{% endif %}
@@ -43,7 +43,7 @@
   <section aria-labelledby="exceptions-title">
     <h2 id="exceptions-title">{% trans "Exceptions" %}</h2>
     {% for row in exceptions %}<p class="feedback">{{ row.pk|truncatechars:12 }}: {{ row.state|money_state }} - {{ row.amount_minor|minor_brl }}</p>{% empty %}<p>{% trans "No observed or quarantined receipt in the recent list." %}</p>{% endfor %}
-    {% for row in suspense_lines %}<p class="feedback">{{ "suspense"|account_label }}: {{ row.amount_minor|minor_brl }} - {% trans "Owner" %} {{ row.owner_id }} - {% trans "Due" %} {{ row.due_on|date:"d/m/Y" }}</p>{% endfor %}
+    {% for row in suspense_lines %}<p class="feedback">{{ "suspense"|account_label }}: {{ row.amount_minor|minor_brl }} - {% trans "Owner" context "suspense owner" %} {{ row.owner_id }} - {% trans "Due" %} {{ row.due_on|date:"d/m/Y" }}</p>{% endfor %}
     <p class="hint">{% trans "An unknown refund or payout keeps its reservation. Reconcile evidence; do not send it again." %}</p>
   </section>
   {% include "billing/partials/finance_outgoing.html" %}

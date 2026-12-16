@@ -4,7 +4,7 @@ from django import forms
 from django.utils.translation import gettext_lazy as _
 
 from apps.ehr.longitudinal_models import MedicationStatement
-from apps.ehr.longitudinal_values import CODES, ORIGINS, ProvenanceTag
+from apps.ehr.longitudinal_values import CODES, ORIGINS, ProvenanceTag, unit_symbol
 from apps.ehr.medication_services import DOSE_UNITS
 
 ORIGIN_CHOICES = [(value, ProvenanceTag(value).label) for value in ORIGINS]
@@ -31,7 +31,8 @@ class ObservationForm(forms.Form):
     unit = forms.ChoiceField(
         label=_("Unit"),
         choices=[
-            (unit, unit) for unit in dict.fromkeys(code.unit for code in CODES.values())
+            (unit, unit_symbol(unit) or _("No unit"))
+            for unit in dict.fromkeys(code.unit for code in CODES.values())
         ],
         initial="Cel",
     )
@@ -55,7 +56,7 @@ class VitalsForm(forms.Form):
     respiratory_rate = forms.CharField(
         label=_("Respiratory rate (/min)"), required=False
     )
-    temperature = forms.CharField(label=_("Temperature (Cel)"), required=False)
+    temperature = forms.CharField(label=_("Temperature (°C)"), required=False)
     spo2 = forms.CharField(label=_("Oxygen saturation (%)"), required=False)
     weight = forms.CharField(label=_("Weight (kg)"), required=False)
     height = forms.CharField(label=_("Height (cm)"), required=False)

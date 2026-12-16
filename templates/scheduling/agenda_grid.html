@@ -72,7 +72,7 @@ only in POST bodies.
       </div>
     </form>
     <details class="agenda-saved">
-      <summary class="button button--quiet">{% blocktrans count total=saved|length %}{{ total }} saved view{% plural %}{{ total }} saved views{% endblocktrans %}</summary>
+      <summary class="button button--quiet">{% if saved %}{% blocktrans count total=saved|length %}{{ total }} saved view{% plural %}{{ total }} saved views{% endblocktrans %}{% else %}{% trans "Saved views" %}{% endif %}</summary>
       <div class="agenda-saved-body">
         {% if saved %}<ul class="agenda-saved-list">{% for item in saved %}<li class="agenda-saved-item">
           <span class="agenda-saved-label">{{ item.label }}</span>

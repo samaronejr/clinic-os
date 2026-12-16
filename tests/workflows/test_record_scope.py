@@ -61,6 +61,7 @@ from apps.workflows import (
 )
 from apps.workflows.care import plans, pro, recalls
 from apps.workflows.care import services as care
+from apps.workflows.care.access import enrollment_plans
 from apps.workflows.care.models import (
     CareAction,
     CarePlan,
@@ -1100,6 +1101,24 @@ def care_sides(s: Scoped) -> tuple[UUID, CareSide, CareSide]:
     )
 
 
+def enrollment_plans_scope(s: Scoped) -> None:
+    """Both plans are visible, but only under their own clinic and enrollment."""
+    author, mine, theirs = care_sides(s)
+    with permission_context(s.graph, author):
+        for clinic, local, foreign in ((s.a, mine, theirs), (s.b, theirs, mine)):
+            rows = enrollment_plans(
+                clinic_id=clinic, enrollment_id=local.enrollment, limit=10
+            )
+            assert len(rows) == 1
+            assert isinstance(rows[0], CarePlan)
+            assert rows[0].pk == local.plan
+            for other in (foreign.enrollment, uuid4()):
+                assert (
+                    enrollment_plans(clinic_id=clinic, enrollment_id=other, limit=10)
+                    == ()
+                )
+
+
 def care_plan_scope(s: Scoped) -> None:
     """load_plan, load_action, the stale and overdue transitions and both keys."""
     author, mine, theirs = care_sides(s)
@@ -1540,6 +1559,7 @@ PY_CASES: dict[str, Callable[..., None]] = {
     PYTHON
     + "chart_sources.read_task_sources:scope:clinic_id=clinic_id#3": chart_task_scope,
     CARE + "access.load_action:scope:clinic_id=clinic_id": care_plan_scope,
+    CARE + "access.enrollment_plans:scope:clinic_id=clinic_id": enrollment_plans_scope,
     CARE + "access.load_plan:scope:clinic_id=clinic_id": care_plan_scope,
     CARE + "plans.add_care_action:scope:clinic_id=clinic_id": care_plan_scope,
     CARE

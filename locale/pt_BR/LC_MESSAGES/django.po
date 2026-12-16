@@ -354,6 +354,7 @@ msgstr "Voltar ao atendimento"
 
 msgid "Invalid decision-support request."
 msgstr "Solicitação de apoio à decisão inválida."
+
 msgid "Receipt (not a tax invoice)"
 msgstr "Recibo (não é nota fiscal)"
 
@@ -709,7 +710,7 @@ msgid "Refund"
 msgstr "Reembolso"
 
 msgid "Refund and payout sending is a local rehearsal. No real money is moved. PSP and live legs remain BLOCKED-ON-EG."
-msgstr "O envio de reembolsos e repasses é uma simulação local. Nenhum dinheiro real é movimentado. As etapas com PSP e dinheiro real permanecem BLOCKED-ON-EG."
+msgstr "O envio de reembolsos e repasses é uma simulação local. Nenhum dinheiro real é movimentado. As etapas com PSP e dinheiro real continuam bloqueadas até as aprovações externas exigidas."
 
 msgid "Refunds and chargebacks"
 msgstr "Reembolsos e contestações"
@@ -1211,6 +1212,7 @@ msgstr "Informe um número finito."
 
 msgid "Questions are configuration, not medical advice. Branches use only a previous answer and a fixed comparison; no expressions or calculated answers. Assigned questionnaires retain their original version."
 msgstr "As perguntas são configurações, não orientação médica. As ramificações usam somente uma resposta anterior e uma comparação fixa, sem expressões nem respostas calculadas. Os questionários atribuídos mantêm a versão original."
+
 msgid "Consultation audio"
 msgstr "Áudio da consulta"
 
@@ -4607,6 +4609,10 @@ msgctxt "task owner"
 msgid "Owner"
 msgstr "Responsável"
 
+msgctxt "suspense owner"
+msgid "Owner"
+msgstr "Responsável"
+
 msgid "Patient enrollment"
 msgstr "Vínculo do paciente"
 
@@ -5498,6 +5504,7 @@ msgstr "Revisar registros preservados em %(clinic)s"
 msgctxt "gender identity"
 msgid "Other"
 msgstr "Outra"
+
 # Plan item 27: EHR autosave, conflict compare, episodes and unscheduled encounters.
 msgid "__ADDED__ added · __REMOVED__ removed"
 msgstr "__ADDED__ adicionada(s) · __REMOVED__ removida(s)"
@@ -6457,6 +6464,7 @@ msgstr "Atualizando a recepção..."
 
 msgid "Connection unavailable. No update has been confirmed. Refresh when you reconnect."
 msgstr "Conexão indisponível. Nenhuma atualização foi confirmada. Atualize a página quando a conexão voltar."
+
 msgid "Origin"
 msgstr "Origem"
 
@@ -6478,8 +6486,11 @@ msgstr "Frequência cardíaca (/min)"
 msgid "Respiratory rate (/min)"
 msgstr "Frequência respiratória (/min)"
 
-msgid "Temperature (Cel)"
+msgid "Temperature (°C)"
 msgstr "Temperatura (°C)"
+
+msgid "No unit"
+msgstr "Sem unidade"
 
 msgid "Oxygen saturation (%)"
 msgstr "Saturação de oxigênio (%)"
@@ -6741,9 +6752,6 @@ msgstr "Planos de cuidado"
 
 msgid "Forms"
 msgstr "Formulários"
-
-msgid "Disabled sections are unavailable in this release."
-msgstr "As seções desabilitadas não estão disponíveis nesta versão."
 
 msgid "Clinical notes"
 msgstr "Notas clínicas"
@@ -7556,6 +7564,7 @@ msgstr "Sua autorização profissional mudou. Nenhum documento foi emitido."
 
 msgid "Confirm your current clinical scope before trying again."
 msgstr "Confirme seu escopo clínico atual antes de tentar novamente."
+
 msgid "Simple prescription"
 msgstr "Receita simples"
 
@@ -9995,7 +10004,7 @@ msgid "Defined metrics, visible denominators and accountable decisions."
 msgstr "Indicadores definidos, denominadores visíveis e decisões com responsável."
 
 msgid "Synthetic analyst only. Real providers remain BLOCKED-ON-EG. Cross-clinic benchmarking is disabled."
-msgstr "Somente analista sintético. Provedores reais permanecem BLOCKED-ON-EG. Comparações entre unidades estão desabilitadas."
+msgstr "Somente analista sintético. Provedores reais continuam bloqueados até as aprovações externas exigidas. Comparações entre unidades estão desabilitadas."
 
 msgid "Dates use the clinic timezone. Balance metrics and staff usage support totals only."
 msgstr "As datas usam o fuso da unidade. Saldos, ocupação e uso da equipe aceitam somente totais."
@@ -10053,9 +10062,6 @@ msgstr "Período"
 
 msgid "Unresolved"
 msgstr "Não resolvidos"
-
-msgid "BRL centavos"
-msgstr "centavos de real"
 
 msgid "No current authorized snapshot. Refresh the selected metric."
 msgstr "Sem dados salvos para a autorização atual. Atualize o indicador selecionado."
@@ -10118,7 +10124,7 @@ msgid "Review discrepancies and administrative appeal drafts against their exact
 msgstr "Revise divergências e rascunhos administrativos de recursos de glosa com suas fontes financeiras exatas."
 
 msgid "Synthetic rehearsal. No real model, payment or submission is authorized. BLOCKED-ON-EG."
-msgstr "Simulação sintética. Nenhum modelo real, pagamento ou envio está autorizado. BLOCKED-ON-EG."
+msgstr "Simulação sintética. Nenhum modelo real, pagamento ou envio está autorizado; o uso real depende de aprovações externas."
 
 msgid "Clinical supporting evidence is not retrieved. Missing evidence means not found in the supplied sources, never absence of care."
 msgstr "Evidências clínicas de apoio não são consultadas. Evidência pendente significa que não foi encontrada nas fontes fornecidas, nunca ausência de atendimento."
@@ -11613,3 +11619,175 @@ msgstr "Registros de uso de IA anteriores"
 
 msgid "Synthetic engineering fixtures and scripted review are not representative clinical validation. Zero observed critical errors is a gate, not a safety claim. Real-world performance and clinical thresholds require EG-3/EG-11."
 msgstr "Casos sintéticos de engenharia e revisão simulada não constituem validação clínica representativa. A ausência de erros críticos observados é um critério, não uma afirmação de segurança. O desempenho no mundo real e os limiares clínicos exigem EG-3/EG-11."
+
+msgid "Problems and allergies"
+msgstr "Problemas e alergias"
+
+msgid "Attachments"
+msgstr "Anexos"
+
+msgid "Synthetic prescription"
+msgstr "Prescrição sintética"
+
+msgid "Current source versions filed for this patient. Acknowledgment and release happen in Results."
+msgstr "Versões atuais das fontes registradas para este paciente. A revisão e a liberação são feitas em Resultados."
+
+msgid "No result is filed for this patient yet."
+msgstr "Nenhum resultado registrado para este paciente."
+
+msgid "Open Results"
+msgstr "Abrir Resultados"
+
+msgid "Care plans start from a finalized note. Their actions are assigned and closed in care coordination and tasks."
+msgstr "Os planos de cuidado nascem de uma nota finalizada. As ações são atribuídas e concluídas na coordenação do cuidado e nas tarefas."
+
+msgid "Care plan"
+msgstr "Plano de cuidado"
+
+msgid "No action in this plan."
+msgstr "Nenhuma ação neste plano."
+
+msgid "No care plan for this patient. A plan starts from a finalized note."
+msgstr "Nenhum plano de cuidado para este paciente. Um plano nasce de uma nota finalizada."
+
+msgid "Conversations with this patient that you may open. Replies are written in Messages."
+msgstr "Conversas com este paciente que você pode abrir. As respostas são escritas em Mensagens."
+
+msgid "Conversations"
+msgstr "Conversas"
+
+msgid "No conversation with this patient. A conversation starts in Messages with a verified contact."
+msgstr "Nenhuma conversa com este paciente. Uma conversa começa em Mensagens com um contato verificado."
+
+msgctxt "care action state"
+msgid "Open"
+msgstr "Aberta"
+
+msgctxt "care action state"
+msgid "Assigned"
+msgstr "Atribuída"
+
+msgctxt "care action state"
+msgid "Overdue"
+msgstr "Atrasada"
+
+msgctxt "care action state"
+msgid "Done"
+msgstr "Concluída"
+
+msgctxt "care action state"
+msgid "Cancelled"
+msgstr "Cancelada"
+
+msgctxt "care plan state"
+msgid "Active"
+msgstr "Ativo"
+
+msgctxt "care plan state"
+msgid "Superseded"
+msgstr "Substituído"
+
+msgid "Record section"
+msgstr "Seção do prontuário"
+
+msgid "Open section"
+msgstr "Abrir seção"
+
+msgid "Add address"
+msgstr "Adicionar endereço"
+
+msgid "Add contact"
+msgstr "Adicionar contato"
+
+msgid "Add document"
+msgstr "Adicionar documento"
+
+msgid "Add membership"
+msgstr "Adicionar convênio"
+
+msgid "Addresses"
+msgstr "Endereços"
+
+msgid "Authenticator enrollment QR code"
+msgstr "Código QR para cadastrar o aplicativo autenticador"
+
+msgid "Changed fields"
+msgstr "Campos alterados"
+
+msgid "Check the entered values and try again."
+msgstr "Confira os valores informados e tente novamente."
+
+msgid "Correction history"
+msgstr "Histórico de correções"
+
+msgid "Demographics"
+msgstr "Dados cadastrais"
+
+msgid "Emergency contacts"
+msgstr "Contatos de emergência"
+
+msgid "Finance access includes only the billing identity."
+msgstr "O acesso financeiro inclui somente a identificação de cobrança."
+
+msgid "Insurance memberships"
+msgstr "Convênios"
+
+msgid "Leave optional fields blank or record why they are unanswered. Corrections preserve earlier versions."
+msgstr "Deixe os campos opcionais em branco ou registre por que estão sem resposta. Correções preservam as versões anteriores."
+
+msgid "New address"
+msgstr "Novo endereço"
+
+msgid "New emergency contact"
+msgstr "Novo contato de emergência"
+
+msgid "New insurance membership"
+msgstr "Novo convênio"
+
+msgid "No corrections recorded."
+msgstr "Nenhuma correção registrada."
+
+msgid "No documents recorded."
+msgstr "Nenhum documento registrado."
+
+msgid "Patient identity"
+msgstr "Identidade do paciente"
+
+msgid "Patient identity · Clinic OS"
+msgstr "Identidade do paciente · Clinic OS"
+
+msgid "Patient registration"
+msgstr "Cadastro do paciente"
+
+msgid "Patient registration · Clinic OS"
+msgstr "Cadastro do paciente · Clinic OS"
+
+msgid "Remove address"
+msgstr "Remover endereço"
+
+msgid "Remove contact"
+msgstr "Remover contato"
+
+msgid "Remove document"
+msgstr "Remover documento"
+
+msgid "Remove membership"
+msgstr "Remover convênio"
+
+msgid "Save address"
+msgstr "Salvar endereço"
+
+msgid "Save contact"
+msgstr "Salvar contato"
+
+msgid "Save correction"
+msgstr "Salvar correção"
+
+msgid "Save membership"
+msgstr "Salvar convênio"
+
+msgid "This is the only screen that shows the full destination for %(name)s. Saving a new value requires a new verification before automated messages can use it."
+msgstr "Esta é a única tela que mostra o destino completo de %(name)s. Salvar um novo valor exige uma nova verificação antes que mensagens automáticas possam usá-lo."
+
+msgid "Try again"
+msgstr "Tentar novamente"

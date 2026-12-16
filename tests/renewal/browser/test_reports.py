@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import psycopg
+import pytest
 from django.utils.translation import gettext
 from playwright.sync_api import expect
 
@@ -88,7 +89,7 @@ def test_reports_sources_review_boundaries_and_accessibility(
             page.locator('button[value="refresh"]').click()
         expect(page.locator('[data-report-state="fresh"]')).to_be_visible()
         expect(page.locator("[data-report-focus]").first).to_be_focused()
-        expect(page.locator("[data-report-state]")).to_contain_text("0.00")
+        expect(page.locator("[data-report-state]")).to_contain_text("0,00 %")
         with page.expect_response(
             lambda response: response.url == url and response.request.method == "POST"
         ):
@@ -148,3 +149,67 @@ def test_reports_sources_review_boundaries_and_accessibility(
         goto_settled(page, url)
         _native_refresh(page)
         full_page_screenshot(page, root / "native-report.png")
+
+
+@pytest.mark.parametrize("width", [640, 375])
+def test_reports_palette_dismissal_survives_late_search(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    width: int,
+) -> None:
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(locale="pt-BR", reduced_motion="reduce") as context:
+        _dismiss_during_search(
+            context.new_page(), renewal_base_url, availability_staff, width
+        )
+
+
+def _dismiss_during_search(
+    page: Page, renewal_base_url: str, staff: dict[str, str], width: int
+) -> None:
+    sign_in_manager(page, renewal_base_url, staff, seed_manager(staff))
+    goto_settled(page, f"{renewal_base_url}/reports/clinics/{staff['clinic_a']}/")
+    page.set_viewport_size({"width": width, "height": 900})
+    opener = page.locator("#id_metric")
+    opener.focus()
+    expect(opener).to_be_focused()
+    original = opener.element_handle()
+    palette = page.locator("#command-palette")
+    combo = palette.locator("[role=combobox]")
+    # Hold the real, already parsed search result across the first Escape.
+    # Aborting fetch alone cannot retract a fulfilled response.
+    evaluate_js(
+        palette,
+        """dialog => {
+          const endpoint = dialog.querySelector('[data-combobox-endpoint]')
+            .getAttribute('data-combobox-endpoint');
+          const parse = Response.prototype.json;
+          const gate = new Promise(resolve => { window.releaseSearch = resolve; });
+          window.searchReady = new Promise(ready => {
+            Response.prototype.json = async function () {
+              const rows = await parse.call(this);
+              if (this.url === new URL(endpoint, location.href).href) {
+                Response.prototype.json = parse;
+                ready(rows.length);
+                await gate;
+              }
+              return rows;
+            };
+          });
+        }""",
+    )
+    page.keyboard.press("Control+k")
+    expect(combo).to_be_focused()
+    assert evaluate_js(page, "window.searchReady") > 0
+    expect(combo).to_have_attribute("aria-expanded", "true")
+    page.keyboard.press("Escape")
+    expect(combo).to_have_attribute("aria-expanded", "false")
+    expect(palette).to_be_visible()
+    evaluate_js(page, "window.releaseSearch()")
+    expect(palette.locator("[aria-busy=true]")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(palette).not_to_be_visible()
+    expect(opener).to_be_focused()
+    assert evaluate_js(page, "node => node === document.activeElement", original)

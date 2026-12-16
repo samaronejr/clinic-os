@@ -65,7 +65,20 @@
     this.input.setAttribute("aria-expanded", "true");
   };
 
+  Combobox.prototype.cancelSearch = function () {
+    window.clearTimeout(this.timer);
+    if (this.request) {
+      this.request.abort();
+      this.request = null;
+      this.root.removeAttribute("aria-busy");
+      if (this.status) {
+        this.status.textContent = "";
+      }
+    }
+  };
+
   Combobox.prototype.close = function () {
+    this.cancelSearch();
     this.listbox.hidden = true;
     this.input.setAttribute("aria-expanded", "false");
     this.setActive(null);
@@ -168,10 +181,8 @@
 
   Combobox.prototype.search = function () {
     var self = this;
-    if (self.request) {
-      self.request.abort();
-    }
-    self.request = new AbortController();
+    var request = new AbortController();
+    self.request = request;
     var jsonApi = self.endpoint.indexOf("/api/ui/") === 0;
     var context = self.root.getAttribute("data-combobox-context");
     var body = new URLSearchParams();
@@ -194,7 +205,7 @@
       body: body,
       credentials: "same-origin",
       headers: headers,
-      signal: self.request.signal
+      signal: request.signal
     }).then(function (response) {
       if (!response.ok) {
         throw new Error("search failed");
@@ -203,13 +214,19 @@
         return rows.map(function (row) { return row.html; }).join("");
       }) : response.text();
     }).then(function (html) {
+      /* Dismissal can outlive fetch but precede delivery of parsed results. */
+      if (request !== self.request) {
+        return;
+      }
+      self.request = null;
       self.root.removeAttribute("aria-busy");
       self.listbox.innerHTML = html;
       self.report(self.options().length);
     }).catch(function (error) {
-      if (error.name === "AbortError") {
+      if (request !== self.request || error.name === "AbortError") {
         return;
       }
+      self.request = null;
       self.root.removeAttribute("aria-busy");
       self.close();
       if (self.status) {
@@ -224,7 +241,7 @@
       self.setActive(null);
       self.invalidate();
       if (self.endpoint) {
-        window.clearTimeout(self.timer);
+        self.cancelSearch();
         self.timer = window.setTimeout(function () { self.search(); }, DEBOUNCE_MS);
       } else {
         self.filter();

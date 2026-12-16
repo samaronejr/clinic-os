@@ -327,7 +327,7 @@ def expect_document(
     page: Page,
     *,
     url: UrlMatch | None = None,
-    wait_until: LoadState | None = None,
+    wait_until: LoadState | Literal["boosted_post"] | None = None,
     timeout: float | None = None,
     new_document: bool = False,
 ) -> Iterator[EventInfo[Response]]:
@@ -339,8 +339,25 @@ def expect_document(
     answers with ``location.reload()`` (htmx's Back on a history-cache miss)
     reports its navigation first, and settling then would evaluate in the
     document the reload is destroying ("Execution context was destroyed").
+    A boosted form replaces content without navigating the frame. Subscribe
+    to its exact same-URL HTMX POST instead; the caller checks afterSettle.
     """
     _before_navigation(page, timeout)
+    if wait_until == "boosted_post":
+        assert not new_document
+        assert url is None
+        target = page.url
+        with page.expect_response(
+            lambda response: (
+                response.url == target
+                and response.request.method == "POST"
+                and response.request.headers.get("hx-boosted") == "true"
+            ),
+            timeout=timeout,
+        ) as pending:
+            yield pending
+        _after_navigation(page, timeout)
+        return
     with ExitStack() as stack:
         if new_document:
             stack.enter_context(page.expect_event("load", timeout=timeout))

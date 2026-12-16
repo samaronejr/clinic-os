@@ -101,6 +101,25 @@ def _patient(staff: dict[str, str], day: str) -> dict[str, str]:
     return data
 
 
+def _offer_plans(staff: dict[str, str]) -> None:
+    """Move the physician to workflow bundle v2 before they sign in.
+
+    Care plans follow the workflow bundle (tasks.view), so the Plans section is
+    offered only on a v2 membership. Any membership UPDATE revokes the user's
+    live sessions (identity_membership_session_rejection), so suites that seed
+    a patient mid-session through ``_patient`` must never reach this.
+    """
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant',%s,true)", [staff["organization"]]
+        )
+        conn.execute(
+            "UPDATE clinic_app.identity_userclinicrole SET workflow_bundle_version=2 "
+            "WHERE clinic_id=%s AND user_id=%s",
+            [staff["clinic_a"], staff["physician_a_id"]],
+        )
+
+
 @pytest.fixture
 def specialty_patient(
     availability_staff: dict[str, str],
@@ -213,6 +232,21 @@ def _vitals(page: Page, artifact_root: Path) -> None:
     _capture(page, artifact_root, "invalid-unit")
 
 
+# Every section name, rendered in the select's own font, fits its text box
+# (client width less padding and the native arrow's reserve).
+OPTIONS_FIT_JS = """() => {
+  const select = document.querySelector('#patient-workspace-section');
+  const style = getComputedStyle(select);
+  const context = document.createElement('canvas').getContext('2d');
+  context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const room = select.clientWidth - parseFloat(style.paddingLeft)
+    - parseFloat(style.paddingRight) - 24;
+  return [...select.options]
+    .filter(option => context.measureText(option.text).width > room)
+    .map(option => option.value);
+}"""
+
+
 def test_vitals_trend_invalid_unit_and_workspace_tabs(
     renewal_page: Page,
     renewal_base_url: str,
@@ -222,6 +256,7 @@ def test_vitals_trend_invalid_unit_and_workspace_tabs(
 ) -> None:
     page, staff = renewal_page, availability_staff
     data = _patient(staff, "2038-06-12")
+    _offer_plans(staff)
     _sign_in_physician(page, renewal_base_url, staff)
     url = f"{renewal_base_url}/ehr/clinics/{staff['clinic_a']}/patient-workspace/"
     assert (
@@ -255,6 +290,20 @@ def test_vitals_trend_invalid_unit_and_workspace_tabs(
     for width in (640, 320):
         page.set_viewport_size({"width": width, "height": 900})
         _capture(page, renewal_artifact_root, f"reflow-{width}")
+    # Phones switch sections with the select; no section widens the page.
+    page.set_viewport_size({"width": 375, "height": 900})
+    expect(page.locator(".patient-workspace-tabs")).to_be_hidden()
+    for key in ("results", "plans", "messages"):
+        select = page.locator("#patient-workspace-section")
+        select.select_option(key)
+        _submit(page, page.locator(".patient-workspace-select button[type=submit]"))
+        expect(page.locator("#patient-workspace-section")).to_have_value(key)
+        for width in (375, 320):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= innerWidth"
+            ), (key, width)
+            assert page.evaluate(OPTIONS_FIT_JS) == [], (key, width)
     page.set_viewport_size({"width": 1280, "height": 900})
     page.locator("#patient-workspace-title").focus()
     with page.expect_response(

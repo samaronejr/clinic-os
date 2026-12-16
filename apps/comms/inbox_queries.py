@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 from uuid import UUID
 
+from django.db.models import BooleanField, Q
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.translation import gettext, pgettext_lazy
@@ -84,10 +85,14 @@ class ListRow:
     """One thread in the list, with enums already turned into labels."""
 
     conversation: Conversation
-    label: str
     channel_label: str
     purpose_label: str
     state_label: str
+
+    @property
+    def label(self) -> str:
+        """The inbox needs a patient label; the open chart already has one."""
+        return row_label(self.conversation)
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,8 +220,12 @@ def list_conversations(
     state: str = "open",
     mine: bool = False,
     clinician_only: bool = False,
+    enrollment_id: UUID | None = None,
 ) -> list[ListRow]:
     """Return the actor's visible threads, newest activity first, bounded.
+
+    ``enrollment_id`` narrows the list to one patient (the patient workspace);
+    it never widens what the actor's purposes and clinical authority allow.
 
     A care thread also needs the actor's patient-scoped clinical authority, the
     same rule the thread page applies, so the list never names a patient the
@@ -229,34 +238,41 @@ def list_conversations(
         clinic_id=clinic_id,
         purpose__in=purposes,
         state=state if state in STATES else "open",
-    ).select_related("enrollment__patient")
+    )
+    if enrollment_id is not None:
+        queryset = queryset.filter(enrollment_id=enrollment_id).only(
+            "channel", "purpose", "state", "needs_clinician", "assignee_id"
+        )
+    else:
+        queryset = queryset.select_related("enrollment__patient")
     if mine:
         queryset = queryset.filter(assignee_id=current_actor_id())
     if clinician_only:
         queryset = queryset.filter(needs_clinician=True)
-    rows: list[ListRow] = []
-    for conversation in queryset.order_by("-needs_clinician", "-last_activity_at")[
-        :MAX_LIST
-    ]:
-        if conversation.purpose == "care":
-            try:
-                require_permission(
-                    "clinical.read",
-                    clinic_id=clinic_id,
-                    patient_enrollment_id=conversation.enrollment_id,
-                )
-            except CurrentActorError:
-                continue
-        rows.append(
-            ListRow(
-                conversation=conversation,
-                label=row_label(conversation),
-                channel_label=str(CHANNEL_LABELS[conversation.channel]),
-                purpose_label=str(PURPOSE_LABELS[conversation.purpose]),
-                state_label=str(STATE_LABELS[conversation.state]),
+    # Bound the same candidate page as before: a denied care thread must
+    # not pull an older thread from beyond the limit into this page.
+    ordered = queryset.order_by("-needs_clinician", "-last_activity_at")
+    visible = (
+        ordered.filter(pk__in=ordered.values("pk")[:MAX_LIST])
+        .alias(
+            clinical_read=RawSQL(
+                "clinic_app.has_permission(%s, comms_conversation.clinic_id, "
+                "comms_conversation.enrollment_id)",
+                ("clinical.read",),
+                output_field=BooleanField(),
             )
         )
-    return rows
+        .filter(~Q(purpose="care") | Q(clinical_read=True))
+    )
+    return [
+        ListRow(
+            conversation=conversation,
+            channel_label=str(CHANNEL_LABELS[conversation.channel]),
+            purpose_label=str(PURPOSE_LABELS[conversation.purpose]),
+            state_label=str(STATE_LABELS[conversation.state]),
+        )
+        for conversation in visible
+    ]
 
 
 def _patient_name(conversation: Conversation) -> str:

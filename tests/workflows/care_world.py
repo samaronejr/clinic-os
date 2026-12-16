@@ -55,6 +55,7 @@ class CareWorld:
     """Primary keys only: cases reload rows so revisions are always current."""
 
     new_version: UUID
+    plan_enrollment: UUID
     plan: UUID
     window: UUID
     colleague: UUID
@@ -275,6 +276,7 @@ def seed_care_world(world: GuardWorld) -> CareWorld:
         )
     return CareWorld(
         new_version=new.version.pk,
+        plan_enrollment=first.enrollment,
         plan=plan.pk,
         window=window.pk,
         colleague=colleague.pk,

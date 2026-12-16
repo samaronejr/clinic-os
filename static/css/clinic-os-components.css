@@ -658,10 +658,15 @@ a.is-active {
 /* Resource grid: resources x time, keyboard grid                      */
 /* ------------------------------------------------------------------ */
 
-/* Positioned so visually hidden cell text stays inside the scroll region. */
+/* Positioned so visually hidden cell text stays inside the scroll region.
+   The time axis column is pinned while the resources scroll sideways, so
+   the region's start padding is that column: a focused or scrolled-to cell
+   stops beside the axis instead of underneath it. */
 .resource-grid-scroll {
+  --resource-grid-axis: 4.5rem;
   position: relative;
   scroll-margin-block: var(--space-4);
+  scroll-padding-inline-start: var(--resource-grid-axis);
   min-width: 0;
   overflow-x: auto;
   border: var(--line-1) solid var(--color-line);
@@ -676,7 +681,7 @@ a.is-active {
 
 .resource-grid-row {
   display: grid;
-  grid-template-columns: 4.5rem;
+  grid-template-columns: var(--resource-grid-axis);
   grid-auto-columns: minmax(9.5rem, 1fr);
   grid-auto-flow: column;
   border-bottom: var(--line-1) solid var(--color-line);
@@ -702,6 +707,21 @@ a.is-active {
 }
 
 .resource-grid-cell:first-child {
+  border-inline-start: 0;
+}
+
+/* The time axis stays in view while the resources scroll sideways (phones
+   scroll the region). The pinned column is opaque raised paper and carries
+   the column rule itself, so the next cell drops its own. */
+.resource-grid-row > .resource-grid-cell:first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  border-inline-end: var(--line-1) solid var(--color-line);
+  background: var(--color-surface-raised);
+}
+
+.resource-grid-row > .resource-grid-cell:first-child + .resource-grid-cell {
   border-inline-start: 0;
 }
 
@@ -1783,9 +1803,31 @@ a.citation:hover,
   padding-inline: var(--space-4);
 }
 
+/* The row wraps like the navigation above it (DESIGN.md Navigation: nothing
+   collapses behind a toggle), so no destination is clipped at any width. */
 .shell-subnav .tabs-list {
   margin: 0;
+  flex-wrap: wrap;
+  overflow-x: visible;
   border-bottom: 0;
+}
+
+.shell-subnav .tab {
+  white-space: normal;
+}
+
+/* Page-level action row (DESIGN.md Layout): a row of actions between page
+   blocks keeps the density stack above and below it. Plain .actions stays
+   margin-free, so rows inside forms, panels and tables do not move. */
+.actions--stack {
+  margin-block: var(--density-stack);
+}
+
+/* A one-button form in the row behaves like the button: full width while
+   the row stacks below 48rem, its own width in the row above it. */
+.actions--stack > form {
+  display: flex;
+  flex-direction: column;
 }
 
 /* Patient banner: raised strip; identity first, actions last. Phones keep it

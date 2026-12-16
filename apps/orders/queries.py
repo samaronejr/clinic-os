@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from django.db import connection
-from django.db.models import BooleanField
+from django.db.models import BooleanField, Exists, OuterRef
 from django.db.models.expressions import RawSQL
 
 from apps.identity.current_context import CurrentActorError, require_permission
@@ -18,6 +18,19 @@ from apps.orders.values import OrdersAccessDeniedError
 if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
+
+    from django.db.models import QuerySet
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceResult:
+    """Current version metadata and patient-facing receipt state only."""
+
+    number: int
+    critical: bool
+    created_at: datetime
+    acknowledged: bool
+    patient_released: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +59,7 @@ class TrendRow:
     abnormal_flag: str
 
 
-def result_rows(*, clinic_id: UUID, enrollment_id: UUID) -> tuple[ResultRow, ...]:
+def _current_matches(*, clinic_id: UUID, enrollment_id: UUID) -> QuerySet[ResultMatch]:
     """No unauthorized caller learns whether the patient has results."""
     try:
         require_permission(
@@ -54,7 +67,7 @@ def result_rows(*, clinic_id: UUID, enrollment_id: UUID) -> tuple[ResultRow, ...
         )
     except CurrentActorError as error:
         raise OrdersAccessDeniedError from error
-    matched = (
+    return (
         ResultMatch.objects.filter(
             clinic_id=clinic_id, order__enrollment_id=enrollment_id
         )
@@ -66,9 +79,34 @@ def result_rows(*, clinic_id: UUID, enrollment_id: UUID) -> tuple[ResultRow, ...
             )
         )
         .filter(current=True)
-        .select_related("version", "order__enrollment__patient")
         .order_by("-version__created_at")[:200]
     )
+
+
+def workspace_results(
+    *, clinic_id: UUID, enrollment_id: UUID
+) -> tuple[WorkspaceResult, ...]:
+    """Read the workspace without loading encrypted identities or action grants."""
+    matches = _current_matches(clinic_id=clinic_id, enrollment_id=enrollment_id)
+    rows = matches.values_list(
+        "version__number",
+        "version__critical",
+        "version__created_at",
+        Exists(ResultAcknowledgment.objects.filter(version_id=OuterRef("version_id"))),
+        Exists(
+            ResultRelease.objects.filter(
+                version_id=OuterRef("version_id"), audience="patient"
+            )
+        ),
+    )
+    return tuple(WorkspaceResult(*row) for row in rows)
+
+
+def result_rows(*, clinic_id: UUID, enrollment_id: UUID) -> tuple[ResultRow, ...]:
+    """Include action authority and release state for the Results page."""
+    matched = _current_matches(
+        clinic_id=clinic_id, enrollment_id=enrollment_id
+    ).select_related("version", "order__enrollment__patient")
     rows = []
     for row in matched:
         allowed: set[str] = set()
