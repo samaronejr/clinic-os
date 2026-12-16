@@ -112,11 +112,11 @@
       "version": "50.0.2"
     },
     {
-      "bom-ref": "django-16@5.2.17",
+      "bom-ref": "django-16@5.2.20",
       "name": "django",
-      "purl": "pkg:pypi/django@5.2.17",
+      "purl": "pkg:pypi/django@5.2.20",
       "type": "library",
-      "version": "5.2.17"
+      "version": "5.2.20"
     },
     {
       "bom-ref": "django-environ-17@0.14.0",
@@ -447,19 +447,15 @@
       "ref": "amqp-2@5.3.1"
     },
     {
-      "dependsOn": [],
       "ref": "asgiref-3@3.11.1"
     },
     {
-      "dependsOn": [],
       "ref": "attrs-4@26.1.0"
     },
     {
-      "dependsOn": [],
       "ref": "billiard-5@4.2.4"
     },
     {
-      "dependsOn": [],
       "ref": "cbor2-6@6.1.5"
     },
     {
@@ -477,7 +473,6 @@
       "ref": "celery-7@5.6.3"
     },
     {
-      "dependsOn": [],
       "ref": "certifi-8@2026.10.19"
     },
     {
@@ -514,7 +509,7 @@
     {
       "dependsOn": [
         "celery-7@5.6.3",
-        "django-16@5.2.17",
+        "django-16@5.2.20",
         "django-environ-17@0.14.0",
         "django-otp-18@1.7.0",
         "djangorestframework-19@3.18.3",
@@ -523,6 +518,7 @@
         "jsonschema-25@4.26.0",
         "opentelemetry-sdk-29@1.45.2",
         "psycopg-34@3.3.4",
+        "pyyaml-41@6.0.3",
         "qrcode-42@8.2",
         "redis-43@8.0.1",
         "rfc8785-45@0.1.4",
@@ -537,7 +533,6 @@
       "ref": "clinic-os-foundation-1@0.1.0"
     },
     {
-      "dependsOn": [],
       "ref": "colorama-14@0.4.6"
     },
     {
@@ -552,27 +547,26 @@
         "sqlparse-49@0.6.0",
         "tzdata-51@2026.3"
       ],
-      "ref": "django-16@5.2.17"
+      "ref": "django-16@5.2.20"
     },
     {
-      "dependsOn": [],
       "ref": "django-environ-17@0.14.0"
     },
     {
       "dependsOn": [
-        "django-16@5.2.17"
+        "django-16@5.2.20"
       ],
       "ref": "django-otp-18@1.7.0"
     },
     {
       "dependsOn": [
-        "django-16@5.2.17"
+        "django-16@5.2.20"
       ],
       "ref": "djangorestframework-19@3.18.3"
     },
     {
       "dependsOn": [
-        "django-16@5.2.17",
+        "django-16@5.2.20",
         "djangorestframework-19@3.18.3",
         "inflection-24@0.5.1",
         "jsonschema-25@4.26.0",
@@ -582,7 +576,6 @@
       "ref": "drf-spectacular-20@0.30.0"
     },
     {
-      "dependsOn": [],
       "ref": "elementpath-21@5.1.4"
     },
     {
@@ -592,11 +585,9 @@
       "ref": "gunicorn-22@26.0.0"
     },
     {
-      "dependsOn": [],
       "ref": "h11-23@0.16.0"
     },
     {
-      "dependsOn": [],
       "ref": "inflection-24@0.5.1"
     },
     {
@@ -645,11 +636,9 @@
       "ref": "opentelemetry-semantic-conventions-30@0.66b2"
     },
     {
-      "dependsOn": [],
       "ref": "packaging-31@26.3"
     },
     {
-      "dependsOn": [],
       "ref": "pillow-32@13.0.0"
     },
     {
@@ -667,11 +656,9 @@
       "ref": "psycopg-34@3.3.4"
     },
     {
-      "dependsOn": [],
       "ref": "psycopg-binary-35@3.3.4"
     },
     {
-      "dependsOn": [],
       "ref": "pyasn1-36@0.6.5"
     },
     {
@@ -681,7 +668,6 @@
       "ref": "pyasn1-modules-37@0.4.2"
     },
     {
-      "dependsOn": [],
       "ref": "pycparser-38@3.11"
     },
     {
@@ -698,7 +684,6 @@
       "ref": "python-dateutil-40@2.9.0.post0"
     },
     {
-      "dependsOn": [],
       "ref": "pyyaml-41@6.0.3"
     },
     {
@@ -709,7 +694,6 @@
       "ref": "qrcode-42@8.2"
     },
     {
-      "dependsOn": [],
       "ref": "redis-43@8.0.1"
     },
     {
@@ -721,35 +705,29 @@
       "ref": "referencing-44@0.37.0"
     },
     {
-      "dependsOn": [],
       "ref": "rfc8785-45@0.1.4"
     },
     {
-      "dependsOn": [],
       "ref": "rpds-py-46@2026.6.3"
     },
     {
       "dependsOn": [
         "certifi-8@2026.10.19",
-        "django-16@5.2.17",
+        "django-16@5.2.20",
         "urllib3-54@2.8.0"
       ],
       "ref": "sentry-sdk-47@2.64.0"
     },
     {
-      "dependsOn": [],
       "ref": "six-48@1.17.0"
     },
     {
-      "dependsOn": [],
       "ref": "sqlparse-49@0.6.0"
     },
     {
-      "dependsOn": [],
       "ref": "typing-extensions-50@4.16.0"
     },
     {
-      "dependsOn": [],
       "ref": "tzdata-51@2026.3"
     },
     {
@@ -759,11 +737,9 @@
       "ref": "tzlocal-52@5.4.4"
     },
     {
-      "dependsOn": [],
       "ref": "uritemplate-53@4.2.0"
     },
     {
-      "dependsOn": [],
       "ref": "urllib3-54@2.8.0"
     },
     {
@@ -774,11 +750,9 @@
       "ref": "uvicorn-55@0.54.0"
     },
     {
-      "dependsOn": [],
       "ref": "vine-56@5.1.0"
     },
     {
-      "dependsOn": [],
       "ref": "wcwidth-57@0.8.2"
     },
     {
@@ -792,7 +766,6 @@
       "ref": "webauthn-58@3.0.1"
     },
     {
-      "dependsOn": [],
       "ref": "whitenoise-59@6.12.0"
     },
     {
@@ -818,7 +791,7 @@
     "properties": [
       {
         "name": "clinic:runtime-closure-sha256",
-        "value": "d1f9d44233e28f3b3fe6c91ba2773ae6338801408006df83a342b6d4120b58e4"
+        "value": "e0121b97e1e2a0ca97a57f6856ac5a145a6f2ffebbf63e1fc90feb7606bc828b"
       },
       {
         "name": "clinic:scope",
@@ -829,11 +802,11 @@
       {
         "name": "uv",
         "vendor": "Astral Software Inc.",
-        "version": "0.10.6"
+        "version": "0.11.28"
       }
     ]
   },
-  "serialNumber": "urn:uuid:c4155b1c-e857-5012-a10c-42d6bed6743e",
+  "serialNumber": "urn:uuid:fe88d410-175b-5386-944f-182fdfab7dc1",
   "specVersion": "1.5",
   "version": 1
 }
