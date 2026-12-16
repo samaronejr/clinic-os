@@ -61,6 +61,7 @@ from ehr.test_timeline import (
     test_projection_is_after_commit_and_replay_safe,
     test_restricted_note_does_not_leak_a_timeline_count,
 )
+from identity import test_support_access
 from identity.enterprise_sql_oracles import CASES as ENTERPRISE_CASES
 from identity.enterprise_sql_oracles import SQL_PROTOCOL_ORACLES as ENTERPRISE_PROTOCOLS
 from identity.inventory_authority_oracle import (
@@ -103,6 +104,7 @@ from prescription.test_document_kinds import (
 from prescription.test_sncr_adapter import (
     test_issuance_trigger_binds_the_stored_physician_role,
 )
+from providers import test_registry_isolation
 from renewal import test_patient_service_booking as service_booking
 from retention.sql_oracles import CASES as RETENTION_CASES
 from retention.sql_oracles import SQL_PROTOCOL_ORACLES as RETENTION_PROTOCOLS
@@ -438,6 +440,16 @@ PROTOCOL_ORACLES = {
     **{name: list(cases) for name, cases in INTEROP_PROTOCOLS.items()},
     **PSP_PROTOCOLS,
     **ANALYTICS_PROTOCOLS,
+    "clinic_app.providers_clinic_member": [
+        "test_populated_registry_is_private_to_the_authorized_clinic"
+    ],
+    "clinic_app.providers_patient_status": [
+        "test_sharing_information_projects_the_provider_registry_without_secrets"
+    ],
+    "clinic_app.providers_support_status": [
+        "test_support_is_masked_and_purpose_bound",
+        "test_jit_expiry_uses_a_clock_not_a_wait",
+    ],
     "clinic_app.ai_guide_consent": [
         "test_finance_guide_binding_is_one_bit_and_never_rebinds"
     ],
@@ -739,6 +751,12 @@ def assert_executable_protocol_oracles(observed: dict[str, list[str]]) -> None:
         test_concurrent_real_sql_mode_calls_keep_the_actual_winning_authority
     )
     for module, names in (
+        (
+            test_registry_isolation,
+            PROTOCOL_ORACLES["clinic_app.providers_clinic_member"],
+        ),
+        (test_dsar, PROTOCOL_ORACLES["clinic_app.providers_patient_status"]),
+        (test_support_access, PROTOCOL_ORACLES["clinic_app.providers_support_status"]),
         (test_pending_reader_matrix, PROTOCOL_ORACLES["clinic_app.ai_archive_current"]),
         (test_pending_reader_matrix, PROTOCOL_ORACLES["clinic_app.ai_pending_choice"]),
         (test_chart_consent, PROTOCOL_ORACLES["clinic_app.ai_pending_refusal"]),

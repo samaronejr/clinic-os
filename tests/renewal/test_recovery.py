@@ -16,7 +16,7 @@ from apps.providers.models import CapabilityVersion, ProviderCapability
 from apps.tenancy.db import tenant_context
 from django.db import connection
 from ops.testing import restore_rehearsal, restore_verification
-from ops.testing.restore_contract import RestoreContractError
+from ops.testing.restore_contract import SCOPED_PROVIDER_RELATIONS, RestoreContractError
 from ops.testing.restore_queries import POSTURE_SQL, TARGET_SEED_SQL
 from psycopg import sql
 
@@ -224,6 +224,29 @@ def test_posture_rejects_global_ai_write_grants(
                 restore_verification.require_owner_rls_acl_posture(client)
         finally:
             raw.execute(sql.SQL("REVOKE UPDATE ON {} FROM clinic_app").format(table))
+
+
+@pytest.mark.parametrize("relation", SCOPED_PROVIDER_RELATIONS)
+def test_posture_rejects_provider_scope_and_grant_drift(
+    superuser_database_url: str, relation: str
+) -> None:
+    table = sql.Identifier("clinic_app", relation)
+    with psycopg.connect(superuser_database_url, autocommit=True) as raw:
+        with raw.transaction(force_rollback=True):
+            raw.execute(
+                sql.SQL("ALTER TABLE {} NO FORCE ROW LEVEL SECURITY").format(table)
+            )
+            assert raw.execute(POSTURE_SQL).fetchone() == (f"rls:{relation}",)
+        with raw.transaction(force_rollback=True):
+            raw.execute(sql.SQL("GRANT UPDATE (id) ON {} TO clinic_app").format(table))
+            assert raw.execute(POSTURE_SQL).fetchone() == (
+                f"acl-provider:{relation}:UPDATE",
+            )
+        with raw.transaction(force_rollback=True):
+            raw.execute(sql.SQL("GRANT SELECT ON {} TO PUBLIC").format(table))
+            assert raw.execute(POSTURE_SQL).fetchone() == (
+                f"acl-public:{relation}:SELECT",
+            )
 
 
 def test_empty_target_gate_rejects_populated_database(

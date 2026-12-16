@@ -339,11 +339,11 @@ def exchange_clinical_record(
         or type(command_id) is not uuid.UUID
     ):
         raise InteropInputError
-    capability = require_rnds_homologation(clinic_id=clinic_id)
-    document = parse_exam(exam, now=timezone.now())
-    digest = _request_digest(result_version_id, document)
     with transaction.atomic():
         enrollment_id = _eligible_enrollment(clinic_id, result_version_id)
+        capability = require_rnds_homologation(clinic_id=clinic_id)
+        document = parse_exam(exam, now=timezone.now())
+        digest = _request_digest(result_version_id, document)
         replayed = _replay(clinic_id, command_id, result_version_id, digest)
         if replayed is not None:
             return replayed

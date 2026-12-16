@@ -6,7 +6,7 @@ external provider capability. It replaces the permanent
 `apps.providers.services.is_live` and the answer is honest state, not a
 hardcoded denial.
 
-## Tables (all platform-level, owner-written, `clinic_app` SELECT-only)
+## Tables (owner-written, `clinic_app` SELECT-only with FORCE RLS)
 
 | Table | Contents |
 | --- | --- |
@@ -15,6 +15,23 @@ hardcoded denial.
 | `providers_capabilityapproval` | immutable owner decisions (approver name/role free text, evidence URI, decided_at) |
 | `providers_activationrecord` | one row per transition that reached `activated` |
 | `providers_healthevent` | operator-recorded degrade/revoke notes |
+
+Platform defaults and their history remain readable to the ordinary runtime
+role without clinic authority. To read an override or its history, a staff
+actor must be active and hold a current assignment in that exact clinic and
+active organization. An organization-wide context or a supplied clinic ID
+alone does not grant access. History rows inherit the parent capability's
+visibility; their lifecycle bindings remain immutable. Patients and support
+use session- or grant-bound projections of capability key and state, not
+direct access to override rows. Reading a shared row does not confer clinic
+authority: a lookup with an explicit clinic must authorize that clinic before
+considering the platform default. For authorized lookups, an existing override
+always takes precedence, including a degraded, revoked or unregistered one;
+it cannot reopen an effect through the default.
+
+The scope migration can be reversed only on an unused installation. If
+clinic overrides or the protected enterprise/export records already exist,
+rollback requires restore; it must not remove policies before refusing.
 
 ## State machine (DB trigger `providers_version_transition_v1`)
 

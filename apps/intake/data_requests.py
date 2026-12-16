@@ -22,7 +22,7 @@ from uuid import UUID
 
 import rfc8785
 from django.db import DatabaseError, connection, transaction
-from django.db.models import BooleanField, Q
+from django.db.models import BooleanField
 from django.db.models.expressions import RawSQL
 from psycopg import Error as PostgreSQLError
 
@@ -37,8 +37,7 @@ from apps.intake.data_request_models import (
     DATA_REQUEST_REJECTION_VALUES,
     DataSubjectRequest,
 )
-from apps.providers.models import ProviderCapability
-from apps.providers.services import is_live
+from apps.providers.services import patient_capability_status
 from apps.retention.services import (
     RetentionAccessDeniedError,
     RetentionConflictError,
@@ -458,27 +457,9 @@ def export_data_subject_copy(*, clinic_id: UUID, request_id: UUID) -> DataSubjec
 
 def sharing_information() -> tuple[SharingEntry, ...]:
     """Project the provider registry for the session clinic, without secrets."""
-    authority = _authority(None)
-    if authority is None:
+    if _authority("enrollment_view") is None:
         raise PatientAccessDeniedError
-    chosen: dict[str, ProviderCapability] = {}
-    for capability in ProviderCapability.objects.select_related(
-        "current_version"
-    ).filter(Q(clinic_id__isnull=True) | Q(clinic_id=authority.clinic_id)):
-        if capability.key not in chosen or capability.clinic_id is not None:
-            chosen[capability.key] = capability
-    return tuple(
-        SharingEntry(
-            capability_key=key,
-            state=(
-                capability.current_version.state
-                if capability.current_version is not None
-                else "unregistered"
-            ),
-            live=is_live(key, clinic_id=authority.clinic_id),
-        )
-        for key, capability in sorted(chosen.items())
-    )
+    return tuple(SharingEntry(*entry) for entry in patient_capability_status())
 
 
 def _require_privacy(clinic_id: object) -> UUID:

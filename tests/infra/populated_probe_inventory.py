@@ -62,11 +62,17 @@ def database_url(name: str) -> str:
 
 PARENT_SCOPE = {
     "profile": ("profile_id", "identity_physicianprofile", "organization_id"),
+    "provider_capability": (
+        "capability_id",
+        "providers_providercapability",
+        "clinic_id",
+    ),
     "recovery_batch": ("batch_id", "identity_recoverybatch", "user_id"),
     "static_device": ("device_id", "otp_static_staticdevice", "user_id"),
     "totp_device": ("device_id", "otp_totp_totpdevice", "user_id"),
 }
 ACTOR_SCOPES = frozenset({"user_id", "recovery_batch", "static_device", "totp_device"})
+CLINIC_SCOPES = frozenset({"clinic_id", "provider_capability"})
 
 
 def _scope_statement(scope: str) -> tuple[sql.Composable, sql.Composable]:
@@ -101,7 +107,11 @@ def source_row(
     key = pk[0][0]
     assert isinstance(key, str)
     binding, join = _scope_statement(scope)
-    owner_table = "identity_user" if scope in ACTOR_SCOPES else "identity_organization"
+    owner_table = "identity_organization"
+    if scope in ACTOR_SCOPES:
+        owner_table = "identity_user"
+    elif scope in CLINIC_SCOPES:
+        owner_table = "identity_clinic"
     row = db.execute(
         sql.SQL(
             "SELECT t.{key}, {payload} FROM {table} AS t {join} "

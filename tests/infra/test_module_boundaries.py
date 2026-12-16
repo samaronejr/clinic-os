@@ -70,7 +70,7 @@ from apps.orders.patient_results import patient_result_file
 from apps.prescription.services import create_document_draft, issue_prescription
 from apps.prescription.services import create_draft as create_prescription_draft
 from apps.prescription.verification import release_document
-from apps.providers.services import current_version, is_live
+from apps.providers.services import current_version, is_live, patient_capability_status
 from apps.realtime import authorization, scopes, tickets, transport
 from apps.retention.services import apply_retention_policy, release_version
 from apps.scheduling import services as scheduling_services
@@ -1241,6 +1241,7 @@ def test_provider_gate_is_keyword_scoped_and_environment_injectable() -> None:
 
     assert list(is_live_parameters) == ["key", "clinic_id", "environment"]
     assert list(version_parameters) == ["key", "clinic_id"]
+    assert not signature(patient_capability_status).parameters
     assert is_live_parameters["key"].kind is Parameter.POSITIONAL_OR_KEYWORD
     assert all(
         parameter.kind is Parameter.KEYWORD_ONLY

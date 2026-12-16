@@ -40,6 +40,12 @@ class PopulatedProbeCases:
         self._check = check
         self._verified: set[str] = set()
 
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, items: list[pytest.Item]) -> None:
+        # The scheduling fixture clones the pristine test database as a
+        # template. Build it before other domains start worker connections.
+        items.sort(key=lambda item: not item.nodeid.startswith("tests/scheduling/"))
+
     def pytest_collection_finish(self, session: pytest.Session) -> None:
         actual = {item.nodeid for item in session.items}
         assert set(self._groups) == actual, (

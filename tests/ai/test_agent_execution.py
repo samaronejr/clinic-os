@@ -22,6 +22,7 @@ from apps.ai.tasks import run_agent
 from apps.ai.untrusted import UntrustedContent
 from apps.comms import agent_reminders
 from apps.identity.models import UserClinicRole
+from apps.providers import lifecycle
 from apps.tenancy.db import tenant_context
 from apps.workflows.services import publish_definition
 from config.celery import app as celery_app
@@ -34,6 +35,7 @@ from ai.agent_support import AgentWorld, agent_world, approve, propose
 from identity.permission_support import owner_context
 from identity.test_service_principals import agent_password
 from patient_service_support import runtime_role
+from provider_gate_support import APPROVER
 from renewal.broker_support import QUEUE, broker, broker_url, delivery, worker
 from resilience.test_broker_worker_death import _accepted_before_sigkill
 
@@ -215,6 +217,29 @@ def test_revoked_approver_blocks_after_approval(world: AgentWorld) -> None:
         ).update(revoked_at=timezone.now())
     result = execute(world, proposal.pk)
     assert result.reason is Refusal.AUTHORITY
+    assert result.receipt_id is None
+
+
+def test_revoked_clinic_provider_blocks_agent_effect_despite_shared_default(
+    world: AgentWorld,
+) -> None:
+    proposal = propose(world)
+    approve(world, proposal)
+    clinic = world.gateway.graph.clinic_a
+    lifecycle.propose_version(
+        "email",
+        clinic_id=clinic,
+        version_input=lifecycle.VersionInput(
+            provider="synthetic", environment="synthetic"
+        ),
+    )
+    lifecycle.revoke_version(
+        "email", clinic_id=clinic, decision=APPROVER, reason="Synthetic test"
+    )
+    with patch.object(tool_gateway, "execute_external") as provider_call:
+        result = execute(world, proposal.pk)
+    provider_call.assert_not_called()
+    assert result.reason is Refusal.POLICY
     assert result.receipt_id is None
 
 

@@ -28,7 +28,7 @@ from apps.comms.adapters import (
     SendResult,
     TransientSendError,
 )
-from apps.comms.capabilities import channel_capability
+from apps.comms.capabilities import channel_capability, channel_suspended
 from apps.comms.inbound_providers import WebhookRejectedError, normalize_address
 from apps.comms.inbox_rules import SendRequest, decide_send
 from apps.comms.inbox_services import (
@@ -217,7 +217,11 @@ def message_send_eligible(scope: OperationScope) -> bool:
     )
     if message is None or message.conversation.clinic_id != scope.clinic_id:
         return False
-    if message.provider_state in {"delivered", "read"}:
+    conversation = message.conversation
+    if message.provider_state in {"delivered", "read"} or (
+        conversation.channel != "portal"
+        and channel_suspended(conversation.channel, clinic_id=scope.clinic_id)
+    ):
         return False
     # Only the message's current attempt may send: never one awaiting staff
     # reconciliation, and never one a later attempt has superseded.
@@ -232,7 +236,7 @@ def message_send_eligible(scope: OperationScope) -> bool:
         or operation.attempt_sequence != max(n for n, _ in attempts if n is not None)
     ):
         return False
-    conversation, template = message.conversation, message.template
+    template = message.template
     if conversation.purpose == "marketing":
         from apps.crm.rules import MARKETING_BODIES  # noqa: PLC0415
 

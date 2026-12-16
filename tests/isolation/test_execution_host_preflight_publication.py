@@ -281,9 +281,12 @@ def test_busy_pending_writer_and_different_host_fail_unchanged(tmp_path: Path) -
         assert harness.pending.read_bytes() == b"partial"
     finally:
         os.close(descriptor)
+    events = harness.cgroup_parent / "cgroup.events"
+    events.chmod(0o640)
+    assert stat.S_IMODE(events.stat().st_mode) == 0o640
     harness.run()
     raw = harness.artifact.read_bytes()
-    (harness.cgroup_parent / "cgroup.events").chmod(0o600)
+    events.chmod(0o600)
 
     # When / Then: host-identity drift rejects reuse without rewriting the proof.
     with pytest.raises(SystemExit, match="proof does not match the current host"):
