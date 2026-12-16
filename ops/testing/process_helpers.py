@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from dataclasses import dataclass
 
 
@@ -32,10 +33,19 @@ async def _run_process(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    stdout, stderr = await asyncio.wait_for(
-        process.communicate(),
-        timeout=timeout_seconds,
-    )
+    # Keep the sole reader of both pipes alive through cancellation. Killing
+    # the child alone neither consumes buffered output nor waits for its exit.
+    communication = asyncio.create_task(process.communicate())
+    try:
+        stdout, stderr = await asyncio.wait_for(
+            asyncio.shield(communication), timeout=timeout_seconds
+        )
+    except (TimeoutError, asyncio.CancelledError):
+        if process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.kill()
+        await communication
+        raise
     return ProcessResult(
         process.returncode or 0,
         stdout.decode("utf-8"),
