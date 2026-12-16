@@ -323,6 +323,8 @@ def test_start_master_reaps_when_signaled_after_ownership_is_published(
             signal.raise_signal(signal.SIGTERM)
 
     owner = SignalOnAppend()
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
+    expected_mask = old_mask | {signal.SIGUSR1}
     previous = signal.signal(signal.SIGTERM, _raise_on_signal)
     try:
         with pytest.raises(_HandoffInterruptError):
@@ -336,8 +338,11 @@ def test_start_master_reaps_when_signaled_after_ownership_is_published(
         assert len(owner) == 1
         assert owner[0].process.poll() is not None
         assert not _alive(owner[0].pid)
+        assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == expected_mask
+        assert signal.getsignal(signal.SIGTERM) is _raise_on_signal
     finally:
         signal.signal(signal.SIGTERM, previous)
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
         for master in owner:
             if master.process.poll() is None:
                 master.process.close()

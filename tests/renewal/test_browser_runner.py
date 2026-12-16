@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import signal
+import socket
 import sys
 import textwrap
 import time
@@ -26,6 +27,7 @@ from apps.identity.preferences import (
 from config.display import DENSITIES, THEMES, DisplayValueError, resolve_display
 from config.settings import base as base_settings
 from django.test import override_settings
+from ops.testing import browser_server_controller as controller
 from ops.testing import ci_database_dispatch as dispatch
 from ops.testing import renewal_runner as runner
 from ops.testing.browser_server_supervisor import SupervisedMaster, start_master
@@ -2425,7 +2427,15 @@ def test_ci_interruption_stops_later_gates_and_exits_130(
     for name in runner.CI_GATES[1:]:
         monkeypatch.setattr(runner, f"_gate_{name.replace('-', '_')}", gate(name))
     artifact_root = _private(tmp_path / "artifacts")
-    assert runner.main(["ci", "--artifact-root", str(artifact_root)]) == 130
+    signals = (signal.SIGINT, signal.SIGTERM)
+    handlers = tuple(map(signal.getsignal, signals))
+    try:
+        assert runner.main(["ci", "--artifact-root", str(artifact_root)]) == 130
+        assert tuple(map(signal.getsignal, signals)) == handlers
+    finally:
+        for signum, handler in zip(signals, handlers, strict=True):
+            if handler is not None:
+                signal.signal(signum, handler)
     assert calls == ["static"]
     report = json.loads((artifact_root / "ci-report.json").read_text())
     assert report["ok"] is False
@@ -2447,6 +2457,75 @@ def test_gate_browser_propagates_interruption(
     monkeypatch.setattr(runner, "_run_browser_suite", interrupted_suite)
     with pytest.raises(runner.RenewalInterruptError):
         runner._gate_browser(REPOSITORY, tmp_path, tmp_path / "run")
+
+
+def test_renewal_readiness_timeout_reaps_master_and_releases_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = SimpleNamespace(
+        app_dsn="postgresql://clinic_app:pw@127.0.0.1:55432/clinic",
+        owner_dsn="postgresql://clinic_owner:pw@127.0.0.1:55432/clinic",
+        lock_dsn="postgresql://clinic_lock:pw@127.0.0.1:55432/clinic",
+    )
+    monkeypatch.setattr(runner, "_resolve_browser", lambda _: "/synthetic-browser")
+    monkeypatch.setattr(runner, "_capture_source", lambda *_: ({}, "digest"))
+    monkeypatch.setattr(
+        runner, "_synthetic_secret_store", lambda _: contextlib.nullcontext({})
+    )
+    monkeypatch.setattr(
+        runner, "_provision_database", lambda *_: contextlib.nullcontext(database)
+    )
+    monkeypatch.setattr(runner, "_migrate", lambda *_, **__: None)
+    monkeypatch.setattr(runner, "_seed", lambda *_, **__: {})
+    monkeypatch.setattr(runner, "_require_app_role", lambda _: None)
+    monkeypatch.setattr(controller, "READY_TIMEOUT_SECONDS", 0)
+
+    def unexpected_dispatch(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("renewal tried to dispatch a suite after readiness expired")
+
+    monkeypatch.setattr(runner, "browser_endpoint", unexpected_dispatch)
+    with contextlib.ExitStack() as rescue:
+        read_fd, write_fd = os.pipe()
+        rescue.callback(os.close, write_fd)
+        rescue.callback(os.close, read_fd)
+        children: list[SupervisedMaster] = []
+        ports: list[int] = []
+
+        def spawn(
+            _argv: list[str],
+            environment: dict[str, str],
+            log: Path,
+            *,
+            owner: list[SupervisedMaster],
+            pass_fds: tuple[int, ...],
+        ) -> SupervisedMaster:
+            (fd,) = pass_fds
+            with socket.fromfd(fd, socket.AF_INET, socket.SOCK_STREAM) as listener:
+                assert listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+                ports.append(int(listener.getsockname()[1]))
+            master = start_master(
+                ["/usr/bin/cat", f"/proc/self/fd/{read_fd}"],
+                environment,
+                log,
+                owner=owner,
+                pass_fds=(fd, read_fd),
+            )
+            rescue.callback(master.process.close)
+            children.append(master)
+            return master
+
+        monkeypatch.setattr(runner, "start_master", spawn)
+        with pytest.raises(
+            controller.BrowserServerError, match="readiness never reached"
+        ):
+            runner._run_browser_suite(
+                REPOSITORY, "smoke", _private(tmp_path / "artifacts"), tmp_path, None
+            )
+        (master,) = children
+        (port,) = ports
+        assert master.process.returncode is not None, "renewal did not reap its master"
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind((controller.HOST, port))
 
 
 def test_stale_or_missing_record_is_rejected(tmp_path: Path) -> None:
