@@ -41,6 +41,8 @@ jobs:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
       - name: Verify Python pidfd support
         run: uv run --locked python -m ops.testing.pidfd_preflight
+      - name: Prepare locked dependency bytecode
+        run: uv sync --locked --all-groups --compile-bytecode
       # Ubuntu limits unprivileged user namespaces with AppArmor, and the
       # rehearsal's sandbox launcher needs one. This runner is single-use.
       - name: Bind job-owned authority and TLS identity
@@ -225,6 +227,8 @@ jobs:
           CLINIC_EVIDENCE_ROOT: ${{ github.workspace }}/evidence
       - name: Verify Python pidfd support
         run: uv run --locked python -m ops.testing.pidfd_preflight
+      - name: Prepare locked dependency bytecode
+        run: uv sync --locked --all-groups --compile-bytecode
       - name: Bind task-owned evidence root
         run: ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"
       - name: Install PDF inspection prerequisites

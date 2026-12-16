@@ -37,6 +37,10 @@ _TEST_SCOPE_SETUP: Final = (
     "unset DBUS_SESSION_BUS_ADDRESS",
 )
 _PREFLIGHT: Final = "uv run --locked python -m ops.testing.pidfd_preflight"
+_BYTECODE_STEP: Final[dict[str, object]] = {
+    "name": "Prepare locked dependency bytecode",
+    "run": "uv sync --locked --all-groups --compile-bytecode",
+}
 _LINK = 'ln -sfnT "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.omo"'
 _NATIVE_PREPARATION: Final = {
     "Bind job-owned authority and TLS identity": {
@@ -108,6 +112,19 @@ def _pg_dump_failures(job: str, steps: list[dict[str, object]]) -> list[str]:
     return []
 
 
+def _bytecode_failures(job: str, steps: list[dict[str, object]]) -> list[str]:
+    if job not in {"test", "renewal-browser"}:
+        if _BYTECODE_STEP in steps:
+            return [f"workflow {job}: unexpected bytecode step"]
+        return []
+    if steps.count(_BYTECODE_STEP) == 1:
+        index = steps.index(_BYTECODE_STEP)
+        runs = [step.get("run") for step in steps]
+        if runs.count(_PREFLIGHT) == 1 and runs.index(_PREFLIGHT) + 1 == index:
+            return []
+    return [f"workflow {job}: expected locked bytecode setup after preflight"]
+
+
 def _commands(job: str, step: dict[str, object], run: str) -> list[str] | None:
     # YAML scalar style is already resolved; fold shell continuations once.
     folded = run.replace("\\\n", " ")
@@ -129,11 +146,12 @@ def workflow_dispatches(
     """Reject unknown or additional interpreter selections and missing drivers."""
     sites: list[DriverSite] = []
     failures = _pg_dump_failures(job, steps)
+    failures.extend(_bytecode_failures(job, steps))
     for step in steps:
         run = step.get("run")
         if not isinstance(run, str):
             continue
-        if run in {SNAPSHOT, _PREFLIGHT, _PG_DUMP_SETUP}:
+        if run in {SNAPSHOT, _PREFLIGHT, _PG_DUMP_SETUP} or step == _BYTECODE_STEP:
             continue
         commands = _commands(job, step, run)
         if commands is None:
