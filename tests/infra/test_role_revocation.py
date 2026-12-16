@@ -17,7 +17,11 @@ from django.utils import timezone
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from database_urls import database_url_for_name
-from infra.management_command_support import generated_password, run_management_command
+from infra.management_command_support import (
+    PromptToken,
+    generated_password,
+    run_management_command,
+)
 from otp_test_support import (
     create_totp_device,
     current_user_guc,
@@ -125,17 +129,6 @@ def test_revoke_staff_role_refuses_to_remove_the_final_active_owner() -> None:
     assert refreshed.last_t >= setup.token_counter
 
 
-def _current_token(device_id: int, owner_id: UUID) -> tuple[str, int, str]:
-    with runtime_role(), current_user_guc(owner_id):
-        device = TOTPDevice.objects.get(pk=device_id)
-    generator = totp_generator(device)
-    return (
-        f"{generator.token():0{device.digits}d}",
-        generator.t(),
-        device.persistent_id,
-    )
-
-
 def test_physician_revocation_blocks_active_work_and_preserves_retired_history() -> (
     None
 ):
@@ -169,14 +162,10 @@ def test_physician_revocation_blocks_active_work_and_preserves_retired_history()
         )
     first_device = get_totp_device(setup.owner_id, confirmed=True)
     second_device = create_totp_device(setup.owner_id, confirmed=True)
-    first_token, first_counter, first_persistent_id = _current_token(
-        first_device.pk,
-        setup.owner_id,
-    )
-    second_token, second_counter, second_persistent_id = _current_token(
-        second_device.pk,
-        setup.owner_id,
-    )
+    first_token = PromptToken(first_device)
+    second_token = PromptToken(second_device)
+    first_persistent_id = first_device.persistent_id
+    second_persistent_id = second_device.persistent_id
     database_url = database_url_for_name(
         os.environ["MIGRATION_DATABASE_URL"],
         str(connection.settings_dict["NAME"]),
@@ -205,7 +194,7 @@ def test_physician_revocation_blocks_active_work_and_preserves_retired_history()
     )
 
     assert blocked.exit_code != 0
-    assert first_token not in blocked.output
+    assert first_token.value not in blocked.output
     assert first_persistent_id not in blocked.output
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute(
@@ -226,7 +215,7 @@ def test_physician_revocation_blocks_active_work_and_preserves_retired_history()
     )
 
     assert revoked.exit_code == 0, revoked.output
-    assert second_token not in revoked.output
+    assert second_token.value not in revoked.output
     assert second_persistent_id not in revoked.output
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute(
@@ -251,5 +240,5 @@ def test_physician_revocation_blocks_active_work_and_preserves_retired_history()
     with runtime_role(), current_user_guc(setup.owner_id):
         stored_first = TOTPDevice.objects.get(pk=first_device.pk)
         stored_second = TOTPDevice.objects.get(pk=second_device.pk)
-    assert stored_first.last_t >= first_counter
-    assert stored_second.last_t >= second_counter
+    assert stored_first.last_t == first_token.counter
+    assert stored_second.last_t == second_token.counter

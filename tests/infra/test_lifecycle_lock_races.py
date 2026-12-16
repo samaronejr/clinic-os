@@ -132,7 +132,7 @@ def _command_url(database_url: str, target_id: UUID) -> str:
 def _gate_waiters(
     observer: psycopg.Connection[tuple[object, ...]],
     holder: int,
-    labels: tuple[str, str],
+    labels: tuple[str, ...],
 ) -> set[tuple[str, int]]:
     rows = observer.execute(
         "SELECT a.application_name, a.pid FROM pg_catalog.pg_locks AS held "

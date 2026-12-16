@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import logging
 import os
 import pty
 import secrets
@@ -9,16 +10,21 @@ import signal
 import sys
 import time
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import psycopg
 
+from otp_test_support import totp_generator
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from uuid import UUID
 
+    from django_otp.plugins.otp_totp.models import TOTPDevice
+
+LOGGER = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 COMMAND_TIMEOUT_SECONDS = 20.0
 type PromptResponse = tuple[str, str | Callable[[], str]]
@@ -38,30 +44,39 @@ def generated_password() -> str:
     return f"Clinic!{secrets.token_urlsafe(24)}Aa7"
 
 
-def wait_for_totp_commit(
+@dataclass(slots=True)
+class PromptToken:
+    """Sample the verifier clock at the prompt, not before process startup."""
+
+    device: TOTPDevice = field(repr=False)
+    value: str = field(init=False, repr=False)
+    counter: int = field(init=False)
+
+    def __call__(self) -> str:
+        generator = totp_generator(self.device)
+        self.value = f"{generator.token():0{self.device.digits}d}"
+        self.counter = generator.t()
+        return self.value
+
+
+def assert_totp_committed(
     database_url: str,
     owner_id: UUID,
     device_id: int,
     counter: int,
 ) -> None:
-    """Wait boundedly until a management TOTP decision commits."""
-    deadline = time.monotonic() + 10
-    while True:
-        with psycopg.connect(database_url) as observer:
-            observer.execute("SET LOCAL ROLE clinic_app")
-            observer.execute(
-                "SELECT pg_catalog.set_config('app.current_user_id', %s, true)",
-                [str(owner_id)],
-            )
-            row = observer.execute(
-                "SELECT last_t FROM clinic_app.otp_totp_totpdevice WHERE id = %s",
-                [device_id],
-            ).fetchone()
-        if row is not None and row[0] >= counter:
-            return
-        if time.monotonic() >= deadline:
-            message = "management token decision did not commit"
-            raise AssertionError(message)
+    """The password prompt must follow a separately visible token decision."""
+    with psycopg.connect(database_url) as observer:
+        observer.execute("SET LOCAL ROLE clinic_app")
+        observer.execute(
+            "SELECT pg_catalog.set_config('app.current_user_id', %s, true)",
+            [str(owner_id)],
+        )
+        row = observer.execute(
+            "SELECT last_t FROM clinic_app.otp_totp_totpdevice WHERE id = %s",
+            [device_id],
+        ).fetchone()
+    assert row == (counter,), "management token decision did not commit"
 
 
 def _read_pty(
@@ -72,11 +87,13 @@ def _read_pty(
     timeout_seconds: float,
 ) -> bytearray:
     output = bytearray()
-    deadline = time.monotonic() + timeout_seconds
+    started = time.monotonic()
+    deadline = started + timeout_seconds
+    prompts = 0
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            message = "management command timed out"
+            message = f"management command timed out after {prompts} prompts"
             raise AssertionError(message)
         ready = selector.select(remaining)
         if any(key.fd == cancellation_fd for key, _ in ready):
@@ -93,6 +110,8 @@ def _read_pty(
             break
         output.extend(chunk)
         if pending and pending[0][0].encode() in output:
+            prompts += 1
+            LOGGER.info("PTY prompt %d at %.3fs", prompts, time.monotonic() - started)
             _, response = pending.pop(0)
             if callable(response):
                 response = response()
@@ -100,14 +119,15 @@ def _read_pty(
     return output
 
 
-def _wait_for_child(pid: int, cancellation_fd: int) -> None:
+def _wait_for_child(pid: int, cancellation_fd: int | None, remaining: float) -> None:
     """A child that closes its PTY early must remain cancellable until it exits."""
     child_fd = os.pidfd_open(pid)
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(child_fd, selectors.EVENT_READ)
-            selector.register(cancellation_fd, selectors.EVENT_READ)
-            ready = selector.select(COMMAND_TIMEOUT_SECONDS)
+            if cancellation_fd is not None:
+                selector.register(cancellation_fd, selectors.EVENT_READ)
+            ready = selector.select(remaining)
             if any(key.fd == cancellation_fd for key, _ in ready):
                 raise CommandCancelledError
             if not ready:
@@ -125,6 +145,7 @@ def run_management_command(
     cancellation_fd: int | None = None,
     timeout_seconds: float = COMMAND_TIMEOUT_SECONDS,
 ) -> CommandResult:
+    started = time.monotonic()
     pid, master_fd = pty.fork()
     if pid == 0:
         environment = os.environ.copy()
@@ -147,10 +168,12 @@ def run_management_command(
             list(hidden_responses),
             timeout_seconds,
         )
-        if cancellation_fd is not None:
-            _wait_for_child(pid, cancellation_fd)
+        _wait_for_child(
+            pid, cancellation_fd, started + timeout_seconds - time.monotonic()
+        )
         _, status = os.waitpid(pid, 0)
         reaped = True
+        LOGGER.info("PTY exit at %.3fs", time.monotonic() - started)
     finally:
         selector.close()
         with suppress(OSError):
