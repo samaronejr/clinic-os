@@ -597,6 +597,30 @@ def test_hosted_migrations_require_an_unconditional_pg_dump_setup(job: str) -> N
         assert workflow_dispatches(job, mutation)[1]
 
 
+@pytest.mark.parametrize("job", ["test", "renewal-browser"])
+def test_locked_bytecode_preparation_is_exact_and_unconditional(job: str) -> None:
+    jobs = yaml.safe_load(SOURCE)["jobs"]
+    steps = jobs[job]["steps"]
+    command = "uv sync --locked --all-groups --compile-bytecode"
+    prep: dict[str, object] = {
+        "name": "Prepare locked dependency bytecode",
+        "run": command,
+    }
+    index = steps.index(prep)
+    before, after = steps[:index], steps[index + 1 :]
+    assert not workflow_dispatches(job, steps)[1]
+    for mutation in (
+        [*before, *after],
+        [*before, *after, prep],
+        [*before, prep, prep, *after],
+        [*before, {**prep, "if": "false"}, *after],
+        [*before, {**prep, "continue-on-error": True}, *after],
+        [*before, {**prep, "run": command.replace("--locked ", "")}, *after],
+    ):
+        assert workflow_dispatches(job, mutation)[1]
+    assert workflow_dispatches("contracts", [*jobs["contracts"]["steps"], prep])[1]
+
+
 def test_python_shards_refuse_to_dispatch_without_their_delegated_scope() -> None:
     steps = yaml.safe_load(SOURCE)["jobs"]["test"]["steps"]
     index = next(

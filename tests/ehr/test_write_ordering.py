@@ -314,7 +314,9 @@ def late_revocation(graph: RbacGraph) -> LateRevocation:
                 UserClinicRole.Role.PHYSICIAN,
             ),
             database_url=database_url,
-            hidden_responses=(("Authentication code: ", wall_clock_code(device)),),
+            hidden_responses=(
+                ("Authentication code: ", lambda: wall_clock_code(device)),
+            ),
         ).exit_code
 
     return LateRevocation(

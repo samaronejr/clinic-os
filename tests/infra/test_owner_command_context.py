@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import os
 import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import psycopg
@@ -14,13 +18,20 @@ from django.contrib.auth.hashers import make_password
 from django.db import connection, transaction
 
 from database_urls import database_url_for_name
+from infra import test_lifecycle_lock_races as race
 from infra.management_command_support import (
+    COMMAND_TIMEOUT_SECONDS,
     CommandResult,
+    PromptResponse,
+    PromptToken,
+    assert_totp_committed,
     generated_password,
     run_management_command,
-    wait_for_totp_commit,
 )
-from otp_test_support import create_totp_device, get_totp_device, totp_generator
+from otp_test_support import create_totp_device, get_totp_device
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -65,8 +76,7 @@ def test_valid_token_commits_before_a_later_domain_failure() -> None:
             role=UserClinicRole.Role.OWNER,
         )
     device = create_totp_device(owner_id, confirmed=True)
-    generator = totp_generator(device)
-    token = f"{generator.token():0{device.digits}d}"
+    token = PromptToken(device)
     password = generated_password()
     target_id = uuid4()
     database_url = database_url_for_name(
@@ -100,7 +110,7 @@ def test_valid_token_commits_before_a_later_domain_failure() -> None:
     )
 
     assert result.exit_code != 0
-    assert token not in result.output
+    assert token.value not in result.output
     assert password not in result.output
     assert not User.objects.filter(pk=target_id).exists()
     with connection.cursor() as cursor:
@@ -110,7 +120,45 @@ def test_valid_token_commits_before_a_later_domain_failure() -> None:
         )
         assert cursor.fetchone() == (0,)
     refreshed = get_totp_device(owner_id, confirmed=True)
-    assert refreshed.last_t >= generator.t()
+    assert refreshed.last_t == token.counter
+
+
+@contextmanager
+def _command_at_lock(
+    arguments: tuple[str, ...],
+    database_url: str,
+    responses: tuple[PromptResponse, ...],
+    ready: threading.Event,
+    gate: tuple[int, str],
+) -> Iterator[Future[CommandResult]]:
+    holder, label = gate
+    cancel_read, cancel_write = os.pipe()
+    # On every exit wake the PTY selector, join the worker, then retire its fd.
+    with (
+        os.fdopen(cancel_read, "rb"),
+        ThreadPoolExecutor(max_workers=1) as pool,
+        os.fdopen(cancel_write, "wb"),
+    ):
+        worker = pool.submit(
+            run_management_command,
+            arguments,
+            database_url=database_url,
+            hidden_responses=responses,
+            cancellation_fd=cancel_read,
+        )
+        worker.add_done_callback(lambda _: ready.set())
+        assert ready.wait(COMMAND_TIMEOUT_SECONDS), "no password prompt"
+        if worker.done():
+            worker.result()
+            pytest.fail("command exited before the password response")
+        deadline = time.monotonic() + 10
+        with psycopg.connect(database_url, autocommit=True) as observer:
+            while not race._gate_waiters(observer, holder, (label,)):
+                if worker.done():
+                    worker.result()
+                    pytest.fail("command exited before the clinic lock")
+                assert time.monotonic() < deadline, "no clinic lock waiter"
+        yield worker
 
 
 def test_post_lock_reauthorization_rejects_an_owner_revoked_after_totp() -> None:
@@ -158,8 +206,7 @@ def test_post_lock_reauthorization_rejects_an_owner_revoked_after_totp() -> None
             role=UserClinicRole.Role.OWNER,
         )
     device = create_totp_device(operator_id, confirmed=True)
-    generator = totp_generator(device)
-    token = f"{generator.token():0{device.digits}d}"
+    token = PromptToken(device)
     password = generated_password()
     target_id = uuid4()
     database_url = database_url_for_name(
@@ -183,19 +230,12 @@ def test_post_lock_reauthorization_rejects_an_owner_revoked_after_totp() -> None
         "--role",
         UserClinicRole.Role.RECEPTIONIST,
     )
-    results: list[CommandResult] = []
+    ready = threading.Event()
 
-    def invoke() -> None:
-        results.append(
-            run_management_command(
-                arguments,
-                database_url=database_url,
-                hidden_responses=(
-                    ("Authentication code: ", token),
-                    ("Password: ", password),
-                ),
-            )
-        )
+    def respond_to_password() -> str:
+        assert_totp_committed(database_url, operator_id, device.pk, token.counter)
+        ready.set()
+        return password
 
     with psycopg.connect(database_url) as lock_connection:
         lock_connection.execute(
@@ -203,30 +243,33 @@ def test_post_lock_reauthorization_rejects_an_owner_revoked_after_totp() -> None
             "pg_catalog.hashtextextended(%s, 0))",
             [clinic_lock_key(clinic_id)],
         )
-        worker = threading.Thread(target=invoke)
-        worker.start()
-        wait_for_totp_commit(database_url, operator_id, device.pk, generator.t())
-        with psycopg.connect(database_url) as revoker:
-            revoker.execute(
-                "SELECT pg_catalog.set_config('app.current_tenant', %s, true)",
-                [str(organization_id)],
-            )
-            revoker.execute(
-                "UPDATE clinic_app.identity_userclinicrole "
-                "SET revoked_at = statement_timestamp() WHERE id = %s",
-                [operator_role.pk],
-            )
-        lock_connection.commit()
-    worker.join(timeout=10)
+        with _command_at_lock(
+            arguments,
+            race._command_url(database_url, target_id),
+            (("Authentication code: ", token), ("Password: ", respond_to_password)),
+            ready,
+            (lock_connection.info.backend_pid, race._command_label(target_id)),
+        ) as worker:
+            with psycopg.connect(database_url) as revoker:
+                revoker.execute(
+                    "SELECT pg_catalog.set_config('app.current_tenant', %s, true)",
+                    [str(organization_id)],
+                )
+                changed = revoker.execute(
+                    "UPDATE clinic_app.identity_userclinicrole "
+                    "SET revoked_at = statement_timestamp() WHERE id = %s",
+                    [operator_role.pk],
+                )
+                assert changed.rowcount == 1
+            lock_connection.commit()
+            result = worker.result(timeout=10)
 
-    assert not worker.is_alive()
-    assert len(results) == 1
-    assert results[0].exit_code != 0
-    assert token not in results[0].output
-    assert password not in results[0].output
+    assert result.exit_code != 0
+    assert token.value not in result.output
+    assert password not in result.output
     assert not User.objects.filter(pk=target_id).exists()
     refreshed = get_totp_device(operator_id, confirmed=True)
-    assert refreshed.last_t >= generator.t()
+    assert refreshed.last_t == token.counter
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT count(*) FROM clinic_app.audit_event WHERE organization_id = %s",
