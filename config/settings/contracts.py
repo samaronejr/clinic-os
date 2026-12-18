@@ -137,6 +137,30 @@ def resolve_synthetic_faults(
     return faults
 
 
+def resolve_trusted_proxy_networks(environment: Mapping[str, str]) -> tuple[str, ...]:
+    """Return the reverse-proxy networks whose ``X-Real-IP`` names the client.
+
+    ``CLINIC_TRUSTED_PROXY_NETWORKS`` lists comma-separated CIDRs of the
+    proxy hops that overwrite ``X-Real-IP`` with the peer they accepted
+    (``ops/container/realtime-nginx.conf``). Empty trusts no proxy, so the
+    direct peer stays the client identity. A malformed entry fails closed at
+    startup instead of silently trusting nothing or everything.
+    """
+    resolver = environ.Env()
+    resolver.ENVIRON = environment
+    raw: str = resolver.str("CLINIC_TRUSTED_PROXY_NETWORKS", default="").strip()
+    if not raw:
+        return ()
+    networks: list[str] = []
+    for entry in raw.split(","):
+        try:
+            networks.append(str(ipaddress.ip_network(entry.strip(), strict=False)))
+        except ValueError:
+            message = "CLINIC_TRUSTED_PROXY_NETWORKS must list CIDR networks"
+            raise ImproperlyConfigured(message) from None
+    return tuple(networks)
+
+
 def resolve_website_contact_email(environment: Mapping[str, str]) -> str:
     """Return the website's public contact address, or "" when unpublished.
 
