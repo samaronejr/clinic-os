@@ -68,7 +68,8 @@ services:
       CLINIC_SECRET_BACKEND: synthetic-file
       CLINIC_SECRET_DIR: /run/clinic-secrets
       # web publishes no port; only the edge on this network reaches it.
-      CLINIC_TRUSTED_PROXY_NETWORKS: ${CLINIC_TRUSTED_PROXY_NETWORKS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      # Set empty (not unset) to trust no proxy.
+      CLINIC_TRUSTED_PROXY_NETWORKS: ${CLINIC_TRUSTED_PROXY_NETWORKS-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
     volumes:
       - ${CLINIC_LOCAL_SECRET_DIR:-./.omo/local-secrets}:/run/clinic-secrets:ro
     depends_on: [pgbouncer, redis]
