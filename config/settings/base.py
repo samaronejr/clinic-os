@@ -11,6 +11,7 @@ from .contracts import (
     resolve_attachment_root,
     resolve_csp_report_only,
     resolve_synthetic_faults,
+    resolve_trusted_proxy_networks,
     resolve_website_contact_email,
     validate_secret_store_env,
 )
@@ -54,6 +55,11 @@ CLINIC_SYNTHETIC_FAULTS: dict[str, str] = resolve_synthetic_faults(
 # Public contact address for the website's contact page (todo 70); empty means
 # the page says no address is published yet.
 CLINIC_WEBSITE_CONTACT_EMAIL: str = resolve_website_contact_email(os.environ)
+# Reverse-proxy hops trusted to name the client in X-Real-IP (empty: the
+# direct peer is the client); apps.core.client_address reads it.
+CLINIC_TRUSTED_PROXY_NETWORKS: tuple[str, ...] = resolve_trusted_proxy_networks(
+    os.environ
+)
 # Managed-secret boundary for key material; no default, no plaintext fallback.
 CLINIC_SECRET_BACKEND: str | None
 CLINIC_SECRET_DIR: str | None

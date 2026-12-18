@@ -30,6 +30,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
+from apps.core.client_address import client_address
 from apps.core.patient_context import bind_encounter_context
 from apps.ehr.longitudinal_models import MedicationStatement
 from apps.ehr.services import ClinicalAccessDeniedError, ClinicalConflictError
@@ -1359,9 +1360,7 @@ def verify_document_view(request: HttpRequest, handle: str) -> HttpResponseBase:
     time — never patient or clinical content, and never document bytes.
     """
     try:
-        result = verify_handle(
-            handle=handle, remote_addr=request.META.get("REMOTE_ADDR")
-        )
+        result = verify_handle(handle=handle, remote_addr=client_address(request))
     except VerificationLimitedError:
         response = render(
             request,

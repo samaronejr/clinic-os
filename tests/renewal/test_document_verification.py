@@ -76,7 +76,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from django.http import HttpRequest
+    from django.http import HttpRequest, HttpResponseBase
     from pytest_django.fixtures import SettingsWrapper
 
     from conftest import RbacGraph
@@ -302,6 +302,51 @@ def test_anonymous_lookup_is_rate_limited_per_probe(signed: SignedSetup) -> None
     with owner_scope(signed.graph.organization_a):
         # FORCE RLS without an owner policy hides every probe row.
         assert not VerificationProbe.objects.exists()
+
+
+def _exhaust_and_probe(
+    exhaust: tuple[str, str], other: tuple[str, str]
+) -> tuple[int, int]:
+    """Spend one client's allowance over HTTP, then probe with another.
+
+    Each probe is ``(REMOTE_ADDR, X-Real-IP)`` as Django receives it.
+    """
+    path = f"/prescription/verify/{'c' * 43}/"
+    client = Client()
+
+    def probe(peer: tuple[str, str]) -> HttpResponseBase:
+        return client.get(path, REMOTE_ADDR=peer[0], HTTP_X_REAL_IP=peer[1])
+
+    with runtime_role():
+        for _ in range(VERIFY_MAX_LOOKUPS):
+            assert probe(exhaust).status_code == 200
+        limited = probe(exhaust)
+        assert limited.headers["Retry-After"] == "60"
+        return limited.status_code, probe(other).status_code
+
+
+@override_settings(CLINIC_TRUSTED_PROXY_NETWORKS=("10.0.0.0/8",))
+def test_clients_behind_trusted_proxy_keep_separate_allowances(
+    signed: SignedSetup,
+) -> None:
+    # Both requests reach Django from the same edge hop; the proxy-set
+    # X-Real-IP keeps each visitor's 30-lookup allowance separate.
+    exhausted, other = _exhaust_and_probe(
+        ("10.0.0.5", "203.0.113.21"), ("10.0.0.5", "203.0.113.22")
+    )
+    assert exhausted == 429
+    assert other == 200
+
+
+@override_settings(CLINIC_TRUSTED_PROXY_NETWORKS=("10.0.0.0/8",))
+def test_untrusted_peer_cannot_rotate_x_real_ip_to_dodge_the_limit(
+    signed: SignedSetup,
+) -> None:
+    exhausted, rotated = _exhaust_and_probe(
+        ("198.51.100.31", "203.0.113.31"), ("198.51.100.31", "203.0.113.32")
+    )
+    assert exhausted == 429
+    assert rotated == 429
 
 
 def test_qr_handle_never_grants_download_access(signed: SignedSetup) -> None:
