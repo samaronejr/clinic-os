@@ -122,7 +122,7 @@ jobs:
           CLINIC_CI_ARTIFACT: renewal-coverage-py${{ matrix.python-version }}
         run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_pytest_artifacts --python-version "${{ matrix.python-version }}" --artifacts "$RUNNER_TEMP/python-shards" --output "$RUNNER_TEMP/python-combined"
       - name: Publish machine-readable coverage
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: renewal-coverage-py${{ matrix.python-version }}
@@ -249,7 +249,7 @@ jobs:
           CLINIC_CI_ARTIFACT: renewal-browser-${{ strategy.job-index }}
         run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate renewal-browser "$RUNNER_TEMP/renewal" --suites "${{ matrix.shard }}"
       - name: Publish suite evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: renewal-browser-${{ strategy.job-index }}
@@ -296,7 +296,7 @@ jobs:
           CLINIC_CI_ARTIFACT: renewal-worker-integration
         run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate worker-integration "$RUNNER_TEMP/worker-integration" --database-lease "$RUNNER_TEMP/worker-lease.json"
       - name: Publish broker gate evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: renewal-worker-integration
@@ -345,7 +345,7 @@ jobs:
           CLINIC_CI_ARTIFACT: renewal-migration-upgrade
         run: uv run --locked --all-groups --no-env-file python -m ops.testing.ci_hosted_gate migration-upgrade "$RUNNER_TEMP/migration-upgrade" --database-lease "$RUNNER_TEMP/upgrade-lease.json" --base-sha "$(git merge-base origin/main HEAD)" --uv "$(command -v uv)"
       - name: Publish upgrade evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: renewal-migration-upgrade
