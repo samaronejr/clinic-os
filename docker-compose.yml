@@ -67,9 +67,10 @@ services:
       REALTIME_ENABLED: "true"
       CLINIC_SECRET_BACKEND: synthetic-file
       CLINIC_SECRET_DIR: /run/clinic-secrets
-      # web publishes no port; only the edge on this network reaches it.
+      # Only the static nginx hop, never the shared application network.
       # Set empty (not unset) to trust no proxy.
-      CLINIC_TRUSTED_PROXY_NETWORKS: ${CLINIC_TRUSTED_PROXY_NETWORKS-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      CLINIC_TRUSTED_PROXY_NETWORKS: ${CLINIC_TRUSTED_PROXY_NETWORKS-172.30.254.6/32}
+    networks: [default, ingress]
     volumes:
       - ${CLINIC_LOCAL_SECRET_DIR:-./.omo/local-secrets}:/run/clinic-secrets:ro
     depends_on: [pgbouncer, redis]
@@ -83,6 +84,8 @@ services:
       <<: *local-runtime
       DJANGO_SETTINGS_MODULE: config.settings.realtime
       CLINIC_REALTIME_MODE: local
+      CLINIC_TRUSTED_PROXY_NETWORKS: ""
+    networks: [default, ingress]
     volumes:
       - ${CLINIC_LOCAL_SECRET_DIR:-./.omo/local-secrets}:/run/clinic-secrets:ro
     depends_on: [pgbouncer, redis]
@@ -95,6 +98,9 @@ services:
     volumes:
       - ./ops/container/realtime-nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on: [web, realtime]
+    networks:
+      ingress:
+        ipv4_address: 172.30.254.6
 
 volumes:
   clinic_postgres_data:
@@ -103,6 +109,11 @@ volumes:
       clinic.phase1a.claim: ${CLINIC_ISOLATION_CLAIM_ID:-unclaimed}
 
 networks:
+  ingress:
+    ipam:
+      config:
+        - subnet: 172.30.254.0/29
+          ip_range: 172.30.254.0/30
   default:
     labels:
       clinic.phase1a.claim: ${CLINIC_ISOLATION_CLAIM_ID:-unclaimed}

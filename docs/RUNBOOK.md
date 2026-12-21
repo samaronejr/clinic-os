@@ -343,6 +343,21 @@ a signing operation is asked again under the same operation id, which a real
 signing adapter must honour as its idempotency key. The orphaned provider
 operation can never issue: its callback is rejected before scope lookup.
 
+## Public verification rate limit
+
+Direct Gunicorn (including the TLS harness) needs no proxy setting. Leave
+`CLINIC_TRUSTED_PROXY_NETWORKS` unset or empty to use the socket peer.
+Behind an operator-managed proxy, set it on web only to the comma-separated
+CIDRs of the immediate proxies, preferably individual `/32` or `/128` addresses.
+Each must replace `X-Real-IP` with the client address it accepts. This setting
+only selects the anonymous verification allowance, never scheme or authority.
+Missing or invalid headers fall back to the peer and share its allowance.
+
+The synthetic realtime Compose profile reserves `172.30.254.6` for nginx on
+`172.30.254.0/29`. If that subnet overlaps a local network, change the ingress
+subnet, dynamic range, reserved address and web trust value together. An
+explicitly empty setting disables proxy trust even in this profile.
+
 ## Realtime transport
 
 Realtime carries refetch hints, never records, and is off unless
