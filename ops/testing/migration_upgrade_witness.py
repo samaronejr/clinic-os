@@ -626,6 +626,7 @@ def _open_visit(
         issue_invitation,
         redeem_invitation,
     )
+    from apps.scheduling import services as scheduling  # noqa: PLC0415
     from apps.scheduling.appointment_creation import create_appointment  # noqa: PLC0415
     from apps.scheduling.appointment_values import (  # noqa: PLC0415
         AppointmentLocalRange,
@@ -655,6 +656,14 @@ def _open_visit(
         )
         invitation = issue_invitation(clinic_id=clinic, enrollment_id=enrollment)
     with _app_role(), tenant_context(physician, organization):
+        # Lifecycle v2 requires arrival; legacy bases require scheduled.
+        if hasattr(scheduling, "arrive"):
+            scheduling.arrive(
+                clinic_id=clinic,
+                appointment_id=appointment.pk,
+                expected_revision=appointment.revision,
+                command_id=uuid4(),
+            )
         encounter = open_encounter(clinic_id=clinic, appointment_id=appointment.pk)
         session = create_session(clinic_id=clinic, encounter_id=encounter.pk)
     with _app_role():

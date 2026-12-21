@@ -6,6 +6,7 @@ import json
 import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
+from unittest.mock import patch
 from uuid import UUID
 
 import psycopg
@@ -17,17 +18,20 @@ from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
 from ops.testing import migration_upgrade_domains as domains
 from ops.testing import migration_upgrade_stages as stages
+from ops.testing import migration_upgrade_witness as witness
 from ops.testing.migration_upgrade_inbox_seed import write_account_key
-from ops.testing.migration_upgrade_witness import super_dsn
 from psycopg import sql
 
 from infra.upgrade_base_support import upgrade_base_nodes
+from scheduling.appointment_service_support import seed_appointment_setup
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
     from django.db.migrations.operations.base import Operation
+
+    from rbac_fixtures import RbacGraph
 
 Node = tuple[str, str]
 
@@ -59,6 +63,28 @@ def _record(path: Path, base: set[Node], rows: list[dict[str, object]]) -> Path:
         encoding="utf-8",
     )
     return path
+
+
+@pytest.mark.django_db(transaction=True)
+def test_witness_opens_a_second_visit_under_lifecycle_v2(rbac_graph: RbacGraph) -> None:
+    setup = seed_appointment_setup(rbac_graph)
+    probe = {
+        "organization_id": str(setup.organization_id),
+        "owner_id": str(setup.actor_id),
+        "physician_id": str(setup.practitioner_id),
+    }
+    with (
+        patch("apps.teleconsult.services.create_session") as session,
+        patch.object(
+            witness,
+            "_signed_prescription",
+            return_value={"document": "", "signature": ""},
+        ),
+    ):
+        visit = witness._open_visit(probe, setup.clinic_id, setup.enrollment_id)
+    session.assert_called_once_with(
+        clinic_id=setup.clinic_id, encounter_id=UUID(visit["open_encounter_id"])
+    )
 
 
 def test_blank_database_is_refused() -> None:
@@ -319,7 +345,10 @@ def test_replica_replication_role_fails_the_stage() -> None:
     # ordinary trigger): run the posture check on such a session of the test
     # database, inside a transaction that is rolled back.
     target = connection.settings_dict["NAME"]
-    with psycopg.connect(super_dsn(), dbname=target) as raw, raw.cursor() as cursor:
+    with (
+        psycopg.connect(witness.super_dsn(), dbname=target) as raw,
+        raw.cursor() as cursor,
+    ):
         cursor.execute("SET LOCAL session_replication_role = replica")
         with pytest.raises(RuntimeError, match="session_replication_role"):
             stages._require_live_triggers(cursor)  # type: ignore[arg-type]

@@ -17,6 +17,8 @@ from ops.testing import migration_upgrade_ai_verify as upgrade
 from ops.testing import migration_upgrade_leaks as leaks
 from ops.testing import migration_upgrade_rewrite_graph as rewrite_graph
 from ops.testing import migration_upgrade_verdict as publisher
+from ops.testing import migration_upgrade_witness as witness
+from ops.testing.migration_upgrade_ai_intent import compile_ai_intent
 from ops.testing.migration_upgrade_verdict import completed_seeds
 
 
@@ -70,6 +72,29 @@ def _seed_tables(source: str) -> set[str]:
         and isinstance(node.args[0], ast.Constant)
         and isinstance(node.args[0].value, str)
     }
+
+
+def test_retained_ai_note_matches_the_finalized_soap_witness() -> None:
+    rows = compile_ai_intent()
+    template = next(row for row in rows if row.label == "ehr.SpecialtyTemplate")
+    note = next(
+        row.fields
+        for row in rows
+        if row.label == "ehr.ClinicalDocumentVersion"
+        and row.fields.get("state") == "finalized"
+    )
+    content = note["content"]
+    assert isinstance(content, dict)
+    assert note["template_id"] == template.pk
+    assert note["content_sha256"] == witness._digest(content)
+    assert note["content_digest"] == witness._digest(
+        {
+            "v": "ehr-document-v1",
+            "template_id": str(template.pk),
+            "template_version": template.fields["version"],
+            **content,
+        }
+    )
 
 
 def test_real_seed_covers_migration_guard_tables() -> None:
