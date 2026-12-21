@@ -6,13 +6,14 @@ import os
 import re
 import subprocess
 import sys
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 
 import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-_DEFAULT = re.compile(r"\$\{[A-Z0-9_]+:-([^}]*)\}")
+_DEFAULT = re.compile(r"\$\{[A-Z0-9_]+:?-([^}]*)\}")
 
 
 def _services() -> dict[str, dict[str, str]]:
@@ -28,6 +29,18 @@ def _services() -> dict[str, dict[str, str]]:
 
 def test_the_realtime_profile_has_django_services() -> None:
     assert _services()
+
+
+def test_only_the_reserved_edge_is_trusted_by_default() -> None:
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    ingress = compose["networks"]["ingress"]["ipam"]["config"][0]
+    edge = compose["services"]["edge"]["networks"]["ingress"]["ipv4_address"]
+    assert ip_address(edge) in ip_network(ingress["subnet"])
+    assert ip_address(edge) not in ip_network(ingress["ip_range"])
+    key = "CLINIC_TRUSTED_PROXY_NETWORKS"
+    assert _services()["web"][key] == f"{edge}/32"
+    assert _services()["realtime"][key] == ""
+    assert compose["services"]["web"]["environment"][key] == f"${{{key}-{edge}/32}}"
 
 
 @pytest.mark.parametrize("name", sorted(_services()))
