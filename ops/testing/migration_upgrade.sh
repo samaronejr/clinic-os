@@ -821,7 +821,13 @@ rehearse_domains() {
     base_manage shell -c 'import os,runpy; runpy.run_path(os.environ["UPGRADE_SEED_STATE"])["observe_base"]()'
     base_manage shell -c 'import os,runpy; runpy.run_path(os.environ["UPGRADE_ROWS_HELPER"])["capture_base_counts"]()'
     echo "== domains: seed the base fixture and its Phase 1A witness tenant =="
-    UPGRADE_SEED_FILE="$domains_seed" UPGRADE_HELPER_ROOT="$project_root" \
+    # The companion visit runs in this Django process, not the restore child.
+    # Match migration_upgrade_witness.FIXTURE_SWITCHES before settings load.
+    BILLING_SYNTHETIC_PIX=1 BILLING_SYNTHETIC_PIX_SECRET="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" \
+        CELERY_TASK_ALWAYS_EAGER=1 COMMS_SYNTHETIC_CHANNELS=email \
+        PHYSICIAN_SYNTHETIC_REGISTRY=1 PRESCRIPTION_SYNTHETIC_SIGNING=1 \
+        TELECONSULT_SYNTHETIC_PROVIDER=1 \
+        UPGRADE_SEED_FILE="$domains_seed" UPGRADE_HELPER_ROOT="$project_root" \
         UPGRADE_SANDBOX_STDIN=pipe base_manage shell < "$helpers/migration_upgrade_seed.py"
     echo "== domains: install the envelope boundary, then issue the tenant DEK =="
     install_envelope_boundary "$domains_db" "$domains_seed"
