@@ -315,6 +315,26 @@ def _transcription(
     }
 
 
+def _finalized_soap(template_id: UUID) -> dict[str, object]:
+    """Use the loaded EHR's canonical hashes without writing a second row."""
+    from apps.ehr.finalization import content_digest  # noqa: PLC0415
+    from apps.ehr.models import (  # noqa: PLC0415
+        SOAP_FIELD_NAMES,
+        ClinicalDocumentVersion,
+        SpecialtyTemplate,
+    )
+
+    version = ClinicalDocumentVersion(
+        template=SpecialtyTemplate(id=template_id, version=1)
+    )
+    version.set_soap({field: f"Synthetic {field}" for field in SOAP_FIELD_NAMES})
+    return {
+        "content": version.content,
+        "content_digest": content_digest(version),
+        "content_sha256": version.content_sha256,
+    }
+
+
 def _retained(
     fixtures: FixtureRows,
     markers: Mapping[str, object],
@@ -328,8 +348,15 @@ def _retained(
     now = fixtures.now()
     future = now + timedelta(days=30)
     digest = "a" * 64
-    template = fixtures.make(
-        "ehr.SpecialtyTemplate", key="synthetic", version=1, title="Synthetic"
+    # The digest binds the template ID, so the symbolic oracle and the writer
+    # need the same literal identity rather than separately generated UUIDs.
+    template_id = UUID("b8359e76-08d6-47fd-83f3-b072b4849c6a")
+    fixtures.make(
+        "ehr.SpecialtyTemplate",
+        id=template_id,
+        key="synthetic",
+        version=1,
+        title="Synthetic",
     )
     document = fixtures.make(
         "ehr.ClinicalDocument", encounter_id=transcription["encounter"]
@@ -337,19 +364,17 @@ def _retained(
     final = fixtures.make(
         "ehr.ClinicalDocumentVersion",
         document=document,
-        template=template,
+        template_id=template_id,
         author_id=physician,
         version=1,
         state="finalized",
         finalized_at=now,
-        content={"synthetic": True},
-        content_digest=digest,
-        content_sha256=digest,
+        **_finalized_soap(template_id),
     )
     version = fixtures.make(
         "ehr.ClinicalDocumentVersion",
         document=document,
-        template=template,
+        template_id=template_id,
         author_id=physician,
         version=2,
         content={"synthetic": True},
