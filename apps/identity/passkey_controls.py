@@ -33,7 +33,7 @@ def require_authenticator_session(*, session_key: str) -> None:
 
 
 def require_registration_session(*, session_key: str) -> None:
-    """Permit fresh primary enrollment without replacing default privileged TOTP."""
+    """Permit fresh primary enrollment only where no privileged factor exists."""
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT clinic_app.identity_passkey_registration_allowed(%s)",

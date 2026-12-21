@@ -218,8 +218,12 @@ bytes, allowing independent registrations in multiple organizations.
 The four `/auth/passkey/{register,assert}/{begin,finish}/` endpoints are
 CSRF-protected POST ceremonies. Registration requires fresh persisted enrollment
 authority. Recent primary authentication suffices for nonprivileged staff;
-privileged staff still require TOTP until their organization explicitly enables
-passkey substitution. `/account/passkeys/` lists only own current-organization
+privileged staff always need a fresh actual factor (TOTP, or an already
+registered passkey once their organization enables passkey substitution), so a
+privileged account's password-only session cannot enroll the passkey that
+replaces its TOTP (0061). The gate reads current roles only: a passkey enrolled
+while nonprivileged is not retired by a later promotion.
+`/account/passkeys/` lists only own current-organization
 history, with native body-only removal and organization policy POST forms.
 
 Assertion endpoints are narrow sessionless authentication entrypoints, not
