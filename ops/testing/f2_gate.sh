@@ -39,7 +39,7 @@ readonly -a stages=(
   'timeout 300s uv run ruff check .'
   'timeout 300s uv run ruff format --check .'
   'timeout 600s uv run mypy .'
-  'timeout 600s uv run pip-audit --local'
+  'timeout 600s uv run python -m ops.testing.ci_python_workload pip_audit --local'
   'timeout 600s uv run pytest -q tests/infra/test_production_settings.py tests/infra/test_release_settings.py tests/browser/test_browser_settings.py tests/infra/test_database_options.py tests/infra/test_data_mode.py tests/infra/test_product_telemetry.py tests/infra/test_timezone_source.py'
   'timeout 600s uv run pytest -q tests/infra/test_schema_policy.py tests/infra/test_resolver_catalog.py tests/infra/test_readiness.py tests/isolation/test_container_contract.py'
   'timeout 900s uv run pytest -q tests/patients/test_patient_services.py tests/scheduling/test_availability_concurrency.py tests/scheduling/test_appointment_concurrency.py tests/scheduling/test_appointment_transition_concurrency.py tests/infra/test_lifecycle_lock_races.py'
