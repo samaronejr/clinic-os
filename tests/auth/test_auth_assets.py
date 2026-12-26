@@ -23,15 +23,15 @@ def test_linked_stylesheets_are_split_into_reviewable_modules() -> None:
     linked = re.findall(r"static 'css/([^']+)'", base)
     assert linked == [
         "clinic-os.css",
+        "clinic-os-shell.css",
         "clinic-os-auth.css",
         "clinic-os-settings.css",
         "clinic-os-intake.css",
         "clinic-os-scheduling.css",
         "clinic-os-components.css",
     ]
-    # The shell carries tokens (light, dark and compact blocks, design system
-    # v2), primitives and shared components; each domain module and the
-    # component library stay separately reviewable files.
+    # Keep the token and primitive sheet at its existing cap; the navigation
+    # sheet is checked by the same cap as every separately linked module.
     assert _pure_lines(_asset_text("css/clinic-os.css")) <= 1200
     for path in linked[1:-1]:
         assert _pure_lines(_asset_text(f"css/{path}")) <= 600

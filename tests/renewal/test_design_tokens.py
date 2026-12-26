@@ -25,9 +25,7 @@ SHELL_CSS: Final = CSS / "clinic-os.css"
 COMPONENT_CSS: Final = CSS / "clinic-os-components.css"
 RECEPTION_CSS: Final = CSS / "clinic-os-reception.css"
 INBOX_CSS: Final = CSS / "clinic-os-inbox.css"
-INTAKE_CSS: Final = CSS / "clinic-os-intake.css"
 MESSAGES_CSS: Final = CSS / "clinic-os-messages.css"
-SETTINGS_CSS: Final = CSS / "clinic-os-settings.css"
 WEBSITE_CSS: Final = CSS / "clinic-os-website.css"
 AXE: Final = ROOT / "static" / "vendor" / "axe"
 AXE_SHA256: Final = "c24f097bd2f451d4f933e8bc7d8d539f8672a2ebcb5cc9f9f3eec8ca9470a0c1"
@@ -283,32 +281,22 @@ def test_data_viz_hues_stay_distinct_under_color_vision_deficiency(theme: str) -
 
 
 def test_raw_values_live_only_in_the_token_blocks() -> None:
-    css = _strip_comments(SHELL_CSS.read_text(encoding="utf-8"))
-    for selector in BLOCKS.values():
-        css = re.sub(
-            re.escape(selector) + r"\s*\{.*?\n\}", "", css, count=1, flags=re.DOTALL
-        )
-    assert RAW_COLOR.findall(css) == []
-    components = _strip_comments(COMPONENT_CSS.read_text(encoding="utf-8"))
-    assert RAW_COLOR.findall(components) == []
-    assert (
-        RAW_COLOR.findall(_strip_comments(INBOX_CSS.read_text(encoding="utf-8"))) == []
-    )
-    # Message bubbles read the theme's own surface and ink, never a raw color.
+    for path in CSS.glob("*.css"):
+        css = _strip_comments(path.read_text(encoding="utf-8"))
+        if path == SHELL_CSS:
+            for selector in BLOCKS.values():
+                css = re.sub(
+                    re.escape(selector) + r"\s*\{.*?\n\}",
+                    "",
+                    css,
+                    count=1,
+                    flags=re.DOTALL,
+                )
+        assert RAW_COLOR.findall(css) == [], path.name
+
     messages = _strip_comments(MESSAGES_CSS.read_text(encoding="utf-8"))
-    assert RAW_COLOR.findall(messages) == []
     assert "var(--rule" not in messages
     assert "var(--paper" not in messages
-    # The clinic brand banner is on every branded page, so it follows the theme.
-    settings = _strip_comments(SETTINGS_CSS.read_text(encoding="utf-8"))
-    assert RAW_COLOR.findall(settings) == []
-    # Contact statuses read the success token, never a raw fallback color.
-    intake = _strip_comments(INTAKE_CSS.read_text(encoding="utf-8"))
-    assert RAW_COLOR.findall(intake) == []
-    # The website reads the same semantic tokens; the brand board's swatches
-    # reference the brand variables by name, never a raw value.
-    website = _strip_comments(WEBSITE_CSS.read_text(encoding="utf-8"))
-    assert RAW_COLOR.findall(website) == []
 
 
 def test_component_styles_keep_the_flat_ledger_rules() -> None:

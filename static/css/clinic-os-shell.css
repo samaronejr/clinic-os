@@ -1,0 +1,313 @@
+/* Shell navigation. Keep its position after clinic-os.css in base.html. */
+.site-header {
+  margin: 0;
+  padding: 0;
+}
+
+.nav {
+  --color-focus: var(--color-focus-on-dark);
+  min-height: 3.5rem;
+  padding: var(--space-2) var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  background: var(--color-surface-dark);
+  color: var(--color-ink-on-dark-soft);
+}
+
+.nav-brand {
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-1);
+  color: var(--color-ink-on-dark);
+  font-size: var(--text-lede);
+  font-weight: var(--weight-label);
+  letter-spacing: 0.01em;
+  text-decoration: none;
+}
+
+.nav-logo {
+  display: block;
+  width: auto;
+  height: var(--space-6);
+}
+
+.nav-wordmark {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.nav-context {
+  min-width: 0;
+  margin: 0;
+  flex: 1 1 10rem;
+  color: var(--color-ink-on-dark-soft);
+  font-size: var(--text-small);
+  line-height: var(--leading-small);
+}
+
+.nav-context-label {
+  display: block;
+}
+
+.nav-clinic {
+  display: block;
+  color: var(--color-ink-on-dark);
+  font-size: var(--text-body);
+  font-weight: var(--weight-label);
+  line-height: var(--leading-label);
+  overflow-wrap: anywhere;
+}
+
+.nav-switch {
+  position: relative;
+}
+
+.nav-switch-summary {
+  min-height: var(--control-height);
+  padding: var(--space-1) var(--space-2);
+  margin-inline: calc(-1 * var(--space-2));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border-radius: var(--radius-1);
+  cursor: pointer;
+  list-style: none;
+}
+
+.nav-switch-summary::-webkit-details-marker {
+  display: none;
+}
+
+.nav-switch-summary:hover {
+  background: var(--color-surface-dark-hover);
+}
+
+.nav-switch-hint {
+  margin-inline-start: var(--space-1);
+  color: var(--color-ink-on-dark-soft);
+  font-size: var(--text-small);
+  font-weight: 400;
+  text-decoration: underline;
+  text-decoration-thickness: var(--line-1);
+  text-underline-offset: 0.18em;
+}
+
+.nav-switch[open] .nav-switch-hint {
+  text-decoration: none;
+}
+
+.nav-switch-list {
+  min-width: 12rem;
+  margin: 0;
+  padding: var(--space-1) 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  list-style: none;
+}
+
+.nav-switch-list .nav-link {
+  font-weight: 400;
+}
+
+.nav-list {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: var(--space-1);
+  list-style: none;
+}
+
+.nav-account {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+/* The account name is desk context; a phone is personal and keeps only Sair. */
+.nav-user {
+  display: none;
+  color: var(--color-ink-on-dark-soft);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
+.nav-link {
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-1);
+  box-shadow: inset 0 calc(-1 * var(--line-3)) 0 transparent;
+  color: var(--color-ink-on-dark-soft);
+  font-weight: var(--weight-label);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  transition: var(--transition-state);
+}
+
+.nav-link:hover {
+  background: var(--color-surface-dark-hover);
+  color: var(--color-ink-on-dark);
+}
+
+.nav-link[aria-current="page"] {
+  box-shadow: inset 0 calc(-1 * var(--line-3)) 0 var(--color-marker);
+  color: var(--color-ink-on-dark);
+}
+
+.nav-link[aria-disabled="true"] {
+  color: var(--color-ink-on-dark-muted);
+  cursor: not-allowed;
+}
+
+.nav-link[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--color-ink-on-dark-muted);
+}
+
+.nav-progress {
+  display: none;
+  color: var(--color-ink-on-dark-soft);
+  font-size: var(--text-small);
+  font-weight: 400;
+}
+
+.nav-link[aria-busy="true"],
+.nav-link.htmx-request {
+  cursor: progress;
+}
+
+.nav-link[aria-busy="true"] .nav-progress,
+.nav-link.htmx-request .nav-progress {
+  display: inline;
+}
+
+.nav-badge {
+  min-width: 1.5rem;
+  padding: 0 var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--line-1) solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-dark-hover);
+  color: var(--color-ink-on-dark);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-small);
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+.nav-badge--error {
+  background: var(--color-error-tint);
+  color: var(--color-error);
+}
+
+.nav-badge--success {
+  background: var(--color-success-marker);
+  color: var(--color-on-marker);
+}
+
+@media (min-width: 48rem) {
+  .nav {
+    padding-inline: var(--space-5);
+  }
+
+  .nav-context {
+    flex: 0 1 auto;
+  }
+
+  .nav-list {
+    flex: 1 1 auto;
+  }
+
+  .nav-user {
+    display: inline;
+  }
+
+  .nav-switch-list {
+    position: absolute;
+    z-index: 1;
+    inset-inline-start: calc(-1 * var(--space-2));
+    top: 100%;
+    padding: var(--space-2);
+    border: var(--line-1) solid var(--color-surface-dark-hover);
+    border-radius: var(--radius-1);
+    background: var(--color-surface-dark);
+  }
+}
+
+@media (min-width: 80rem) {
+  .nav {
+    padding-inline: var(--space-7);
+  }
+}
+
+@media (forced-colors: active) {
+  .nav-link[aria-current="page"] {
+    text-decoration: underline;
+    text-decoration-thickness: var(--line-2);
+    text-underline-offset: 0.3em;
+  }
+
+  .nav-logo {
+    display: none;
+  }
+
+  .nav-wordmark {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip-path: none;
+  }
+
+  .nav,
+  .nav-switch-list {
+    border-bottom: var(--line-1) solid CanvasText;
+  }
+
+  /* Forced colors repaint the navy band as Canvas. The band's dark-surface
+     inks would otherwise still resolve through -webkit-text-fill-color, so its
+     text takes system colors outright: CanvasText, and LinkText for links,
+     always over Canvas so engines that match the query without forcing
+     backgrounds (WebKit's emulation) never keep navy behind them. */
+  .nav,
+  .nav * {
+    color: CanvasText;
+    background-color: Canvas;
+  }
+
+  .nav a[href],
+  .nav a[href] * {
+    color: LinkText;
+  }
+
+  .nav-link[aria-disabled="true"] {
+    color: GrayText;
+  }
+
+  .nav-badge {
+    border-color: CanvasText;
+  }
+}
