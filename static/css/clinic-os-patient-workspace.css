@@ -1,62 +1,109 @@
 .patient-workspace {
   display: grid;
-  gap: var(--density-stack);
-  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
 }
 
-.patient-workspace-header,
-.patient-workspace-filter,
-.patient-workspace-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: end;
+.patient-workspace > .page-head {
+  margin-block-end: 0;
 }
 
-.patient-workspace-header {
-  align-items: start;
-  justify-content: space-between;
-}
-
-.patient-workspace-tabs {
-  border-block-end: var(--line-1) solid var(--color-line);
-  gap: var(--space-2);
-}
-
-.patient-workspace-tabs form {
-  margin: 0;
-}
-
-.patient-workspace-key {
-  font-size: var(--text-small);
-  font-weight: 400;
-  white-space: nowrap;
+/* It fills the row up to the tools, however long the row is. */
+.patient-workspace > .page-head > .page-head-status {
+  max-width: none;
 }
 
 /* Section tabs (DESIGN.md Tabs): quiet Label-weight items; the current tab
    is navy ink over the 3px Trust Teal bottom rule in both themes, never a
    fill, so it cannot read like a hovered or disabled control. */
-.patient-workspace-tabs .button {
-  border-width: 0 0 var(--line-3);
+.patient-workspace-tabs {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  border-block-end: var(--line-1) solid var(--color-line);
+}
+
+.patient-workspace-tabs form {
+  margin: 0;
+  display: flex;
+}
+
+.patient-workspace-tabs .button,
+.patient-workspace-more > summary {
+  position: relative;
+  border: 0 solid transparent;
+  border-block-end-width: var(--line-3);
   border-radius: var(--radius-1) var(--radius-1) 0 0;
 }
 
-.patient-workspace-tabs [aria-current="page"] {
-  border-bottom-color: var(--color-primary);
+.patient-workspace-tabs [aria-current] {
+  border-block-end-color: var(--color-primary);
   color: var(--color-ink);
 }
 
-@media (forced-colors: active) {
-  .patient-workspace-tabs [aria-current="page"] {
-    text-decoration: underline;
-    text-decoration-thickness: var(--line-2);
-  }
+/* The caps stand on the upper edge of their tab: they come and go with the
+   focus, and no tab moves away from the pointer. */
+.patient-workspace-key {
+  position: absolute;
+  inset-block-end: calc(100% - var(--space-1));
+  inset-inline-end: 0;
+  display: none;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
 }
 
-.patient-workspace-section {
-  min-inline-size: 0;
-  padding-block: var(--space-4);
+.patient-workspace-tabs:focus-within .patient-workspace-key {
+  display: block;
+}
+
+/* "Mais" ends the row. What it opens takes a row of its own under all the tabs:
+   as wide as the tab row, and pulled back to where that row starts. */
+.patient-workspace-more {
+  flex: 1 0 auto;
+}
+
+.patient-workspace-more > summary {
+  padding-inline: var(--space-3);
+  line-height: var(--leading-label);
+}
+
+.patient-workspace-more-tabs {
+  inline-size: 100cqi;
+  margin-block-start: var(--space-2);
+  margin-inline-start: calc(100% - 100cqi);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* The section select is the phone form of the tabs (IA: tab select). */
+.patient-workspace-select {
+  display: none;
+}
+
+.patient-workspace-section + .patient-workspace-section {
+  padding-block-start: var(--space-5);
   border-block-start: var(--line-1) solid var(--color-line);
+}
+
+.patient-workspace .help-text,
+.patient-workspace-count {
+  color: var(--color-ink-soft);
+  font-size: var(--text-small);
+}
+
+.patient-workspace-count {
+  margin-block: var(--space-4) var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+
+.patient-workspace-count p {
+  margin: 0;
 }
 
 .patient-workspace-fields {
@@ -73,17 +120,104 @@
   margin-block-start: var(--space-4);
 }
 
+.patient-workspace-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: end;
+}
+
 .patient-workspace-filter .field {
   flex: 1 1 12rem;
   min-inline-size: 0;
+  max-inline-size: 25rem;
   margin: 0;
 }
 
-.patient-workspace-row,
-.patient-workspace-timeline li {
-  padding-block: var(--space-5);
-  border-block-end: var(--line-1) solid var(--color-line);
-  overflow-wrap: anywhere;
+/* ------------------------------------------------------------------ */
+/* Vitals: the latest reading, the trend, then every record            */
+/* ------------------------------------------------------------------ */
+
+.patient-workspace-vitals {
+  container: record / inline-size;
+}
+
+.patient-workspace-trend,
+.patient-workspace-trend-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-content: start;
+}
+
+.patient-workspace-trend {
+  margin-block-end: var(--space-5);
+}
+
+/* The button takes the next line before the longest measurement is cut. */
+.patient-workspace-trend .field {
+  flex-basis: max-content;
+}
+
+/* The newest value leads: its number, its time in the same ink, its own source below.
+   Two lead side by side only when they were measured at the same moment. */
+.patient-workspace-newest,
+.patient-workspace-older {
+  margin: 0;
+}
+
+.patient-workspace-newest {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+:is(.patient-workspace-newest, .patient-workspace-older) dt {
+  color: var(--color-ink-soft);
+  font-size: var(--text-small);
+}
+
+:is(.patient-workspace-newest, .patient-workspace-older) dd {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-meta);
+}
+
+.patient-workspace-newest :is(strong, time),
+.patient-workspace-older dt > span {
+  display: block;
+}
+
+.patient-workspace-newest strong {
+  font-size: var(--text-title);
+  line-height: var(--leading-title);
+}
+
+.patient-workspace-newest time {
+  font-size: var(--text-body);
+}
+
+/* An older value stands apart from it, and after its date. */
+.patient-workspace-older {
+  padding-block-start: var(--space-3);
+  border-block-start: var(--line-1) solid var(--color-line);
+}
+
+.patient-workspace-older dt > span {
+  color: var(--color-ink);
+}
+
+.patient-workspace-older strong {
+  margin-inline-end: var(--space-2);
+  font-size: var(--text-small);
+}
+
+.observation-origin .provenance {
+  margin-inline-end: var(--space-1);
+}
+
+.patient-workspace-source {
+  white-space: nowrap;
 }
 
 .patient-workspace-check {
@@ -94,41 +228,11 @@
 }
 
 .patient-workspace-check input {
+  flex: none;
   inline-size: var(--space-5);
   min-inline-size: var(--space-5);
   block-size: var(--space-5);
   min-block-size: var(--space-5);
-}
-
-/* Its line is 44px high: on that baseline the other cells would stand lower
-   and make the row taller. */
-.table tr:has(.patient-workspace-check) > :is(th, td) {
-  vertical-align: top;
-}
-
-.patient-workspace-timeline {
-  list-style: none;
-  padding: 0;
-}
-
-.patient-workspace-timeline time {
-  color: var(--color-ink-soft);
-  font-variant-numeric: tabular-nums;
-}
-
-.patient-workspace-copy {
-  padding-block: var(--space-4);
-}
-
-.patient-workspace [hidden] {
-  display: none;
-}
-
-/* Section tables scroll inside their region; positioning it keeps the row
-   actions' visually hidden names inside it, so the page never widens. */
-.patient-workspace .table-scroll {
-  position: relative;
-  max-inline-size: 100%;
 }
 
 /* Columns keep their words; a narrow screen scrolls the region, not the page. */
@@ -138,8 +242,161 @@
   word-break: normal;
 }
 
-/* The section select is the phone form of the tabs (IA: tab select). */
-.patient-workspace-select {
+.patient-workspace .table p,
+:is(.patient-workspace-newest, .patient-workspace-older) p {
+  margin: 0;
+}
+
+/* The checkbox and its button share a line of 44px, and the row centers on it. */
+.patient-workspace-observations :is(th, td) {
+  vertical-align: middle;
+}
+
+/* Only a review is an action; what a reader sees last is a fact. */
+.patient-workspace-observations tbody td:last-child:not(:only-child) {
+  text-align: start;
+}
+
+.patient-workspace-observations time {
+  white-space: nowrap;
+}
+
+/* The label may take two lines; its button never leaves the row. */
+.observation-review form {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 1fr) min-content;
+  align-items: center;
+  column-gap: var(--space-3);
+}
+
+.observation-review form > .feedback {
+  grid-column: 1 / -1;
+}
+
+.observation-review .patient-workspace-check {
+  gap: var(--space-2);
+  line-height: var(--leading-label);
+}
+
+@container record (min-width: 44rem) {
+  .patient-workspace-trend {
+    grid-template-columns: minmax(0, 18rem) minmax(0, 1fr);
+    column-gap: var(--space-5);
+  }
+}
+
+/* From here the chart has its full size, and a record with a review one line. */
+@container record (min-width: 58rem) {
+  .patient-workspace-trend {
+    grid-template-columns: minmax(0, 1fr) 36rem;
+  }
+
+  /* The longest name keeps its line while the other columns can still shrink. */
+  .patient-workspace-observations th:first-child {
+    inline-size: 13.5rem;
+  }
+
+  .observation-value {
+    white-space: nowrap;
+  }
+
+  .observation-value .meta {
+    white-space: normal;
+  }
+}
+
+/* A small computer keeps the one line: Small text, and the name, the date and the
+   button's label take two lines inside its 44px. */
+@media (min-width: 48rem) {
+  @container record (max-width: 57.99rem) {
+    .patient-workspace-observations .table {
+      font-size: var(--text-small);
+    }
+
+    .patient-workspace-observations :is(th, td) {
+      padding-inline: var(--space-2);
+    }
+
+    .patient-workspace-observations th:first-child {
+      inline-size: 7.75rem;
+    }
+
+    .observation-date time {
+      white-space: normal;
+    }
+
+    .observation-review form {
+      grid-template-columns: minmax(7.25rem, 1fr) min-content;
+      column-gap: var(--space-2);
+    }
+
+    .patient-workspace-observations .observation-review .button {
+      padding: 0 var(--space-2);
+      overflow-wrap: normal;
+      white-space: normal;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Records: one line each; what does not fit takes another             */
+/* ------------------------------------------------------------------ */
+
+.patient-workspace-row,
+.patient-workspace-timeline li {
+  padding-block: var(--density-cell-block);
+  border-block-end: var(--line-1) solid var(--color-line);
+  overflow-wrap: anywhere;
+}
+
+:is(.patient-workspace-row, .patient-workspace-timeline li):last-child {
+  border-block-end: 0;
+}
+
+article.patient-workspace-row {
+  padding-block: var(--space-3);
+}
+
+form.patient-workspace-row,
+.patient-workspace-line,
+.patient-workspace-copy,
+.patient-workspace-timeline li:not(.table-empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+}
+
+:is(form.patient-workspace-row, .patient-workspace-line, .patient-workspace-copy) > *,
+.patient-workspace-timeline li > * {
+  margin: 0;
+}
+
+/* The row's actions stand at its end. */
+form.patient-workspace-row > button,
+.patient-workspace-line > .meta + form,
+.patient-workspace-timeline li > form {
+  margin-inline-start: auto;
+}
+
+.patient-workspace-timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.patient-workspace-timeline time {
+  flex: 0 0 9rem;
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+}
+
+.patient-workspace-timeline h3 {
+  flex: 0 0 8.5rem;
+}
+
+.patient-workspace [hidden] {
   display: none;
 }
 
@@ -148,30 +405,103 @@
     display: none;
   }
 
+  /* Leave one step of the page gutter above the title. Together with the
+     patient bar's bottom padding that keeps two steps between controls. */
+  .patient-workspace {
+    margin-block-start: calc(-1 * var(--space-3));
+    gap: var(--space-2);
+  }
+
+  /* A notice comes under the title and its link, not between them. */
+  .patient-workspace > .page-head > h1 {
+    flex-grow: 1;
+  }
+
+  .patient-workspace > .page-head > .page-head-status {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  /* The picker names the section already; assistive technology keeps the heading. */
+  .patient-workspace-vitals > h2 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* The button takes the next line before the longest section name is cut. */
   .patient-workspace-select {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-2) var(--space-3);
-    align-items: end;
-  }
-
-  /* The picker takes the whole row, so the longest section name fits. */
-  .patient-workspace-select .field {
-    flex: 1 1 100%;
-    min-inline-size: 0;
-    margin: 0;
+    gap: var(--space-2);
   }
 
   .patient-workspace-select select {
-    inline-size: 100%;
-  }
-
-  .patient-workspace-filter {
-    align-items: stretch;
-    flex-direction: column;
+    flex: 1 1 max-content;
+    /* WebKit adds native padding. Let the shared 44px minimum size the row. */
+    padding-block: var(--space-1);
   }
 
   .patient-workspace-filter .field {
-    flex-basis: auto;
+    max-inline-size: none;
+  }
+
+  /* Two lines of label leave the measurement its room beside the button. */
+  .patient-workspace-trend .button {
+    width: min-content;
+    padding: 0 var(--space-3);
+    overflow-wrap: normal;
+    font-size: var(--text-small);
+  }
+
+  /* The value shares the first line with its name. A checkbox and a button do
+     not fit beside a name, so the review takes the last line. */
+  .patient-workspace-observations caption {
+    display: block;
+  }
+
+  /* Out of sight, five headings would still make the region scroll at 320px. */
+  .patient-workspace-observations thead {
+    width: 1px;
+  }
+
+  .patient-workspace-observations tbody .observation-value {
+    order: 1;
+    max-inline-size: 50%;
+    color: var(--color-ink);
+    font-size: inherit;
+    font-weight: var(--weight-label);
+    text-align: end;
+  }
+
+  .patient-workspace-observations tbody .observation-value .meta {
+    font-weight: 400;
+  }
+
+  .patient-workspace-observations tbody td.observation-origin {
+    order: 3;
+    flex: 1 1 0;
+    min-inline-size: 7.5rem;
+  }
+
+  .patient-workspace-observations tbody td.observation-review {
+    order: 4;
+    flex: 1 0 100%;
+    padding-block-start: var(--line-2);
+  }
+}
+
+/* Forced colors draw every border, so only the current tab keeps its rule. */
+@media (forced-colors: active) {
+  .patient-workspace-tabs :is(.button, summary):not([aria-current]) {
+    border-color: Canvas;
+  }
+
+  .patient-workspace-tabs [aria-current] {
+    text-decoration: underline;
+    text-decoration-thickness: var(--line-2);
   }
 }

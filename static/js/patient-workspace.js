@@ -26,7 +26,7 @@
     goToTab = key === "g";
     if (key === "g") {
       event.preventDefault();
-    } else if (activate && "otemrdpfcv".includes(key) && key.length === 1) {
+    } else if (activate && "otemrdpfcvs".includes(key) && key.length === 1) {
       const button = panel.querySelector(
         `button[data-workspace-key="${key}"]:not(:disabled)`,
       );
@@ -84,6 +84,9 @@
     const focus = panel.querySelector(
       "[data-focus-error], [data-workspace-outcome], #patient-workspace-title",
     );
-    if (focus instanceof HTMLElement) focus.focus();
+    if (!(focus instanceof HTMLElement)) return;
+    focus.focus();
+    // The browser does not scroll to a title that kept the focus through the swap.
+    focus.scrollIntoView({ block: "nearest" });
   });
 }

@@ -154,7 +154,7 @@
   --text-body: 1rem;
   --text-small: 0.875rem;
   --text-meta: 0.8125rem;
-  /* Chart axis labels (SVG user units scale with the chart), the words under the
+  /* Chart axis labels, whose size does not follow the drawing's, the words under the
      icons of the phone's bottom bar, and one badge above it on the page. */
   --text-micro: 0.75rem;
   --weight-title: 600;

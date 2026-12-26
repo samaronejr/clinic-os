@@ -32,7 +32,8 @@ def submit(
             }""",
             token,
         )
-    url = page.url
+    # A followed link stays in the address, and no request carries it.
+    url = page.url.partition("#")[0]
     with page.expect_response(
         lambda response: response.url == url and response.request.method == "POST"
     ) as pending:
@@ -54,9 +55,18 @@ def submit(
     expect(page.locator("#patient-workspace.htmx-settling")).to_have_count(0)
 
 
+def reveal(page: Page, key: str) -> Locator:
+    """The button of a section, which may stand behind a closed "Mais"."""
+    button = page.locator(f'button[name="tab"][value="{key}"]')
+    more = page.locator(".patient-workspace-more", has=button)
+    if more.count() and more.get_attribute("open") is None:
+        more.locator("summary").click()
+    return button
+
+
 def tab(page: Page, key: str) -> None:
     """Navigate through the same native form command as a clinician."""
-    submit(page, page.locator(f'button[name="tab"][value="{key}"]'))
+    submit(page, reveal(page, key))
 
 
 def keyboard_section(page: Page, key: str, width: int) -> None:
@@ -80,10 +90,17 @@ def keyboard_section(page: Page, key: str, width: int) -> None:
         button = page.locator(".patient-workspace-select button[type=submit]")
     else:
         expect(picker).to_be_hidden()
+        inside = page.locator(f'button[name="tab"][value="{key}"]')
+        more = page.locator(".patient-workspace-more", has=inside)
         tabs.first.focus()
-        for _ in range(tabs.count()):
+        for _ in range(tabs.count() + 1):
             if target.evaluate("el => el === document.activeElement"):
                 break
+            if more.count() and more.evaluate(
+                "el => !el.open && el.firstElementChild === document.activeElement"
+            ):
+                page.keyboard.press("Space")
+                expect(target).to_be_visible()
             page.keyboard.press("Tab")
         button = target
     expect(button).to_be_focused()
@@ -127,10 +144,8 @@ def long_conversation(page: Page) -> Locator:
 
 def palette_returns_to_section(page: Page, key: str, width: int) -> None:
     """Escape restores the actual opener, including the native phone select."""
-    opener = page.locator(
-        "#patient-workspace-section"
-        if width < 768
-        else f'#patient-workspace button[name="tab"][value="{key}"]'
+    opener = (
+        page.locator("#patient-workspace-section") if width < 768 else reveal(page, key)
     )
     opener.focus()
     handle = opener.element_handle()

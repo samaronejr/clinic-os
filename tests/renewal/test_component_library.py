@@ -17,7 +17,10 @@ from typing import Final
 import pytest
 from apps.core.charts import (
     MARKERS,
+    NARROW,
+    WIDE,
     ChartDataError,
+    ChartFrame,
     display_number,
     marker_path,
     trend_geometry,
@@ -343,6 +346,12 @@ def _drawn_width(text: str) -> float:
     return sum({" ": 2.8, ",": 3.3, "/": 4.6, ":": 3.5}.get(c, 7.2) for c in text)
 
 
+both_drawings = pytest.mark.parametrize(
+    "frame", [WIDE, NARROW], ids=[WIDE.name, NARROW.name]
+)
+
+
+@both_drawings
 @pytest.mark.parametrize(
     "first",
     [
@@ -354,7 +363,7 @@ def _drawn_width(text: str) -> float:
 @pytest.mark.parametrize("per_day", [1, 3])
 @pytest.mark.parametrize("count", [1, 2, 3, 5, 12, 25])
 def test_axis_dates_never_touch_and_always_show_both_ends(
-    count: int, per_day: int, first: datetime
+    count: int, per_day: int, first: datetime, frame: ChartFrame
 ) -> None:
     labels = [
         (first + timedelta(days=n // per_day, hours=n % per_day)).strftime(
@@ -363,13 +372,13 @@ def test_axis_dates_never_touch_and_always_show_both_ends(
         for n in range(count)
     ]
     geometry = trend_geometry(
-        [{"name": "Peso", "values": ["70"] * count}], labels=labels
+        [{"name": "Peso", "values": ["70"] * count}], labels=labels, frame=frame
     )
     axis = geometry.x_labels
     starts = {"start": 0.0, "middle": 0.5, "end": 1.0}
     boxes = []
     for label in axis:
-        width = _drawn_width(label.label)
+        width = max(_drawn_width(label.label), _drawn_width(label.hour))
         left = label.x - starts[label.anchor] * width
         boxes.append((left, left + width))
     assert all(b[0] - a[1] >= 4 for a, b in itertools.pairwise(boxes)), boxes
@@ -385,14 +394,27 @@ def test_axis_dates_never_touch_and_always_show_both_ends(
 
 def test_axis_adds_the_hour_only_to_points_that_share_a_day() -> None:
     labels = ["10/11/2026 08:30", "10/11/2026 14:00", "27/12/2026 09:00"]
-    geometry = trend_geometry(
-        [{"name": "Peso", "values": ["70", "71", "72"]}], labels=labels
-    )
+    weights: list[dict[str, object]] = [{"name": "Peso", "values": ["70", "71", "72"]}]
+    geometry = trend_geometry(weights, labels=labels)
     assert [(label.label, label.anchor) for label in geometry.x_labels] == [
         ("10/11 08:30", "start"),
         ("10/11 14:00", "middle"),
         ("27/12", "end"),
     ]
+    # The narrow drawing puts the hour under its date and makes room for that line.
+    phone = trend_geometry(weights, labels=labels, frame=NARROW)
+    assert [(label.label, label.hour) for label in phone.x_labels] == [
+        ("10/11", "08:30"),
+        ("10/11", "14:00"),
+        ("27/12", ""),
+    ]
+    days = ["10/11/2026 08:30", "11/11/2026 14:00", "27/12/2026 09:00"]
+    without = trend_geometry(weights, labels=days, frame=NARROW)
+    assert {label.hour for label in without.x_labels} == {""}
+    for drawing, lines in ((phone, 2), (without, 1), (geometry, 1)):
+        room = drawing.frame.height - drawing.label_line
+        assert drawing.label_line - drawing.plot_bottom >= 12
+        assert room >= 1.15 * 12 * (lines - 1) + 4
     # Labels that are not dates stay as the caller wrote them.
     months = ["03/2031", "04/2031", "05/2031", "06/2031", "07/2031"]
     monthly = trend_geometry([{"name": "Hb", "values": ["12"] * 5}], labels=months)
@@ -441,13 +463,19 @@ def test_axis_shows_as_many_dates_as_fit() -> None:
     ]
 
 
-def test_long_axis_numbers_stay_inside_the_drawing() -> None:
+@both_drawings
+def test_long_axis_numbers_stay_inside_the_drawing(frame: ChartFrame) -> None:
     geometry = trend_geometry(
-        [{"name": "Peso", "values": ["102.1", "102.4"]}], labels=["a", "b"]
+        [{"name": "Peso", "values": ["102.1", "102.4"]}],
+        labels=["a", "b"],
+        frame=frame,
     )
     widest = max(_drawn_width(tick.label) for tick in geometry.ticks)
     assert widest > 32
     assert geometry.plot_left - 8 - widest >= 0
+    # Nor do the numbers stand on one another.
+    lines = [tick.y for tick in geometry.ticks]
+    assert min(above - below for above, below in itertools.pairwise(lines)) > 14
 
 
 @pytest.mark.parametrize(
@@ -469,7 +497,12 @@ def test_malformed_chart_input_is_refused(
     bounds: dict[str, str],
 ) -> None:
     with pytest.raises(ChartDataError):
-        trend_geometry(series, labels=labels, **bounds)
+        trend_geometry(
+            series,
+            labels=labels,
+            ref_low=bounds.get("ref_low"),
+            ref_high=bounds.get("ref_high"),
+        )
 
 
 def test_markers_are_distinct_closed_paths_and_numbers_keep_precision() -> None:
@@ -504,10 +537,25 @@ def test_chart_include_renders_svg_and_an_equivalent_table() -> None:
     assert re.search(r'points="[0-9.]+,[0-9.]+ [0-9.]+,[0-9.]+"', html)
     assert "<td>12,5</td>" in html
     assert "<td>13</td>" in html
-    assert re.findall(r'text-anchor="(start|end)">(\d[^<]*/[^<]*)<', html) == [
-        ("start", "25/12"),
-        ("end", "26/12"),
+    # One image, drawn for a wide and for a narrow place.
+    assert html.count('role="img"') == html.count('<svg class="chart-svg"') == 1
+    assert re.findall(r'<g class="(chart-drawing--\w+)"', html) == [
+        "chart-drawing--wide",
+        "chart-drawing--narrow",
     ]
+    assert (
+        re.findall(r'text-anchor="(start|end)">(\d[^<]*/[^<]*)<', html)
+        == [
+            ("start", "25/12"),
+            ("end", "26/12"),
+        ]
+        * 2
+    )
+    # Its text stands outside the scaled parts, so no width makes it small or large.
+    scaled = re.findall(r"<svg viewBox=.*?</svg>", html, re.DOTALL)[:2]
+    assert len(scaled) == 2
+    assert not any("<text" in part for part in scaled)
+    assert not re.search(r'<text x="[^"%]+"|<text [^>]*y="[^"%]+"', html)
     assert '<th scope="row">25/12/2026 08:30</th>' in html
     assert "<title>Hb · 25/12/2026 08:30 · 12,5</title>" in html
     assert 'class="chart-range"' in html

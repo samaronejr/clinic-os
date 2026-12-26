@@ -114,7 +114,7 @@ def _workspace(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
                 tab=tab,
                 filters=filters,
                 forms=forms,
-                trend_kind=request.POST.get("trend_kind", "temperature"),
+                trend_kind=request.POST.get("trend_kind", ""),
             )
             context.update(error=error, outcome=outcome)
             context.update(

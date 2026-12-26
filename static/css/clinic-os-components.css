@@ -1870,9 +1870,10 @@ a.citation:hover,
 /* ------------------------------------------------------------------ */
 
 .chart {
+  container-type: inline-size;
   min-width: 0;
   margin: 0;
-  padding: var(--density-panel-pad);
+  padding: min(var(--density-panel-pad), 2.5vw);
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-2);
   background: var(--color-surface-raised);
@@ -1894,19 +1895,40 @@ a.citation:hover,
   font-size: var(--text-small);
 }
 
+/* One image with two drawings; the frame has the shape of the one that shows. */
 .chart-svg {
   display: block;
   width: 100%;
+  max-width: 34rem;
   height: auto;
+  aspect-ratio: 236 / 150;
   overflow: visible;
 }
 
-/* The server places the labels for text of 12 units, so a larger browser font
-   must not push one into the next. */
+.chart-drawing--wide {
+  display: none;
+}
+
+@container (min-width: 25rem) {
+  .chart-svg {
+    aspect-ratio: 400 / 200;
+  }
+
+  .chart-drawing--wide {
+    display: inline;
+  }
+
+  .chart-drawing--narrow {
+    display: none;
+  }
+}
+
+/* The server places the labels for text of 12 units in a drawing of 236. Up to
+   that share of its width the text keeps its own size at every scale. */
 .chart-svg text {
   fill: var(--color-ink-soft);
   font-family: var(--font-ui);
-  font-size: min(var(--text-micro), 12px);
+  font-size: min(var(--text-micro), 100cqi * 12 / 236);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2485,7 +2507,8 @@ a.citation:hover,
     stroke: CanvasText;
   }
 
-  .chart-point {
+  .chart-point,
+  .chart-svg text {
     fill: CanvasText;
   }
 

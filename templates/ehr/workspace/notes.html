@@ -4,20 +4,22 @@
   {% for encounter in patient_encounters %}<form novalidate data-auth-form hx-boost="false" method="post" action="{% url 'ehr:encounter' clinic_id %}" class="patient-workspace-row">
     {% csrf_token %}<input type="hidden" name="encounter_id" value="{{ encounter.pk }}">
     <p><time>{{ encounter.created_at|date:"d/m/Y H:i" }}</time></p>
-    <button class="button button--secondary" type="submit" name="action" value="show">{% trans "Open encounter" %}</button>
+    <button class="button button--secondary" type="submit" name="action" value="show">{% trans "Open encounter" %}<span class="visually-hidden">: {{ encounter.created_at|date:"d/m/Y H:i" }}</span></button>
   </form>{% empty %}<p class="table-empty">{% trans "No encounters available to your current access." %}</p>{% endfor %}
 </section>
 <section class="patient-workspace-section" aria-labelledby="notes-title">
   <h2 id="notes-title">{% trans "Clinical notes" %}</h2>
   {% for note in notes %}{% with version=note.version %}
   <article class="patient-workspace-row">
-    <h3>{{ version.template.title }} · {{ version.get_state_display }}</h3>
-    <p>{{ version.created_at|date:"d/m/Y H:i" }} · {% trans "Version" %} {{ version.version }} · {% trans "Revision" %} {{ version.revision }}</p>
-    {% if note.restricted %}<p class="badge">{% trans "Restricted note" %}</p>{% endif %}
-    <form hx-boost="false" novalidate data-auth-form method="post" action="{% url 'ehr:encounter' clinic_id %}">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}<input type="hidden" name="encounter_id" value="{{ version.document.encounter_id }}"><button class="button button--secondary" type="submit" name="action" value="show">{% trans "Open encounter" %}</button></form>
-    {% if can_write and note.owned and not note.restricted %}<form novalidate data-auth-form method="post">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
-      <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="encounters"><input type="hidden" name="version_id" value="{{ version.pk }}"><button class="button button--quiet" type="submit" name="action" value="restrict">{% trans "Restrict note access" %}</button>
-    </form>{% endif %}
+    <div class="patient-workspace-line">
+      <h3>{{ version.template.title }} · {{ version.get_state_display }}</h3>
+      {% if note.restricted %}<p class="badge">{% trans "Restricted note" %}</p>{% endif %}
+      <p class="meta">{{ version.created_at|date:"d/m/Y H:i" }} · {% trans "Version" %} {{ version.version }} · {% trans "Revision" %} {{ version.revision }}</p>
+      <form hx-boost="false" novalidate data-auth-form method="post" action="{% url 'ehr:encounter' clinic_id %}">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}<input type="hidden" name="encounter_id" value="{{ version.document.encounter_id }}"><button class="button button--secondary" type="submit" name="action" value="show">{% trans "Open encounter" %}<span class="visually-hidden">: {{ version.template.title }}, {{ version.created_at|date:"d/m/Y H:i" }}</span></button></form>
+      {% if can_write and note.owned and not note.restricted %}<form novalidate data-auth-form method="post">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+        <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="encounters"><input type="hidden" name="version_id" value="{{ version.pk }}"><button class="button button--quiet" type="submit" name="action" value="restrict">{% trans "Restrict note access" %}<span class="visually-hidden">: {{ version.template.title }}, {{ version.created_at|date:"d/m/Y H:i" }}</span></button>
+      </form>{% endif %}
+    </div>
     {% if can_write and version.state == "finalized" or can_write and version.state == "superseded" %}
       {% for target in drafts %}
       <form novalidate data-auth-form method="post" class="patient-workspace-filter">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
