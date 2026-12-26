@@ -1,12 +1,13 @@
 """Display-only formats: never use these helpers for persistence or parsing input."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
 from django import template
 from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import pgettext_lazy
+from django.utils.translation import pgettext, pgettext_lazy
 
 register = template.Library()
 
@@ -26,6 +27,36 @@ APPOINTMENT_LABELS = {
     "duplicate": _("Duplicate"),
     "other": _("Other"),
 }
+# The visit scale of DESIGN.md: the tone and the glyph of each stored status.
+VISIT_LOOKS = {
+    "requested": ("pending", "clock"),
+    "held": ("pending", "clock"),
+    "scheduled": ("neutral", "agenda"),
+    "arrived": ("waiting", "clock"),
+    "in_progress": ("active", "user"),
+    "completed": ("done", "check"),
+    "no_show": ("missed", "close"),
+    "cancelled": ("off", "close"),
+    "expired": ("neutral", "close"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class VisitState:
+    """How one state of a visit reads and looks on every screen."""
+
+    word: str
+    tone: str
+    glyph: str
+
+
+@register.simple_tag
+def visit_state(status: str, *, late: bool = False) -> VisitState:
+    """Return the one word, tone and glyph of a visit, late or as stored."""
+    if late and status == "scheduled":
+        return VisitState(pgettext("visit state", "Late"), "missed", "clock")
+    tone, glyph = VISIT_LOOKS[status]
+    return VisitState(appointment_label(status), tone, glyph)
 
 
 @register.filter

@@ -26,6 +26,7 @@
     <li><a href="#field">{% trans "Field" %}</a></li>
     <li><a href="#action">{% trans "Action" %}</a></li>
     <li><a href="#status">{% trans "Status" %}</a></li>
+    <li><a href="#visit-state">Situação da consulta</a></li>
     <li><a href="#table">{% trans "Table" %}</a></li>
     <li><a href="#panel">{% trans "Panel" %}</a></li>
     <li><a href="#page-head">Cabeçalho da página</a></li>
@@ -240,7 +241,7 @@
     <article class="spec" data-primitive="status" data-state="default">
       <h3>{% trans "Default" %}</h3>
       {% include "includes/notice.html" with tone="info" heading="h4" title=_("Registry search") message=_("Submit a search to list patients.") %}
-      <p class="badge-row"><span class="badge">{% trans "Scheduled" %}</span> <span class="badge badge--pending">{% trans "Awaiting confirmation" %}</span> <span class="badge badge--muted">{% trans "Cancelled" %}</span></p>
+      <p class="badge-row"><span class="badge">{% trans "Draft" %}</span> <span class="badge badge--pending">{% trans "Awaiting confirmation" %}</span> <span class="badge badge--muted">{% trans "Unavailable" %}</span></p>
     </article>
     <article class="spec" data-primitive="status" data-state="focus">
       <h3>{% trans "Focus" %}</h3>
@@ -255,7 +256,7 @@
     <article class="spec" data-primitive="status" data-state="disabled">
       <h3>{% trans "Disabled" %}</h3>
       {% include "includes/notice.html" with tone="muted" heading="h4" title=_("No change is possible") message=_("This appointment was completed and can no longer be moved.") %}
-      <p class="badge-row"><span class="badge badge--muted">{% trans "Completed" %}</span></p>
+      <p class="badge-row">{% include "includes/components/visit_state.html" with status="completed" only %}</p>
     </article>
     <article class="spec" data-primitive="status" data-state="loading">
       <h3>{% trans "Loading" %}</h3>
@@ -279,6 +280,33 @@
   </div>
 </section>
 
+<section class="spec-section" id="visit-state" aria-labelledby="visit-state-title">
+  <h2 id="visit-state-title">Situação da consulta</h2>
+  <div class="spec-grid spec-grid--stack">
+    <article class="spec" data-visit-scale>
+      <h3 id="spec-visit-scale">Uma palavra, um tom e um ícone para cada situação</h3>
+      <div class="table-scroll" role="region" aria-labelledby="visit-scale-caption spec-visit-scale" tabindex="0">
+        <table class="table">
+          <caption class="visually-hidden" id="visit-scale-caption">Situação da consulta</caption>
+          <thead><tr><th scope="col">{% trans "Status" %}</th><th scope="col">{% trans "When" %}</th></tr></thead>
+          <tbody>
+            <tr><td>{% include "includes/components/visit_state.html" with status="requested" only %}</td><td>Pedido do paciente, ainda sem resposta.</td></tr>
+            <tr><td>{% include "includes/components/visit_state.html" with status="held" only %}</td><td>Horário guardado até alguém confirmar.</td></tr>
+            <tr><td>{% include "includes/components/visit_state.html" with status="scheduled" only %}</td><td>Confirmada e ainda não começou.</td></tr>
+            <tr><td>{% include "includes/components/visit_state.html" with status="scheduled" late=True only %}</td><td>O horário passou sem registro de chegada.</td></tr>
+            <tr><td>{% include "includes/components/visit_state.html" with status="arrived" only %}</td><td>O paciente chegou e espera ser chamado.</td></tr>
+            <tr><td>{% include "includes/components/visit_state.html" with status="in_progress" only %}</td><td>O paciente está com o profissional.</td></tr>
+            <tr><td>{% include "includes/components/visit_state.html" with status="completed" only %}</td><td>O atendimento terminou.</td></tr>
+            <tr><td>{% include "includes/components/visit_state.html" with status="no_show" only %}</td><td>O paciente não veio.</td></tr>
+            <tr><td>{% include "includes/components/visit_state.html" with status="cancelled" only %}</td><td>A clínica ou o paciente cancelou.</td></tr>
+            <tr><td>{% include "includes/components/visit_state.html" with status="expired" only %}</td><td>O horário guardado venceu.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </article>
+  </div>
+</section>
+
 <section class="spec-section" id="table" aria-labelledby="table-title">
   <h2 id="table-title">{% trans "Table" %}</h2>
   <div class="spec-grid spec-grid--stack">
@@ -289,12 +317,26 @@
           <caption id="table-default-caption">{% trans "Appointments today" %}</caption>
           <thead><tr><th scope="col">{% trans "Patient" %}</th><th scope="col">{% trans "Time" %}</th><th scope="col">{% trans "Status" %}</th><th scope="col">{% trans "Change" %}</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Marina Duarte Sampaio</th><td>{% trans "09:00 to 09:30" %}</td><td><span class="badge">{% trans "Scheduled" %}</span></td><td><a href="#table">{% trans "Reschedule" %}</a></td></tr>
-            <tr class="table-row--selected"><th scope="row">Heitor Nascimento Prado</th><td>{% trans "09:30 to 10:00" %}</td><td><span class="badge">{% trans "Scheduled" %}</span></td><td><a href="#table">{% trans "Reschedule" %}</a></td></tr>
+            <tr><th scope="row">Marina Duarte Sampaio</th><td>{% trans "09:00 to 09:30" %}</td><td>{% include "includes/components/visit_state.html" with status="scheduled" late=True only %}</td><td><a href="#table">{% trans "Reschedule" %}</a></td></tr>
+            <tr class="table-row--selected"><th scope="row">Heitor Nascimento Prado</th><td>{% trans "09:30 to 10:00" %}</td><td>{% include "includes/components/visit_state.html" with status="scheduled" only %}</td><td><a href="#table">{% trans "Reschedule" %}</a></td></tr>
           </tbody>
         </table>
       </div>
       <p class="table-empty">{% trans "No appointments in this week yet. Book one from the patient registry." %}</p>
+    </article>
+    <article class="spec" data-table="records">
+      <h3 id="spec-table-records">Registros com valor e ação</h3>
+      <div class="table-scroll" role="region" aria-labelledby="table-records-caption spec-table-records" tabindex="0">
+        <table class="table table--records" role="table" aria-labelledby="table-records-caption">
+          <caption class="visually-hidden" id="table-records-caption">Consultas de hoje</caption>
+          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">{% trans "Patient" %}</th><th scope="col" role="columnheader">{% trans "Status" %}</th><th scope="col" role="columnheader">{% trans "Date" %}</th><th scope="col" role="columnheader" class="num">{% trans "Amount" %}</th><th scope="col" role="columnheader"><span class="visually-hidden">{% trans "Action" %}</span></th></tr></thead>
+          <tbody role="rowgroup">
+            <tr role="row"><th scope="row" role="rowheader">Marina Duarte Sampaio</th><td role="cell">{% include "includes/components/visit_state.html" with status="scheduled" late=True only %}</td><td role="cell">27/12/2026</td><td role="cell" class="num">R$ 1.240,00</td><td role="cell"><a class="button button--secondary" href="#table">{% trans "Record arrival" %}</a></td></tr>
+            <tr role="row"><th scope="row" role="rowheader">Heitor Nascimento Prado</th><td role="cell">{% include "includes/components/visit_state.html" with status="arrived" only %}</td><td role="cell">27/12/2026</td><td role="cell" class="num">R$ 380,00</td><td role="cell"><a class="button button--secondary" href="#table">Abrir</a></td></tr>
+            <tr role="row"><th scope="row" role="rowheader">Ana Beatriz Figueiredo Albuquerque de Castro e Vasconcelos</th><td role="cell">{% include "includes/components/visit_state.html" with status="in_progress" only %}</td><td role="cell">27/12/2026</td><td role="cell" class="num">R$ 90,00</td><td role="cell"></td></tr>
+          </tbody>
+        </table>
+      </div>
     </article>
     <article class="spec" data-primitive="table" data-state="focus">
       <h3 id="spec-table-focus">{% trans "Focus" %}</h3>
@@ -315,7 +357,7 @@
           <caption id="table-disabled-caption">{% trans "Appointments today" %}</caption>
           <thead><tr><th scope="col">{% trans "Patient" %}</th><th scope="col">{% trans "Time" %}</th><th scope="col">{% trans "Status" %}</th><th scope="col">{% trans "Change" %}</th></tr></thead>
           <tbody>
-            <tr class="table-row--muted"><th scope="row">Heitor Nascimento Prado</th><td>{% trans "09:30 to 10:00" %}</td><td><span class="badge badge--muted">{% trans "Cancelled" %}</span></td><td>{% trans "No change is possible" %}</td></tr>
+            <tr class="table-row--muted"><th scope="row">Heitor Nascimento Prado</th><td>{% trans "09:30 to 10:00" %}</td><td>{% include "includes/components/visit_state.html" with status="cancelled" only %}</td><td>{% trans "No change is possible" %}</td></tr>
           </tbody>
         </table>
       </div>

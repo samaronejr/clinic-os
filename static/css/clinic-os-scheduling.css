@@ -123,15 +123,6 @@
   background: var(--color-surface-raised);
 }
 
-/* Rules and day groups carry the rhythm; a cancelled row is the only tint. */
-.agenda-table tbody tr:nth-child(even) {
-  background: transparent;
-}
-
-.agenda-table tbody tr.table-row--muted {
-  background: var(--color-surface-sunken);
-}
-
 .agenda-table .agenda-day-row th {
   padding-top: var(--space-4);
   border-top: var(--line-2) solid var(--color-line);
@@ -407,10 +398,6 @@
     border-bottom: var(--line-1) solid var(--color-line);
   }
 
-  .booking-windows tbody tr:nth-child(even) {
-    background: transparent;
-  }
-
   .booking-windows tbody th,
   .booking-windows tbody td,
   .booking-windows .booking-window-day,
@@ -459,10 +446,6 @@
 
 .transition-panel .transition-summary {
   margin-bottom: var(--space-5);
-}
-
-.transition-summary tbody tr:nth-child(even) {
-  background: transparent;
 }
 
 .transition-summary th {
@@ -533,15 +516,6 @@
 
 .availability-table tbody {
   background: var(--color-surface-raised);
-}
-
-/* The day groups carry the rhythm; rows do not alternate. */
-.availability-table tbody tr:nth-child(even) {
-  background: transparent;
-}
-
-.availability-table tbody tr.table-row--error {
-  background: var(--color-error-tint);
 }
 
 .availability-table .availability-day-row th {
