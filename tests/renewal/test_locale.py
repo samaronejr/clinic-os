@@ -528,19 +528,11 @@ def test_templates_show_one_product_name() -> None:
         r"|_\(\"[^\"]*\"\)",
         re.DOTALL,
     )
-    # Plan items 3 and 8 remove their own exceptions: item 8 base.html, item 3
-    # the two showcase files.
-    pending = {
-        "base.html",
-        "identity/showcase.html",
-        "identity/showcase/primitive_extra.html",
-    }
     root = settings.BASE_DIR / "templates"
     offenders = sorted(
-        name
+        path.relative_to(root).as_posix()
         for path in root.rglob("*")
         if path.suffix in {".html", ".txt"}
-        and (name := path.relative_to(root).as_posix()) not in pending
         and "Clinic OS" in tagged.sub("", path.read_text("utf-8"))
     )
     assert not offenders, f"{len(offenders)} templates: {offenders}"

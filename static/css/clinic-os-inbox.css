@@ -359,7 +359,7 @@
   flex: 1 1 8rem;
 }
 
-@media (min-width: 64rem) {
+@media (min-width: 80rem) {
   .today-layout {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
     align-items: start;

@@ -309,8 +309,8 @@ surfaces over a cool, light canvas. Tone and precise one-pixel rules separate
 them; only what floats over the page casts a shadow. The Clinic Ops identity
 supplies the ink: deep navy for every word, dark teal for every action, and
 cyan reserved for the one thing that is current or selected. The navigation
-bar is the only dark surface, a navy band the brand mark lives on, so
-orientation is always visible without competing with the task below it.
+is the only dark surface, a navy rail the brand mark lives on, so
+orientation is always visible without competing with the task beside it.
 
 The workspace is an Operate surface. Familiarity is the feature: every field,
 button, status, table and panel uses the same vocabulary on every screen, every
@@ -572,24 +572,45 @@ and missing citations.
 ## Components
 
 ### Navigation
-- **Surface:** navy band, at least 3.5rem tall, the Clinic Ops compact dark
-  lockup (`brand/clinic-ops-logo-compact-dark.svg`, 2rem tall, `alt=""` with
-  a visually hidden "Clinic Ops" wordmark that forced colors reveal in place
-  of the artwork) at the left, then the clinic context, then a wrapping list
-  of items with 44px targets, ending in the account name and sign-out. Below
-  48rem the list takes its own row; nothing collapses behind a toggle.
+- **Rail:** on every page with a workspace, from 64rem, a navy column 14.5rem
+  wide on the left edge (`.has-rail` on `<body>`). It is one window tall, stays
+  in place while the page scrolls, and scrolls inside itself when the window is
+  too short for it. From top to bottom: the logo, the clinic, the search, the
+  destinations, then the account name with "Sair" at the foot. They share one
+  left edge, and every target is at least 44px.
+- **Below 64rem:** the same markup, in the same order, sits on top of the page
+  on navy: the logo, the clinic and the search, then the list, which wraps.
+  Items keep to words, without icons. Pages without a workspace (sign-in, the
+  patient portal, refusals before sign-in) show only the logo there.
+- **Page beside the rail:** `.shell-content` holds the section row, the patient
+  banner, `main` and the footer. The title, the first section's word, the
+  patient's name and every column of the page start on one left edge, and the
+  page is at most 90rem wide. A layout that needs the whole window starts at
+  80rem, not 64rem, because the rail takes 14.5rem of it. A page zoomed with CSS
+  still counts as a wide window, so a row that could run out of room also goes
+  by its own width (the reception board, the prescription's facts and steps).
+- **Logo:** the Clinic Ops compact dark lockup
+  (`brand/clinic-ops-logo-compact-dark.svg`, 2rem tall, `alt=""` with a
+  visually hidden "Clinic Ops" wordmark that forced colors reveal in place of
+  the artwork).
 - **Clinic context:** a "Clínica" label in Light Ink Soft over the clinic name
-  in Light Ink at Label weight. With more than one clinic the context is a
-  native `<details>` switcher: the summary adds a Small "trocar" hint, and the
-  list of other clinics opens inline below 48rem and as a navy panel bordered
-  in Navy Hover above it.
+  in Light Ink at Label weight. In the rail the clinic's own logo, when it has
+  published one, stands before them on a white ground. With more than one
+  clinic the context is a native `<details>` switcher: the summary adds a Small
+  "trocar" hint, and the other clinics open inline below 48rem and, above it, as
+  a floating navy panel with a Navy Hover border and the overlay shadow. In the
+  rail the panel is as wide as the items, so it never covers the page. An open
+  panel clears away while the keyboard is on anything else, so it never hides
+  the focus.
 - **Destinations:** the items are the information architecture, in a fixed
-  order: Hoje, Agenda, Pacientes, Caixa clínica, Mensagens, Financeiro,
-  Operações, Automações, Relatórios, Configurações. They come from one
-  registry (`apps/core/navigation.py`) and appear only when the feature is
-  delivered, the user's permission bundle grants it and the route's own guard
-  would open it; an undelivered destination is never a placeholder. A
-  destination leads to its first place the user may open.
+  order and two groups. Care: Hoje, Agenda, Pacientes, Caixa clínica,
+  Mensagens. Management: Financeiro, Operações, Automações, Relatórios,
+  Configurações. In the rail each one has its icon before the word, and a 1px
+  Navy Hover rule opens the second group when something precedes it. They come
+  from one registry (`apps/core/navigation.py`) and appear only when the
+  feature is delivered, the user's permission bundle grants it and the route's
+  own guard would open it; an undelivered destination is never a placeholder.
+  A destination leads to its first place the user may open.
 - **Agenda entry:** the first delivered item, linking to today's agenda of the
   current clinic, with a `.nav-badge` carrying "hoje" and the clinic-local
   date so the day is unambiguous across time zones.
@@ -599,13 +620,14 @@ and missing citations.
   palette in place when scripts run.
 - **Section row:** when the current destination has more than one open place
   (Agenda and Disponibilidade; Pacientes and Consentimentos), a row of link
-  tabs on paper sits under the navy band, the current place with the Trust
+  tabs on paper sits above the page title, the current place with the Trust
   Teal bottom rule. A single place renders no row.
 - **Footer:** Small Navy Gray text on paper above a 1px Rule; its links
   ("Preferências de exibição") keep the 44px target like every shell item.
 - **Default / hover:** Light Ink Soft text; hover fills Navy Hover.
-- **Current:** `aria-current="page"`, Light Ink text and a 3px cyan bar along
-  the bottom edge (an underline in forced colors).
+- **Current:** `aria-current="page"` and Light Ink text. In the rail the row is
+  filled with Navy Hover and its icon is cyan; below 64rem a 3px cyan bar runs
+  along the bottom edge. Forced colors underline it in both.
 - **Focus:** 2px cyan ring, 2px offset.
 - **Disabled:** `role="link" aria-disabled="true"` without `href`, Light Ink
   Muted text, no pointer.
@@ -614,6 +636,10 @@ and missing citations.
 - **Error / success:** a `.nav-badge` count or word on the item, error tint on
   error, brand teal with navy text on success. Badges carry words or counts,
   never a bare dot.
+- **Print:** paper leaves out the navigation, the section row, the footer,
+  toasts and the patient banner's buttons. The page opens with the clinic that
+  issued it: its published logo, name, e-mail and phone, or its registered name
+  for a role that may not read them. Paper is light in both themes.
 
 ### Page head
 - **Structure:** `<header class="page-head">` holds the `h1` and, when the page

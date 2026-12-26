@@ -172,7 +172,7 @@
   width: 1%;
 }
 
-/* Both row actions on one line from 64rem; stacked in the narrower table. */
+/* Both row actions on one line from 80rem; stacked in the narrower table. */
 .agenda-action-group {
   display: flex;
   flex-direction: column;
@@ -317,7 +317,7 @@
   }
 }
 
-@media (min-width: 64rem) {
+@media (min-width: 80rem) {
   .agenda-action-group {
     flex-direction: row;
     align-items: center;

@@ -12,7 +12,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="{% block meta_description %}{% trans "Clinic OS secure clinical workspace." %}{% endblock %}">
     <meta name="theme-color" content="#0f2d3a">
-    <title>{% block title %}Clinic OS{% endblock %}</title>
+    <title>{% block title %}Clinic Ops{% endblock %}</title>
     <link rel="manifest" href="{% static 'manifest.webmanifest' %}">
     <link rel="icon" href="{% static 'icons/clinic-os.svg' %}" type="image/svg+xml">
     <link rel="apple-touch-icon" href="{% static 'brand/clinic-ops-icon-192.png' %}">
@@ -36,8 +36,9 @@
     {% endif %}
     {% block extra_head %}{% endblock %}
   </head>
-  <body>
+  <body{% if workspace %} class="has-rail"{% endif %}>
     <a class="skip-link" href="#main-content">{% trans "Skip to main content" %}</a>
+    {% if workspace.clinic %}{% clinic_branding workspace.clinic.id as branding %}{% endif %}
     <header class="site-header">
       <nav class="nav" aria-label="{% trans "Workspace" %}">
         <a class="nav-brand" href="{% if workspace %}{{ workspace.home_url }}{% else %}/{% endif %}">
@@ -48,6 +49,7 @@
           {% if workspace.clinic and workspace.other_clinics %}
             <details class="nav-context nav-switch">
               <summary class="nav-switch-summary">
+                {% if branding.logo_png %}<img class="nav-clinic-logo" src="{% url 'identity:clinic-logo' workspace.clinic.id %}" alt="" width="40" height="40">{% endif %}
                 <span class="nav-context-label">{% trans "Clinic" %}</span>
                 <strong class="nav-clinic">{{ workspace.clinic.name }} <span class="nav-switch-hint">{% trans "change" %}</span></strong>
               </summary>
@@ -59,6 +61,7 @@
             </details>
           {% elif workspace.clinic %}
             <p class="nav-context">
+              {% if branding.logo_png %}<img class="nav-clinic-logo" src="{% url 'identity:clinic-logo' workspace.clinic.id %}" alt="" width="40" height="40">{% endif %}
               <span class="nav-context-label">{% trans "Clinic" %}</span>
               <strong class="nav-clinic">{{ workspace.clinic.name }}</strong>
             </p>
@@ -70,7 +73,7 @@
           {% endif %}
           <ul class="nav-list">
             {% for link in workspace.links %}
-              <li><a class="nav-link" href="{{ link.url }}" data-module="{{ link.key }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}{% if link.badge %} <span class="nav-badge">{{ link.badge }}</span>{% endif %}</a></li>
+              <li{% if link.starts_group %} class="nav-group"{% endif %}><a class="nav-link" href="{{ link.url }}" data-module="{{ link.key }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}{% if link.badge %} <span class="nav-badge">{{ link.badge }}</span>{% endif %}{% include "includes/components/icon.html" with name=link.icon only %}</a></li>
             {% endfor %}
             <li class="nav-account">
               <span class="nav-user">{{ workspace.username }}</span>
@@ -79,13 +82,10 @@
           </ul>
         {% endif %}
       </nav>
-      {% if workspace.section %}
-        <div class="shell-subnav">{% include "includes/components/tabs.html" with id="section-nav" label=workspace.section_label tabs=workspace.section current=workspace.section_current mode="links" only %}</div>
-      {% endif %}
     </header>
-    {% block patient_banner %}{% if workspace.patient %}{% include "includes/components/patient_banner.html" with patient=workspace.patient clinic_id=workspace.clinic.id next=workspace.resume_path state="default" csrf_token=csrf_token only %}{% endif %}{% endblock %}
-    {% if workspace.clinic %}
-      {% clinic_branding workspace.clinic.id as branding %}
+    {# Everything beside the rail. The pinned patient bar sticks inside this box. #}
+    <div class="shell-content">
+      {# The letterhead: only paper shows it, and every role's page prints it. #}
       {% if branding %}
         <aside class="clinic-brand clinic-brand--{{ branding.brand_token }}" aria-label="Identidade da clínica" data-clinic-brand>
           {% if branding.logo_png %}<img src="{% url 'identity:clinic-logo' workspace.clinic.id %}" alt="" width="48" height="48">{% endif %}
@@ -93,26 +93,32 @@
           {% if branding.contact_email %}<p>{{ branding.contact_email }}</p>{% endif %}
           {% if branding.contact_phone %}<p>{{ branding.contact_phone }}</p>{% endif %}
         </aside>
+      {% elif workspace.clinic %}
+        <p class="clinic-brand"><strong>{{ workspace.clinic.name }}</strong></p>
       {% endif %}
-    {% endif %}
-    <main id="main-content" tabindex="-1">
-      {% block content %}
-      <section class="shell-narrow" aria-labelledby="shell-heading">
-        <h1 id="shell-heading">{% trans "Foundation shell" %}</h1>
-        <p class="lede">{% trans "The Clinic OS project shell is running." %}</p>
-        <div class="actions">
-          <a class="button" href="/auth/login/">{% trans "Sign in" %}</a>
-        </div>
-      </section>
-      {% endblock %}
-    </main>
-    {% if workspace.clinic %}
-      {% url 'ui_api:command-search' as palette_endpoint %}{% url 'workspace-command-run' as palette_run %}{% trans "Patients: type the full name." as palette_note %}
-      {% include "includes/components/command_palette.html" with id="command-palette" groups=workspace.palette_groups endpoint=palette_endpoint run_action=palette_run next=workspace.resume_path note=palette_note state="default" message="" specimen=False csrf_token=csrf_token only %}
-      {% block context_switch_dialog %}{% if workspace.patient %}{% include "includes/components/context_switch_dialog.html" only %}{% endif %}{% endblock %}
-    {% endif %}
-    <footer class="site-footer">
-      <p>{% trans "Clinic OS foundation" %}{% if workspace %} · <a href="{% url 'identity:preferences' %}">{% trans "Display preferences" %}</a>{% endif %}</p>
-    </footer>
+      {% if workspace.section %}
+        <div class="shell-subnav">{% include "includes/components/tabs.html" with id="section-nav" label=workspace.section_label tabs=workspace.section current=workspace.section_current mode="links" only %}</div>
+      {% endif %}
+      {% block patient_banner %}{% if workspace.patient %}{% include "includes/components/patient_banner.html" with patient=workspace.patient clinic_id=workspace.clinic.id next=workspace.resume_path state="default" csrf_token=csrf_token only %}{% endif %}{% endblock %}
+      <main id="main-content" tabindex="-1">
+        {% block content %}
+        <section class="shell-narrow" aria-labelledby="shell-heading">
+          <h1 id="shell-heading">{% trans "Foundation shell" %}</h1>
+          <p class="lede">{% trans "The Clinic OS project shell is running." %}</p>
+          <div class="actions">
+            <a class="button" href="/auth/login/">{% trans "Sign in" %}</a>
+          </div>
+        </section>
+        {% endblock %}
+      </main>
+      {% if workspace.clinic %}
+        {% url 'ui_api:command-search' as palette_endpoint %}{% url 'workspace-command-run' as palette_run %}{% trans "Patients: type the full name." as palette_note %}
+        {% include "includes/components/command_palette.html" with id="command-palette" groups=workspace.palette_groups endpoint=palette_endpoint run_action=palette_run next=workspace.resume_path note=palette_note state="default" message="" specimen=False csrf_token=csrf_token only %}
+        {% block context_switch_dialog %}{% if workspace.patient %}{% include "includes/components/context_switch_dialog.html" only %}{% endif %}{% endblock %}
+      {% endif %}
+      <footer class="site-footer">
+        <p>Clinic Ops{% if workspace %} · <a href="{% url 'identity:preferences' %}">{% trans "Display preferences" %}</a>{% endif %}</p>
+      </footer>
+    </div>
   </body>
 </html>
