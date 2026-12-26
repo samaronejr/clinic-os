@@ -196,7 +196,7 @@ def test_prescription_draft_journey(
         press(page, "open")
         encounter = page.locator("[data-encounter]").get_attribute("data-encounter")
         assert encounter
-        click_to_navigate(page.get_by_role("button", name="Prescrição sintética"))
+        click_to_navigate(page.get_by_role("button", name="Prescrever"))
         capture(page, root, "empty", width)
         draft = create_initial(
             page, encounter, data["patient"], staff["physician_a_id"]

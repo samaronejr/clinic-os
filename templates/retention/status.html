@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load i18n %}
-{% block title %}Retenção e guarda legal · Clinic OS{% endblock %}
+{% block title %}Retenção e guarda legal · Clinic Ops{% endblock %}
 {% block meta_description %}Políticas de retenção, guardas legais, liberações e exportações da clínica.{% endblock %}
 {% block content %}
 <section class="shell-narrow intake-create" aria-labelledby="retention-title">
@@ -131,7 +131,7 @@
       {% endfor %}
     </ul>
     {% endif %}
-    <p class="help-text">O pacote contém apenas versões liberadas, com manifesto e resumos SHA-256. Rascunhos, anexos, dados de outras clínicas e segredos internos nunca entram no pacote.</p>
+    <p class="help-text">O pacote contém apenas versões liberadas, com manifesto e códigos de integridade. Rascunhos, anexos, dados de outras clínicas e segredos internos nunca entram no pacote.</p>
   </section>
   {% endif %}
 </section>

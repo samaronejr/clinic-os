@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load static i18n patient_portal %}
-{% block title %}Questionários · Clinic OS{% endblock %}
+{% block title %}Questionários · Clinic Ops{% endblock %}
 {% block extra_head %}<script src="{% static 'js/questionnaire-branching.js' %}" defer></script>{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}
 <section class="shell-narrow intake-create{% if portal_v2 %} portal-page{% endif %}" aria-labelledby="questionnaire-title">

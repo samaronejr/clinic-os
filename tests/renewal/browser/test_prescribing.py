@@ -187,7 +187,7 @@ def test_manual_class_catalog_and_paper_path_without_javascript(
             f"{base}/scheduling/clinics/{staff['clinic_a']}/agenda/day/{CLASS_DAYS[width]}/1/",
         )
         press(page, "open")
-        click_to_navigate(page.get_by_role("button", name="Prescrição sintética"))
+        click_to_navigate(page.get_by_role("button", name="Prescrever"))
         press(page, "create")
         expect(page.locator("#id_category")).to_have_value("")
         page.locator("#id_catalog_query").fill("Synthetic catalog")
@@ -303,7 +303,7 @@ def author_and_render(page: Page, base: str, staff: dict[str, str], day: str) ->
         page, f"{base}/scheduling/clinics/{staff['clinic_a']}/agenda/day/{day}/1/"
     )
     press(page, "open")
-    click_to_navigate(page.get_by_role("button", name="Prescrição sintética"))
+    click_to_navigate(page.get_by_role("button", name="Prescrever"))
     press(page, "create")
     expect(page.locator("#id_category")).to_have_value("")
     page.locator("#id_category").select_option("synthetic_non_controlled")
@@ -496,7 +496,7 @@ def test_prescribing_journey(  # noqa: PLR0915 - one linear clinician journey
             "data-encounter", encounter
         )
         capture(page, root, "returned-encounter", width)
-        click_to_navigate(page.get_by_role("button", name="Prescrição sintética"))
+        click_to_navigate(page.get_by_role("button", name="Prescrever"))
         expect(page.locator("[data-subject]")).to_have_attribute(
             "data-subject", encounter
         )
