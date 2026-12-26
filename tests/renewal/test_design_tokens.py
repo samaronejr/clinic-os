@@ -532,6 +532,23 @@ def test_styles_ask_only_for_the_two_shipped_weights() -> None:
             assert value.strip() == "inherit", (path.name, value)
 
 
+def test_long_words_and_options_cannot_widen_the_page_in_webkit() -> None:
+    # Only WebKit needs these two rules, so the other engines would not miss them.
+    css = _strip_comments(SHELL_CSS.read_text(encoding="utf-8"))
+    rules = [
+        ({name.strip() for name in selectors.split(",")}, body)
+        for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+    ]
+    typed = {"dd", "pre", ".consent-text", ".portal-thread-body", ".review-text"}
+    assert any(
+        {*typed, ".thread__body"} <= names and "text-rendering: optimizeSpeed" in body
+        for names, body in rules
+    )
+    assert any(
+        names == {"select"} and "contain: paint" in body for names, body in rules
+    )
+
+
 def test_axe_is_vendored_licensed_pinned_and_never_precached() -> None:
     script = AXE / "axe.min.js"
     assert hashlib.sha256(script.read_bytes()).hexdigest() == AXE_SHA256

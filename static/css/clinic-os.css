@@ -326,6 +326,19 @@ time {
   font-variant-numeric: tabular-nums;
 }
 
+/* Answers, notes and messages can hold one very long word. WebKit adds the
+   kerning it drops at each line break to the last line, which then widens the
+   page. This turns kerning off in WebKit only; font-kerning: none would make it
+   measure the kerned text around it wrong. */
+dd,
+pre,
+.consent-text,
+.portal-thread-body,
+.review-text,
+.thread__body {
+  text-rendering: optimizeSpeed;
+}
+
 /* Browsers make these 700, a weight the font does not have. */
 b,
 h4,
@@ -525,6 +538,12 @@ textarea {
   background: var(--color-surface-raised);
   color: var(--color-ink);
   transition: var(--transition-state);
+}
+
+/* A closed list shows only what fits. In a grid or flex row, WebKit lets the
+   rest of a long option widen the page. */
+select {
+  contain: paint;
 }
 
 /* Focus scrolling keeps the ring clear of the viewport edge. */
