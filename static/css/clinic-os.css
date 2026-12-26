@@ -128,7 +128,8 @@
   /* Density: spacing inside work surfaces. Targets never shrink below
      --control-height in any density. */
   --density-stack: var(--space-5);
-  --density-cell-block: var(--space-3);
+  /* With a 44px control and its rule a row is 56px high, 52px in compact. */
+  --density-cell-block: 0.375rem;
   --density-cell-inline: var(--space-3);
   --density-panel-pad: var(--space-5);
   --density-notice-block: var(--space-3);
@@ -955,7 +956,10 @@ button:disabled:active,
 /* Tables                                                              */
 /* ------------------------------------------------------------------ */
 
+/* Positioned, so a visually hidden caption, heading or name scrolls with its
+   table instead of widening the page. */
 .table-scroll {
+  position: relative;
   min-width: 0;
   margin-bottom: var(--space-5);
   overflow-x: auto;
@@ -977,6 +981,13 @@ button:disabled:active,
   text-align: start;
 }
 
+/* Hidden where the page title already names the table. It stays in the flow:
+   out of it, it would leave an empty row under the headings. */
+.table caption.visually-hidden {
+  position: static;
+  margin: 0 0 -1px;
+}
+
 .table-progress {
   display: none;
   margin-left: var(--space-2);
@@ -989,16 +1000,15 @@ button:disabled:active,
   display: inline;
 }
 
+/* One line per record, and the rule under it counts in the row's height. The
+   first lines of a row share a baseline, also beside a stack of actions. */
 .table th,
 .table td {
-  padding: var(--density-cell-block) var(--density-cell-inline);
+  padding: var(--density-cell-block) var(--density-cell-inline)
+    calc(var(--density-cell-block) - var(--line-1));
   border-bottom: var(--line-1) solid var(--color-line);
   text-align: start;
-  vertical-align: top;
-}
-
-.table th,
-.table td {
+  vertical-align: baseline;
   /* Words never break mid-token; an unbreakable value widens its column and
      the .table-scroll region scrolls instead of the page. */
   overflow-wrap: normal;
@@ -1009,15 +1019,28 @@ button:disabled:active,
 }
 
 .table thead th {
-  border-bottom-width: var(--line-2);
-  color: var(--color-ink);
-  font-size: var(--text-small);
-  font-weight: var(--weight-label);
+  color: var(--color-ink-soft);
+  font-size: var(--text-meta);
   line-height: var(--leading-label);
 }
 
-.table tbody tr:nth-child(even) {
-  background: var(--color-surface);
+/* A badge puts its word on the row's line, not its middle. */
+.table .badge {
+  vertical-align: baseline;
+}
+
+/* Amounts and counts line up on the right, under their heading. */
+.table .num {
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* On a phone the charges still stack as labelled lines, read from the left. */
+@media (min-width: 48rem) {
+  .table .billing-amount {
+    text-align: end;
+    white-space: nowrap;
+  }
 }
 
 .table tbody tr.table-row--selected {

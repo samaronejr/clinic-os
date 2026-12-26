@@ -100,6 +100,12 @@
   min-block-size: var(--space-5);
 }
 
+/* Its line is 44px high: on that baseline the other cells would stand lower
+   and make the row taller. */
+.table tr:has(.patient-workspace-check) > :is(th, td) {
+  vertical-align: top;
+}
+
 .patient-workspace-timeline {
   list-style: none;
   padding: 0;

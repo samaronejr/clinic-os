@@ -132,7 +132,7 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
             time=row.start_at.astimezone(ZoneInfo(clinic.timezone)).strftime("%H:%M"),
             readiness=arrival_readiness(clinic_id=clinic_id, appointment_id=row.pk),
             command_id=uuid4(),
-            late=row.status == "scheduled" and row.start_at < now,
+            late=row.is_late(now),
             can_arrive=(
                 can_arrive
                 and row.status in {"scheduled", "arrived"}

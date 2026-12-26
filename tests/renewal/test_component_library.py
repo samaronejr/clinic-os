@@ -28,8 +28,10 @@ from apps.core.templatetags.components import (
     diff_counts,
 )
 from apps.identity.showcase_data import DIFF_LINES, showcase_fixture
+from apps.identity.templatetags.clinic_locale import appointment_label
+from apps.scheduling.models import Appointment
 from django.template.loader import render_to_string
-from django.utils.translation import gettext
+from django.utils.translation import gettext, pgettext
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 COMPONENT_JS: Final = ROOT / "static" / "js" / "components"
@@ -68,6 +70,23 @@ COMPONENTS: Final = (
 )
 PRIMITIVES: Final = ("navigation", "field", "action", "status", "table", "panel")
 SPEC: Final = re.compile(r'data-primitive="([a-z_]+)" data-state="([a-z-]+)"')
+# DESIGN.md, Visit scale: the tone and the glyph of each stored status.
+VISIT_SCALE: Final = {
+    "requested": ("pending", "clock"),
+    "held": ("pending", "clock"),
+    "scheduled": ("neutral", "agenda"),
+    "arrived": ("waiting", "clock"),
+    "in_progress": ("active", "user"),
+    "completed": ("done", "check"),
+    "no_show": ("missed", "close"),
+    "cancelled": ("off", "close"),
+    "expired": ("neutral", "close"),
+}
+VISIT_STATE: Final = re.compile(
+    r'<span class="badge visit-state visit-state--([a-z]+)"'
+    r' data-visit-state="([a-z_]+)">(<svg.*?</svg>)\s*([^<]+)</span>\s*',
+    re.DOTALL,
+)
 
 
 class RenderedIconParser(HTMLParser):
@@ -198,6 +217,51 @@ def test_each_standard_state_has_its_own_title_and_glyph() -> None:
         "Nenhum paciente",
         glyphs[0],
     )
+
+
+def _visit_state(status: str, *, late: bool = False) -> tuple[str, str, str]:
+    """Render the include and return its word, tone and glyph."""
+    html = render_to_string(
+        "includes/components/visit_state.html", {"status": status, "late": late}
+    )
+    shown = VISIT_STATE.fullmatch(html)
+    assert shown is not None, html
+    tone, stored, glyph, word = shown.groups()
+    assert stored == status
+    return word, tone, glyph
+
+
+def _glyph(name: str) -> str:
+    return render_to_string("includes/components/icon.html", {"name": name}).strip()
+
+
+def test_every_visit_state_has_one_word_one_tone_and_one_glyph() -> None:
+    icon = (ROOT / "templates/includes/components/icon.html").read_text("utf-8")
+    css = (ROOT / "static/css/clinic-os-components.css").read_text("utf-8")
+    assert set(VISIT_SCALE) == set(Appointment.Status.values)
+    words = {pgettext("visit state", "Late")}
+    for status, (tone, glyph) in VISIT_SCALE.items():
+        assert f'name == "{glyph}"' in icon, glyph
+        assert re.search(rf"^\.visit-state--{tone}\b", css, re.MULTILINE), tone
+        shown = (appointment_label(status), tone, _glyph(glyph))
+        assert _visit_state(status) == shown
+        words.add(shown[0])
+    # Words tell the states apart on their own: tones and glyphs repeat.
+    assert len(words) == len(VISIT_SCALE) + 1
+
+
+def test_only_a_scheduled_visit_can_read_late() -> None:
+    late = (pgettext("visit state", "Late"), "missed", _glyph("clock"))
+    assert _visit_state("scheduled", late=True) == late
+    for status in set(VISIT_SCALE) - {"scheduled"}:
+        assert _visit_state(status, late=True) == _visit_state(status)
+
+
+# "duplicate" has a label, but it is a reason for cancelling and not a state.
+@pytest.mark.parametrize("status", ["teleported", "late", "duplicate", ""])
+def test_an_unknown_visit_state_is_refused(status: str) -> None:
+    with pytest.raises(KeyError):
+        _visit_state(status)
 
 
 def test_component_scripts_are_strict_plain_and_storage_free() -> None:

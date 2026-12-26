@@ -227,6 +227,31 @@ components:
   badge-info:
     backgroundColor: "{colors.info-tint}"
     textColor: "{colors.info}"
+  visit-state-quiet:
+    textColor: "{colors.ink-soft}"
+    typography: "{typography.small}"
+    rounded: "{rounded.pill}"
+    padding: "0.125rem 0.625rem"
+  visit-state-pending:
+    backgroundColor: "{colors.info-tint}"
+    textColor: "{colors.info}"
+  visit-state-waiting:
+    backgroundColor: "{colors.warning-tint}"
+    textColor: "{colors.warning}"
+  visit-state-active:
+    backgroundColor: "{colors.selection}"
+    textColor: "{colors.primary-strong}"
+  visit-state-done:
+    backgroundColor: "{colors.success-tint}"
+    textColor: "{colors.success}"
+  visit-state-missed:
+    backgroundColor: "{colors.error-tint}"
+    textColor: "{colors.error}"
+  table-heading:
+    textColor: "{colors.ink-soft}"
+    typography: "{typography.meta}"
+  table-row:
+    height: "3.5rem"
   page-head:
     textColor: "{colors.ink}"
     typography: "{typography.title}"
@@ -488,7 +513,7 @@ some names use a fallback font.
 - **Label** (600, 0.875rem, 1.4): field labels, navigation items, status
   titles; sentence case, never uppercase tracking.
 - **Meta** (400, 0.8125rem, 1.5): details about a record, such as its version,
-  source or receipt number.
+  source or receipt number. Table headings take this size at weight 600.
 - **Micro** (400, 0.75rem): chart axis labels only, inside the SVG where they
   scale with the drawing; never for prose or controls.
 
@@ -524,12 +549,13 @@ scrollable, keyboard-focusable region so that columns keep their meaning at
 column at 200% zoom.
 
 ### Density
-Two densities scale spacing inside work surfaces through `--density-*`
-tokens: comfortable (default) and compact. Compact moves field and panel
-stacking from `--space-5` to `--space-3`, table and grid cell padding from
-`--space-3` to `--space-1` block and `--space-2` inline, panel padding from
-`--space-5` to `--space-4`, and state-note padding from `--space-3` to
-`--space-2`. Notices, type sizes, radii and targets never change.
+Two densities scale spacing inside work surfaces through `--density-*` tokens:
+comfortable (default) and compact. Compact moves field and panel stacking from
+`--space-5` to `--space-3`, table and grid cell padding from 0.375rem to
+`--space-1` block and from `--space-3` to `--space-2` inline (a table row with a
+button goes from 56px to 52px), panel padding from `--space-5` to `--space-4`,
+and state-note padding from `--space-3` to `--space-2`. Notices, type sizes,
+radii and targets never change.
 
 **The Target Floor Rule.** No density shrinks a target below 44px
 (`--control-height`); compact removes air, never reach.
@@ -716,7 +742,36 @@ and missing citations.
 - **Badge (`.badge`):** pill, Small size, weight 600, tabular numerals, always
   carrying a word or count: neutral (sunken paper), success (Success tint),
   error (Error tint), pending (sunken paper with Navy Gray text), muted (paper
-  with Navy Gray text and Rule border).
+  with Navy Gray text and Rule border). The state of a visit is never one of
+  these: it has its own scale.
+
+### Visit scale
+One word, one tone and one glyph for each state of a visit, wherever a screen
+shows one. `includes/components/visit_state.html` prints them as a badge. The
+`visit_state` tag behind it gives the same three to a part that is not a badge,
+such as a grid slot.
+
+| Status | Word | Tone (`visit-state--…`) | Ink and tint | Glyph |
+| --- | --- | --- | --- | --- |
+| requested | Solicitada | pending | Info on Info tint | clock |
+| held | Reservada | pending | Info on Info tint | clock |
+| scheduled | Agendada | neutral | Navy Gray, no tint | agenda |
+| scheduled and past its start | Atrasada | missed | Error on Error tint | clock |
+| arrived | Aguardando | waiting | Warning on Warning tint | clock |
+| in_progress | Em atendimento | active | Deep Teal on Selection Tint | user |
+| completed | Concluída | done | Success on Success tint | check |
+| no_show | Faltou | missed | Error on Error tint | close |
+| cancelled | Cancelada | off | Navy Gray, no tint, struck through | close |
+| expired | Expirada | neutral | Navy Gray, no tint | close |
+
+- **Without color:** no two states share a word, and the 16px glyph stands
+  beside it. In forced colors every state has the same ink and outline. The word
+  is there once, so a screen reader says it once.
+- **In a column:** a state without a tint keeps the padding of the others, so
+  glyphs and words line up. A state never wraps.
+- **Late:** "Atrasada" is worked out when a staff screen is read
+  (`Appointment.is_late`) and never stored. Patients, reports, filters and the
+  API show the stored state, so a patient never reads it.
 
 ### Disclosures
 - **Disclosure (`.disclosure`):** a native `<details>`, so it opens by keyboard
@@ -730,24 +785,41 @@ and missing citations.
 
 ### Tables
 - **Structure:** `.table-scroll` region (`role="region"`, labelled by the
-  caption, `tabindex="0"`) around a `.table` with a visible caption in Heading
-  style, header cells in Label style with a 2px Rule under them, body cells
-  with 1px rules, top-aligned, `overflow-wrap: anywhere`.
-- **Default:** even rows take paper. Availability ledgers instead group rows
-  by physician (caption and count) and clinic-local day (`scope="rowgroup"`):
-  paper day headers separate white time-range rows without zebra striping.
-  Below 48rem the range stays together above its full-width retirement action;
-  explicit table roles preserve semantics when rows become flex containers.
-  The action's hidden context names the range, day and physician. Refused
-  retirement marks only the affected row and never implies cancellation.
-  The agenda is the same ledger read by time: the clinic-local range is the
-  row header in tabular numerals, then patient, physician, a status badge and
-  the row actions (secondary "Reagendar", quiet "Cancelar", side by side
-  from 64rem, stacked in the narrower table); the week view opens one row
-  group per clinic-local day, the day view none. Neither view stripes: a
-  cancelled row is the only tint, `.table-row--muted` with a muted
-  "Cancelada" badge and "Sem ação disponível" in place of actions. The
-  patient cell wraps even mid-word so the actions never leave the screen.
+  caption, `tabindex="0"`) around a `.table` with a caption in Heading style.
+  Where the page title already names the table, the caption takes
+  `.visually-hidden` and still names it to a screen reader. A column of actions
+  has a hidden heading.
+- **Rows:** one line per record, first lines on one baseline, with a 1px Rule
+  under each and under the headings; no stripes, and no box around a table
+  inside a panel. A row with a button is 56px high, 52px in compact density,
+  with its rule. Headings are Meta size at weight 600 in Navy Gray. Words stay
+  whole: a wide value scrolls the region, not the page.
+- **Amounts and counts:** `.num` on the heading and on its cells aligns them
+  right on one line, in figures of one width.
+- **Records (`.table--records`):** the last cell, the action, stands at the
+  right. Below 48rem an ordinary record is two lines: the row header beside the
+  action, whose label is Small, then the other cells in Meta Navy Gray across
+  the full width, with `.num` at the right. Below 24rem a label of two words
+  takes two lines inside the same 44px, so the name keeps one line at 320px. A
+  long name wraps, a fact that does not fit takes another line, and nothing is
+  cut. The headings become visually hidden, never `display: none`, and the
+  markup spells out `role="table"`, `rowgroup`, `row`, `columnheader`,
+  `rowheader` and `cell`, because an element that changes display can lose its
+  role.
+- **Ledgers:** availability groups its rows by physician (caption and count) and
+  clinic-local day (`scope="rowgroup"`): paper day headers separate white
+  time-range rows. Below 48rem the range stays together above its full-width
+  retirement action; explicit table roles preserve semantics when rows become
+  flex containers. The action's hidden context names the range, day and
+  physician. Refused retirement marks only the affected row and never implies
+  cancellation. The agenda is the same ledger read by time: the clinic-local
+  range is the row header in tabular numerals, then patient, physician, a status
+  badge and the row actions (secondary "Reagendar", quiet "Cancelar", side by
+  side from 64rem, stacked in the narrower table); the week view opens one row
+  group per clinic-local day, the day view none. A cancelled row is the only
+  tint, `.table-row--muted` with a muted "Cancelada" badge and "Sem ação
+  disponível" in place of actions. The patient cell wraps even mid-word so the
+  actions never leave the screen.
 - **Date bar (agenda):** the period as a Heading `<time>` ("Terça-feira,
   04/03/2031" or "Semana de … a …") with a success badge "hoje" when it
   holds today; then secondary previous/next, a quiet "Hoje", and a quiet
@@ -780,19 +852,14 @@ and missing citations.
 - **Row actions:** a row's button or link shows a short visible verb
   ("Agendar consulta") and appends the row's name in `.visually-hidden` so
   every action has a distinct accessible name when tabbing.
-- **Stacked (below 48rem):** a registry whose row action must stay on screen
-  on a phone (the intake patient list) turns each row into a block: the row
-  header as the first line, each data cell prefixed by its column label from
-  `data-label`, the action full width, rows separated by 1px rules on a white
-  body. The markup carries explicit `role="table"`, `rowgroup`, `row`,
-  `columnheader`, `rowheader` and `cell` so the semantics survive the display
-  change; the header row becomes visually hidden, never `display: none`.
-  Tables whose actions are links, or with more than three columns, keep the
-  scroll region, except the agenda: its phone form is the day list (time
-  first in Small Label style, the patient in Label weight, "Médico:" from
-  `data-label`, the badge, then both actions on one full-width row), and the
-  booking screen's offered windows become one block per window (physician,
-  then day · hours).
+- **Stacked (below 48rem):** screens that are not on `.table--records` yet
+  (charges, the patient list) turn each row into a block: the row header as the
+  first line, each data cell prefixed by its column label from `data-label`, the
+  action full width, with the same explicit roles. Other tables keep the scroll
+  region, except the agenda: its phone form is the day list (time first in Small
+  Label style, the patient in Label weight, "Médico:" from `data-label`, the
+  badge, then both actions on one full-width row), and the booking screen's
+  offered windows become one block per window (physician, then day · hours).
 
 ### Panels
 - **Shape:** 0.5rem radius, 1px Rule border, white fill, 1.5rem padding, last
@@ -935,11 +1002,12 @@ color and border changes keep `--duration-1` (120ms). Reduced motion removes
 all of it. Focus rings are never transitioned.
 
 ### Primitive showcase
-A DEBUG-only route renders every primitive and component in every SC-8
-state with inert, synthetic content, the page head and the disclosures in each
-of theirs, plus stress cases (long labels, error summary, locale wrapping) so
-responsive, keyboard, forced-colors and reduced-motion evidence is captured from
-real CSS. It never contains a secret, a real name or a QR code.
+A DEBUG-only route renders every primitive and component in every SC-8 state
+with inert, synthetic content, the page head and the disclosures in each of
+theirs, the whole visit scale and a table of records, plus stress cases (long
+labels, error summary, locale wrapping) so responsive, keyboard, forced-colors
+and reduced-motion evidence is captured from real CSS. It never contains a
+secret, a real name or a QR code.
 
 ## Website
 
@@ -995,6 +1063,8 @@ standalone link keeps the 44px target floor.
   surface is navy, so cyan is the focus ring and marker there too.
 - **Do** give every component all thirteen SC-8 states through its `state`
   argument and the shared state note before a screen uses it.
+- **Do** show the state of a visit with `visit_state.html`; its word, tone and
+  glyph have no second home.
 - **Do** decide every new color for both themes and prove it in
   `tests/renewal/test_design_tokens.py`.
 - **Do** keep theme and density server-side (`UserPreference`); the browser
