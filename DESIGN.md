@@ -729,12 +729,16 @@ and missing citations.
   and info take their own; loading (`aria-busy`) takes a Trust Teal border and a
   progress cursor; muted tone uses sunken paper for unavailable outcomes.
 - **Error summary:** a notice at the top of a form or beside it, as wide as the
-  form. It is `tabindex="-1"` with `data-focus-error`, receives focus after an
-  invalid submit and shows the navy ring. `includes/error_links.html` leads from
-  it to each visible field with an error, beside the general errors and never
-  instead of them; these, and the errors of hidden fields, are plain text,
-  because there is nowhere to go. A question that an answer hides takes its link
-  with it (`includes/error_link.html`).
+  form. It is `tabindex="-1"` with `data-focus-error` and `autofocus`, so it
+  receives focus after an invalid submit with or without JavaScript, and shows
+  the navy ring. `includes/error_links.html` leads from it to each visible field
+  with an error, beside the general errors and never instead of them; these, and
+  the errors of hidden fields, are plain text, because there is nowhere to go.
+  Tab goes from the summary through its links to the first control. A followed
+  link stays in the address, so every form on such a page has an `action`;
+  without one the next refusal would return to the old field, not to the
+  summary. A question that an answer hides takes its link with it
+  (`includes/error_link.html`).
 - **Badge (`.badge`):** pill, Small size, weight 600, tabular numerals, always
   carrying a word or count: neutral (sunken paper), success (Success tint),
   error (Error tint), pending (sunken paper with Navy Gray text), muted (paper

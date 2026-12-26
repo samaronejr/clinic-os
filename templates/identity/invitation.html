@@ -20,7 +20,7 @@
       <p>{% trans "Scan this private QR code, then enter your invitation code, password and current authenticator code below. An interrupted enrollment resumes the same authenticator." %}</p>
     </section>
   {% endif %}
-  <form method="post" novalidate>
+  <form method="post" action="{{ request.get_full_path }}" novalidate>
     {% csrf_token %}
     {% for field in form %}
       <div class="field">

@@ -17,9 +17,9 @@
     {% endif %}
   </div>
   {% if configured %}
-  <form method="post" novalidate data-ai-policy-form>
+  <form method="post" action="{{ request.get_full_path }}" novalidate data-ai-policy-form>
     {% csrf_token %}
-    {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ form.non_field_errors }}<p>{% trans "Review the limits below before saving." %}</p>{% include "includes/error_links.html" with form=form only %}</div>{% endif %}
+    {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>{{ form.non_field_errors }}<p>{% trans "Review the limits below before saving." %}</p>{% include "includes/error_links.html" with form=form only %}</div>{% endif %}
     {% for field in form %}
       {% if field.is_hidden %}{{ field }}
       {% elif field.use_fieldset %}
