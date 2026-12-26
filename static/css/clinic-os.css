@@ -9,15 +9,15 @@
   --brand-teal-deep: #007a87;
   --brand-navy: #0f2d3a;
 
-  /* Warm paper neutrals (incumbent world) */
-  --paper: #f7f5f0;
+  /* Cool neutrals, mixed from the brand navy */
+  --paper: #f1f5f7;
   --paper-raised: #ffffff;
-  --paper-sunken: #eeebe4;
-  --paper-line: #dcd6c9;
+  --paper-sunken: #e7edf0;
+  --paper-line: #d3dde2;
 
   /* Text */
   --color-ink: var(--brand-navy);
-  --color-ink-soft: #4b6470;
+  --color-ink-soft: #4a616c;
   --color-ink-on-dark: #f2f7f8;
   --color-ink-on-dark-soft: #b7cbd2;
   --color-ink-on-dark-muted: #7f98a1;
@@ -29,7 +29,7 @@
   --color-surface-dark: var(--brand-navy);
   --color-surface-dark-hover: #1b3f4d;
   --color-line: var(--paper-line);
-  --color-control-border: var(--color-ink-soft);
+  --color-control-border: #667c87;
 
   /* Action */
   --color-primary: var(--brand-teal-deep);
@@ -38,22 +38,22 @@
 
   /* Current and selected markers: cyan only on navy, tint on paper */
   --color-marker: var(--brand-cyan);
-  --color-selection: #def5f3;
+  --color-selection: #dcf0f2;
 
   /* Focus */
   --color-focus: var(--brand-navy);
   --color-focus-on-dark: var(--brand-cyan);
 
   /* Status */
-  --color-success: #0b6b52;
-  --color-success-tint: #e6f7f1;
+  --color-success: #2b6443;
+  --color-success-tint: #e2f2e8;
   --color-success-marker: var(--brand-teal);
-  --color-error: #8f3f1f;
-  --color-error-tint: #fbede6;
-  --color-warning: #7a4d00;
-  --color-warning-tint: #fcf0d9;
-  --color-info: #1e5470;
-  --color-info-tint: #e6f0f6;
+  --color-error: #a3271b;
+  --color-error-tint: #fde8e5;
+  --color-warning: #7a4b00;
+  --color-warning-tint: #ffefcc;
+  --color-info: #1d5a8a;
+  --color-info-tint: #e4eff8;
   /* Text on a full-strength marker fill (navigation success badge). */
   --color-on-marker: var(--brand-navy);
 
@@ -72,6 +72,11 @@
   /* Flat scrim behind a modal dialog (no blur, no gradient). */
   --color-scrim: rgb(15 45 58 / 0.55);
 
+  /* The one shadow, only for what floats over the page: dialogs, docked
+     drawers, option lists, toasts and the pinned patient bar. */
+  --shadow-overlay: 0 1px 2px rgb(15 45 58 / 0.08),
+    0 8px 24px rgb(15 45 58 / 0.12);
+
   /* Space (4px base) */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -84,7 +89,7 @@
 
   /* Shape */
   --radius-1: 0.375rem;
-  --radius-2: 0.75rem;
+  --radius-2: 0.5rem;
   --radius-pill: 999rem;
   --line-1: 0.0625rem;
   --line-2: 0.125rem;
@@ -151,37 +156,39 @@
    never by the OS alone. Cyan stays a marker and focus color; actions use a
    lightened teal with navy text. */
 [data-theme="dark"] {
-  --color-ink: #e6f0f2;
-  --color-ink-soft: #a9c0c8;
-  --color-surface: #0b1f28;
-  --color-surface-raised: #12303d;
-  --color-surface-sunken: #1a3a48;
-  --color-surface-dark: #07161d;
-  --color-surface-dark-hover: #1a3a48;
-  --color-line: #2b4b58;
-  --color-control-border: #8aa3ad;
+  --color-ink: #e7eff2;
+  --color-ink-soft: #a6b9c2;
+  --color-surface: #0c181e;
+  --color-surface-raised: #14242c;
+  --color-surface-sunken: #1d313a;
+  --color-surface-dark: #081217;
+  --color-surface-dark-hover: #172a33;
+  --color-line: #2b424d;
+  --color-control-border: #8099a4;
   --color-primary: #5cc8d3;
   --color-primary-strong: #8adbe2;
-  --color-on-primary: #0b1f28;
-  --color-selection: #1b4a55;
+  --color-on-primary: #06222a;
+  --color-selection: #17424c;
   --color-focus: var(--brand-cyan);
-  --color-success: #7fd8b4;
-  --color-success-tint: #0f3a30;
-  --color-error: #f0aa8a;
-  --color-error-tint: #3a2219;
-  --color-warning: #f0c56c;
-  --color-warning-tint: #33290f;
-  --color-info: #a3cde3;
-  --color-info-tint: #15313f;
-  --color-on-marker: #0b1f28;
+  --color-success: #92d6ac;
+  --color-success-tint: #143726;
+  --color-error: #f5a99f;
+  --color-error-tint: #43201b;
+  --color-warning: #f2c879;
+  --color-warning-tint: #3a2c0e;
+  --color-info: #a9cdea;
+  --color-info-tint: #16303f;
+  --color-on-marker: #06222a;
   --viz-1: #5cc8d3;
   --viz-2: #e0913f;
   --viz-3: #9a87f5;
   --viz-4: #ef6f8e;
   --viz-5: #d8e062;
   --viz-6: #b9e8b0;
-  --viz-grid: #2b4b58;
+  --viz-grid: #2b424d;
   --color-scrim: rgb(2 10 14 / 0.72);
+  --shadow-overlay: 0 1px 2px rgb(0 0 0 / 0.4),
+    0 8px 24px rgb(0 0 0 / 0.45);
   color-scheme: dark;
 }
 

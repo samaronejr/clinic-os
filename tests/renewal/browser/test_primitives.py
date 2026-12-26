@@ -394,7 +394,7 @@ def _open_showcase(
         )
         background = page.evaluate("getComputedStyle(document.body).backgroundColor")
         assert background == (
-            "rgb(247, 245, 240)" if theme == "light" else "rgb(11, 31, 40)"
+            "rgb(241, 245, 247)" if theme == "light" else "rgb(12, 24, 30)"
         )
     return context, page
 

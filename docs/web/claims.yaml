@@ -814,7 +814,7 @@ non_claims:
     reason: brand
   - text: "Paper"
     reason: brand
-  - text: "#F7F5F0"
+  - text: "#F1F5F7"
     reason: brand
   - text: "Canvas"
     reason: brand

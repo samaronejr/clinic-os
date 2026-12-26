@@ -131,10 +131,10 @@ remains a tested stub until real requirements are recorded.
   da medicina"; "Organiza · Automatiza · Conecta · Libera tempo".
 - Voice: direct, reassuring, plain language; each screen names the next safe
   action and errors name both the problem and the recovery.
-- Incumbent visual world to preserve: warm paper canvas with raised white work
-  surfaces, tonal separation with precise 1px borders, no decorative shadows,
-  glass, glow or gradients. DESIGN.md reconciles this world with the brand
-  palette.
+- Visual world to preserve, chosen by the owner on 2026-12-25: a cool neutral
+  canvas mixed from the brand navy, flat white work surfaces with precise 1px
+  borders, and one soft shadow for what floats over the page. No decorative
+  shadows, glass, glow or gradients. DESIGN.md holds the exact values.
 
 ## Evidence on Hand
 

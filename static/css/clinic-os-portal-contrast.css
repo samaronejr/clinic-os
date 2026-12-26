@@ -1,12 +1,18 @@
 /* Patient portal display choice "higher contrast" (todo 50). Semantic tokens
    only: secondary copy takes the full ink colour, rules and control borders
-   get the strongest line weight, and links stay underlined. Linked only when
-   the session chose it. */
+   take the soft ink, frames double their width, and links stay underlined.
+   Linked only when the session chose it. */
+
+/* Set on the root, where the soft ink still has its own value. The next rule
+   turns it into full ink for copy, and lines that dark would outweigh it. */
+:root {
+  --color-line: var(--color-ink-soft);
+  --color-control-border: var(--color-ink-soft);
+}
 
 .portal-page,
 .portal {
   --color-ink-soft: var(--color-ink);
-  --color-line: var(--color-control-border);
 }
 
 .portal-page a,

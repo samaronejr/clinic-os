@@ -68,7 +68,7 @@ NOT_FOUND = 404
 MIN_TARGET_PX = 44
 NAVY = "rgb(15, 45, 58)"
 PRIMARY = "rgb(0, 122, 135)"
-SUNKEN = "rgb(238, 235, 228)"  # button-disabled background
+SUNKEN = "rgb(231, 237, 240)"  # button-disabled background
 SEARCH_FORM = "#patient-search-form"
 SEARCH = f"{SEARCH_FORM} button[type=submit]"
 REGISTER_FORM = "#patient-create-panel form"

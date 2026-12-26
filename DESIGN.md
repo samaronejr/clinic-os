@@ -1,37 +1,38 @@
 ---
 name: Clinic OS
-description: Warm-paper clinical workspace carrying the Clinic Ops navy and teal identity, with a navy dark theme and a compact density.
+description: Cool, neutral clinical workspace carrying the Clinic Ops navy and teal identity, with a navy dark theme and a compact density.
 colors:
   brand-cyan: "#00e5d0"
   brand-teal: "#00b894"
   brand-teal-deep: "#007a87"
   brand-navy: "#0f2d3a"
-  paper: "#f7f5f0"
+  paper: "#f1f5f7"
   paper-raised: "#ffffff"
-  paper-sunken: "#eeebe4"
-  paper-line: "#dcd6c9"
+  paper-sunken: "#e7edf0"
+  paper-line: "#d3dde2"
   ink: "#0f2d3a"
-  ink-soft: "#4b6470"
+  ink-soft: "#4a616c"
   ink-on-dark: "#f2f7f8"
   ink-on-dark-soft: "#b7cbd2"
   ink-on-dark-muted: "#7f98a1"
   nav-hover: "#1b3f4d"
+  control-border: "#667c87"
   primary: "#007a87"
   primary-strong: "#005f6b"
   on-primary: "#ffffff"
-  selection: "#def5f3"
+  selection: "#dcf0f2"
   marker: "#00e5d0"
   focus: "#0f2d3a"
   focus-on-dark: "#00e5d0"
-  success: "#0b6b52"
-  success-tint: "#e6f7f1"
+  success: "#2b6443"
+  success-tint: "#e2f2e8"
   success-marker: "#00b894"
-  error: "#8f3f1f"
-  error-tint: "#fbede6"
-  warning: "#7a4d00"
-  warning-tint: "#fcf0d9"
-  info: "#1e5470"
-  info-tint: "#e6f0f6"
+  error: "#a3271b"
+  error-tint: "#fde8e5"
+  warning: "#7a4b00"
+  warning-tint: "#ffefcc"
+  info: "#1d5a8a"
+  info-tint: "#e4eff8"
   on-marker: "#0f2d3a"
   scrim: "rgb(15 45 58 / 0.55)"
   viz-1: "#007a87"
@@ -40,28 +41,28 @@ colors:
   viz-4: "#c4337f"
   viz-5: "#3f6317"
   viz-6: "#69442f"
-  dark-canvas: "#0b1f28"
-  dark-raised: "#12303d"
-  dark-sunken: "#1a3a48"
-  dark-nav: "#07161d"
-  dark-nav-hover: "#1a3a48"
-  dark-line: "#2b4b58"
-  dark-ink: "#e6f0f2"
-  dark-ink-soft: "#a9c0c8"
-  dark-control-border: "#8aa3ad"
+  dark-canvas: "#0c181e"
+  dark-raised: "#14242c"
+  dark-sunken: "#1d313a"
+  dark-nav: "#081217"
+  dark-nav-hover: "#172a33"
+  dark-line: "#2b424d"
+  dark-ink: "#e7eff2"
+  dark-ink-soft: "#a6b9c2"
+  dark-control-border: "#8099a4"
   dark-primary: "#5cc8d3"
   dark-primary-strong: "#8adbe2"
-  dark-on-primary: "#0b1f28"
-  dark-selection: "#1b4a55"
+  dark-on-primary: "#06222a"
+  dark-selection: "#17424c"
   dark-focus: "#00e5d0"
-  dark-success: "#7fd8b4"
-  dark-success-tint: "#0f3a30"
-  dark-error: "#f0aa8a"
-  dark-error-tint: "#3a2219"
-  dark-warning: "#f0c56c"
-  dark-warning-tint: "#33290f"
-  dark-info: "#a3cde3"
-  dark-info-tint: "#15313f"
+  dark-success: "#92d6ac"
+  dark-success-tint: "#143726"
+  dark-error: "#f5a99f"
+  dark-error-tint: "#43201b"
+  dark-warning: "#f2c879"
+  dark-warning-tint: "#3a2c0e"
+  dark-info: "#a9cdea"
+  dark-info-tint: "#16303f"
   dark-scrim: "rgb(2 10 14 / 0.72)"
   dark-viz-1: "#5cc8d3"
   dark-viz-2: "#e0913f"
@@ -108,8 +109,11 @@ typography:
     fontFeature: "tnum"
 rounded:
   control: "0.375rem"
-  surface: "0.75rem"
+  surface: "0.5rem"
   pill: "999rem"
+shadows:
+  overlay: "0 1px 2px rgb(15 45 58 / 0.08), 0 8px 24px rgb(15 45 58 / 0.12)"
+  dark-overlay: "0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.45)"
 spacing:
   "1": "0.25rem"
   "2": "0.5rem"
@@ -220,11 +224,13 @@ components:
     rounded: "{rounded.surface}"
     padding: "1.5rem"
     width: "32rem"
+    shadow: "{shadows.overlay}"
   drawer:
     backgroundColor: "{colors.paper-raised}"
     textColor: "{colors.ink}"
     rounded: "{rounded.surface}"
     width: "26rem"
+    shadow: "{shadows.overlay}"
   combobox-option-current:
     backgroundColor: "{colors.selection}"
     textColor: "{colors.ink}"
@@ -258,6 +264,7 @@ components:
     textColor: "{colors.ink}"
     typography: "{typography.small}"
     rounded: "{rounded.control}"
+    shadow: "{shadows.overlay}"
   button-primary-dark:
     backgroundColor: "{colors.dark-primary}"
     textColor: "{colors.dark-on-primary}"
@@ -275,13 +282,13 @@ components:
 
 **Creative North Star: "The Clinic Ledger"**
 
-Clinic OS is a calm, trustworthy clinical workspace. Work happens on warm
-paper: raised white surfaces sit on a warm off-white canvas, separated by tone
-and precise one-pixel rules, never by shadow. Over that paper the Clinic Ops
-identity supplies the ink: deep navy for every word, dark teal for every
-action, and cyan reserved for the one thing that is current or selected. The
-navigation bar is the only dark surface, a navy band the brand mark lives on,
-so orientation is always visible without competing with the task below it.
+Clinic OS is a calm, trustworthy clinical workspace. Work happens on white
+surfaces over a cool, light canvas. Tone and precise one-pixel rules separate
+them; only what floats over the page casts a shadow. The Clinic Ops identity
+supplies the ink: deep navy for every word, dark teal for every action, and
+cyan reserved for the one thing that is current or selected. The navigation
+bar is the only dark surface, a navy band the brand mark lives on, so
+orientation is always visible without competing with the task below it.
 
 The workspace is an Operate surface. Familiarity is the feature: every field,
 button, status, table and panel uses the same vocabulary on every screen, every
@@ -303,7 +310,7 @@ states. Theme and density are per-user preferences stored on the server
 `data-density` on `<html>` for signed-in pages.
 
 **Key Characteristics:**
-- Warm paper canvas with white raised work surfaces and tonal depth only
+- Cool neutral canvas, flat white work surfaces, one shadow for what floats
 - Navy text, dark-teal actions, cyan reserved for current and selected markers
 - One UI sans family, fixed rem scale, tabular numerals for data
 - Every primitive carries default, focus, disabled, loading, error and success
@@ -313,71 +320,75 @@ states. Theme and density are per-user preferences stored on the server
 
 ## Colors
 
-Restrained strategy: warm neutrals, one action color, and cyan as a rationed
-marker; status colors are semantic only.
+Restrained strategy: cool neutrals, one action color, and cyan as a rationed
+marker. Teal acts, navy informs, cyan marks the current place on navy, and
+status colors only state.
 
-### Reconciliation with the Clinic Ops brand pack
+### From the Clinic Ops brand pack
 
-The incumbent system (warm paper, restrained green-teal, rust focus) and the
-user's brand pack (cyan, teal, dark teal, deep navy) disagreed on ink and
-action colors. Decision, implemented in `static/css/clinic-os.css`:
+The brand pack gives cyan, teal, dark teal and deep navy. It has no neutrals
+and no status colors, so this system adds them. Decision, implemented in
+`static/css/clinic-os.css`:
 
-- Kept from the incumbent world: the warm paper canvas (`#f7f5f0`), white
-  raised surfaces, warm rule color (`#dcd6c9`), the rust error color
-  (`#8f3f1f`, now paired with a tint) and the no-shadow depth model.
-- Moved to the brand pack: text ink is now brand navy (`#0f2d3a`, replacing
-  `#1c2b2d`), the action color is brand dark teal (`#007a87`, replacing
-  `#0f6b5c`) with a derived darker hover (`#005f6b`), and the navigation
-  surface is brand navy.
-- Rust is no longer the focus color. Focus is navy on light surfaces and cyan
-  on the navy navigation; both hold at least 9:1 against their surface and the
-  2px offset keeps the ring on the surrounding surface rather than the control.
+- The neutrals are mixed from the brand navy: the canvas (`#f1f5f7`), the
+  sunken tone (`#e7edf0`) and the rule (`#d3dde2`). Work surfaces are white.
+  The neutrals share the hue of the ink, so teal is the color that stands out.
+- Text ink is brand navy (`#0f2d3a`). The action color is brand dark teal
+  (`#007a87`) with a derived darker hover (`#005f6b`). The navigation surface
+  is brand navy.
+- Success is green, error is red, warning is amber and info is blue. Each one
+  is clearly apart from teal, so a result never looks like an action.
+- Focus is navy on light surfaces and cyan on the navy navigation; both hold
+  at least 9:1 against their surface and the 2px offset keeps the ring on the
+  surrounding surface rather than the control.
 - Cyan (`#00e5d0`) and teal (`#00b894`) fail text contrast on light surfaces,
-  so they never carry text or boundaries there. Cyan appears at full strength
-  only as the current-item bar on navy and as a tint (`#def5f3`) for selected
-  rows on light surfaces. Teal appears at full strength only inside navy
-  (navigation success badge) and as a tint for success surfaces.
-- Secondary text is a navy-tinted gray (`#4b6470`) so hints read as the same
-  ink family as headings.
+  so they never carry text or boundaries there. At full strength they appear
+  only on navy: cyan as the current-item bar, teal in the success badge.
+  Selected rows on light surfaces take a pale teal tint (`#dcf0f2`).
+- Secondary text is a navy-tinted gray (`#4a616c`) so hints read as the same
+  ink family as headings. Control borders have their own lighter gray
+  (`#667c87`), so a form reads as text first and as boxes second.
 
 ### Primary
 - **Trust Teal** (`#007a87`): buttons, links, active borders, the loading
-  border. White text on it reads at 5.1:1; as link text on paper it reads at
-  4.7:1.
+  border. White text on it reads at 5.1:1; as link text on the canvas it
+  reads at 4.6:1.
 - **Deep Teal** (`#005f6b`): hover and active for teal actions, links inside
   tinted regions, secondary-button text.
 - **Signal Cyan** (`#00e5d0`): the current-page bar and focus ring on the navy
   navigation only. Never text, never a boundary on light surfaces.
-- **Selection Tint** (`#def5f3`): background of a selected table row or
+- **Selection Tint** (`#dcf0f2`): background of a selected table row or
   current item on light surfaces; text on it stays navy.
 
 ### Neutral
 - **Clinic Navy** (`#0f2d3a`): all primary text, headings, labels, control
   text, focus ring on light surfaces, navigation background.
-- **Navy Gray** (`#4b6470`): hints, metadata, placeholder text, control
-  borders, disabled control text (5.7:1 on paper).
-- **Paper** (`#f7f5f0`): page canvas and quiet-button background.
+- **Navy Gray** (`#4a616c`): hints, metadata, placeholder text, disabled
+  control text (5.9:1 on the canvas).
+- **Control Gray** (`#667c87`): borders of inputs, selects and other controls
+  (4.4:1 on white, 4:1 on the canvas). Never text.
+- **Paper** (`#f1f5f7`): page canvas and quiet-button background.
 - **Raised Paper** (`#ffffff`): panels, inputs, notices, table body.
-- **Sunken Paper** (`#eeebe4`): disabled controls, skeleton bars, neutral
+- **Sunken Paper** (`#e7edf0`): disabled controls, skeleton bars, neutral
   badges, muted table rows.
-- **Rule** (`#dcd6c9`): panel, header and table rules only; never a form
+- **Rule** (`#d3dde2`): panel, header and table rules only; never a form
   control border.
 - **Light Ink** (`#f2f7f8`), **Light Ink Soft** (`#b7cbd2`) and **Light Ink
   Muted** (`#7f98a1`): text on the navy navigation (current, default and
   unavailable items); **Navy Hover** (`#1b3f4d`) is the navigation hover fill.
 
 ### Status
-- **Success** (`#0b6b52` on `#e6f7f1`): verified fields, completed actions,
+- **Success** (`#2b6443` on `#e2f2e8`): verified fields, completed actions,
   success notices and badges; the brand teal `#00b894` marks success only on
   navy.
-- **Error** (`#8f3f1f` on `#fbede6`): error headings, inline errors, invalid
+- **Error** (`#a3271b` on `#fde8e5`): error headings, inline errors, invalid
   control borders, error notices, danger-button text.
 - **Pending**: neutral badge and sunken paper with a text label; loading never
   gets its own hue.
 
-- **Warning** (`#7a4d00` on `#fcf0d9`): stale data, conflicts waiting for a
+- **Warning** (`#7a4b00` on `#ffefcc`): stale data, conflicts waiting for a
   decision, held slots, AI drafts awaiting review. Never for errors.
-- **Info** (`#1e5470` on `#e6f0f6`): offline and informational notices,
+- **Info** (`#1d5a8a` on `#e4eff8`): offline and informational notices,
   imported provenance. Never cyan: info is a deep blue that reads on paper.
 
 ### Data visualization
@@ -394,12 +405,12 @@ in the chart's text summary.
 
 ### Dark theme
 Chosen per user, never by the operating system alone. Surfaces are
-navy-derived: canvas `#0b1f28`, raised `#12303d`, sunken and hover
-`#1a3a48`, navigation `#07161d`, rules `#2b4b58`. Ink is `#e6f0f2` with a
-soft `#a9c0c8`; control borders are `#8aa3ad`. The action color lightens to
-`#5cc8d3` (hover `#8adbe2`) with navy `#0b1f28` text on filled buttons; the
-status hues lighten to `#7fd8b4` success, `#f0aa8a` error, `#f0c56c` warning
-and `#a3cde3` info on deep tints. Because every surface is navy, the focus
+navy-derived: canvas `#0c181e`, raised `#14242c`, sunken `#1d313a`, rules
+`#2b424d`, navigation `#081217` with a `#172a33` hover. Ink is `#e7eff2` with
+a soft `#a6b9c2`; control borders are `#8099a4`. The action color lightens to
+`#5cc8d3` (hover `#8adbe2`) with navy `#06222a` text on filled buttons; the
+status hues lighten to `#92d6ac` success, `#f5a99f` error, `#f2c879` warning
+and `#a9cdea` info on deep tints. Because every surface is navy, the focus
 ring is cyan (`#00e5d0`) everywhere in dark, which keeps the Two-Ring Rule:
 one ring per surface family. Data-viz hues shift to `#5cc8d3`, `#e0913f`,
 `#9a87f5`, `#ef6f8e`, `#d8e062` and `#b9e8b0`. Navigation ink is unchanged.
@@ -418,8 +429,9 @@ No component defines a third focus color.
 
 **The Paired Theme Rule.** Every semantic color decided for light is decided
 again for dark, and both meet the same floors: 4.5:1 for text, 3:1 for
-control boundaries, focus rings and data-viz hues. A token added to one theme
-without the other is a defect.
+control boundaries, focus rings and data-viz hues. The overlay shadow is
+decided twice as well. A token added to one theme without the other is a
+defect.
 
 ## Typography
 
@@ -479,31 +491,38 @@ stacking from `--space-5` to `--space-3`, table and grid cell padding from
 
 ## Elevation & Depth
 
-Depth is **tonal shift with structural rules**: white on paper for raised work,
-sunken paper for inactive or placeholder material, navy for navigation. There
-are no box shadows, glass, glow or gradients anywhere. A panel or notice is
-bounded by a single 1px Rule border; a form control is bounded by a 1px Navy
-Gray border; state changes move the border color (teal for loading and focus
-context, error for invalid, success for verified) rather than adding layers.
+Work surfaces are flat. White on the canvas marks work, sunken paper marks
+inactive or placeholder material, and navy marks navigation. A panel or notice
+is bounded by a single 1px Rule border, and a form control by a 1px Control
+Gray border. A state change moves the border color (teal for loading and focus
+context, error for invalid, success for verified) and adds no layer.
 
-The one overlay tone is the **scrim** behind a modal dialog or the command
-palette: a flat navy at 55% (`rgb(15 45 58 / 0.55)`, dark `rgb(2 10 14 /
-0.72)`), no blur. Docked drawers and toasts are bordered raised paper,
-never lifted by shadow.
+There is one shadow, `--shadow-overlay`. It belongs to what opens or stays
+above the work: dialogs, the command palette, docked drawers, combobox lists,
+toasts, and the patient banner while it is pinned. In light it is two soft
+layers of navy. In dark it is two layers of black, because navy does not show
+on a dark canvas. Each of these surfaces also keeps its 1px border: forced
+colors remove shadows, and the border is then the only edge.
+
+A modal dialog and the command palette also dim the page with the **scrim**, a
+flat navy at 55% (`rgb(15 45 58 / 0.55)`, dark `rgb(2 10 14 / 0.72)`) with no
+blur. There is no glass, glow or gradient.
 
 ### Named Rules
-**The Flat Ledger Rule.** Surfaces are flat at rest and flat in every state.
-Elevation never communicates state; border color and text do.
+**The Float Rule.** Only a surface that floats casts the overlay shadow.
+Panels, tables, cards and notices stay flat in every state. A shadow never
+communicates state; border color and text do.
 
 ## Shapes
 
 Two radii: controls (inputs, buttons, notices, badges' rectangular kin) use
-0.375rem, grouped surfaces (panels) use 0.75rem, and only inline badges are
-pills. Rules are 1px; emphasis rules (table header, current-item bar) are 2px
-to 3px. Corners never mix scales inside one component. Provenance badges and
-citation chips are rectangles at the control radius, never pills, so they
-never read as status badges. Dashed borders mean "not yet decided": empty
-states, AI drafts awaiting confirmation, held slots and missing citations.
+0.375rem, grouped surfaces (panels, dialogs, drawers) use 0.5rem, and only
+inline badges are pills. Rules are 1px; emphasis rules (table header,
+current-item bar) are 2px to 3px. Corners never mix scales inside one
+component. Provenance badges and citation chips are rectangles at the control
+radius, never pills, so they never read as status badges. Dashed borders mean
+"not yet decided": empty states, AI drafts awaiting confirmation, held slots
+and missing citations.
 
 ## Components
 
@@ -552,7 +571,7 @@ states, AI drafts awaiting confirmation, held slots and missing citations.
   never a bare dot.
 
 ### Fields
-- **Style:** visible label above, white control with a 1px Navy Gray border,
+- **Style:** visible label above, white control with a 1px Control Gray border,
   0.375rem radius, 44px minimum height, hint below in Small Navy Gray, errors
   below the hint in Error.
 - **Hover:** border moves to Deep Teal.
@@ -663,7 +682,7 @@ states, AI drafts awaiting confirmation, held slots and missing citations.
   then day · hours).
 
 ### Panels
-- **Shape:** 0.75rem radius, 1px Rule border, white fill, 1.5rem padding, last
+- **Shape:** 0.5rem radius, 1px Rule border, white fill, 1.5rem padding, last
   child without bottom margin.
 - **Focus:** a panel that is a focus target (`tabindex="-1"`) shows the navy
   ring; a panel containing a focused control moves its border to Trust Teal.
@@ -701,7 +720,7 @@ empty, stale, conflict, permission-denied, offline. Component-level states
 speak through one **state note** (`includes/components/state.html`): an
 icon, a Label-weight title and one sentence in the state's tone (error in
 Error, success in Success, stale and conflict in Warning, offline in Info,
-permission-denied and disabled on sunken paper, empty with a dashed Navy
+permission-denied and disabled on sunken paper, empty with a dashed Control
 Gray border). Errors use `role="alert"`; every other state `role="status"`.
 Landmark components (drawer, editor, document viewer, resource grid, chart
 table) accept `name_context`, an element id appended to their accessible
@@ -863,8 +882,8 @@ standalone link keeps the 44px target floor.
 ### Don't:
 - **Don't** add a color outside the frontmatter without updating this file
   first.
-- **Don't** add box shadows, gradients, glass, glow, spinners or decorative
-  animation.
+- **Don't** give the overlay shadow to a surface that does not float, or add
+  a second shadow, gradients, glass, glow, spinners or decorative animation.
 - **Don't** put a kicker or eyebrow above a heading; the remaining `.eyebrow`
   lines in older templates are legacy and are removed as those screens are
   localized.
