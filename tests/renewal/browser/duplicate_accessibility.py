@@ -116,6 +116,10 @@ def _observe(
         )
         captures.append({"path": destination.name, "proof": asdict(proof)})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    for summary in page.locator("#duplicate-errors").all():
+        # It stands beside its form, and is as wide as the form's panel.
+        panel = element_box(page.locator('.panel:has([aria-invalid="true"])'))
+        assert element_box(summary)["width"] == pytest.approx(panel["width"], abs=1)
     targets = []
     for button in page.locator("main button").all():
         if button.is_visible():
@@ -143,7 +147,7 @@ def _fill_review_fields(page: Page, focused: list[str]) -> None:
     """Traverse and choose each real control with the keyboard, in DOM order."""
     for msgid in FIELD_LABELS:
         assert gettext(msgid) != msgid
-        expect(page.get_by_label(f"{gettext(msgid)}:", exact=True)).to_be_visible()
+        expect(page.get_by_label(gettext(msgid), exact=True)).to_be_visible()
     for control in page.locator(
         'select[name="survivor_patient_id"], select[name^="choice_"], #id_reason'
     ).all():

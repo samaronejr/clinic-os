@@ -311,6 +311,19 @@ input:is([type="date"], [type="time"], [type="datetime-local"]):focus {
   border: 0;
 }
 
+/* Line glyphs (includes/components/icon.html). A drawing without this rule
+   fills its container, so it belongs to the one sheet every page loads. */
+.icon {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* Codes take the interface font, where I, l and 1 differ, instead of the
    browser's monospace. */
 code,
@@ -457,6 +470,17 @@ main {
   flex: 1;
 }
 
+/* Beside the rail nothing stands above the page, so its title starts high. */
+.has-rail main {
+  padding-top: var(--space-4);
+}
+
+@media (min-width: 64rem) {
+  .has-rail main {
+    padding-top: var(--space-5);
+  }
+}
+
 .shell-narrow {
   width: min(var(--measure-narrow), 100%);
   min-width: 0;
@@ -519,7 +543,7 @@ input,
 select,
 textarea {
   width: 100%;
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: var(--line-1) solid var(--color-control-border);
   border-radius: var(--radius-1);
   background: var(--color-surface-raised);
@@ -588,15 +612,32 @@ textarea[aria-invalid="true"],
 .hint,
 .field-error,
 .field-success,
-.field-progress {
+.field-progress,
+.errorlist {
   margin: var(--space-2) 0 0;
   overflow-wrap: anywhere;
   font-size: var(--text-small);
   line-height: var(--leading-small);
 }
 
-.field-error {
+.field-error,
+.errorlist {
   color: var(--color-error);
+}
+
+.field-error {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.field-error .icon {
+  margin-top: var(--line-2);
+}
+
+/* Django's own list of errors, printed by forms that loop over their fields. */
+.errorlist {
+  padding: 0;
+  list-style: none;
 }
 
 .field-success {
@@ -625,6 +666,36 @@ textarea[aria-invalid="true"],
   flex-direction: column;
   gap: var(--space-3);
   align-items: stretch;
+}
+
+/* No two controls touch: 8px at least. Rows and grids set their own gap; the
+   few that hold forms or buttons directly are left out below. In the plain
+   blocks that remain, the margins of forms and rows that stack collapse into
+   a larger one, so nothing is spaced twice. A form may keep its hidden token
+   between two controls. */
+:where(section, article, li, td, details, .panel):where(
+    :not(.candidate, .task-row, .tasks-panel)
+  )
+  > :where(form, .actions)
+  + :where(form, .actions, .button),
+:where(section, .panel) > form + p,
+.auth-card > * + * {
+  margin-block-start: var(--space-2);
+}
+
+:where(
+  :is(form, section, article):not(
+      [class*="actions"],
+      .evaluation-command,
+      [data-appointment] > form
+    )
+    > :is(button, .button):has(
+      + :is(button, .button),
+      + [type="hidden"] + :is(button, .button)
+    )
+) {
+  margin-block-end: var(--space-2);
+  margin-inline-end: var(--space-2);
 }
 
 button,
@@ -748,10 +819,13 @@ button:disabled:active,
 /* Status: notices and badges                                          */
 /* ------------------------------------------------------------------ */
 
+/* A notice is as wide as its text. */
 .feedback {
+  width: fit-content;
   min-width: 0;
+  max-width: min(100%, var(--measure-copy));
   margin-bottom: var(--density-stack);
-  padding: var(--density-notice-block) var(--space-4);
+  padding: var(--space-2) var(--space-3);
   overflow-wrap: anywhere;
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-1);
@@ -787,9 +861,15 @@ button:disabled:active,
   background: var(--color-error-tint);
 }
 
-.feedback--error h2,
-.feedback--error h3,
-.feedback--error p {
+/* What went wrong in a form is as wide as the form. A summary that takes the
+   focus keeps that width when it stands beside its form. */
+:is(form, .panel, .auth-card, .auth-shell, .shell-narrow) > .feedback--error,
+.feedback--error[data-focus-error] {
+  width: auto;
+  max-width: none;
+}
+
+.feedback--error :is(h2, h3, h4, p) {
   color: var(--color-error);
 }
 
@@ -798,9 +878,7 @@ button:disabled:active,
   background: var(--color-success-tint);
 }
 
-.feedback--success h2,
-.feedback--success h3,
-.feedback--success p {
+.feedback--success :is(h2, h3, h4, p) {
   color: var(--color-success);
 }
 
@@ -809,9 +887,7 @@ button:disabled:active,
   color: var(--color-ink-soft);
 }
 
-.feedback--muted h2,
-.feedback--muted h3,
-.feedback--muted p {
+.feedback--muted :is(h2, h3, h4, p) {
   color: var(--color-ink-soft);
 }
 
@@ -959,10 +1035,6 @@ button:disabled:active,
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
-}
-
-.table td form {
-  margin: 0;
 }
 
 .table[aria-busy="true"] tbody {

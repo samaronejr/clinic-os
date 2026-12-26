@@ -954,8 +954,8 @@ def test_ai_off_leaves_reports_manual(
         goto_settled(page, url)
         expect(ask).to_have_count(0)
         expect(page.locator('[name="question"]')).to_have_count(0)
-        page.get_by_label(f"{gettext('From')}:", exact=True).fill(REPORT_DAY)
-        page.get_by_label(f"{gettext('Through')}:", exact=True).fill(REPORT_DAY)
+        page.get_by_label(gettext("From"), exact=True).fill(REPORT_DAY)
+        page.get_by_label(gettext("Through"), exact=True).fill(REPORT_DAY)
         with page.expect_response(
             lambda response: response.url == url and response.request.method == "POST"
         ) as refreshed:

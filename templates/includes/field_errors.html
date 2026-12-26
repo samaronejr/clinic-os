@@ -1,0 +1,8 @@
+{% comment %}
+The errors of one field, each on its own line behind the alert icon.
+includes/field.html prints them; so does a template that lays its fields out
+by hand.
+
+Context:
+  field  BoundField (required).
+{% endcomment %}{% if field.errors %}<div class="field-errors" id="{{ field.auto_id }}_error">{% for error in field.errors %}<p class="field-error">{% include "includes/components/icon.html" with name="alert" only %}{{ error }}</p>{% endfor %}</div>{% endif %}

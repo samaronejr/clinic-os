@@ -3,12 +3,13 @@
 {% block title %}Lembretes de consulta · Clinic Ops{% endblock %}
 {% block content %}
 <section class="intake-shell" aria-labelledby="reminders-title">
-  <p class="eyebrow">Agenda · {{ clinic.name }}</p>
   <h1 id="reminders-title">Lembretes de consulta</h1>
   <p class="lede">Acompanhe cada envio, sem confundir uma tentativa com uma entrega.</p>
   <p>Programação: 24 horas antes da consulta, somente quando esse momento ainda estiver no futuro. Horários da clínica: {{ clinic.timezone }}.</p>
-  <a class="button button--secondary" href="{% url 'scheduling:agenda' clinic.pk %}">Voltar à agenda</a>
-  <a class="button button--secondary" href="{% url 'scheduling:reminders' clinic.pk %}">Atualizar situação</a>
+  <div class="actions actions--stack">
+    <a class="button button--secondary" href="{% url 'scheduling:agenda' clinic.pk %}">Voltar à agenda</a>
+    <a class="button button--secondary" href="{% url 'scheduling:reminders' clinic.pk %}">Atualizar situação</a>
+  </div>
   <section class="panel" aria-labelledby="channels-title">
     <h2 id="channels-title">Canais independentes</h2>
     <p>Envios reais bloqueados: faltam provedor, credenciais e aprovação responsável. Uma simulação não confirma entrega real.</p>

@@ -13,7 +13,7 @@
     <h2 id="passkey-register-title">{% trans "Add a passkey" %}</h2>
     {% url 'identity:passkeys' as passkey_next %}{% trans "Register this device" as register_label %}
     {% include "includes/passkey.html" with id="passkey-register" kind="register" label=register_label next=passkey_next clinic_id=clinic.pk registration_form=registration_form csrf_token=csrf_token only %}
-    <p><a class="button button--secondary" href="{% url 'identity:step-up' %}?next={{ passkey_next|urlencode }}">{% trans "Use an authenticator code" %}</a></p>
+    <div class="actions"><a class="button button--secondary" href="{% url 'identity:step-up' %}?next={{ passkey_next|urlencode }}">{% trans "Use an authenticator code" %}</a></div>
   </section>
   <section class="panel" aria-labelledby="passkey-list-title">
     <h2 id="passkey-list-title">{% trans "Registered devices" %}</h2>
@@ -45,7 +45,7 @@
       {% if policy_form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ policy_form.errors }}</div>{% endif %}
       <form method="post" action="{% url 'identity:passkey-policy' %}">
         {% csrf_token %}{{ policy_form.clinic_id }}
-        <div class="field settings-check">{{ policy_form.enabled }}{{ policy_form.enabled.label_tag }}</div>
+        <div class="field settings-check">{{ policy_form.enabled }}<label for="{{ policy_form.enabled.id_for_label }}">{{ policy_form.enabled.label }}</label></div>
         <p class="hint">{% trans "This changes every unit in the organization and requires recent verification." %}</p>
         <button type="submit" class="button button--secondary">{% trans "Save verification policy" %}</button>
       </form>

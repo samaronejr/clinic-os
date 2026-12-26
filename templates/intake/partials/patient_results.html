@@ -3,11 +3,9 @@
   {% if form.errors %}
     <div class="feedback feedback--error" id="intake-errors" role="alert" tabindex="-1" data-focus-error autofocus>
       <h2>{% trans "We could not run that search" %}</h2>
-      {% if form.non_field_errors %}
-        {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
-      {% else %}
-        {% for field in form %}{% for error in field.errors %}<p>{{ field.label }}: {{ error }}</p>{% endfor %}{% endfor %}
-      {% endif %}
+      {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+      {% include "includes/error_links.html" with form=form only %}
+      {% for field in form.hidden_fields %}{% for error in field.errors %}<p>{{ field.label }}: {{ error }}</p>{% endfor %}{% endfor %}
     </div>
   {% elif results is None or results.items or results.total %}
     <p class="intake-status" id="patient-results-status" role="status"{% if results is not None %} tabindex="-1" autofocus{% endif %}>{{ status }}</p>

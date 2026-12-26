@@ -28,6 +28,8 @@
     <li><a href="#status">{% trans "Status" %}</a></li>
     <li><a href="#table">{% trans "Table" %}</a></li>
     <li><a href="#panel">{% trans "Panel" %}</a></li>
+    <li><a href="#page-head">Cabeçalho da página</a></li>
+    <li><a href="#disclosure">Conteúdo que se abre</a></li>
     <li><a href="#dialog">{% trans "Dialog" %}</a></li>
     <li><a href="#drawer">{% trans "Drawer" %}</a></li>
     <li><a href="#combobox">{% trans "Combobox" %}</a></li>
@@ -160,7 +162,7 @@
       <div class="field field--error">
         <label for="field-error">{% trans "Birth date" %}</label>
         <input id="field-error" name="field-error" value="1988-3-12" inputmode="numeric" aria-invalid="true" aria-describedby="field-error-error">
-        <div class="field-errors" id="field-error-error"><p class="field-error">{% trans "Enter the birth date as DD/MM/YYYY, for example 12/03/1988." %}</p></div>
+        <div class="field-errors" id="field-error-error"><p class="field-error">{% include "includes/components/icon.html" with name="alert" only %}{% trans "Enter the birth date as DD/MM/YYYY, for example 12/03/1988." %}</p></div>
       </div>
     </article>
     <article class="spec" data-primitive="field" data-state="success">
@@ -417,6 +419,8 @@
     </article>{% endfor %}
   </div>
 </section>
+
+{% include "identity/showcase/page_parts.html" only %}
 
 <section class="spec-section" id="dialog" aria-labelledby="dialog-title">
   <h2 id="dialog-title">{% trans "Dialog" %}</h2>
@@ -676,30 +680,32 @@
     </article>
     <article class="spec" data-stress="error-summary">
       <h3>{% trans "Error summary" %}</h3>
-      <div class="feedback feedback--error" id="stress-summary" role="alert" tabindex="-1">
-        <h4>{% trans "We could not save the patient" %}</h4>
-        <p>{% trans "Fix the three fields below, then save again." %}</p>
-        <ul>
-          <li><a href="#stress-f1">{% trans "Patient name: enter the full name." %}</a></li>
-          <li><a href="#stress-f2">{% trans "Birth date: enter it as DD/MM/YYYY." %}</a></li>
-          <li><a href="#stress-f3">{% trans "Phone: include the area code." %}</a></li>
-        </ul>
-      </div>
-      <div class="field field--error">
-        <label for="stress-f1">{% trans "Patient name" %}</label>
-        <input id="stress-f1" name="stress-f1" value="M." aria-invalid="true" aria-describedby="stress-f1-error">
-        <div class="field-errors" id="stress-f1-error"><p class="field-error">{% trans "Enter the full name." %}</p></div>
-      </div>
-      <div class="field field--error">
-        <label for="stress-f2">{% trans "Birth date" %}</label>
-        <input id="stress-f2" name="stress-f2" value="1988" aria-invalid="true" aria-describedby="stress-f2-error">
-        <div class="field-errors" id="stress-f2-error"><p class="field-error">{% trans "Enter it as DD/MM/YYYY." %}</p></div>
-      </div>
-      <div class="field field--error">
-        <label for="stress-f3">{% trans "Phone" %}</label>
-        <input id="stress-f3" name="stress-f3" value="98765-4321" aria-invalid="true" aria-describedby="stress-f3-error">
-        <div class="field-errors" id="stress-f3-error"><p class="field-error">{% trans "Include the area code." %}</p></div>
-      </div>
+      <form class="panel" novalidate>
+        <div class="feedback feedback--error" id="stress-summary" role="alert" tabindex="-1">
+          <h4>{% trans "We could not save the patient" %}</h4>
+          <p>{% trans "Fix the three fields below, then save again." %}</p>
+          <ul>
+            <li><a href="#stress-f1">{% trans "Patient name: enter the full name." %}</a></li>
+            <li><a href="#stress-f2">{% trans "Birth date: enter it as DD/MM/YYYY." %}</a></li>
+            <li><a href="#stress-f3">{% trans "Phone: include the area code." %}</a></li>
+          </ul>
+        </div>
+        <div class="field field--error">
+          <label for="stress-f1">{% trans "Patient name" %}</label>
+          <input id="stress-f1" name="stress-f1" value="M." aria-invalid="true" aria-describedby="stress-f1-error">
+          <div class="field-errors" id="stress-f1-error"><p class="field-error">{% include "includes/components/icon.html" with name="alert" only %}{% trans "Enter the full name." %}</p></div>
+        </div>
+        <div class="field field--error">
+          <label for="stress-f2">{% trans "Birth date" %}</label>
+          <input id="stress-f2" name="stress-f2" value="1988" aria-invalid="true" aria-describedby="stress-f2-error">
+          <div class="field-errors" id="stress-f2-error"><p class="field-error">{% include "includes/components/icon.html" with name="alert" only %}{% trans "Enter it as DD/MM/YYYY." %}</p></div>
+        </div>
+        <div class="field field--error">
+          <label for="stress-f3">{% trans "Phone" %}</label>
+          <input id="stress-f3" name="stress-f3" value="98765-4321" aria-invalid="true" aria-describedby="stress-f3-error">
+          <div class="field-errors" id="stress-f3-error"><p class="field-error">{% include "includes/components/icon.html" with name="alert" only %}{% trans "Include the area code." %}</p></div>
+        </div>
+      </form>
     </article>
     <article class="spec" data-stress="brl-example">
       <h3>{% trans "Currency format (synthetic example)" %}</h3>

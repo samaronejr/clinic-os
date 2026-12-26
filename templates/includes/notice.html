@@ -9,6 +9,8 @@ Context:
   heading  Heading tag name, default "h2".
   focus    True for an error summary that receives focus after an invalid
            submit (tabindex="-1" plus data-focus-error for auth-ui.js).
+A notice is as wide as its text; directly in a form or a panel an error is as
+wide as the form.
 {% endcomment %}{% with level=heading|default:"h2" %}<div class="feedback{% if tone == "error" %} feedback--error{% elif tone == "success" %} feedback--success{% elif tone == "muted" %} feedback--muted{% endif %}"{% if id %} id="{{ id }}"{% endif %} role="{% if tone == "error" %}alert{% else %}status{% endif %}"{% if tone == "loading" %} aria-busy="true"{% endif %}{% if focus %} tabindex="-1" data-focus-error{% endif %}>
   {% if title %}<{{ level }}>{{ title }}</{{ level }}>{% endif %}
   {% if message %}<p>{{ message }}</p>{% endif %}
