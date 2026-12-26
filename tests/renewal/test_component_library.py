@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import itertools
 import re
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
@@ -237,6 +238,118 @@ def test_single_point_and_one_sided_ranges_still_draw() -> None:
     assert len({tick.y for tick in flat.ticks}) == len(flat.ticks)
 
 
+def _drawn_width(text: str) -> float:
+    """Width of axis text in the shipped font, at the chart's 12 units."""
+    return sum({" ": 2.8, ",": 3.3, "/": 4.6, ":": 3.5}.get(c, 7.2) for c in text)
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        datetime(2026, 11, 29, 8, 5, tzinfo=UTC),
+        datetime(2026, 12, 31, 8, 5, tzinfo=UTC),
+    ],
+    ids=["november", "new-year"],
+)
+@pytest.mark.parametrize("per_day", [1, 3])
+@pytest.mark.parametrize("count", [1, 2, 3, 5, 12, 25])
+def test_axis_dates_never_touch_and_always_show_both_ends(
+    count: int, per_day: int, first: datetime
+) -> None:
+    labels = [
+        (first + timedelta(days=n // per_day, hours=n % per_day)).strftime(
+            "%d/%m/%Y %H:%M"
+        )
+        for n in range(count)
+    ]
+    geometry = trend_geometry(
+        [{"name": "Peso", "values": ["70"] * count}], labels=labels
+    )
+    axis = geometry.x_labels
+    starts = {"start": 0.0, "middle": 0.5, "end": 1.0}
+    boxes = []
+    for label in axis:
+        width = _drawn_width(label.label)
+        left = label.x - starts[label.anchor] * width
+        boxes.append((left, left + width))
+    assert all(b[0] - a[1] >= 4 for a, b in itertools.pairwise(boxes)), boxes
+    assert boxes[0][0] >= geometry.plot_left
+    assert boxes[-1][1] <= geometry.plot_right
+    assert [axis[0].label[:5], axis[-1].label[:5]] == [labels[0][:5], labels[-1][:5]]
+    # With room for more than the two ends, the axis uses it.
+    assert count < 3 or len(axis) > 2
+    # What the axis leaves out stays in the table and in each point's own text.
+    assert [row.label for row in geometry.rows] == labels
+    assert [point.label for point in geometry.series[0].points] == labels
+
+
+def test_axis_adds_the_hour_only_to_points_that_share_a_day() -> None:
+    labels = ["10/11/2026 08:30", "10/11/2026 14:00", "27/12/2026 09:00"]
+    geometry = trend_geometry(
+        [{"name": "Peso", "values": ["70", "71", "72"]}], labels=labels
+    )
+    assert [(label.label, label.anchor) for label in geometry.x_labels] == [
+        ("10/11 08:30", "start"),
+        ("10/11 14:00", "middle"),
+        ("27/12", "end"),
+    ]
+    # Labels that are not dates stay as the caller wrote them.
+    months = ["03/2031", "04/2031", "05/2031", "06/2031", "07/2031"]
+    monthly = trend_geometry([{"name": "Hb", "values": ["12"] * 5}], labels=months)
+    assert [label.label for label in monthly.x_labels] == months
+
+
+@pytest.mark.parametrize(
+    ("labels", "shown"),
+    [
+        (["31/12/2026 23:50", "01/01/2027 00:10"], ["31/12/26", "01/01/27"]),
+        (["25/12/2025 08:30", "25/12/2026 08:30"], ["25/12/25", "25/12/26"]),
+        (["01/01/2026 08:00", "31/12/2026 08:00"], ["01/01", "31/12"]),
+        (
+            ["31/12/2026 08:00", "31/12/2026 14:00", "01/01/2027 08:00"],
+            ["31/12/26 08:00", "31/12/26 14:00", "01/01/27"],
+        ),
+    ],
+    ids=["new-year", "same-day-a-year-apart", "one-year", "shared-day"],
+)
+def test_axis_adds_the_year_only_when_the_points_span_years(
+    labels: list[str], shown: list[str]
+) -> None:
+    geometry = trend_geometry(
+        [{"name": "Peso", "values": ["70"] * len(labels)}], labels=labels
+    )
+    assert [label.label for label in geometry.x_labels] == shown
+
+
+def test_axis_shows_as_many_dates_as_fit() -> None:
+    readings_per_day = [9, 1, 5, 1, 1, 1, 1, 1, 1, 1]
+    labels = [
+        f"{day:02}/12/2026 {8 + reading:02}:00"
+        for day, readings in enumerate(readings_per_day, start=1)
+        for reading in range(readings)
+    ]
+    geometry = trend_geometry(
+        [{"name": "Peso", "values": ["70"] * len(labels)}], labels=labels
+    )
+    # The short "02/12" ends before the wider "01/12 16:00" and leaves more room.
+    assert [label.label for label in geometry.x_labels] == [
+        "01/12 08:00",
+        "02/12",
+        "03/12 11:00",
+        "06/12",
+        "10/12",
+    ]
+
+
+def test_long_axis_numbers_stay_inside_the_drawing() -> None:
+    geometry = trend_geometry(
+        [{"name": "Peso", "values": ["102.1", "102.4"]}], labels=["a", "b"]
+    )
+    widest = max(_drawn_width(tick.label) for tick in geometry.ticks)
+    assert widest > 32
+    assert geometry.plot_left - 8 - widest >= 0
+
+
 @pytest.mark.parametrize(
     ("series", "labels", "bounds"),
     [
@@ -280,7 +393,7 @@ def test_chart_include_renders_svg_and_an_equivalent_table() -> None:
         {
             "id": "c",
             "title": "Hb",
-            "labels": ["01", "02"],
+            "labels": ["25/12/2026 08:30", "26/12/2026 09:00"],
             "series": [{"name": "Hb", "values": ["12.5", "13"]}],
             "ref_low": "12",
             "ref_high": "16",
@@ -291,6 +404,12 @@ def test_chart_include_renders_svg_and_an_equivalent_table() -> None:
     assert re.search(r'points="[0-9.]+,[0-9.]+ [0-9.]+,[0-9.]+"', html)
     assert "<td>12,5</td>" in html
     assert "<td>13</td>" in html
+    assert re.findall(r'text-anchor="(start|end)">(\d[^<]*/[^<]*)<', html) == [
+        ("start", "25/12"),
+        ("end", "26/12"),
+    ]
+    assert '<th scope="row">25/12/2026 08:30</th>' in html
+    assert "<title>Hb · 25/12/2026 08:30 · 12,5</title>" in html
     assert 'class="chart-range"' in html
     loading = render_to_string(
         "includes/components/chart.html",

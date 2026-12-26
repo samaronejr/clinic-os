@@ -398,11 +398,6 @@ claims:
     evidence_ref: DESIGN.md
     evidence_quote:
       - "compact dark lockup (`brand/clinic-ops-logo-compact-dark.svg`"
-  - id: type-family
-    claim: "Avenir Next, then the system interface font. One family, tuned by weight."
-    evidence_ref: DESIGN.md
-    evidence_quote:
-      - "one workhorse sans for everything, tuned by weight"
   - id: g-invite-summary
     claim: "Send an invitation for each role. Access starts only after the person sets a password and an authenticator."
     surface: guides
@@ -820,13 +815,13 @@ non_claims:
     reason: brand
   - text: "Type"
     reason: heading
-  - text: "Aa"
+  - text: "Aa Il1"
+    reason: brand
+  - text: "IBM Plex Sans"
     reason: brand
   - text: "Regular for reading"
     reason: brand
-  - text: "Semibold for labels"
-    reason: brand
-  - text: "Bold for titles"
+  - text: "Semibold for titles and labels"
     reason: brand
   - text: "Voice"
     reason: heading

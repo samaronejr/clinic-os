@@ -1665,10 +1665,12 @@ a.citation:hover,
   overflow: visible;
 }
 
+/* The server places the labels for text of 12 units, so a larger browser font
+   must not push one into the next. */
 .chart-svg text {
   fill: var(--color-ink-soft);
   font-family: var(--font-ui);
-  font-size: var(--text-micro);
+  font-size: min(var(--text-micro), 12px);
   font-variant-numeric: tabular-nums;
 }
 

@@ -7,7 +7,9 @@ shape; out-of-range points get an error ring and are counted in the summary.
 Context:
   id        Figure id (required).
   title     Chart title with unit (required).
-  labels    X labels (clinic-local dates), one per value.
+  labels    X labels (clinic-local dates), one per value. The axis shortens
+            dates and shows the first, the last and those that fit; the
+            table and each point's own text keep every label in full.
   series    Iterable of {name, values} (values are decimal strings or None).
   ref_low / ref_high  Reference range bounds (optional).
   summary   One-sentence text alternative (required when drawn).
@@ -26,8 +28,8 @@ Context:
   {% localize off %}<svg class="chart-svg" viewBox="0 0 {{ geo.width }} {{ geo.height }}" role="img" aria-labelledby="{{ id }}-title {{ id }}-summary">
     {% if geo.reference %}<rect class="chart-range" x="{{ geo.reference.x }}" y="{{ geo.reference.y }}" width="{{ geo.reference.width }}" height="{{ geo.reference.height }}"/>{% endif %}
     {% for tick in geo.ticks %}<line class="chart-grid" x1="{{ geo.plot_left }}" x2="{{ geo.plot_right }}" y1="{{ tick.y }}" y2="{{ tick.y }}"/><text x="{{ geo.plot_left|add:-8 }}" y="{{ tick.y }}" text-anchor="end" dominant-baseline="middle">{{ tick.label }}</text>{% endfor %}
-    {% for label in geo.x_labels %}<text x="{{ label.x }}" y="{{ geo.height|add:-10 }}" text-anchor="middle">{{ label.label }}</text>{% endfor %}
-    {% for line in geo.series %}<polyline class="chart-line chart-series--{{ line.index }}" points="{{ line.line_points }}"/>{% for point in line.points %}<path class="chart-point chart-fill--{{ line.index }}{% if point.out_of_range %} chart-point--out{% endif %}{% if state == "hover" and forloop.last %} is-hover{% endif %}" d="{{ point.marker_path }}"/>{% endfor %}{% endfor %}
+    {% for label in geo.x_labels %}<text x="{{ label.x }}" y="{{ geo.height|add:-10 }}" text-anchor="{{ label.anchor }}">{{ label.label }}</text>{% endfor %}
+    {% for line in geo.series %}<polyline class="chart-line chart-series--{{ line.index }}" points="{{ line.line_points }}"/>{% for point in line.points %}<path class="chart-point chart-fill--{{ line.index }}{% if point.out_of_range %} chart-point--out{% endif %}{% if state == "hover" and forloop.last %} is-hover{% endif %}" d="{{ point.marker_path }}"><title>{{ line.name }} · {{ point.label }} · {{ point.value }}</title></path>{% endfor %}{% endfor %}
   </svg>{% endlocalize %}
   <ul class="chart-legend">{% for line in geo.series %}<li>{% localize off %}<svg viewBox="0 0 24 12" aria-hidden="true" focusable="false"><line class="chart-line chart-series--{{ line.index }}" x1="0" x2="24" y1="6" y2="6"/><path class="chart-point chart-fill--{{ line.index }}" d="{{ line.legend_path }}"/></svg>{% endlocalize %}{{ line.name }}</li>{% endfor %}{% if geo.reference %}<li><svg viewBox="0 0 24 12" aria-hidden="true" focusable="false"><rect class="chart-range" x="1" y="1" width="22" height="10"/></svg>{% blocktrans with range=geo.reference.label %}Reference range {{ range }}{% endblocktrans %}</li>{% endif %}</ul>
   <details class="chart-data"{% if state == "active" %} open{% endif %}>
