@@ -65,7 +65,7 @@
       {% if settlement_form.non_field_errors %}<div class="feedback feedback--error" role="alert">{{ settlement_form.non_field_errors }}</div>{% endif %}
       {% include "includes/field.html" with field=settlement_form.confirmation_reference hint=settlement_form.confirmation_reference.help_text %}
       {% include "includes/field.html" with field=settlement_form.amount hint=settlement_form.amount.help_text %}
-      <div class="field billing-attest">{{ settlement_form.attested }}{{ settlement_form.attested.label_tag }}{% if settlement_form.attested.errors %}<div class="field-errors">{% for error in settlement_form.attested.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}</div>
+      <div class="field billing-attest">{{ settlement_form.attested }}<label for="{{ settlement_form.attested.id_for_label }}">{{ settlement_form.attested.label }}</label>{% include "includes/field_errors.html" with field=settlement_form.attested only %}</div>
       <div class="actions"><button class="button" type="submit" name="action" value="confirm">Confirmar pagamento</button></div>
     </form>
   </section>

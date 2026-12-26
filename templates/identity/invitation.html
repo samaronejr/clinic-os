@@ -9,6 +9,7 @@
     <div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>
       <h2>{% trans "Check the invitation details" %}</h2>
       {{ form.non_field_errors }}
+      {% include "includes/error_links.html" with form=form only %}
       <p>{% trans "For an expired or unavailable invitation, ask your clinic administrator for a new invitation." %}</p>
     </div>
   {% endif %}
@@ -23,8 +24,8 @@
     {% csrf_token %}
     {% for field in form %}
       <div class="field">
-        {{ field.label_tag }}{{ field }}
-        {% if field.help_text %}<p class="field-hint">{{ field.help_text }}</p>{% endif %}
+        <label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}
+        {% if field.help_text %}<p class="hint" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</p>{% endif %}
         {{ field.errors }}
       </div>
     {% endfor %}

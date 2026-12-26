@@ -19,6 +19,7 @@
         {% else %}
           <p>{% trans "Check the highlighted fields and try again." %}</p>
         {% endif %}
+        {% include "includes/error_links.html" with form=form only %}
       </div>
     {% endif %}
     <form method="post" action="{% url 'identity:login' %}"
@@ -28,14 +29,14 @@
       {% csrf_token %}
       <input type="hidden" name="next" value="{{ next }}">
       <div class="field{% if form.username.errors %} field--error{% endif %}">
-        {{ form.username.label_tag }}
+        <label for="{{ form.username.id_for_label }}">{{ form.username.label }}</label>
         {{ form.username }}
-        {% if form.username.errors %}<div class="field-errors" id="{{ form.username.auto_id }}_error">{% for error in form.username.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+        {% include "includes/field_errors.html" with field=form.username only %}
       </div>
       <div class="field{% if form.password.errors %} field--error{% endif %}">
-        {{ form.password.label_tag }}
+        <label for="{{ form.password.id_for_label }}">{{ form.password.label }}</label>
         {{ form.password }}
-        {% if form.password.errors %}<div class="field-errors" id="{{ form.password.auto_id }}_error">{% for error in form.password.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+        {% include "includes/field_errors.html" with field=form.password only %}
       </div>
       <div class="actions">
         <button type="submit">{% trans "Sign in" %}</button>

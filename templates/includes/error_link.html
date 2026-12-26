@@ -1,0 +1,9 @@
+{% comment %}
+A line of an error summary for each error of one field: a link to its control,
+for a group to its first option.
+
+Context:
+  field      BoundField (required).
+  question   Id of the question a script hides and shows, if one does.
+  shown      Whether that question is on the page now (with question).
+{% endcomment %}{% for error in field.errors %}<p{% if question %} data-question-error="{{ question }}"{% if not shown %} hidden{% endif %}{% endif %}><a href="#{% if field.use_fieldset %}{{ field.auto_id }}_0{% else %}{{ field.id_for_label }}{% endif %}">{{ field.label }}: {{ error }}</a></p>{% endfor %}

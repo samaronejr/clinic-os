@@ -19,7 +19,7 @@
     <p>O intervalo em horas corridas será usado somente em novas reservas ou reagendamentos. Se o horário do lembrete já passou, ele não será criado. Preferências e destinos verificados continuam obrigatórios.</p>
     <form method="post" enctype="multipart/form-data" novalidate data-settings-form="settings">
       {% csrf_token %}{{ settings_form.non_field_errors }}
-      {% for field in settings_form %}{% if field.is_hidden %}{{ field }}{% else %}<div class="field">{{ field.label_tag }}{{ field }}{% if field.help_text %}<p class="field-hint">{{ field.help_text }}</p>{% endif %}{{ field.errors }}</div>{% endif %}{% endfor %}
+      {% for field in settings_form %}{% if field.is_hidden %}{{ field }}{% else %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<p class="hint" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</p>{% endif %}{{ field.errors }}</div>{% endif %}{% endfor %}
       <button class="button" name="action" value="settings" type="submit">Salvar configuração</button>
     </form>
   </section>
@@ -29,7 +29,7 @@
     <ul>{% for model in templates %}<li data-specialty-version="{{ model.version }}">{{ model.title }} · {{ model.key }} · versão {{ model.version }}</li>{% empty %}<li>Nenhum modelo publicado.</li>{% endfor %}</ul>
     <form method="post" novalidate data-settings-form="specialty">
       {% csrf_token %}{{ specialty_form.non_field_errors }}
-      {% for field in specialty_form %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}
+      {% for field in specialty_form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}
       <button class="button" name="action" value="specialty" type="submit">Publicar modelo</button>
     </form>
   </section>
@@ -39,7 +39,7 @@
     <ul>{% for text in texts %}<li data-consent-version="{{ text.version }}">{{ text.get_purpose_display }} · versão {{ text.version }}</li>{% empty %}<li>Nenhum texto publicado.</li>{% endfor %}</ul>
     <form method="post" novalidate data-settings-form="consent">
       {% csrf_token %}{{ consent_form.non_field_errors }}
-      {% for field in consent_form %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}
+      {% for field in consent_form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}
       <button class="button" name="action" value="consent" type="submit">Publicar consentimento</button>
     </form>
   </section>
@@ -49,12 +49,12 @@
     <ul>{% for model in questionnaires %}<li data-questionnaire-version="{{ model.version }}">{{ model.title }} · {{ model.key }} · versão {{ model.version }}</li>{% empty %}<li>Nenhum questionário publicado.</li>{% endfor %}</ul>
     <form method="post" novalidate data-settings-form="questionnaire">
       {% csrf_token %}{{ questionnaire_form.non_field_errors }}
-      <div class="field">{{ questionnaire_form.key.label_tag }}{{ questionnaire_form.key }}{{ questionnaire_form.key.errors }}</div>
-      <div class="field">{{ questionnaire_form.title.label_tag }}{{ questionnaire_form.title }}{{ questionnaire_form.title.errors }}</div>
+      <div class="field"><label for="{{ questionnaire_form.key.id_for_label }}">{{ questionnaire_form.key.label }}</label>{{ questionnaire_form.key }}{{ questionnaire_form.key.errors }}</div>
+      <div class="field"><label for="{{ questionnaire_form.title.id_for_label }}">{{ questionnaire_form.title.label }}</label>{{ questionnaire_form.title }}{{ questionnaire_form.title.errors }}</div>
       {% for row in questionnaire_form.question_rows %}
       <fieldset class="settings-question" data-question-row="{{ forloop.counter }}">
         <legend>Pergunta {{ forloop.counter }}{% if forloop.first %} (obrigatória){% else %} (opcional){% endif %}</legend>
-        {% for field in row %}{% if field.widget_type == "checkbox" %}<div class="field settings-check">{{ field }}{{ field.label_tag }}{{ field.errors }}</div>{% else %}<div class="field">{{ field.label_tag }}{{ field }}{% if field.help_text %}<p class="field-hint">{{ field.help_text }}</p>{% endif %}{{ field.errors }}</div>{% endif %}{% endfor %}
+        {% for field in row %}{% if field.widget_type == "checkbox" %}<div class="field settings-check">{{ field }}<label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field.errors }}</div>{% else %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<p class="hint" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</p>{% endif %}{{ field.errors }}</div>{% endif %}{% endfor %}
       </fieldset>
       {% endfor %}
       <button class="button" name="action" value="questionnaire" type="submit">Publicar questionário</button>

@@ -4,8 +4,7 @@
 {% block meta_description %}{% trans "Patient portal access state." %}{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}
 <section class="auth-shell" aria-labelledby="patient-gate-title" data-patient-gate="{% if state %}{{ state }}{% else %}required{% endif %}">
-{% if not portal_v2 %}  <p class="eyebrow">{% trans "Patient portal" %}</p>
-{% endif %}  {% if state == "delegate_expired" %}
+  {% if state == "delegate_expired" %}
     <h1 id="patient-gate-title">{% trans "Representation access expired" %}</h1>
     <p class="lede">{% trans "This representation grant expired. Ask the clinic to verify a renewal before acting for this patient again." %}</p>
     <form method="post" action="{% url 'intake:delegate-renew' %}" novalidate>

@@ -175,7 +175,7 @@ components:
     textColor: "{colors.ink}"
     typography: "{typography.body}"
     rounded: "{rounded.control}"
-    padding: "0.75rem"
+    padding: "0.5rem 0.75rem"
     height: "2.75rem"
   input-disabled:
     backgroundColor: "{colors.paper-sunken}"
@@ -208,7 +208,7 @@ components:
     backgroundColor: "{colors.paper-raised}"
     textColor: "{colors.ink}"
     rounded: "{rounded.control}"
-    padding: "0.75rem 1rem"
+    padding: "0.5rem 0.75rem"
   notice-error:
     backgroundColor: "{colors.error-tint}"
     textColor: "{colors.error}"
@@ -227,6 +227,13 @@ components:
   badge-info:
     backgroundColor: "{colors.info-tint}"
     textColor: "{colors.info}"
+  page-head:
+    textColor: "{colors.ink}"
+    typography: "{typography.title}"
+  disclosure:
+    textColor: "{colors.primary-strong}"
+    typography: "{typography.label}"
+    height: "2.75rem"
   state-note:
     backgroundColor: "{colors.paper-raised}"
     textColor: "{colors.ink}"
@@ -503,11 +510,15 @@ All spacing derives from a 4px base (`--space-1` 0.25rem through `--space-8`
 other single-task forms, prose (44rem) for reading, and wide (80rem) for the
 workspace. `main` uses the wide measure; a narrow form opts into
 `.shell-narrow`, and gutters are 16px at 375px, 24px at 768px and 40px at
-1280px. The page uses `min-height: 100dvh`, never a fixed viewport height.
+1280px. Beside the left rail (`.has-rail`) nothing stands above the page, so
+`main` starts its content 24px from the top from 64rem and 16px below that. The
+page uses `min-height: 100dvh`, never a fixed viewport height.
 
 Panels stack vertically with `--space-5` between them; related controls sit
 `--space-2` apart, fields `--space-5` apart, and actions gather in a row at
-768px and above, stacked below it. Tables live inside a horizontally
+768px and above, stacked below it. No two controls touch: 8px (`--space-2`) is
+the least between them, in a row, in a stack and between forms that follow each
+other. Tables live inside a horizontally
 scrollable, keyboard-focusable region so that columns keep their meaning at
 320px without forcing the page itself to scroll sideways. The layout stays one
 column at 200% zoom.
@@ -517,8 +528,8 @@ Two densities scale spacing inside work surfaces through `--density-*`
 tokens: comfortable (default) and compact. Compact moves field and panel
 stacking from `--space-5` to `--space-3`, table and grid cell padding from
 `--space-3` to `--space-1` block and `--space-2` inline, panel padding from
-`--space-5` to `--space-4`, and notice padding from `--space-3` to
-`--space-2`. Type sizes, radii and targets never change.
+`--space-5` to `--space-4`, and state-note padding from `--space-3` to
+`--space-2`. Notices, type sizes, radii and targets never change.
 
 **The Target Floor Rule.** No density shrinks a target below 44px
 (`--control-height`); compact removes air, never reach.
@@ -604,10 +615,27 @@ and missing citations.
   error, brand teal with navy text on success. Badges carry words or counts,
   never a bare dot.
 
+### Page head
+- **Structure:** `<header class="page-head">` holds the `h1` and, when the page
+  has them, `.page-head-context` (a date, a count, the clinic or the kind of
+  page), `.page-head-status` (one quiet Meta line) and `.page-head-tools` (search
+  or filters, then the one primary action). This is the order in the markup, on
+  screen and for the keyboard. It is a CSS pattern, not an include, and it lives
+  in `clinic-os-components.css`: a page outside the workspace and the portal
+  links that sheet.
+- **Layout:** one row on a shared baseline, 16px between its parts and 16px under
+  it. The tools stand at the end of the row. What does not fit its own width
+  wraps, at any zoom, and tools that wrap start at the left edge under the title.
+- **Title alone:** the same height and the same space below as a bare `h1`.
+
 ### Fields
-- **Style:** visible label above, white control with a 1px Control Gray border,
-  0.375rem radius, 44px minimum height, hint below in Small Navy Gray, errors
-  below the hint in Error.
+- **Style:** visible label above, without a colon, white control with a 1px
+  Control Gray border, 0.375rem radius, 44px high like a button, hint below in
+  Small Navy Gray, errors below the hint in Error.
+- **Parts:** `includes/field.html` lays out one bound field.
+  `includes/field_errors.html` prints only its errors, for a template that lays
+  out its fields by hand. A group (radio buttons, a checkbox list) is a
+  `fieldset` with a `legend`; a `label` always points at one control.
 - **Hover:** border moves to Deep Teal.
 - **Focus:** navy ring; border unchanged.
 - **Disabled:** sunken paper fill, Navy Gray text, Rule border, not-allowed
@@ -615,7 +643,9 @@ and missing citations.
 - **Loading:** `aria-busy="true"` on the field shows its `.field-progress`
   text and a Trust Teal border while a server check runs.
 - **Error:** `aria-invalid="true"` or `.field--error`; Error border and a
-  `.field-error` message that names the fix.
+  `.field-error` message that starts with the alert glyph and names the fix. A
+  list Django prints itself (`.errorlist`) has the same color and size, without
+  the glyph.
 - **Success:** `.field--success`; Success border and a `.field-success`
   confirmation.
 
@@ -635,19 +665,38 @@ and missing citations.
   submit button is disabled and the adjacent `.htmx-indicator` text appears.
 - **Error / success:** an `.action-outcome` message beside the action, in
   Error or Success, for actions that complete inline.
+- **Spacing:** `.actions` keeps 0.75rem between its controls. Forms and rows that
+  stack, buttons that follow each other in a form, and everything in an
+  `.auth-card` keep at least 8px.
 
 ### Status
-- **Notice (`.feedback`):** a titled region, 0.375rem radius, 1px border,
-  white fill; error tone takes Error border, tint and text with `role="alert"`;
-  success tone takes Success border, tint and text with `role="status"`; info
-  keeps navy text; loading (`aria-busy`) takes a Trust Teal border and a
+- **Notice (`.feedback`):** as wide as its text and at most 65ch, 0.5rem by
+  0.75rem padding, 0.375rem radius, 1px border, white fill, a title when it needs
+  one. Error tone takes Error border, tint and text with `role="alert"`;
+  success tone takes Success border, tint and text with `role="status"`; warning
+  and info take their own; loading (`aria-busy`) takes a Trust Teal border and a
   progress cursor; muted tone uses sunken paper for unavailable outcomes.
-- **Focus:** an error summary is `tabindex="-1"`, receives focus after an
-  invalid submit, and shows the navy ring.
+- **Error summary:** a notice at the top of a form or beside it, as wide as the
+  form. It is `tabindex="-1"` with `data-focus-error`, receives focus after an
+  invalid submit and shows the navy ring. `includes/error_links.html` leads from
+  it to each visible field with an error, beside the general errors and never
+  instead of them; these, and the errors of hidden fields, are plain text,
+  because there is nowhere to go. A question that an answer hides takes its link
+  with it (`includes/error_link.html`).
 - **Badge (`.badge`):** pill, Small size, weight 600, tabular numerals, always
   carrying a word or count: neutral (sunken paper), success (Success tint),
   error (Error tint), pending (sunken paper with Navy Gray text), muted (paper
   with Navy Gray text and Rule border).
+
+### Disclosures
+- **Disclosure (`.disclosure`):** a native `<details>`, so it opens by keyboard
+  and without JavaScript. The summary is 44px high, Deep Teal at Label weight,
+  behind a chevron that turns down when it is open; it has no border. Hover
+  underlines it. The chevron keeps saying open or closed in forced colors.
+- **Chip (`.chip-disclosure`):** a badge as the summary and a sentence under it,
+  for "Simulação". It never holds something a person has to know before acting:
+  a safety notice stays in view. In a page head it stands last before the tools
+  and opens in place, so nothing beside it moves.
 
 ### Tables
 - **Structure:** `.table-scroll` region (`role="region"`, labelled by the
@@ -755,7 +804,9 @@ speak through one **state note** (`includes/components/state.html`): an
 icon, a Label-weight title and one sentence in the state's tone (error in
 Error, success in Success, stale and conflict in Warning, offline in Info,
 permission-denied and disabled on sunken paper, empty with a dashed Control
-Gray border). Errors use `role="alert"`; every other state `role="status"`.
+Gray border). Empty, loading, no permission and offline each have a default
+title and a glyph of their own; a page passes a title that says more. Errors use
+`role="alert"`; every other state `role="status"`.
 Landmark components (drawer, editor, document viewer, resource grid, chart
 table) accept `name_context`, an element id appended to their accessible
 name, so a page that repeats one keeps every landmark name unique.
@@ -820,8 +871,9 @@ name, so a page that repeats one keeps every landmark name unique.
 - **Tabs:** Label-weight items with a 3px Trust Teal bottom rule on the
   current tab; in-page panels upgrade to the ARIA tabs pattern, server
   routes use links with `aria-current="page"`.
-- **Segmented control:** native radios in a bordered track; the checked
-  option is raised paper with a Trust Teal border, never color alone.
+- **Segmented control:** native radios in a bordered track that each option
+  fills; the checked option is raised paper with a Trust Teal border, never
+  color alone.
 - **Editor shell:** titled sections of plain text with one save indicator
   (all saved, saving, unsaved, not saved, offline, changed elsewhere, newer
   version). A dirty section's field gets a 3px inline-start rule. A
@@ -854,9 +906,10 @@ all of it. Focus rings are never transitioned.
 
 ### Primitive showcase
 A DEBUG-only route renders every primitive and component in every SC-8
-state with inert, synthetic content plus stress cases (long labels, error summary, locale
-wrapping) so responsive, keyboard, forced-colors and reduced-motion evidence is
-captured from real CSS. It never contains a secret, a real name or a QR code.
+state with inert, synthetic content, the page head and the disclosures in each
+of theirs, plus stress cases (long labels, error summary, locale wrapping) so
+responsive, keyboard, forced-colors and reduced-motion evidence is captured from
+real CSS. It never contains a secret, a real name or a QR code.
 
 ## Website
 
@@ -922,9 +975,10 @@ standalone link keeps the 44px target floor.
   first.
 - **Don't** give the overlay shadow to a surface that does not float, or add
   a second shadow, gradients, glass, glow, spinners or decorative animation.
-- **Don't** put a kicker or eyebrow above a heading; the remaining `.eyebrow`
-  lines in older templates are legacy and are removed as those screens are
-  localized.
+- **Don't** put a kicker or eyebrow above a heading. The title comes first, and
+  what a reader still needs to know goes in the context line after it.
+- **Don't** hide a safety, simulation or legal statement that matters before an
+  action behind a disclosure.
 - **Don't** use cyan, teal or Rule color as text or as a form-control border on
   paper.
 - **Don't** convey status with a bare colored dot; badges carry a word or a

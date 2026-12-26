@@ -273,6 +273,94 @@ def test_branch_reveals_after_yes_and_server_discards_hidden_values(
         video.save_as(renewal_artifact_root / "branch.webm")
 
 
+NUMBER_AFTER_YES: dict[str, object] = {
+    "schema_version": 2,
+    "state": "published",
+    "questions": [
+        {**QUESTIONS[2], "required": False},
+        {
+            "id": "q_number",
+            "label": "Quantidade sintética",
+            "type": "number",
+            "required": False,
+            "max_length": 20,
+            "options": [],
+        },
+    ],
+    "rules": [
+        {
+            "when": {"question": "q_bool", "op": "eq", "value": True},
+            "show": ["q_number"],
+        }
+    ],
+}
+TOO_LARGE = "99999999999999999"
+
+
+@pytest.mark.parametrize("width", [1280, 320])
+def test_summary_links_follow_the_questions_that_are_shown(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    width: int,
+) -> None:
+    data = _seed(availability_staff, questions=NUMBER_AFTER_YES)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(
+        locale="pt-BR", viewport={"width": width, "height": 900}
+    ) as context:
+        page = context.new_page()
+        _redeem(page, renewal_base_url, availability_staff["clinic_a"], data["code"])
+        goto_settled(page, renewal_base_url + "/patient/questionnaires/")
+        _press(page, "open")
+        answer, number = page.locator("#id_q_bool"), page.locator("#id_q_number")
+        answer.select_option("True")
+        number.fill(TOO_LARGE)
+        _press(page, "save")
+
+        summary = page.locator("[data-focus-error]")
+        link = summary.get_by_role("link")
+        link.click()
+        expect(number).to_be_focused()
+
+        # The answer that asked for the number changes, and changes back.
+        answer.select_option("False")
+        expect(number).to_be_hidden()
+        expect(link).to_have_count(0)
+        expect(summary.get_by_text("As alterações ainda não foram")).to_be_visible()
+        answer.select_option("True")
+        link.click()
+        expect(number).to_be_focused()
+
+
+def test_summary_without_javascript_names_a_hidden_answer_without_a_link(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    data = _seed(availability_staff, questions=NUMBER_AFTER_YES)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(locale="pt-BR", java_script_enabled=False) as context:
+        page = context.new_page()
+        _redeem(page, renewal_base_url, availability_staff["clinic_a"], data["code"])
+        goto_settled(page, renewal_base_url + "/patient/questionnaires/")
+        _press(page, "open")
+        page.locator("#id_q_bool").select_option("True")
+        _press(page, "save")
+        page.locator("#id_q_number").fill(TOO_LARGE)
+        page.locator("#id_q_bool").select_option("False")
+        _press(page, "save")
+
+        summary = page.locator("[data-focus-error]")
+        expect(page.locator("#id_q_number")).to_be_hidden()
+        expect(summary.get_by_role("link")).to_have_count(0)
+        plain = summary.locator("noscript p")
+        expect(plain).to_be_visible()
+        expect(plain).to_contain_text("Quantidade sintética")
+
+
 def test_branching_native_form_reveals_after_save(
     renewal_page: Page,
     renewal_base_url: str,

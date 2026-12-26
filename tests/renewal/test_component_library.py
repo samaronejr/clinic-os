@@ -164,6 +164,42 @@ def test_literal_icon_includes_reference_drawn_decorative_glyphs() -> None:
         assert has_shape, name
 
 
+def test_icons_have_a_size_on_pages_without_the_component_sheet() -> None:
+    # Field errors draw one on sign-up and recovery, which load only these two.
+    css = {
+        name: (ROOT / "static" / "css" / name).read_text(encoding="utf-8")
+        for name in ("clinic-os.css", "clinic-os-components.css")
+    }
+    rule = re.search(
+        r"^\.icon \{(.*?)^\}", css["clinic-os.css"], re.DOTALL | re.MULTILINE
+    )
+    assert rule is not None
+    assert "width: var(--icon-size)" in rule.group(1)
+    assert (
+        re.search(r"^\.icon \{", css["clinic-os-components.css"], re.MULTILINE) is None
+    )
+
+
+def test_each_standard_state_has_its_own_title_and_glyph() -> None:
+    def shown(**context: str) -> tuple[str, str]:
+        html = render_to_string("includes/components/state.html", context)
+        title = re.search(r'<strong class="state-note-title">([^<]+)</strong>', html)
+        glyph = re.search(r"<svg.*?</svg>", html, re.DOTALL)
+        assert title is not None
+        assert glyph is not None
+        return title.group(1), glyph.group(0)
+
+    states = ("empty", "loading", "permission-denied", "offline")
+    titles, glyphs = zip(*(shown(state=state) for state in states), strict=True)
+    assert len(set(titles)) == len(states), titles
+    assert len(set(glyphs)) == len(states), glyphs
+    # A page that names its own state keeps the state's glyph.
+    assert shown(state="empty", title="Nenhum paciente") == (
+        "Nenhum paciente",
+        glyphs[0],
+    )
+
+
 def test_component_scripts_are_strict_plain_and_storage_free() -> None:
     scripts = sorted(COMPONENT_JS.glob("*.js"))
     assert {path.stem for path in scripts} == {

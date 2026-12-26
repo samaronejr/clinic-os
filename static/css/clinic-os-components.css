@@ -8,7 +8,7 @@
    force the interaction states for documentation captures only. */
 
 /* ------------------------------------------------------------------ */
-/* Shared: forced interaction states, status tones, icons, state notes  */
+/* Shared: forced interaction states, status tones, state notes         */
 /* ------------------------------------------------------------------ */
 
 /* Component-owned [hidden] always wins over the display of its class. */
@@ -113,17 +113,6 @@ a.is-active {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-
-.icon {
-  width: var(--icon-size);
-  height: var(--icon-size);
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 .feedback--warning {
@@ -242,6 +231,110 @@ a.is-active {
 .state-note--disabled {
   background: var(--color-surface-sunken);
   color: var(--color-ink-soft);
+}
+
+/* ------------------------------------------------------------------ */
+/* Page head: title, context, status and tools, in this order          */
+/* ------------------------------------------------------------------ */
+
+/* One row that wraps to fit its own width. Its parts share a baseline, so the
+   title stays where it is when a chip opens. */
+.page-head {
+  margin-bottom: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+}
+
+.page-head > * {
+  min-width: 0;
+  margin: 0;
+}
+
+.page-head-context,
+.page-head-status {
+  color: var(--color-ink-soft);
+}
+
+.page-head-status {
+  font-size: var(--text-meta);
+  line-height: var(--leading-small);
+}
+
+/* What stands before the tools takes the free space and pushes them to the
+   end of the row. Tools that wrap start a row of their own at the left. */
+.page-head > :has(+ .page-head-tools) {
+  flex-grow: 1;
+}
+
+.page-head-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.page-head-tools :is(input, select) {
+  width: auto;
+  max-width: 100%;
+}
+
+/* ------------------------------------------------------------------ */
+/* Disclosures: native <details>, so they open without JavaScript      */
+/* ------------------------------------------------------------------ */
+
+/* The summary holds a chevron-right glyph that turns down when it opens. */
+.disclosure > summary,
+.chip-disclosure > summary {
+  width: fit-content;
+  max-width: 100%;
+  min-height: var(--control-height);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-1);
+  color: var(--color-primary-strong);
+  cursor: pointer;
+  font-weight: var(--weight-label);
+}
+
+.disclosure > summary::-webkit-details-marker,
+.chip-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure > summary:is(:hover, .is-hover),
+.chip-disclosure > summary:is(:hover, .is-hover) {
+  text-decoration: underline;
+}
+
+.disclosure > summary > .icon,
+.chip-disclosure .badge > .icon {
+  transition: var(--transition-reveal);
+}
+
+.disclosure[open] > summary > .icon,
+.chip-disclosure[open] .badge > .icon {
+  transform: rotate(90deg);
+}
+
+.disclosure > :last-child,
+.chip-disclosure > :last-child {
+  margin-bottom: 0;
+}
+
+/* A badge that opens to a sentence, for "Simulação". Never for something a
+   person has to know before acting: that stays in a notice. */
+.chip-disclosure .badge > .icon {
+  width: var(--text-small);
+  height: var(--text-small);
+}
+
+/* In a page head the chip stands last before the tools. Open, it keeps about
+   its closed width as a basis: it stays in its row and takes the free space. */
+.page-head > .chip-disclosure[open] {
+  flex: 1 1 7rem;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1127,6 +1220,7 @@ kbd {
 .segmented-options {
   display: inline-flex;
   flex-wrap: wrap;
+  align-items: stretch;
   gap: var(--line-2);
   padding: var(--line-2);
   border: var(--line-1) solid var(--color-control-border);
@@ -1150,6 +1244,12 @@ kbd {
   font-size: var(--text-small);
   font-weight: var(--weight-label);
   transition: var(--transition-state);
+}
+
+/* A label inside a field is a block with a margin under it; this one is not. */
+.segmented-options > .segmented-option {
+  margin: 0;
+  display: inline-flex;
 }
 
 .segmented-option input {
@@ -1920,7 +2020,7 @@ a.citation:hover,
   margin-inline-start: auto;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
 
 .patient-banner-actions form {

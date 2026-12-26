@@ -184,10 +184,11 @@ opens with `intake/partials/portal_back.html` (`[data-portal-back]`: one
 charge, and one `[data-portal-help-link]` to `#portal-help`), ends with
 `intake/partials/portal_help.html` (the home's non-AI support copy as
 `#portal-help[data-portal-help]`, which the access gate also shows), and drops the legacy
-eyebrow and bottom back links; actions are full width below 48rem, record
+bottom back links; actions are full width below 48rem, record
 lists keep the prose measure, and digests wrap. With the switch off, each
-template renders its retained v1 bytes. Every id, `data-*` hook, form, action
-name and heading is unchanged in both modes.
+template keeps its v1 blocks, and records and documents name the portal in a line
+under the title, because nothing else on those two pages does. Every id, `data-*`
+hook, form, action name and heading is unchanged in both modes.
 
 Integration boundaries: the messages destination (operation `messages`, added to
 new invitations and to the delegate operation vocabulary by todo 50) opens

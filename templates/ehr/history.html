@@ -3,7 +3,6 @@
 {% block title %}Histórico clínico · Clinic Ops{% endblock %}
 {% block content %}
 <section class="shell-narrow intake-create" aria-labelledby="history-title">
-  <p class="eyebrow">Contexto longitudinal</p>
   <h1 id="history-title">Problemas e alergias</h1>
   <p class="lede">Registros do médico, com autoria e versões preservadas. Uma lista vazia não significa ausência de problemas ou alergias.</p>
   <p><a href="{% url 'ehr:encounter' clinic_id %}">Voltar ao atendimento</a></p>
@@ -18,7 +17,7 @@
     <p role="status" data-save-state="{% if unsaved %}unsaved{% else %}editing{% endif %}">{% if unsaved %}Alterações não salvas.{% else %}As alterações só serão guardadas ao salvar.{% endif %}</p>
     <form method="post" id="history-form">{% csrf_token %}
       {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
-      {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden.errors }}{% endfor %}</div>{% endif %}
+      {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden.errors }}{% endfor %}{% include "includes/error_links.html" with form=form only %}</div>{% endif %}
       {% for field in form.visible_fields %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}
       <div class="actions"><button class="button" type="submit" name="action" value="save">Salvar histórico</button><a class="button button--secondary" href="{% url 'ehr:history' clinic_id %}">Reabrir contexto atual</a></div>
     </form>
