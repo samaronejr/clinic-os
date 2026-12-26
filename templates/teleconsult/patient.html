@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static i18n patient_portal %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-teleconsult.css' %}"><script src="{% static 'js/teleconsult-patient.js' %}" defer></script><script src="{% static 'js/teleconsult-devices.js' %}" defer></script>{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
-{% block title %}Sala de espera da teleconsulta · Clinic OS{% endblock %}
+{% block title %}Sala de espera da teleconsulta · Clinic Ops{% endblock %}
 {% block meta_description %}Prepare câmera e microfone e entre na sua teleconsulta.{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}
 <section class="shell-narrow tele-shell{% if portal_v2 %} portal-page{% endif %}" aria-labelledby="teleconsult-title" data-teleconsult="waiting" data-text-removed-title="{% trans 'You left the room' %}" data-text-removed-text="{% trans 'The physician removed you from the room or your room access ended. Camera and microphone were turned off.' %}" data-text-removed-help="{% trans 'Return to the waiting room to enter again if the physician asks.' %}">

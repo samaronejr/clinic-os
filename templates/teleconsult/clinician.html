@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static tz i18n %}
 {% block extra_head %}<meta name="referrer" content="same-origin"><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="{% static 'css/clinic-os-teleconsult.css' %}"><script src="{% static 'js/realtime.js' %}" defer></script><script src="{% static 'js/teleconsult-clinician.js' %}" defer></script><script src="{% static 'js/teleconsult-devices.js' %}" defer></script>{% endblock %}
-{% block title %}Teleconsulta · Clinic OS{% endblock %}
+{% block title %}Teleconsulta · Clinic Ops{% endblock %}
 {% block meta_description %}Sala de teleconsulta do médico com as anotações do atendimento.{% endblock %}
 {% block content %}
 {% timezone encounter.clinic.timezone %}

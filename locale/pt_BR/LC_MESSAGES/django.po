@@ -710,7 +710,7 @@ msgid "Refund"
 msgstr "Reembolso"
 
 msgid "Refund and payout sending is a local rehearsal. No real money is moved. PSP and live legs remain BLOCKED-ON-EG."
-msgstr "O envio de reembolsos e repasses é uma simulação local. Nenhum dinheiro real é movimentado. As etapas com PSP e dinheiro real continuam bloqueadas até as aprovações externas exigidas."
+msgstr "Simulação: reembolsos e repasses não movimentam dinheiro."
 
 msgid "Refunds and chargebacks"
 msgstr "Reembolsos e contestações"
@@ -875,7 +875,7 @@ msgid "Specialty packs"
 msgstr "Pacotes de especialidade"
 
 msgid "Specialty packs · Clinic OS"
-msgstr "Pacotes de especialidade · Clinic OS"
+msgstr "Pacotes de especialidade · Clinic Ops"
 
 msgid "Versioned clinical templates and sourced calculations. Installing a pack does not authorize live clinical use."
 msgstr "Modelos clínicos versionados e cálculos com fonte. Instalar um pacote não autoriza uso clínico real."
@@ -899,7 +899,7 @@ msgid "Not installed"
 msgstr "Não instalado"
 
 msgid "Record growth in vitals and immunization history in the patient workspace. Growth percentiles require authorized reference data under EG-13."
-msgstr "Registre crescimento em sinais vitais e histórico vacinal no prontuário do paciente. Percentis exigem dados de referência autorizados pelo EG-13."
+msgstr "Registre crescimento em sinais vitais e histórico vacinal no prontuário do paciente. Os percentis dependem de dados de referência ainda não aprovados."
 
 msgid "Mental status notes are restricted from creation. Other clinicians need an explicit, revocable note grant in addition to ordinary care access."
 msgstr "Notas de exame do estado mental são restritas desde a criação. Outros profissionais precisam de concessão explícita e revogável, além do acesso assistencial habitual."
@@ -1388,7 +1388,7 @@ msgid "AI request queued. You can continue working manually."
 msgstr "Solicitação de IA na fila. Você pode continuar trabalhando manualmente."
 
 msgid "Clinic OS secure clinical workspace."
-msgstr "Clinic OS: seu espaço de trabalho clínico seguro."
+msgstr "Clinic Ops: seu espaço de trabalho clínico seguro."
 
 msgid "Representation access expired"
 msgstr "Acesso de representação expirado"
@@ -1409,25 +1409,25 @@ msgid "Skip to main content"
 msgstr "Ir para o conteúdo principal"
 
 msgid "Foundation shell"
-msgstr "Bem-vindo ao Clinic OS"
+msgstr "Bem-vindo ao Clinic Ops"
 
 msgid "The Clinic OS project shell is running."
 msgstr "Mais tempo para o que importa."
 
 msgid "Clinic OS foundation"
-msgstr "Clinic OS · Tecnologia a serviço da medicina"
+msgstr "Clinic Ops"
 
 msgid "Sign in · Clinic OS"
-msgstr "Entrar · Clinic OS"
+msgstr "Entrar · Clinic Ops"
 
 msgid "Sign in securely to the Clinic OS clinical workspace."
-msgstr "Entre com segurança no Clinic OS."
+msgstr "Entre com segurança no Clinic Ops."
 
 msgid "Secure workspace"
 msgstr "Ambiente seguro"
 
 msgid "Sign in to Clinic OS"
-msgstr "Entrar no Clinic OS"
+msgstr "Entrar"
 
 msgid "Use your clinic credentials. Privileged roles will verify an authenticator code next."
 msgstr "Use seu usuário e senha da clínica. Para acessos restritos, confirme também o código do aplicativo autenticador."
@@ -1445,10 +1445,10 @@ msgid "Signing in…"
 msgstr "Entrando…"
 
 msgid "Set up two-step verification · Clinic OS"
-msgstr "Configurar verificação em duas etapas · Clinic OS"
+msgstr "Configurar verificação em duas etapas · Clinic Ops"
 
 msgid "Set up secure two-step verification for Clinic OS."
-msgstr "Configure a verificação em duas etapas do Clinic OS."
+msgstr "Configure a verificação em duas etapas do Clinic Ops."
 
 msgid "Two-step verification"
 msgstr "Verificação em duas etapas"
@@ -1457,7 +1457,7 @@ msgid "Protect your clinic account"
 msgstr "Proteja sua conta da clínica"
 
 msgid "Add Clinic OS to an authenticator app before opening privileged clinical tools."
-msgstr "Adicione o Clinic OS a um aplicativo autenticador para acessar as funções restritas da clínica."
+msgstr "Adicione o Clinic Ops a um aplicativo autenticador para acessar as funções restritas da clínica."
 
 msgid "Have your authenticator app ready"
 msgstr "Abra seu aplicativo autenticador"
@@ -1481,7 +1481,7 @@ msgid "Enter the current six-digit code below."
 msgstr "Informe abaixo o código atual de seis dígitos."
 
 msgid "Private Clinic OS authenticator setup QR code"
-msgstr "QR code privado para configurar o aplicativo autenticador do Clinic OS"
+msgstr "QR code privado para configurar o aplicativo autenticador do Clinic Ops"
 
 msgid "Check the code"
 msgstr "Confira o código"
@@ -1502,16 +1502,16 @@ msgid "Checking code…"
 msgstr "Conferindo código…"
 
 msgid "Verify your identity · Clinic OS"
-msgstr "Verificar sua identidade · Clinic OS"
+msgstr "Verificar sua identidade · Clinic Ops"
 
 msgid "Verify your identity before opening privileged Clinic OS tools."
-msgstr "Verifique sua identidade para acessar as funções restritas do Clinic OS."
+msgstr "Verifique sua identidade para acessar as funções restritas do Clinic Ops."
 
 msgid "Verify your identity"
 msgstr "Verifique sua identidade"
 
 msgid "Enter the current code from the authenticator app linked to Clinic OS."
-msgstr "Informe o código atual do aplicativo autenticador vinculado ao Clinic OS."
+msgstr "Informe o código atual do aplicativo autenticador vinculado ao Clinic Ops."
 
 msgid "Use a fresh code. A code accepted once cannot be replayed."
 msgstr "Use um código novo. Um código já aceito não pode ser usado novamente."
@@ -1523,10 +1523,10 @@ msgid "Verifying…"
 msgstr "Verificando…"
 
 msgid "Confirm sensitive action · Clinic OS"
-msgstr "Confirmar ação sensível · Clinic OS"
+msgstr "Confirmar ação sensível · Clinic Ops"
 
 msgid "Confirm a recent authenticator code before a sensitive Clinic OS action."
-msgstr "Confirme um código atual do aplicativo autenticador antes de uma ação sensível no Clinic OS."
+msgstr "Confirme um código atual do aplicativo autenticador antes de uma ação sensível no Clinic Ops."
 
 msgid "Step-up verification"
 msgstr "Confirmação de segurança"
@@ -1535,7 +1535,7 @@ msgid "Confirm this sensitive action"
 msgstr "Confirme esta ação sensível"
 
 msgid "Enter a current code from your Clinic OS authenticator before continuing."
-msgstr "Informe um código atual do aplicativo autenticador do Clinic OS para continuar."
+msgstr "Informe um código atual do aplicativo autenticador do Clinic Ops para continuar."
 
 msgid "Choose the authenticator that will confirm this action."
 msgstr "Escolha o aplicativo autenticador para confirmar esta ação."
@@ -1544,10 +1544,10 @@ msgid "Confirm and continue"
 msgstr "Confirmar e continuar"
 
 msgid "Sign out · Clinic OS"
-msgstr "Sair · Clinic OS"
+msgstr "Sair · Clinic Ops"
 
 msgid "Sign out of the Clinic OS clinical workspace securely."
-msgstr "Saia do Clinic OS com segurança."
+msgstr "Saia do Clinic Ops com segurança."
 
 msgid "Account security"
 msgstr "Segurança da conta"
@@ -1556,7 +1556,7 @@ msgid "Sign out"
 msgstr "Sair"
 
 msgid "Signing out clears this browser’s Clinic OS session."
-msgstr "Ao sair, sua sessão do Clinic OS será encerrada neste navegador."
+msgstr "Ao sair, sua sessão do Clinic Ops será encerrada neste navegador."
 
 msgid "Leave the secure workspace?"
 msgstr "Sair do ambiente seguro?"
@@ -1571,10 +1571,10 @@ msgid "Signing out…"
 msgstr "Saindo…"
 
 msgid "Secure access · Clinic OS"
-msgstr "Acesso seguro · Clinic OS"
+msgstr "Acesso seguro · Clinic Ops"
 
 msgid "Confirm that Clinic OS secure access requirements are complete."
-msgstr "Confirme seu acesso seguro ao Clinic OS."
+msgstr "Confirme seu acesso seguro ao Clinic Ops."
 
 msgid "Authentication complete"
 msgstr "Autenticação concluída"
@@ -1589,7 +1589,7 @@ msgid "Sign out safely"
 msgstr "Sair com segurança"
 
 msgid "Register patient · Clinic OS"
-msgstr "Cadastrar paciente · Clinic OS"
+msgstr "Cadastrar paciente · Clinic Ops"
 
 msgid "Register a clinic patient without exposing demographics in the address bar."
 msgstr "Cadastre um paciente da clínica com segurança."
@@ -1622,13 +1622,13 @@ msgid "Back to patient search"
 msgstr "Voltar à busca de pacientes"
 
 msgid "Patient search · Clinic OS"
-msgstr "Buscar pacientes · Clinic OS"
+msgstr "Buscar pacientes · Clinic Ops"
 
 msgid "Search the clinic patient registry without exposing patient data in the address bar."
 msgstr "Busque pacientes cadastrados nesta clínica com segurança."
 
 msgid "Patient search"
-msgstr "Buscar pacientes"
+msgstr "Pacientes"
 
 msgid "Search this clinic by name. Search terms stay in the request body and never reach the address bar or server logs."
 msgstr "Busque pelo nome do paciente nesta clínica. Se necessário, refine pela data de nascimento."
@@ -1679,7 +1679,7 @@ msgid "Next page"
 msgstr "Próxima página"
 
 msgid "Clinic agenda · Clinic OS"
-msgstr "Agenda da clínica · Clinic OS"
+msgstr "Agenda da clínica · Clinic Ops"
 
 msgid "Review the clinic-local day or week agenda without exposing patient identifiers in the address bar."
 msgstr "Consulte a agenda diária ou semanal no horário da clínica."
@@ -1688,7 +1688,7 @@ msgid "Clinic schedule"
 msgstr "Agenda da clínica"
 
 msgid "Clinic agenda"
-msgstr "Agenda da clínica"
+msgstr "Agenda"
 
 msgid "We could not show that agenda"
 msgstr "Não foi possível exibir a agenda"
@@ -1718,7 +1718,7 @@ msgid "Agenda result pages"
 msgstr "Páginas da agenda"
 
 msgid "Physician availability · Clinic OS"
-msgstr "Disponibilidade médica · Clinic OS"
+msgstr "Disponibilidade médica · Clinic Ops"
 
 msgid "Manage clinic physician availability without exposing scheduling identifiers in the address bar."
 msgstr "Gerencie a disponibilidade dos médicos desta clínica."
@@ -1838,7 +1838,7 @@ msgid "This appointment is cancelled, so it can no longer be changed."
 msgstr "Esta consulta foi cancelada e não pode mais ser alterada."
 
 msgid "Book an appointment · Clinic OS"
-msgstr "Agendar consulta · Clinic OS"
+msgstr "Agendar consulta · Clinic Ops"
 
 msgid "Book a clinic appointment inside a promised availability window without exposing patient identifiers in the address bar."
 msgstr "Agende uma consulta em um período de disponibilidade oferecido pela clínica."
@@ -1997,10 +1997,10 @@ msgid "Other"
 msgstr "Outro motivo"
 
 msgid "Workspace primitives · Clinic OS"
-msgstr "Componentes da interface · Clinic OS"
+msgstr "Componentes da interface · Clinic Ops"
 
 msgid "Review inert Clinic OS workspace primitives and their states in development."
-msgstr "Confira os componentes e seus estados em uma demonstração do Clinic OS."
+msgstr "Confira os componentes e seus estados em uma demonstração do Clinic Ops."
 
 msgid "Workspace primitives"
 msgstr "Componentes da interface"
@@ -2577,7 +2577,7 @@ msgid "The window is free again. This appointment keeps its history and can no l
 msgstr "O horário está livre de novo. Esta consulta mantém o histórico e não pode mais ser alterada."
 
 msgid "Contacts and preferences · Clinic OS"
-msgstr "Contatos e preferências · Clinic OS"
+msgstr "Contatos e preferências · Clinic Ops"
 
 msgid "Manage one patient's verified contacts and messaging preferences without exposing destinations in the address bar."
 msgstr "Gerencie os contatos verificados e as preferências de mensagens de um paciente sem expor destinos na barra de endereço."
@@ -2661,7 +2661,7 @@ msgid "No contact or preference changes recorded yet."
 msgstr "Nenhuma alteração de contato ou preferência registrada ainda."
 
 msgid "Edit destination · Clinic OS"
-msgstr "Editar destino · Clinic OS"
+msgstr "Editar destino · Clinic Ops"
 
 msgid "Edit one patient contact destination on the explicit edit screen."
 msgstr "Edite o destino de contato de um paciente na tela de edição."
@@ -2766,7 +2766,7 @@ msgid "Preference opted out"
 msgstr "Preferência revogada"
 
 msgid "Patient access · Clinic OS"
-msgstr "Acesso do paciente · Clinic OS"
+msgstr "Acesso do paciente · Clinic Ops"
 
 msgid "Issue and revoke single-use patient invitations without exposing patient data in the address bar."
 msgstr "Emita e revogue convites de uso único sem expor dados do paciente na barra de endereço."
@@ -2877,7 +2877,7 @@ msgid "Continue"
 msgstr "Continuar"
 
 msgid "Your enrollment · Clinic OS"
-msgstr "Seu vínculo · Clinic OS"
+msgstr "Seu vínculo · Clinic Ops"
 
 msgid "View the enrollment this access session is bound to."
 msgstr "Veja o vínculo ao qual esta sessão de acesso está associada."
@@ -2898,7 +2898,7 @@ msgid "Session ends"
 msgstr "Sessão termina"
 
 msgid "Patient portal · Clinic OS"
-msgstr "Portal do paciente · Clinic OS"
+msgstr "Portal do paciente · Clinic Ops"
 
 msgid "Patient portal access state."
 msgstr "Estado de acesso ao portal do paciente."
@@ -2919,7 +2919,7 @@ msgid "Access"
 msgstr "Acesso"
 
 msgid "Document verification · Clinic OS"
-msgstr "Verificação de documento · Clinic OS"
+msgstr "Verificação de documento · Clinic Ops"
 
 msgid "Public verification status for a signed document."
 msgstr "Status público de verificação de um documento assinado."
@@ -2976,10 +2976,10 @@ msgid "Issuer"
 msgstr "Emissor"
 
 msgid "Content digest (SHA-256)"
-msgstr "Resumo do conteúdo (SHA-256)"
+msgstr "Código de integridade do conteúdo"
 
 msgid "Signed digest (SHA-256)"
-msgstr "Resumo assinado (SHA-256)"
+msgstr "Código de integridade da assinatura"
 
 msgid "This page never shows patient or clinical content and never provides a download. Only the clinic or the patient can access the document itself."
 msgstr "Esta página nunca mostra dados do paciente nem conteúdo clínico e nunca oferece download. Somente a clínica ou o paciente acessam o documento."
@@ -2994,13 +2994,13 @@ msgid "These details are fixed. The code confirms your identity for exactly this
 msgstr "Estes dados são fixos. O código confirma sua identidade somente para esta ação e não altera mais nada."
 
 msgid "Your documents · Clinic OS"
-msgstr "Seus documentos · Clinic OS"
+msgstr "Seus documentos · Clinic Ops"
 
 msgid "Download the prescription documents the clinic released to you."
 msgstr "Baixe os documentos de prescrição que a clínica liberou para você."
 
 msgid "Your records · Clinic OS"
-msgstr "Seus registros · Clinic OS"
+msgstr "Seus registros · Clinic Ops"
 
 msgid "View and export the records the clinic released to you."
 msgstr "Veja e exporte os registros que a clínica liberou para você."
@@ -3150,10 +3150,10 @@ msgid "Display preferences"
 msgstr "Preferências de exibição"
 
 msgid "Display preferences · Clinic OS"
-msgstr "Preferências de exibição · Clinic OS"
+msgstr "Preferências de exibição · Clinic Ops"
 
 msgid "Choose the theme and density of your Clinic OS workspace."
-msgstr "Escolha o tema e a densidade do seu espaço de trabalho no Clinic OS."
+msgstr "Escolha o tema e a densidade do seu espaço de trabalho no Clinic Ops."
 
 msgid "These apply to your account on every device. Other people's screens do not change."
 msgstr "Valem para a sua conta em todos os dispositivos. As telas de outras pessoas não mudam."
@@ -3255,7 +3255,7 @@ msgid "Appointment date and time"
 msgstr "Data e hora da consulta"
 
 msgid "Brasília time (America/Sao_Paulo)"
-msgstr "Horário de Brasília (America/Sao_Paulo)"
+msgstr "Horário de Brasília"
 
 msgid "Reminder confirmed."
 msgstr "Lembrete confirmado."
@@ -4116,10 +4116,10 @@ msgid "Inspect text and provenance"
 msgstr "Inspecionar texto e proveniência"
 
 msgid "Text SHA-256"
-msgstr "SHA-256 do texto"
+msgstr "Código de integridade do texto"
 
 msgid "Proof SHA-256"
-msgstr "SHA-256 da prova"
+msgstr "Código de integridade da prova"
 
 msgid "Receipt"
 msgstr "Comprovante"
@@ -4359,7 +4359,7 @@ msgid "Saving scheduling settings..."
 msgstr "Salvando configurações de agendamento..."
 
 msgid "Definitions are immutable. Retire a definition and publish a replacement; existing bookings keep their history."
-msgstr "As definições são imutáveis. Desative uma definição e publique sua substituta; os agendamentos existentes mantêm o histórico."
+msgstr "Para mudar uma definição, desative-a e publique outra. Os agendamentos existentes mantêm o histórico."
 
 msgid "A resource is bookable only inside generated availability. Buffers reserve both the professional and every selected resource."
 msgstr "Um recurso só pode ser reservado dentro da disponibilidade gerada. Os intervalos reservam tanto o profissional quanto cada recurso selecionado."
@@ -4650,7 +4650,7 @@ msgid "We could not register this request. Check the details and try again."
 msgstr "Não foi possível registrar a solicitação. Confira os dados e tente novamente."
 
 msgid "Register organization · Clinic OS"
-msgstr "Cadastrar organização · Clinic OS"
+msgstr "Cadastrar organização · Clinic Ops"
 
 msgid "Register an organization for protected subscription activation."
 msgstr "Cadastre uma organização para a ativação protegida da assinatura."
@@ -4680,7 +4680,7 @@ msgid "Register an organization"
 msgstr "Cadastrar uma organização"
 
 msgid "First steps · Clinic OS"
-msgstr "Primeiros passos · Clinic OS"
+msgstr "Primeiros passos · Clinic Ops"
 
 msgid "First steps"
 msgstr "Primeiros passos"
@@ -4719,7 +4719,7 @@ msgid "Back to clinic settings"
 msgstr "Voltar às configurações da clínica"
 
 msgid "Your sessions · Clinic OS"
-msgstr "Suas sessões · Clinic OS"
+msgstr "Suas sessões · Clinic Ops"
 
 msgid "Your sessions"
 msgstr "Suas sessões"
@@ -4737,7 +4737,7 @@ msgid "No sessions are available."
 msgstr "Nenhuma sessão disponível."
 
 msgid "Account recovery · Clinic OS"
-msgstr "Recuperação da conta · Clinic OS"
+msgstr "Recuperação da conta · Clinic Ops"
 
 msgid "Account recovery"
 msgstr "Recuperação da conta"
@@ -4767,7 +4767,7 @@ msgid "Without a code, ask your clinic administrator for a notified reset. The f
 msgstr "Sem um código, solicite uma redefinição ao administrador da clínica. O prazo completo de 24 horas começa após a entrega da notificação, não após a solicitação."
 
 msgid "Save your recovery codes · Clinic OS"
-msgstr "Guarde seus códigos de recuperação · Clinic OS"
+msgstr "Guarde seus códigos de recuperação · Clinic Ops"
 
 msgid "Save your recovery codes"
 msgstr "Guarde seus códigos de recuperação"
@@ -4779,7 +4779,7 @@ msgid "I saved my codes"
 msgstr "Guardei meus códigos"
 
 msgid "Staff and account security · Clinic OS"
-msgstr "Equipe e segurança das contas · Clinic OS"
+msgstr "Equipe e segurança das contas · Clinic Ops"
 
 msgid "Staff and account security"
 msgstr "Equipe e segurança das contas"
@@ -4845,7 +4845,7 @@ msgid "No reset requests."
 msgstr "Nenhuma solicitação de redefinição."
 
 msgid "Reset not available · Clinic OS"
-msgstr "Redefinição indisponível · Clinic OS"
+msgstr "Redefinição indisponível · Clinic Ops"
 
 msgid "Reset not available"
 msgstr "Redefinição indisponível"
@@ -4902,7 +4902,7 @@ msgid "Recovery code"
 msgstr "Código de recuperação"
 
 msgid "Staff invitation · Clinic OS"
-msgstr "Convite para a equipe · Clinic OS"
+msgstr "Convite para a equipe · Clinic Ops"
 
 msgid "Join your clinic"
 msgstr "Entre na equipe da sua clínica"
@@ -5216,7 +5216,7 @@ msgstr "Reservada"
 
 msgctxt "appointment status"
 msgid "Arrived"
-msgstr "Paciente chegou"
+msgstr "Aguardando"
 
 msgctxt "appointment status"
 msgid "In progress"
@@ -5232,7 +5232,7 @@ msgstr "Expirada"
 
 msgctxt "appointment status"
 msgid "No-show"
-msgstr "Não compareceu"
+msgstr "Faltou"
 
 msgid "Start visit"
 msgstr "Iniciar atendimento"
@@ -5259,7 +5259,7 @@ msgid "This appointment changed meanwhile. Reload before trying again."
 msgstr "Esta consulta mudou enquanto isso. Recarregue antes de tentar novamente."
 
 msgid "Agenda grid · Clinic OS"
-msgstr "Grade da agenda · Clinic OS"
+msgstr "Grade da agenda · Clinic Ops"
 
 msgid "Grid"
 msgstr "Grade"
@@ -5317,7 +5317,7 @@ msgid "Enter a reason and review each demographic choice."
 msgstr "Informe um motivo e revise a escolha de cada dado cadastral."
 
 msgid "Duplicate review · Clinic OS"
-msgstr "Revisão de duplicidades · Clinic OS"
+msgstr "Revisão de duplicidades · Clinic Ops"
 
 msgid "Review possible duplicate registrations without rewriting historical records."
 msgstr "Revise possíveis cadastros duplicados sem alterar os registros históricos."
@@ -5386,19 +5386,19 @@ msgid "No possible duplicates are waiting for review."
 msgstr "Não há possíveis duplicidades aguardando revisão."
 
 msgid "Patient timeline · Clinic OS"
-msgstr "Linha do tempo do paciente · Clinic OS"
+msgstr "Linha do tempo do paciente · Clinic Ops"
 
 msgid "Patient timeline"
 msgstr "Linha do tempo do paciente"
 
 msgid "Each record retains its original patient, encounter and finalized digest."
-msgstr "Cada registro mantém o paciente, o atendimento e o resumo criptográfico de finalização de origem."
+msgstr "Cada registro mantém o paciente, o atendimento e o código de integridade de origem."
 
 msgid "Original registration"
 msgstr "Cadastro de origem"
 
 msgid "Finalized digest"
-msgstr "Resumo criptográfico de finalização"
+msgstr "Código de integridade"
 
 msgid "No finalized records are available under your current permissions."
 msgstr "Não há registros finalizados disponíveis com suas permissões atuais."
@@ -5648,7 +5648,7 @@ msgid "Assessment"
 msgstr "Avaliação"
 
 msgid "Your passkeys · Clinic OS"
-msgstr "Suas chaves de acesso · Clinic OS"
+msgstr "Suas chaves de acesso · Clinic Ops"
 
 msgid "Your passkeys"
 msgstr "Suas chaves de acesso"
@@ -6259,10 +6259,10 @@ msgid "Return to the session list and enter again. Your notes remain on this pag
 msgstr "Volte à lista de sessões e entre de novo. As anotações continuam nesta página."
 
 msgid "Reception Today · Clinic OS"
-msgstr "Recepção hoje · Clinic OS"
+msgstr "Recepção hoje · Clinic Ops"
 
 msgid "Reception Today"
-msgstr "Recepção hoje"
+msgstr "Recepção"
 
 msgid "Arrivals, readiness and rooms in one place."
 msgstr "Chegadas, pendências e salas no mesmo lugar."
@@ -6418,7 +6418,7 @@ msgid "%(name)s — delay in minutes"
 msgstr "%(name)s — atraso em minutos"
 
 msgid "Waiting display · Clinic OS"
-msgstr "Painel de espera · Clinic OS"
+msgstr "Painel de espera · Clinic Ops"
 
 msgid "Now calling"
 msgstr "Chamando agora"
@@ -6559,10 +6559,10 @@ msgid "No"
 msgstr "Não"
 
 msgid "Patient workspace · Clinic OS"
-msgstr "Prontuário do paciente · Clinic OS"
+msgstr "Prontuário do paciente · Clinic Ops"
 
 msgid "Patient workspace"
-msgstr "Prontuário do paciente"
+msgstr "Prontuário"
 
 msgid "A longitudinal record with the origin and review of each item."
 msgstr "Um prontuário longitudinal com a origem e a revisão de cada registro."
@@ -6736,10 +6736,10 @@ msgid "Save contribution draft"
 msgstr "Salvar rascunho de contribuição"
 
 msgid "Open clinical record"
-msgstr "Abrir prontuário"
+msgstr "Ver prontuário"
 
 msgid "Open longitudinal record"
-msgstr "Abrir prontuário longitudinal"
+msgstr "Ver prontuário"
 
 msgid "Your current access permits observation entry only."
 msgstr "Seu acesso atual permite apenas registrar observações."
@@ -7440,10 +7440,10 @@ msgid "CID-10 source version"
 msgstr "Versão da fonte de CID-10"
 
 msgid "Unavailable: no versioned terminology source has passed EG-13."
-msgstr "Indisponível: nenhuma fonte versionada de terminologia passou pelo EG-13."
+msgstr "Indisponível: ainda não há uma fonte de terminologia aprovada."
 
 msgid "CID-10 is unavailable until a versioned source passes EG-13."
-msgstr "CID-10 indisponível até que uma fonte versionada passe pelo EG-13."
+msgstr "CID-10 indisponível: ainda não há uma fonte aprovada."
 
 msgid "Check the clinical document fields."
 msgstr "Revise os campos do documento clínico."
@@ -8031,7 +8031,7 @@ msgid "Simulated accent"
 msgstr "Sotaque simulado"
 
 msgid "Synthetic engineering fixtures and scripted review are not representative clinical validation. Zero observed critical errors is a gate, not a safety claim. Real-world performance and clinical thresholds require EG-3/EG-11. AI-05/AI-06 fixture contracts do not implement their future workflows."
-msgstr "Exemplos sintéticos de engenharia e revisões roteirizadas não representam validação clínica. A ausência de erros críticos observados é um critério de passagem, não uma afirmação de segurança. Desempenho no mundo real e limites clínicos exigem EG-3/EG-11. Os exemplos de AI-05/AI-06 não implementam os fluxos futuros."
+msgstr "Exemplos sintéticos de engenharia e revisões roteirizadas não representam validação clínica. A ausência de erros críticos observados é um critério de passagem, não uma afirmação de segurança. Desempenho no mundo real e limites clínicos dependem de aprovações externas. Os exemplos de AI-05/AI-06 não implementam os fluxos futuros."
 
 msgid "Your appointments"
 msgstr "Suas consultas"
@@ -8209,7 +8209,7 @@ msgid "Data-subject requests"
 msgstr "Solicitações de titulares"
 
 msgid "Data-subject requests · Clinic OS"
-msgstr "Solicitações de titulares · Clinic OS"
+msgstr "Solicitações de titulares · Clinic Ops"
 
 msgid "Database backups"
 msgstr "Cópias de segurança do banco de dados"
@@ -8323,7 +8323,7 @@ msgid "Patients and their verified representatives file these requests in the po
 msgstr "Pacientes e seus representantes verificados fazem estas solicitações no portal. Cada uma tem uma tarefa de análise com o mesmo prazo. Responder nunca altera um registro clínico: correções de conteúdo clínico são feitas pelo profissional como adendo."
 
 msgid "Portal preferences · Clinic OS"
-msgstr "Preferências do portal · Clinic OS"
+msgstr "Preferências do portal · Clinic Ops"
 
 msgid "Preferences"
 msgstr "Preferências"
@@ -8549,7 +8549,7 @@ msgid "Your data rights"
 msgstr "Seus direitos sobre os dados"
 
 msgid "Your data rights · Clinic OS"
-msgstr "Seus direitos sobre os dados · Clinic OS"
+msgstr "Seus direitos sobre os dados · Clinic Ops"
 
 msgid "Your requests"
 msgstr "Suas solicitações"
@@ -8558,7 +8558,7 @@ msgid "Your results"
 msgstr "Seus resultados"
 
 msgid "Your results · Clinic OS"
-msgstr "Seus resultados · Clinic OS"
+msgstr "Seus resultados · Clinic Ops"
 
 msgid "No response"
 msgstr "Sem resposta"
@@ -8588,7 +8588,7 @@ msgstr "Portal"
 
 msgctxt "conversation purpose"
 msgid "Transactional"
-msgstr "Transacional"
+msgstr "Administrativo"
 
 msgid "Assignment updated."
 msgstr "Atribuição atualizada."
@@ -8884,7 +8884,7 @@ msgid "Closed"
 msgstr "Encerradas"
 
 msgid "Conversations · up to the 100 most recent"
-msgstr "Conversas · até 100 mais recentes"
+msgstr "Conversas"
 
 msgid "Filter conversations"
 msgstr "Filtrar conversas"
@@ -8962,7 +8962,7 @@ msgid "This form was already sent with a different text. Check the conversation 
 msgstr "Este formulário já foi enviado com outro texto. Confira a conversa abaixo antes de escrever de novo."
 
 msgid "Your messages · Clinic OS"
-msgstr "Suas mensagens · Clinic OS"
+msgstr "Suas mensagens · Clinic Ops"
 
 msgid "Read the messages the clinic team sent you in this portal and reply to them."
 msgstr "Leia as mensagens que a equipe da clínica enviou para você neste portal e responda a elas."
@@ -8989,7 +8989,7 @@ msgid "When the clinic team writes to you in this portal, the conversation appea
 msgstr "Quando a equipe da clínica escrever para você neste portal, a conversa aparece aqui e você pode responder. Para falar com a equipe agora, use as opções abaixo."
 
 msgid "Conversation with the clinic · Clinic OS"
-msgstr "Conversa com a clínica · Clinic OS"
+msgstr "Conversa com a clínica · Clinic Ops"
 
 msgid "Read one conversation with the clinic team and reply to it."
 msgstr "Leia uma conversa com a equipe da clínica e responda a ela."
@@ -9671,7 +9671,7 @@ msgid "Skip to content"
 msgstr "Ir para o conteúdo"
 
 msgid "Your next visit starts here."
-msgstr "Sua próxima consulta começa aqui."
+msgstr "Agende sua consulta"
 
 msgid "Choose a time in your clinic's agenda, with verified patient access."
 msgstr "Escolha um horário na agenda da sua clínica com acesso verificado do paciente."
@@ -10307,13 +10307,13 @@ msgid "Emergency access reason"
 msgstr "Motivo do acesso emergencial"
 
 msgid "Emergency access | Clinic OS"
-msgstr "Acesso emergencial | Clinic OS"
+msgstr "Acesso emergencial | Clinic Ops"
 
 msgid "Emergency clinical read"
 msgstr "Consulta clínica emergencial"
 
 msgid "Emergency clinical read | Clinic OS"
-msgstr "Consulta clínica emergencial | Clinic OS"
+msgstr "Consulta clínica emergencial | Clinic Ops"
 
 msgid "Encounter ID"
 msgstr "ID do atendimento"
@@ -10325,7 +10325,7 @@ msgid "Enterprise governance needs organization administration in every unit."
 msgstr "A governança corporativa exige administração da organização em todas as unidades."
 
 msgid "Enterprise governance | Clinic OS"
-msgstr "Governança corporativa | Clinic OS"
+msgstr "Governança corporativa | Clinic Ops"
 
 msgid "Every emergency grant creates an immediate manager notice, a patient access-log entry and a mandatory review task."
 msgstr "Toda concessão de acesso emergencial gera um aviso imediato à gestão, um registro no histórico de acesso do paciente e uma tarefa de revisão obrigatória."
@@ -10340,7 +10340,7 @@ msgid "Governance change recorded."
 msgstr "Alteração de governança registrada."
 
 msgid "Governance change | Clinic OS"
-msgstr "Alteração de governança | Clinic OS"
+msgstr "Alteração de governança | Clinic Ops"
 
 msgid "Identity providers are synthetic simulations. Real OIDC and SCIM providers remain blocked by external gates."
 msgstr "Os provedores de identidade são simulações sintéticas. Provedores reais de OIDC e SCIM continuam bloqueados pelas aprovações externas."
@@ -10469,7 +10469,7 @@ msgid "Your emergency access log"
 msgstr "Seu registro de acesso emergencial"
 
 msgid "Your emergency access log | Clinic OS"
-msgstr "Seu registro de acesso emergencial | Clinic OS"
+msgstr "Seu registro de acesso emergencial | Clinic Ops"
 
 # Public website and help center (todo 70)
 
@@ -11251,7 +11251,7 @@ msgid "Every statement of fact in this site's page templates and help guides is 
 msgstr "Toda afirmação de fato nos modelos de página e nos guias de ajuda deste site está registrada com a sua evidência; um teste automatizado verifica se há texto não registrado nos modelos e nos guias."
 
 msgid "Support diagnostics | Clinic OS"
-msgstr "Diagnóstico de suporte | Clinic OS"
+msgstr "Diagnóstico de suporte | Clinic Ops"
 
 msgid "Support diagnostics"
 msgstr "Diagnóstico de suporte"
@@ -11618,7 +11618,7 @@ msgid "Older AI use records"
 msgstr "Registros de uso de IA anteriores"
 
 msgid "Synthetic engineering fixtures and scripted review are not representative clinical validation. Zero observed critical errors is a gate, not a safety claim. Real-world performance and clinical thresholds require EG-3/EG-11."
-msgstr "Casos sintéticos de engenharia e revisão simulada não constituem validação clínica representativa. A ausência de erros críticos observados é um critério, não uma afirmação de segurança. O desempenho no mundo real e os limiares clínicos exigem EG-3/EG-11."
+msgstr "Casos sintéticos de engenharia e revisão simulada não constituem validação clínica representativa. A ausência de erros críticos observados é um critério, não uma afirmação de segurança. O desempenho no mundo real e os limiares clínicos dependem de aprovações externas."
 
 msgid "Problems and allergies"
 msgstr "Problemas e alergias"
@@ -11627,7 +11627,7 @@ msgid "Attachments"
 msgstr "Anexos"
 
 msgid "Synthetic prescription"
-msgstr "Prescrição sintética"
+msgstr "Prescrever"
 
 msgid "Current source versions filed for this patient. Acknowledgment and release happen in Results."
 msgstr "Versões atuais das fontes registradas para este paciente. A revisão e a liberação são feitas em Resultados."
@@ -11754,13 +11754,13 @@ msgid "Patient identity"
 msgstr "Identidade do paciente"
 
 msgid "Patient identity · Clinic OS"
-msgstr "Identidade do paciente · Clinic OS"
+msgstr "Identidade do paciente · Clinic Ops"
 
 msgid "Patient registration"
 msgstr "Cadastro do paciente"
 
 msgid "Patient registration · Clinic OS"
-msgstr "Cadastro do paciente · Clinic OS"
+msgstr "Cadastro do paciente · Clinic Ops"
 
 msgid "Remove address"
 msgstr "Remover endereço"
@@ -11791,3 +11791,333 @@ msgstr "Esta é a única tela que mostra o destino completo de %(name)s. Salvar 
 
 msgid "Try again"
 msgstr "Tentar novamente"
+
+# Launch polish todo 2: strings for the launch screens, some not used by code yet.
+msgid "More"
+msgstr "Mais"
+
+#, python-format
+msgid "More: %(section)s"
+msgstr "Mais: %(section)s"
+
+msgid "More actions"
+msgstr "Mais ações"
+
+msgid "Shortcuts"
+msgstr "Atalhos"
+
+msgid "Filters"
+msgstr "Filtros"
+
+#, python-format
+msgid "Updated at %(time)s"
+msgstr "Atualizado às %(time)s"
+
+msgid "Live updates are off. This page refreshes every 30 seconds."
+msgstr "Tempo real desligado. Esta página se atualiza a cada 30 segundos."
+
+msgid "Brasília time"
+msgstr "Horário de Brasília"
+
+msgid "Manaus time"
+msgstr "Horário de Manaus"
+
+msgid "Cuiabá time"
+msgstr "Horário de Cuiabá"
+
+msgid "Acre time"
+msgstr "Horário do Acre"
+
+msgid "Fernando de Noronha time"
+msgstr "Horário de Fernando de Noronha"
+
+#, python-format
+msgid "Local time (%(city)s)"
+msgstr "Horário local (%(city)s)"
+
+msgctxt "visit state"
+msgid "Late"
+msgstr "Atrasada"
+
+msgid "Open the day"
+msgstr "Abrir o dia"
+
+msgid "Pending items:"
+msgstr "Pendências:"
+
+msgid "payment"
+msgstr "pagamento"
+
+msgid "identity document"
+msgstr "documento"
+
+#, python-format
+msgid "%(count)s questionnaire"
+msgid_plural "%(count)s questionnaires"
+msgstr[0] "%(count)s questionário"
+msgstr[1] "%(count)s questionários"
+
+#, python-format
+msgid "%(count)s optional consent"
+msgid_plural "%(count)s optional consents"
+msgstr[0] "%(count)s consentimento opcional"
+msgstr[1] "%(count)s consentimentos opcionais"
+
+#, python-format
+msgid "%(count)s visit"
+msgid_plural "%(count)s visits"
+msgstr[0] "%(count)s consulta"
+msgstr[1] "%(count)s consultas"
+
+#, python-format
+msgid "%(count)s waiting"
+msgstr "%(count)s aguardando"
+
+msgid "Professionals"
+msgstr "Profissionais"
+
+msgid "Columns"
+msgstr "Colunas"
+
+#, python-format
+msgid "Professionals on %(day)s"
+msgstr "Profissionais em %(day)s"
+
+#, python-format
+msgid "Rooms and equipment on %(day)s"
+msgstr "Salas e equipamentos em %(day)s"
+
+msgid "All columns"
+msgstr "Tudo"
+
+msgid "Note tools"
+msgstr "Ferramentas da nota"
+
+msgid "Issue a document"
+msgstr "Emitir documento"
+
+msgid "Note details"
+msgstr "Detalhes da nota"
+
+msgid "Search by document"
+msgstr "Buscar por documento"
+
+msgid "No set type"
+msgstr "Sem tipo definido"
+
+msgid "Open times"
+msgstr "Horários oferecidos"
+
+#, python-format
+msgid "%(channel)s ending %(digits)s"
+msgstr "%(channel)s final %(digits)s"
+
+#, python-format
+msgid "%(count)s published"
+msgid_plural "%(count)s published"
+msgstr[0] "%(count)s publicado"
+msgstr[1] "%(count)s publicados"
+
+#, python-format
+msgid "Hello, %(name)s"
+msgstr "Olá, %(name)s"
+
+#, python-format
+msgid "%(name)s's portal"
+msgstr "Portal de %(name)s"
+
+msgid "See visit"
+msgstr "Ver consulta"
+
+#, python-format
+msgid "Your access ends at %(time)s"
+msgstr "Seu acesso termina às %(time)s"
+
+msgid "Scheduling, reception and records for your clinic, in one place."
+msgstr "Agenda, recepção e prontuário da sua clínica em um só lugar."
+
+msgid "Fictional data"
+msgstr "Dados fictícios"
+
+msgid "Our team posts incidents here by hand, so a problem can take a while to appear."
+msgstr "Nossa equipe publica os incidentes aqui manualmente, então um problema pode demorar a aparecer."
+
+msgid "This document could not be confirmed right now."
+msgstr "Não foi possível confirmar este documento agora."
+
+msgid "Valid document"
+msgstr "Documento válido"
+
+msgid "Superseded document"
+msgstr "Documento substituído"
+
+msgid "Revoked document"
+msgstr "Documento revogado"
+
+msgid "Check the code. If it is right, try again later or ask the clinic."
+msgstr "Confira o código. Se estiver certo, tente mais tarde ou fale com a clínica."
+
+msgid "Found a barrier on this site? Tell our team."
+msgstr "Encontrou uma barreira neste site? Fale com a nossa equipe."
+
+msgid "Go to the home page"
+msgstr "Ir para a página inicial"
+
+msgid "Technical details"
+msgstr "Detalhes técnicos"
+
+msgid "Requested"
+msgstr "Solicitado"
+
+msgid "Enter a valid value."
+msgstr "Informe um valor válido."
+
+msgid "Age not informed"
+msgstr "Idade não informada"
+
+msgid "Enter a valid authenticator code."
+msgstr "Informe um código válido do aplicativo autenticador."
+
+msgid "CNPJ"
+msgstr "CNPJ"
+
+msgid "Delivered"
+msgstr "Entregue"
+
+msgid "Modified"
+msgstr "Modificado"
+
+msgid "Check the registration fields: the birth date cannot be in the future and the document number must be valid."
+msgstr "Confira o cadastro: a data de nascimento não pode ser futura e o número do documento precisa ser válido."
+
+msgid "Enter the legal name or the social name."
+msgstr "Informe o nome civil ou o nome social."
+
+msgid "Leave the field empty to record why it was not informed."
+msgstr "Deixe o campo vazio para registrar por que não foi informado."
+
+msgid "Choose the address type."
+msgstr "Escolha o tipo de endereço."
+
+#, python-format
+msgid "%(field)s: reason when empty"
+msgstr "%(field)s: motivo se ficar vazio"
+
+msgid "CPF"
+msgstr "CPF"
+
+msgid "CNS"
+msgstr "CNS"
+
+msgid "RG"
+msgstr "RG"
+
+msgid "CEP"
+msgstr "CEP"
+
+msgid "Home"
+msgstr "Residencial"
+
+msgid "Work"
+msgstr "Comercial"
+
+msgctxt "address kind"
+msgid "Other"
+msgstr "Outro"
+
+msgid "Correction reason"
+msgstr "Motivo da correção"
+
+msgid "Issuing body (optional)"
+msgstr "Órgão emissor (opcional)"
+
+msgid "Address type"
+msgstr "Tipo de endereço"
+
+msgid "Street"
+msgstr "Logradouro"
+
+msgid "Complement"
+msgstr "Complemento"
+
+msgid "District"
+msgstr "Bairro"
+
+msgid "City"
+msgstr "Cidade"
+
+msgctxt "address"
+msgid "State"
+msgstr "Estado"
+
+msgid "Contact name"
+msgstr "Nome do contato"
+
+msgid "Relationship"
+msgstr "Parentesco ou vínculo"
+
+msgid "Health plan operator"
+msgstr "Operadora do plano de saúde"
+
+msgid "ANS registration"
+msgstr "Registro na ANS"
+
+msgid "Card number"
+msgstr "Número da carteirinha"
+
+msgid "Valid until"
+msgstr "Válido até"
+
+msgid "Not applicable"
+msgstr "Não se aplica"
+
+msgid "Not recorded"
+msgstr "Não informado"
+
+msgid "No patient with this document in this clinic."
+msgstr "Nenhum paciente com este documento nesta clínica."
+
+msgid "Enter a valid document number."
+msgstr "Informe um número de documento válido."
+
+msgid "Contact slot"
+msgstr "Posição do contato"
+
+msgid "Membership slot"
+msgstr "Posição do convênio"
+
+msgid "Check the entered values."
+msgstr "Confira os valores informados."
+
+msgid "This record changed. Reload it before editing."
+msgstr "Este cadastro mudou. Recarregue antes de editar."
+
+msgid "This document already exists. Reload it before editing."
+msgstr "Este documento já existe. Recarregue antes de editar."
+
+msgid "Record removed. Earlier versions stay in history."
+msgstr "Registro removido. As versões anteriores ficam no histórico."
+
+msgid "Complete the required fields or record why they are unanswered."
+msgstr "Preencha os campos obrigatórios ou registre por que ficaram sem resposta."
+
+msgid "Possible duplicate. The registration was saved."
+msgstr "Possível duplicidade. O cadastro foi salvo."
+
+msgid "Possible duplicate. The document was saved."
+msgstr "Possível duplicidade. O documento foi salvo."
+
+msgid "Demographics saved."
+msgstr "Dados cadastrais salvos."
+
+msgid "Record saved."
+msgstr "Registro salvo."
+
+msgid "Enter a legal or a social name."
+msgstr "Informe o nome civil ou o nome social."
+
+msgid "You have been invited to join Clinic OS. Open the staff invitation page and enter the private invitation code below. Choose your password and confirm your authenticator to finish joining the clinic."
+msgstr "Você recebeu um convite para entrar na equipe da clínica no Clinic Ops. Abra a página de convite da equipe e informe o código de convite privado abaixo. Crie sua senha e confirme o aplicativo autenticador para concluir seu acesso."
+
+msgid "Keep this code private. It expires in two days and cannot be used again after your account is activated."
+msgstr "Não compartilhe este código. Ele expira em dois dias e não pode ser usado novamente depois que sua conta for ativada."

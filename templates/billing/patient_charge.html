@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load static tz i18n clinic_locale patient_portal %}
-{% block title %}Sua cobrança · Clinic OS{% endblock %}
+{% block title %}Sua cobrança · Clinic Ops{% endblock %}
 {% block meta_description %}Valor, instruções de pagamento e recibo de uma cobrança liberada para você.{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-billing.css' %}"><script src="{% static 'js/billing-payment.js' %}" defer></script>{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}

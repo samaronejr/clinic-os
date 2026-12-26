@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load static tz i18n %}
-{% block title %}{% trans "Clinical document review" %} · Clinic OS{% endblock %}
+{% block title %}{% trans "Clinical document review" %} · Clinic Ops{% endblock %}
 {% block meta_description %}Revisão final do conteúdo exato de um documento antes da confirmação de identidade e da assinatura.{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-prescription.css' %}"><script src="{% static 'js/prescription-workflow.js' %}" defer></script>{% endblock %}
 {% block content %}
@@ -33,7 +33,7 @@
       <div class="rx-fact"><dt>{% trans "Document kind" %}</dt><dd>{{ draft.get_kind_display }} <span class="meta">· {{ frozen.contract_version }}</span></dd></div>
       {% if is_prescription %}<div class="rx-fact"><dt>{% trans "Prescription class" %}</dt><dd>{% if frozen.class_label %}{{ frozen.class_label }}{% elif frozen.category == "synthetic_non_controlled" %}{% trans "Synthetic rehearsal; no real issuance" %}{% else %}{% trans "No class selected" %}{% endif %} <span class="meta">· {{ frozen.contract_version }}</span></dd></div>{% endif %}
       <div class="rx-fact"><dt>Renderizado em</dt><dd>{{ document.created_at|date:"d/m/Y H:i" }}</dd></div>
-      <div class="rx-fact"><dt>Resumo do conteúdo (SHA-256)</dt><dd><code>{{ document.pdf_digest }}</code></dd></div>
+      <div class="rx-fact"><dt>Código de integridade</dt><dd><code>{{ document.pdf_digest }}</code></dd></div>
     </dl>
     {% if is_prescription %}
     <h3>Medicamentos ({{ items|length }})</h3>

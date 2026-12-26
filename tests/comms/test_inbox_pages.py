@@ -19,7 +19,7 @@ PYTHON: Final = (
 )
 CATALOG: Final = ROOT / "locale" / "pt_BR" / "LC_MESSAGES" / "django.po"
 # Brand and proper names stay as they are in every language.
-BRAND: Final = frozenset({"Clinic", "OS"})
+BRAND: Final = frozenset({"Clinic", "Ops"})
 SAME_IN_PORTUGUESE: Final = frozenset({"WhatsApp", "SMS", "Portal", "Marketing"})
 TRANS_TAG: Final = re.compile(
     r"\{% trans (?:\"((?:[^\"\\]|\\.)*)\"|'([^']*)')(?: context \"([^\"]*)\")? %\}"

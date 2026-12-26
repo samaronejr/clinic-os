@@ -21,7 +21,7 @@
         <div><dt>Avaliação</dt><dd>{{ record.assessment }}</dd></div>
         <div><dt>Plano</dt><dd>{{ record.plan }}</dd></div>
       </dl>
-      <p class="help-text">Resumo do conteúdo (SHA-256): <code>{{ record.content_digest }}</code></p>
+      <p class="help-text">Código de integridade: <code>{{ record.content_digest }}</code></p>
     </article>
     {% endfor %}
   </section>

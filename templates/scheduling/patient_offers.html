@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load tz static patient_portal %}
-{% block title %}Suas ofertas de horário · Clinic OS{% endblock %}
+{% block title %}Suas ofertas de horário · Clinic Ops{% endblock %}
 {% block extra_head %}{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}
 <section class="intake-shell{% if portal_v2 %} portal-page portal-page--prose{% endif %}" aria-labelledby="offers-title">
