@@ -27,6 +27,7 @@
         <dd>{{ overview.expires_at|date:"d/m/Y H:i" }}</dd>
       </div>
     </dl>
+    {% if not patient_timezone %}<p class="hint">{% trans "Times are shown in Brasília time." %}</p>{% endif %}
   </section>
   {% if 'booking' in overview.operations %}<a class="button" href="{% url 'scheduling:patient-booking' %}">Suas consultas</a>{% endif %}
   {% if 'questionnaires' in overview.operations %}<a class="button" href="{% url 'intake:questionnaires' %}">Questionários antes da consulta</a>{% endif %}

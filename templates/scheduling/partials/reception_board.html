@@ -1,5 +1,6 @@
-{% load i18n workspace %}
+{% load i18n workspace tz %}
 <div id="reception-board">
+  <p class="page-head-status" data-refreshed-at>{% timezone screen.clinic.timezone %}{% now "H:i" as time %}{% endtimezone %}{% blocktrans %}Updated at {{ time }}{% endblocktrans %}</p>
   {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ error }} <a href="{{ action_url }}">{% trans "Refresh" %}</a></div>{% endif %}
   <form class="reception-date" method="post" action="{{ action_url }}">
     {% csrf_token %}<input type="hidden" name="intent" value="view">

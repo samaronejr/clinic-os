@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% load i18n tz %}
+{% load i18n tz clinic_locale %}
 {% block title %}{% trans "Scheduling settings" %} · Clinic Ops{% endblock %}
 {% block content %}
 <section class="shell-narrow intake-create" aria-labelledby="resource-settings-title" data-resource-settings>
   <h1 id="resource-settings-title">{% trans "Scheduling settings" %}</h1>
-  <p class="lede">{{ clinic.name }} · {{ clinic.timezone }}</p>
+  <p class="lede">{{ clinic.name }} · {{ clinic.timezone|zone_label }}</p>
   <p>{% trans "Definitions are immutable. Retire a definition and publish a replacement; existing bookings keep their history." %}</p>
   <p>{% trans "A resource is bookable only inside generated availability. Buffers reserve both the professional and every selected resource." %}</p>
   {% if booking_form %}
@@ -48,7 +48,7 @@
       <li data-definition-kind="{{ group }}" data-active="{{ row.active|yesno:'true,false' }}">
         {% if group == "resource" %}{{ row.name }} · {{ row.get_kind_display }} · {% trans "Capacity" %}: {{ row.capacity }}
         {% elif group == "service" %}{{ row.name }} · {{ row.duration_min }} {% trans "minutes" %} · {{ row.buffer_before }}/{{ row.buffer_after }}
-        {% elif group == "template" %}{{ row.subject }} · {{ row.weekdays }} · {{ row.valid_from }} - {{ row.valid_to }} · {{ row.start_local|time:"H:i" }} - {{ row.end_local|time:"H:i" }} · {{ row.timezone }}
+        {% elif group == "template" %}{{ row.subject }} · {{ row.weekdays }} · {{ row.valid_from }} - {{ row.valid_to }} · {{ row.start_local|time:"H:i" }} - {{ row.end_local|time:"H:i" }} · {{ row.timezone|zone_label }}
         {% else %}{{ row.get_reason_display }} · {% timezone clinic.timezone %}{{ row.start_at|date:"d/m/Y H:i" }} - {{ row.end_at|date:"d/m/Y H:i" }}{% endtimezone %}{% endif %}
         {% if row.active %}
         <form method="post" action="{{ request.get_full_path }}" data-retire-form>

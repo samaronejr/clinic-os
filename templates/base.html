@@ -1,4 +1,4 @@
-{% load static i18n workspace clinic_branding ui_preferences %}
+{% load static i18n workspace clinic_branding ui_preferences tz %}
 {% get_current_language as LANGUAGE_CODE %}
 {# Refusal hooks run for their side effect only: their output is dropped, so no child markup precedes the doctype or the privacy htmx-config (SD-8b). #}
 {% filter slice:":0" %}{% block workspace_refusal %}{% endblock %}{% endfilter %}{% workspace_context as workspace %}
@@ -99,6 +99,7 @@
       {% if workspace.section %}
         <div class="shell-subnav">{% include "includes/components/tabs.html" with id="section-nav" label=workspace.section_label tabs=workspace.section current=workspace.section_current mode="links" only %}</div>
       {% endif %}
+      {% firstof workspace.clinic.timezone patient_timezone "America/Sao_Paulo" as page_timezone %}{% timezone page_timezone %}
       {% block patient_banner %}{% if workspace.patient %}{% include "includes/components/patient_banner.html" with patient=workspace.patient clinic_id=workspace.clinic.id next=workspace.resume_path state="default" csrf_token=csrf_token only %}{% endif %}{% endblock %}
       <main id="main-content" tabindex="-1">
         {% block content %}
@@ -111,6 +112,7 @@
         </section>
         {% endblock %}
       </main>
+      {% endtimezone %}
       {% if workspace.clinic %}
         {% url 'ui_api:command-search' as palette_endpoint %}{% url 'workspace-command-run' as palette_run %}{% trans "Patients: type the full name." as palette_note %}
         {% include "includes/components/command_palette.html" with id="command-palette" groups=workspace.palette_groups endpoint=palette_endpoint run_action=palette_run next=workspace.resume_path note=palette_note state="default" message="" specimen=False csrf_token=csrf_token only %}

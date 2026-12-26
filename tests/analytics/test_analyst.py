@@ -337,7 +337,8 @@ def test_native_human_review_shows_all_descriptor_fields_and_binds_acceptance(
         )
     assert ready.status_code == 200
     assert b'data-analyst-state="review"' in ready.content
-    assert b"America/Sao_Paulo" in ready.content
+    assert b"America/Sao_Paulo" not in ready.content
+    assert f"07/11/2026 00:00 · {gettext('Brasília time')}".encode() in ready.content
     assert b"01/11/2026 00:00" in ready.content
     assert b"07/11/2026 00:00" in ready.content
     assert gettext("Monday").encode() in ready.content

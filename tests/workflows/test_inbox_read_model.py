@@ -58,6 +58,7 @@ from apps.workflows.today import view_today
 from django.db import transaction
 from django.test import Client
 from django.utils import timezone
+from django.utils.translation import gettext
 
 from ehr.test_autosave import as_actor
 from identity.permission_support import owner_context, permission_actor
@@ -920,6 +921,32 @@ def test_bulk_preview_uses_the_filtered_selection_beyond_an_overflowing_feed(
         assert not ResultRelease.objects.exists()
 
 
+@pytest.mark.parametrize("polling", [True, False])
+def test_inbox_refresh_keeps_the_clinic_minute_and_truthful_mode(
+    rbac_graph: RbacGraph, settings: SettingsWrapper, *, polling: bool
+) -> None:
+    settings.REALTIME_POLLING_FALLBACK = polling
+    world = ordered(rbac_graph)
+    result(rbac_graph, world)
+    url = _inbox_url(rbac_graph)
+    with physician_client(rbac_graph) as client:
+        full = client.get(url)
+        part = client.post(url, {"action": "refresh"}, headers={"HX-Request": "true"})
+    assert full.status_code == part.status_code == 200
+    automatic = gettext("Live updates are off. This page refreshes every 30 seconds.")
+    manual = gettext("Realtime updates unavailable")
+    assert (automatic if polling else manual).encode() in full.content
+    assert (manual if polling else automatic).encode() not in full.content
+    assert b"data-realtime-unavailable" not in part.content
+    due = full.context["page"].items[0].due_at
+    assert due is not None
+    with timezone.override(full.context["clinic"].timezone):
+        minute = timezone.localtime(due).strftime("%d/%m/%Y %H:%M")
+    for response in (full, part):
+        assert f">{minute}</time>".encode() in response.content
+        assert response.content.count(b"data-refreshed-at") == 1
+
+
 def test_refresh_reports_removed_items_in_the_page(rbac_graph: RbacGraph) -> None:
     ordered(rbac_graph)
     promote(rbac_graph)
@@ -937,6 +964,7 @@ def test_refresh_reports_removed_items_in_the_page(rbac_graph: RbacGraph) -> Non
     assert response.status_code == 200
     assert b'id="inbox-board"' in response.content
     assert b'data-inbox-removed="1"' in response.content
+    assert b"data-refreshed-at" in response.content
 
 
 def test_receptionist_is_refused_the_inbox_and_today_pages(

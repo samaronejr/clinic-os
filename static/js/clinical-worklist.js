@@ -26,6 +26,7 @@
     var stale = root.querySelector("[data-worklist-stale]");
     var saving = root.querySelector("[data-worklist-saving]");
     var offline = root.querySelector("[data-worklist-offline]");
+    var pollWarning = false;
 
     function networkState() {
       if (offline) offline.hidden = navigator.onLine !== false;
@@ -124,8 +125,14 @@
           if (restored) restored.focus();
         }
         if (stale) stale.hidden = true;
+        // A successful read does not confirm a failed form submission.
+        if (pollWarning) networkState();
+        pollWarning = false;
       }).catch(function (error) {
-        if (error.name !== "AbortError" && stale) stale.hidden = false;
+        if (error.name !== "AbortError" && offline && offline.hidden) {
+          pollWarning = true;
+          offline.hidden = false;
+        }
       }).finally(function () {
         pending = null;
         if (again && !stopped) {
@@ -200,6 +207,7 @@
       if (stale) stale.hidden = true;
     });
     document.addEventListener("htmx:sendError", function () {
+      pollWarning = false;
       root.removeAttribute("aria-busy");
       if (saving) saving.hidden = true;
       if (offline) {

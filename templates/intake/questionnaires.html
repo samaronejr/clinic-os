@@ -71,7 +71,8 @@
     </form>
     {% empty %}<p>Nenhum formulário disponível para este acesso.</p>{% endfor %}
   </section>
-{% if not portal_v2 %}  <a class="button button--quiet" href="{% url 'intake:patient-home' %}">Voltar ao portal</a>
+  {% if not patient_timezone %}<p class="hint">{% trans "Times are shown in Brasília time." %}</p>{% endif %}
+  {% if not portal_v2 %}  <a class="button button--quiet" href="{% url 'intake:patient-home' %}">Voltar ao portal</a>
 {% endif %}{% if portal_v2 %}  {% include "intake/partials/portal_help.html" only %}
 {% endif %}</section>
 {% endblock %}

@@ -24,6 +24,7 @@ from apps.intake.portal_display import PORTAL_DISPLAY_KEY
 from apps.tenancy.db import tenant_context
 from django.test import Client
 from django.urls import reverse
+from django.utils.translation import gettext
 
 from identity.permission_support import (
     owner_context,
@@ -240,6 +241,10 @@ def test_rollback_flag_serves_the_retained_v1_home_and_destinations(
         2 * len(paths)
     )
     assert b"data-portal-home" in current[0].content
+    for response in (current[0], rollback[0]):
+        assert response.context["patient_timezone"] == "America/Sao_Paulo"
+        notice = gettext("Times are shown in Brasília time.")
+        assert notice.encode() not in response.content
     assert all(b"data-portal-back" in response.content for response in current[1:])
     assert rollback[0].templates[0].name == "intake/patient_home_v1.html"
     assert b"data-portal-home" not in rollback[0].content
@@ -248,6 +253,27 @@ def test_rollback_flag_serves_the_retained_v1_home_and_destinations(
         assert b"data-portal-back" not in response.content
         assert b"data-portal-help" not in response.content
         assert b"clinic-os-portal.css" not in response.content
+
+
+def test_delegate_without_booking_sees_labelled_times_but_not_on_denial(
+    rbac_graph: RbacGraph, tmp_path: Path
+) -> None:
+    world = delegate_world(rbac_graph, tmp_path)
+    grant = active_grant(rbac_graph, world, operations=("enrollment_view", "records"))
+    with runtime_role(), patient_session_context(world.session_id):
+        switch_delegate(clinic_id=rbac_graph.clinic_a, grant_id=grant.grant_id)
+    client = _patient_client(world.session_id)
+    notice = gettext("Times are shown in Brasília time.").encode()
+    with runtime_role():
+        for path in ("/patient/", "/patient/records/", "/patient/documents/"):
+            response = client.get(path)
+            assert response.status_code == 200
+            assert response.context["patient_timezone"] == ""
+            assert response.content.count(notice) == 1
+        denied = client.get(reverse("intake:questionnaires"))
+    assert denied.status_code == 403
+    assert "patient_timezone" not in denied.context
+    assert notice not in denied.content
 
 
 def test_home_offers_the_switcher_only_for_verified_active_grants(

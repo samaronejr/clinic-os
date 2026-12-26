@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% load tz %}
+{% load tz clinic_locale %}
 {% block title %}Lembretes de consulta · Clinic Ops{% endblock %}
 {% block content %}
 <section class="intake-shell" aria-labelledby="reminders-title">
   <h1 id="reminders-title">Lembretes de consulta</h1>
   <p class="lede">Acompanhe cada envio, sem confundir uma tentativa com uma entrega.</p>
-  <p>Programação: 24 horas antes da consulta, somente quando esse momento ainda estiver no futuro. Horários da clínica: {{ clinic.timezone }}.</p>
+  <p>Programação: 24 horas antes da consulta, somente quando esse momento ainda estiver no futuro. Horários da clínica: {{ clinic.timezone|zone_label }}.</p>
   <div class="actions actions--stack">
     <a class="button button--secondary" href="{% url 'scheduling:agenda' clinic.pk %}">Voltar à agenda</a>
     <a class="button button--secondary" href="{% url 'scheduling:reminders' clinic.pk %}">Atualizar situação</a>
@@ -24,7 +24,7 @@
       <h3>{{ reminder.appointment.patient.full_name }}</h3>
       <p>{{ operation.get_channel_display }} · <strong>{{ row.label }}</strong></p>
       <p>Consulta: {{ reminder.start_at|date:"d/m/Y H:i" }}–{{ reminder.end_at|date:"H:i" }}</p>
-      <p>Envio programado: {{ operation.not_before|date:"d/m/Y H:i" }} ({{ reminder.timezone }})</p>
+      <p>Envio programado: {{ operation.not_before|date:"d/m/Y H:i" }} ({{ reminder.timezone|zone_label }})</p>
       <p>Tentativas: {{ operation.attempt_count }} de {{ operation.max_attempts }}. Modelo: versão {{ reminder.template_version }}.</p>
       {% if row.synthetic %}<p class="badge">Simulação · sem envio externo</p>{% endif %}
       {% if operation.provider_reference %}<p data-receipt="{{ operation.provider_reference }}">Comprovante: {{ operation.provider_reference|truncatechars:38 }}</p>{% endif %}

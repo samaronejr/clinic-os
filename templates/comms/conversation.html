@@ -19,12 +19,13 @@
     <a class="button button--secondary" href="{% url 'comms:inbox' clinic_id %}">{% trans "Back to messages" %}</a>
   </header>
   <p class="feedback" data-synthetic-disclosure>{% trans "Synthetic integration: messages are simulated and never reach a real provider. Sent, delivered and read states here come from simulated acknowledgements, not from real delivery." %}</p>
-  <p class="feedback feedback--warning" data-realtime-unavailable role="status" hidden>{% trans "Realtime updates unavailable" %}</p>
+  <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
   {% if messages %}{% for message in messages %}
   <p class="feedback{% if message.tags == 'error' %} feedback--error" role="alert"{% else %} feedback--success" role="status"{% endif %} tabindex="-1">{{ message }}</p>
   {% endfor %}{% endif %}
   <form id="thread-selection" method="post" hidden>{% csrf_token %}{% include "comms/_conversation_selection.html" %}<input type="hidden" name="action" value="show"></form>
   <div id="thread-region" hx-post="{{ request.path }}" hx-include="#thread-selection" hx-trigger="rt:messages from:body, rt:poll from:body" hx-target="this" hx-select="#thread-region &gt; *" hx-swap="innerHTML" hx-sync="this:replace">
+    <p class="page-head-status" data-refreshed-at>{% now "H:i" as time %}{% blocktrans %}Updated at {{ time }}{% endblocktrans %}</p>
   {% if c.needs_clinician %}
   <section class="feedback feedback--error" role="status" aria-labelledby="clinical-flag">
     <h2 id="clinical-flag">{% trans "Question forwarded to the clinical team" %}</h2>

@@ -10,7 +10,7 @@
     {% if form.non_field_errors %}<div class="feedback feedback--error" role="alert" data-focus-error tabindex="-1">{{ form.non_field_errors }}</div>{% endif %}
     {% ai_enabled "analyst" as analyst_enabled %}
     <div class="reports-fields">{% for field in form %}{% if field.name != "question" or analyst_enabled %}<div{% if field.name == "metric" or field.name == "question" %} class="reports-field-wide"{% endif %}>{% include "includes/field.html" with field=field hint=field.help_text hint_id=field.auto_id|add:"_helptext" %}</div>{% endif %}{% endfor %}</div>
-    <p class="hint">{% trans "Dates use the clinic timezone. Balance metrics and staff usage support totals only." %} {{ clinic_timezone }}</p>
+  <p class="hint">{% trans "Dates use the clinic timezone. Balance metrics and staff usage support totals only." %} {{ clinic_timezone|zone_label }}</p>
     <div class="actions actions--stack">
       <button class="button" type="submit" name="action" value="refresh">{% trans "Refresh metric" %}</button>
       <button class="button button--secondary" type="submit" name="action" value="cached">{% trans "Read saved snapshot" %}</button>
@@ -33,7 +33,7 @@
     </form>
     {% elif proposal.state == "review" %}
     <p>{% trans "Review the exact metric, version, period and timezone before running this read-only query." %}</p>
-    {% timezone clinic_timezone %}<p>{% trans selected.label %} · {% trans "Version" %} 1 · {{ proposal.query.start|date:"d/m/Y H:i" }} — {{ proposal.query.end|date:"d/m/Y H:i" }} · {{ proposal.query.tz }}</p>{% endtimezone %}
+      {% timezone clinic_timezone %}<p>{% trans selected.label %} · {% trans "Version" %} 1 · {{ proposal.query.start|date:"d/m/Y H:i" }} — {{ proposal.query.end|date:"d/m/Y H:i" }} · {{ proposal.query.tz|zone_label }}</p>{% endtimezone %}
     <dl><dt>{% trans "Grouping" %}</dt><dd>{{ proposal_grouping }}</dd><dt>{% trans "Day filter" %}</dt><dd>{{ proposal_days }}</dd></dl>
     <form method="post" action="{% url 'analytics:reports' clinic_id %}">{% csrf_token %}
       <input type="hidden" name="reference" value="{{ proposal.invocation_id }}">

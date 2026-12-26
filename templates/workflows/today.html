@@ -21,7 +21,7 @@
     </div>
     <a class="button button--secondary" href="{{ action_url }}">{% trans "Refresh" %}</a>
   </header>
-  <p class="feedback feedback--warning" data-realtime-unavailable role="status" hidden>{% trans "Realtime updates unavailable" %}</p>
+  <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
   <p class="feedback feedback--warning" data-worklist-stale role="status" hidden>{% trans "Your day changed. Finish what you are doing, then refresh." %}</p>
   <p class="feedback feedback--warning" data-worklist-offline role="status" hidden>{% trans "Connection unavailable. Nothing was confirmed. Refresh when you reconnect." %}</p>
   <p class="hint worklist-keys" id="today-keys">{% trans "Keyboard: J and K move between appointments, Enter starts the selected encounter." %}</p>
