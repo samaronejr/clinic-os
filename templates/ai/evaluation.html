@@ -3,7 +3,8 @@
 {% block title %}{% trans "Blinded AI evaluation" %} · Clinic Ops{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-evaluation.css' %}">{% endblock %}
 {% block content %}
-<section id="evaluation-workspace" class="shell-narrow evaluation-workspace" aria-labelledby="evaluation-title" hx-boost="true" hx-target="#evaluation-workspace" hx-select="#evaluation-workspace" hx-swap="outerHTML" hx-history="false">
+{# show:none, because htmx would scroll back to the top, away from what has the focus. #}
+<section id="evaluation-workspace" class="shell-narrow evaluation-workspace" aria-labelledby="evaluation-title" hx-boost="true" hx-target="#evaluation-workspace" hx-select="#evaluation-workspace" hx-swap="outerHTML show:none" hx-history="false">
   <h1 id="evaluation-title" tabindex="-1"{% if not sample %} data-evaluation-focus{% endif %}>{% trans "Blinded AI evaluation" %}</h1>
   <p class="lede">{% trans "Synthetic engineering corpus. This is not clinical validation or evidence of real-world performance." %}</p>
   <p>{% trans "Review independently. Model identity and the other rater's decisions are hidden. An adjudicator resolves disagreements after both reviews." %}</p>
@@ -13,14 +14,14 @@
   {% if not sample %}
   <h2>{% trans "Assigned evaluations" %}</h2>
   {% for assignment in runs %}
-  <form method="post" class="evaluation-command" data-auth-form data-auth-errors>
+  <form method="post" action="{{ request.get_full_path }}" class="evaluation-command" data-auth-form data-auth-errors>
     {% csrf_token %}<input type="hidden" name="action" value="open"><input type="hidden" name="run_id" value="{{ assignment.id }}">
     <button type="submit">{% trans "Open assigned evaluation" %} {{ forloop.counter }}</button>
   </form>
   {% empty %}<p role="status">{% trans "No evaluations are assigned to you." %}</p>{% endfor %}
   {% endif %}
   {% if sample %}
-  <form method="post" class="evaluation-command" data-auth-form data-auth-errors>
+  <form method="post" action="{{ request.get_full_path }}" class="evaluation-command" data-auth-form data-auth-errors>
     {% csrf_token %}<input type="hidden" name="action" value="open"><input type="hidden" name="run_id" value="{{ run_id }}">
     <label for="evaluation-case">{% trans "Evaluation case" %}</label>
     <select id="evaluation-case" name="case_id">{% for choice in case_choices %}<option value="{{ choice.id }}"{% if choice.id == sample.id %} selected{% endif %}>{% trans "Case" %} {{ choice.number }}</option>{% endfor %}</select>
@@ -38,9 +39,9 @@
   </section>
   {% endif %}
   {% if eligible %}
-  <form method="post" novalidate data-evaluation-rating data-auth-form data-auth-errors>
+  <form method="post" action="{{ request.get_full_path }}" novalidate data-evaluation-rating data-auth-form data-auth-errors>
     {% csrf_token %}<input type="hidden" name="action" value="rate">
-    {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error><p>{% trans "Answer every review item before saving." %}</p>{{ form.non_field_errors }}</div>{% endif %}
+    {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus><p>{% trans "Answer every review item before saving." %}</p>{{ form.non_field_errors }}{% include "includes/error_links.html" with form=form only %}</div>{% endif %}
     {% for field in form %}
       {% if field.is_hidden %}{{ field }}
       {% elif field.use_fieldset %}
@@ -49,14 +50,14 @@
         {% for option in field %}<div class="field evaluation-choice">{{ option.tag }}<label for="{{ option.id_for_label }}">{{ option.choice_label }}</label></div>{% endfor %}
         {{ field.errors }}
       </fieldset>
-      {% else %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endif %}
+      {% else %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endif %}
     {% endfor %}
     <button type="submit">{% trans "Save independent rating" %}</button>
   </form>
   {% else %}<p class="feedback" role="status">{% trans "This case is saved, complete, or waiting for both independent ratings." %}</p>{% endif %}
   {% endif %}
   {% for change in changes %}
-  <form method="post" class="evaluation-command" novalidate data-auth-form data-auth-errors data-evaluation-change="{{ change.id }}">
+  <form method="post" action="{{ request.get_full_path }}" class="evaluation-command" novalidate data-auth-form data-auth-errors data-evaluation-change="{{ change.id }}">
     {% csrf_token %}<input type="hidden" name="change_id" value="{{ change.id }}">
     <dl>
       <dt>{% trans "Capability" %}</dt><dd data-evaluation-capability="{{ change.run.protocol.capability }}">{{ change.run.protocol.capability }}</dd>

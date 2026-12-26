@@ -11,6 +11,7 @@ product ships. All content is synthetic; tracing stays off.
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import math
 import re
@@ -24,6 +25,7 @@ from django.utils.translation import gettext
 from PIL import Image
 from playwright.sync_api import expect
 
+from renewal.browser._first_viewport import assert_reflows, assert_work_starts
 from renewal.browser._navigation import click_to_navigate, goto_settled
 from renewal.browser._page_wait import (
     await_autofocus,
@@ -41,7 +43,7 @@ from renewal.browser.engines import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from playwright.sync_api import (
@@ -1718,3 +1720,586 @@ def test_editor_shell_brings_a_focused_textarea_fully_into_view(
         )
     finally:
         context.close()
+
+
+# --------------------------------------------------------------------------
+# Page parts: spacing, page head, disclosures and notices
+# --------------------------------------------------------------------------
+
+MIN_GAP_PX = 8
+# Every pair of visible buttons under one parent that is closer than this.
+CLOSE_BUTTONS_JS = """(minimum) => {
+  const buttons = Array.from(document.querySelectorAll('main button, main .button'))
+    .filter((button) => button.checkVisibility({visibilityProperty: true}));
+  const close = [];
+  let checked = 0;
+  for (const [index, button] of buttons.entries()) {
+    const a = button.getBoundingClientRect();
+    for (const other of buttons.slice(index + 1)) {
+      if (other.parentElement !== button.parentElement) continue;
+      const b = other.getBoundingClientRect();
+      const beside = Math.max(b.left - a.right, a.left - b.right, 0);
+      const below = Math.max(b.top - a.bottom, a.top - b.bottom, 0);
+      const gap = Math.hypot(beside, below);
+      checked += 1;
+      if (gap < minimum - 0.5) {
+        close.push([button.textContent.trim(), other.textContent.trim(), gap]);
+      }
+    }
+  }
+  return {checked, close};
+}"""
+# A form may keep its CSRF token between two controls, as the portal's home does.
+HIDDEN_INPUT_BETWEEN_JS = """() => {
+  const form = document.createElement('form');
+  form.innerHTML = '<a class="button" href="#">Registro</a> '
+    + '<input type="hidden"> <button type="submit">Sair</button>';
+  document.querySelector('main').append(form);
+}"""
+# The parts of a page head, and the summary of its chip, from its top left corner.
+HEAD_JS = """(head) => {
+  const origin = head.getBoundingClientRect();
+  const measure = (part) => {
+    const box = part.getBoundingClientRect();
+    return {name: part.classList[0] || part.localName,
+      left: box.left - origin.left, right: box.right - origin.left,
+      top: box.top - origin.top, bottom: box.bottom - origin.top};
+  };
+  return {width: origin.width, parts: Array.from(head.children, measure),
+    summaries: Array.from(head.querySelectorAll('summary'), measure)};
+}"""
+NOTICE_JS = """(notice) => {
+  const probe = document.createElement('div');
+  probe.style.width = '65ch';
+  notice.append(probe);
+  const measure = probe.getBoundingClientRect().width;
+  probe.remove();
+  const style = getComputedStyle(notice);
+  const walker = document.createTreeWalker(notice, NodeFilter.SHOW_TEXT);
+  let text = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    text = Math.max(text, range.getBoundingClientRect().width);
+  }
+  return {width: notice.getBoundingClientRect().width, text, measure,
+    room: notice.parentElement.getBoundingClientRect().width,
+    padding: [style.paddingTop, style.paddingLeft]};
+}"""
+
+
+@pytest.mark.parametrize("viewport", ["1280", "320"])
+def test_sibling_buttons_never_touch(viewport: str, showcase: Showcase) -> None:
+    context, page = _open_showcase(showcase, MATRIX_VIEWPORTS[viewport])
+    try:
+        page.evaluate(HIDDEN_INPUT_BETWEEN_JS)
+        found = page.evaluate(CLOSE_BUTTONS_JS, MIN_GAP_PX)
+        assert found["checked"] > 0
+        assert found["close"] == []
+        _record(
+            showcase.report,
+            assertion="no two sibling buttons are closer than 8px",
+            viewport=viewport,
+            pairs_checked=found["checked"],
+        )
+    finally:
+        context.close()
+
+
+def test_page_head_is_one_row_at_a_desk_and_wraps_on_a_phone(
+    showcase: Showcase,
+) -> None:
+    context, page = _open_showcase(showcase, MATRIX_VIEWPORTS["1280"])
+    try:
+        first = page.locator(".page-head > :first-child")
+        assert first.count() == 4
+        assert first.evaluate_all("(all) => all.every((e) => e.localName === 'h1')")
+        head = page.locator('[data-page-head="complete"] .page-head')
+        desk = head.evaluate(HEAD_JS)
+        parts = desk["parts"]
+        assert [part["name"] for part in parts] == [
+            "h1",
+            "page-head-context",
+            "page-head-status",
+            "page-head-tools",
+        ]
+        assert max(p["top"] for p in parts) < min(p["bottom"] for p in parts)
+        for left, right in itertools.pairwise(parts):
+            assert right["left"] - left["right"] >= 2 * MIN_GAP_PX - 0.5
+        assert parts[-1]["right"] == pytest.approx(desk["width"], abs=1)
+
+        page.set_viewport_size({"width": 320, "height": 640})
+        for name in ("title", "complete", "chip", "long"):
+            wrapped = page.locator(f'[data-page-head="{name}"] .page-head')
+            phone = wrapped.evaluate(HEAD_JS)
+            assert phone["parts"][0]["left"] == 0, name
+            for part in phone["parts"]:
+                assert part["right"] <= phone["width"] + 1, (name, part)
+        # Tools that wrap start at the page's left edge, under the title.
+        title, *_, tools = head.evaluate(HEAD_JS)["parts"]
+        assert tools["left"] == title["left"]
+        assert tools["top"] >= title["bottom"]
+        _record(
+            showcase.report,
+            assertion="page head: title first, one row at 1280 with its tools at the"
+            " end, wrapped inside its own width at 320",
+            desk=desk,
+        )
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("viewport", ["1280", "320"])
+def test_a_chip_opens_in_place_in_the_page_head(
+    viewport: str, showcase: Showcase
+) -> None:
+    context, page = _open_showcase(showcase, MATRIX_VIEWPORTS[viewport])
+    try:
+        head = page.locator('[data-page-head="chip"] .page-head')
+        summary = head.locator("summary")
+        text = head.locator("details p")
+        expect(text).to_be_hidden()
+        closed = head.evaluate(HEAD_JS)
+        summary.click()
+        expect(text).to_be_visible()
+        opened = head.evaluate(HEAD_JS)
+        for before, after in zip(
+            closed["parts"] + closed["summaries"],
+            opened["parts"] + opened["summaries"],
+            strict=True,
+        ):
+            if before["name"] != "chip-disclosure":
+                assert after == pytest.approx(before, abs=0.5)
+        assert page.evaluate("document.scrollingElement.scrollWidth <= innerWidth")
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("forced_colors", ["none", "active"])
+def test_disclosures_open_by_keyboard_without_javascript(
+    forced_colors: Literal["active", "none"], showcase: Showcase
+) -> None:
+    context = showcase.browser.new_context(
+        viewport={"width": 375, "height": 812},
+        forced_colors=forced_colors,
+        java_script_enabled=False,
+    )
+
+    def fulfil(route: Route) -> None:
+        route.fulfill(
+            status=OK_STATUS,
+            content_type="text/html; charset=utf-8",
+            body=showcase.html,
+        )
+
+    context.route(f"{showcase.base_url}{SHOWCASE_PATH}", fulfil)
+    page = context.new_page()
+    try:
+        goto_settled(page, f"{showcase.base_url}{SHOWCASE_PATH}", wait_until="load")
+        for name in ("closed", "chip-closed"):
+            part = page.locator(f'[data-disclosure="{name}"] details')
+            summary = part.locator("summary")
+            box = summary.bounding_box()
+            assert box is not None
+            assert min(box["width"], box["height"]) >= MIN_TARGET_PX, (name, box)
+            # The chevron says open or closed, also when colors are forced.
+            chevron = summary.locator(".icon")
+            expect(part.locator("p")).to_be_hidden()
+            expect(chevron).to_have_css("transform", "none")
+            summary.focus()
+            page.keyboard.press("Space")
+            expect(part.locator("p")).to_be_visible()
+            expect(chevron).not_to_have_css("transform", "none")
+            page.keyboard.press("Space")
+            expect(part.locator("p")).to_be_hidden()
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("viewport", ["1280", "320"])
+def test_notices_fit_their_text_and_summaries_fit_their_form(
+    viewport: str, showcase: Showcase
+) -> None:
+    context, page = _open_showcase(showcase, MATRIX_VIEWPORTS[viewport])
+    try:
+        notices = page.locator("#status .feedback")
+        rows = [notice.evaluate(NOTICE_JS) for notice in notices.all()]
+        assert len(rows) >= len(STATES)
+        for row in rows:
+            assert row["padding"] == ["8px", "12px"], row
+            # The text, its padding and its border; text that wraps fills the room.
+            wanted = row["text"] + 26
+            assert row["width"] <= min(row["room"], row["measure"]) + 1, row
+            assert row["width"] <= wanted + 1 or row["width"] >= row["room"] - 1, row
+        if viewport == "1280":
+            assert min(row["width"] - row["room"] for row in rows) < -MIN_GAP_PX
+        summary = page.locator("#stress-summary").bounding_box()
+        field = page.locator("#stress-f1").bounding_box()
+        assert summary is not None
+        assert field is not None
+        assert summary["x"] == pytest.approx(field["x"], abs=1)
+        assert summary["width"] == pytest.approx(field["width"], abs=1)
+
+        # The same summary beside its form, as on the duplicate review.
+        form = page.locator('[data-stress="error-summary"] form')
+        form.evaluate(
+            """(form) => {
+              const summary = form.firstElementChild;
+              summary.dataset.focusError = '';
+              form.before(summary);
+            }"""
+        )
+        beside, room = (
+            page.locator("#stress-summary").bounding_box(),
+            form.bounding_box(),
+        )
+        assert beside is not None
+        assert room is not None
+        assert beside["width"] == pytest.approx(room["width"], abs=1)
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize(("viewport", "top"), [("1280", "24px"), ("375", "16px")])
+def test_a_page_beside_the_rail_starts_high(
+    viewport: str, top: str, showcase: Showcase
+) -> None:
+    context, page = _open_showcase(showcase, MATRIX_VIEWPORTS[viewport])
+    try:
+        page.evaluate("document.body.classList.add('has-rail')")
+        expect(page.locator("main")).to_have_css("padding-top", top)
+    finally:
+        context.close()
+
+
+def test_segmented_options_fill_their_track_inside_a_field(
+    showcase: Showcase,
+) -> None:
+    context, page = _open_showcase(showcase, MATRIX_VIEWPORTS["375"])
+    try:
+        group = page.locator('[data-primitive="segmented"][data-state="default"]')
+        # The preferences page puts the group in a field, whose labels are blocks.
+        group.locator(".segmented").evaluate("(group) => group.classList.add('field')")
+        boxes = group.locator(".segmented-option").evaluate_all(
+            """(options) => options.map((option) => {
+              const track = option.parentElement;
+              const box = option.getBoundingClientRect();
+              const text = option.querySelector('span').getBoundingClientRect();
+              return {height: box.height, off: (text.top + text.bottom) / 2
+                - (box.top + box.bottom) / 2, margin: getComputedStyle(option).margin,
+                rows: new Set(Array.from(track.children, (one) => one.offsetTop)).size,
+                spare: track.clientHeight - box.height};
+            })"""
+        )
+        assert boxes
+        for box in boxes:
+            assert box["height"] >= MIN_TARGET_PX, box
+            assert abs(box["off"]) <= 1, box
+            assert box["margin"] == "0px", box
+            assert box["rows"] > 1 or box["spare"] <= 4, box
+    finally:
+        context.close()
+
+
+# --------------------------------------------------------------------------
+# The budget and reflow helpers themselves: each page below breaks one rule
+# --------------------------------------------------------------------------
+
+STATIC_HTML = """<!doctype html><html lang="pt-BR"><head><style>
+  body, p { margin: 0 }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden }
+  %s</style></head><body>%s</body></html>"""
+WORK = "<p data-work-start>Consulta das 09:00</p>"
+UNSEEN = "1280x900: expected one visible [data-work-start], found 0 of 1 in the page: "
+
+
+@pytest.fixture
+def static_page(showcase: Showcase) -> Iterator[Page]:
+    """Yield an empty page whose viewport is none of the checked ones."""
+    context = showcase.browser.new_context(viewport={"width": 1000, "height": 700})
+    yield context.new_page()
+    context.close()
+
+
+@pytest.mark.parametrize(
+    ("style", "body", "reason"),
+    [
+        pytest.param(
+            "",
+            "<p>Nada marcado</p>",
+            "1280x900: expected one visible [data-work-start], found 0 of 0",
+            id="no-marker",
+        ),
+        pytest.param(
+            "",
+            WORK * 2,
+            "1280x900: expected one visible [data-work-start], found 2 of 2 in the"
+            " page: p at 0px, p at ",
+            id="two-markers",
+        ),
+        pytest.param(
+            "p { display: none }",
+            WORK,
+            "1280x900: expected one visible [data-work-start], found 0 of 1",
+            id="hidden-marker",
+        ),
+        pytest.param(
+            "",
+            f"<details><summary>Mais</summary>{WORK}</details>",
+            "1280x900: expected one visible [data-work-start], found 0 of 1",
+            id="marker-in-a-closed-disclosure",
+        ),
+        pytest.param(
+            "",
+            '<p class="visually-hidden" data-work-start>Consulta das 09:00</p>',
+            "1280x900: expected one visible [data-work-start], found 0 of 1",
+            id="marker-of-one-pixel",
+        ),
+        pytest.param(
+            "div { height: 0; overflow: hidden }",
+            f"<div>{WORK}</div>",
+            UNSEEN + "p is cut off",
+            id="marker-in-a-box-without-height",
+        ),
+        pytest.param(
+            "div { height: 6px; overflow: clip }",
+            f"<div>{WORK}</div>",
+            UNSEEN + "p is cut off",
+            id="marker-cut-to-a-sliver",
+        ),
+        pytest.param(
+            "p { position: absolute; left: -9999px }",
+            WORK,
+            UNSEEN + "p is cut off",
+            id="marker-beside-the-page",
+        ),
+        pytest.param(
+            "div { opacity: 0 }",
+            f"<div>{WORK}</div>",
+            UNSEEN + "p is hidden",
+            id="transparent-marker",
+        ),
+        pytest.param(
+            "p { content-visibility: hidden; height: 40px }",
+            WORK,
+            UNSEEN + "p is hidden",
+            id="marker-that-skips-its-content",
+        ),
+        pytest.param(
+            "p { clip-path: inset(50%) }",
+            WORK,
+            UNSEEN + "p is not drawn",
+            id="marker-clipped-to-nothing",
+        ),
+        pytest.param(
+            "header { position: fixed; width: 100%; height: 56px; background: navy }",
+            f"<header>Menu</header>{WORK}",
+            UNSEEN + "p is behind header",
+            id="marker-behind-a-top-bar",
+        ),
+        pytest.param(
+            "nav { position: fixed; width: 200px; height: 100%; background: navy }",
+            f"<nav>Menu</nav>{WORK}",
+            UNSEEN + "p is behind nav",
+            id="marker-behind-a-side-bar",
+        ),
+        pytest.param(
+            "section { height: 80px } p { opacity: 0 }",
+            "<section data-work-start><p>Carregando</p></section>",
+            UNSEEN + "section is empty",
+            id="marker-without-visible-content",
+        ),
+        pytest.param(
+            "body { padding-top: 600px }",
+            WORK,
+            "1280x900: the work starts 600px down, over the budget of 320px (p)",
+            id="too-low",
+        ),
+        pytest.param(
+            "@media (max-width: 375px) { body { padding-top: 600px } }",
+            WORK,
+            "375x812: the work starts 600px down, over the budget of 320px (p)",
+            id="too-low-on-a-phone",
+        ),
+    ],
+)
+def test_work_start_check_names_what_is_wrong(
+    style: str, body: str, reason: str, static_page: Page
+) -> None:
+    static_page.set_content(STATIC_HTML % (style, body))
+    with pytest.raises(AssertionError, match=re.escape(reason)):
+        assert_work_starts(static_page)
+
+
+@pytest.mark.parametrize(
+    ("style", "body"),
+    [
+        pytest.param(
+            "div { height: 200px; overflow: auto } i { display: block; height: 900px }",
+            f"<div>{WORK}<i></i></div>",
+            id="in-a-region-that-scrolls",
+        ),
+        pytest.param("p { opacity: 0.6 }", WORK, id="faded"),
+        pytest.param("p { pointer-events: none }", WORK, id="not-clickable"),
+        pytest.param(
+            "div { position: fixed; inset: 0 }",
+            f"{WORK}<div></div>",
+            id="under-a-clear-layer",
+        ),
+        pytest.param(
+            "div { position: fixed; inset: 0; background: navy; opacity: 0 }",
+            f"{WORK}<div></div>",
+            id="under-an-invisible-layer",
+        ),
+        pytest.param(
+            """div { position: relative; width: 300px } input { width: 100% }
+            button { position: absolute; inset: 0 0 0 auto }""",
+            "<div><input data-work-start><button>Limpar</button></div>",
+            id="field-with-a-button-at-its-end",
+        ),
+        pytest.param(
+            "p { width: 14ch }",
+            "<p>Agora: <span data-work-start>Ana Beatriz às 09:00</span></p>",
+            id="text-that-starts-mid-line",
+        ),
+        pytest.param(
+            "p { width: 90px; padding: 14px; border-radius: 40px }", WORK, id="pill"
+        ),
+    ],
+)
+def test_work_start_check_accepts_what_people_can_see(
+    style: str, body: str, static_page: Page
+) -> None:
+    static_page.set_content(STATIC_HTML % (style, body))
+    assert_work_starts(static_page)
+
+
+@pytest.mark.parametrize("width", [320, 375, 768, 1024, 1280])
+def test_reflow_check_finds_a_sideways_scroll_at_each_width(
+    width: int, static_page: Page
+) -> None:
+    style = f"@media (width: {width}px) {{ main {{ width: {width + 40}px }} }}"
+    static_page.set_content(STATIC_HTML % (style, "<main>Agenda</main>"))
+    reason = (
+        rf"^{width}x\d+: the page scrolls sideways, {width + 40}px of content in"
+        rf" {width}px; main reaches furthest"
+    )
+    with pytest.raises(AssertionError, match=reason):
+        assert_reflows(static_page)
+
+
+def test_reflow_check_finds_a_sideways_scroll_only_zoom_shows(
+    static_page: Page,
+) -> None:
+    style = "@media (width: 1280px) { main { width: 700px } }"
+    static_page.set_content(STATIC_HTML % (style, "<main>Agenda</main>"))
+    with pytest.raises(
+        AssertionError, match=r"^1280x900 at 200% zoom: the page scrolls sideways"
+    ):
+        assert_reflows(static_page)
+
+
+@pytest.mark.parametrize("wrap", ["anywhere", "normal"])
+@pytest.mark.parametrize("tag", ["label", "legend"])
+def test_reflow_check_finds_a_label_narrower_than_its_longest_word(
+    tag: str, wrap: str, static_page: Page
+) -> None:
+    # Whether the word breaks inside itself or sticks out of its box.
+    style = f"{tag} {{ display: block; width: 60px; overflow-wrap: {wrap} }}"
+    label = f"<{tag}>Identificador do paciente</{tag}>"
+    body = f"<fieldset>{label}</fieldset>"
+    static_page.set_content(STATIC_HTML % (style, body))
+    reason = (
+        r"^320x640: a label is narrower than its longest word:"
+        r" 'Identificador do paciente' has 6\dpx and needs \d+px$"
+    )
+    with pytest.raises(AssertionError, match=reason):
+        assert_reflows(static_page)
+
+
+@pytest.mark.parametrize(
+    ("style", "label"),
+    [
+        pytest.param("", "Identif<b>icador</b>", id="word-with-markup"),
+        pytest.param("", "Sala&nbsp;de&nbsp;espera", id="no-break-spaces"),
+        pytest.param("label { white-space: nowrap }", "Sala de espera", id="no-wrap"),
+        pytest.param(
+            "i { display: inline-block; width: 24px }",
+            "<i></i>Convênios",
+            id="word-beside-a-glyph",
+        ),
+    ],
+)
+def test_reflow_check_measures_all_that_cannot_break(
+    style: str, label: str, static_page: Page
+) -> None:
+    style = f"label {{ display: block; width: %s; font: 16px monospace }} {style}"
+    body = f"<label>{label}</label>"
+    static_page.set_content(STATIC_HTML % (style % "75px", body))
+    needs = r" has 75px and needs (7[7-9]|[89]\d|1\d\d)px$"
+    with pytest.raises(AssertionError, match=needs):
+        assert_reflows(static_page)
+    static_page.set_content(STATIC_HTML % (style % "min-content", body))
+    assert_reflows(static_page)
+
+
+@pytest.mark.parametrize("overflow", ["hidden", "clip"])
+@pytest.mark.parametrize("box", ["main", "section"])
+def test_reflow_check_finds_content_the_page_cuts_off(
+    box: str, overflow: str, static_page: Page
+) -> None:
+    # Hiding what is too wide stops the scroll, not the problem.
+    style = f"{box} {{ overflow-x: {overflow} }} div {{ width: 1400px }}"
+    body = "<main><section><div>Agenda</div></section></main>"
+    static_page.set_content(STATIC_HTML % (style, body))
+    reason = rf"^320x640: {box} hides content, 1400px wide in 320px$"
+    with pytest.raises(AssertionError, match=reason):
+        assert_reflows(static_page)
+
+
+@pytest.mark.parametrize(
+    ("check", "style"),
+    [
+        pytest.param(assert_work_starts, "main { padding-top: 600px }", id="work"),
+        pytest.param(assert_reflows, "main { width: 1400px }", id="reflow"),
+    ],
+)
+def test_first_viewport_checks_restore_the_page_after_a_failure(
+    check: Callable[[Page], None], style: str, static_page: Page
+) -> None:
+    style += " body { height: 3000px }"
+    static_page.set_content(STATIC_HTML % (style, f"<main>{WORK}</main>"))
+    view = "[document.documentElement.style.zoom, scrollY, innerWidth, innerHeight]"
+    static_page.evaluate("document.documentElement.style.zoom = '1.25'")
+    static_page.evaluate("scrollTo(0, 400)")
+    before = static_page.evaluate(view)
+    assert before[0] == "1.25"
+    assert before[1] > 0
+    with pytest.raises(AssertionError):
+        check(static_page)
+    assert static_page.evaluate(view) == before
+
+
+def test_first_viewport_checks_accept_a_sound_page_and_restore_it(
+    static_page: Page,
+) -> None:
+    style = """main { padding-top: 320px }
+      .fit { display: block; width: min-content }
+      .region { overflow-x: auto } .region div { width: 2000px }
+      .end { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }"""
+    # Starts exactly at the budget; one marker shows. The label is as wide as
+    # its longest piece, and the only wide thing scrolls in its own region.
+    body = f"""<main>{WORK}<p data-work-start hidden>Fila vazia</p>
+      <label class="fit">Pré-consulta/retorno<b class="visually-hidden">Observação</b>
+      </label><label hidden>Oculto</label>
+      <details><summary>Mais</summary><label>Observações</label></details>
+      <p class="end">Consulta de retorno com exames e orientações por escrito</p>
+      <input value="Consulta de retorno com exames" size="4">
+      <div class="region"><div>08:00 a 18:00</div></div></main>"""
+    static_page.set_content(STATIC_HTML % (style, body))
+
+    assert_work_starts(static_page)
+    assert_reflows(static_page)
+
+    assert static_page.viewport_size == {"width": 1000, "height": 700}
+    assert static_page.evaluate("document.documentElement.style.zoom") == ""

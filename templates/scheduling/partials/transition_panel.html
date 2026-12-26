@@ -4,7 +4,7 @@
   <div class="feedback feedback--error" id="transition-errors" role="alert" tabindex="-1" data-focus-error autofocus>
     <h2>{% trans "We could not change that appointment" %}</h2>
     {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
-    {% for field in form.visible_fields %}{% for error in field.errors %}<p>{{ field.label }}: {{ error }}</p>{% endfor %}{% endfor %}
+    {% include "includes/error_links.html" with form=form only %}
   </div>
   {% endif %}
   <table class="table transition-summary" role="table" aria-labelledby="transition-summary-title">
@@ -41,25 +41,25 @@
     <h2 id="transition-form-title">{% trans "New time" %}</h2>
     <div class="transition-fields">
       <div class="field{% if form.start_local.errors %} field--error{% endif %}">
-        {{ form.start_local.label_tag }}
+        <label for="{{ form.start_local.id_for_label }}">{{ form.start_local.label }}</label>
         {{ form.start_local }}
         <p class="hint" id="reschedule-start-help">{% trans "Enter the exact clinic-local minute the appointment should begin." %}</p>
-        {% if form.start_local.errors %}<div class="field-errors" id="{{ form.start_local.auto_id }}_error">{% for error in form.start_local.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+        {% include "includes/field_errors.html" with field=form.start_local only %}
       </div>
       <div class="field{% if form.end_local.errors %} field--error{% endif %}">
-        {{ form.end_local.label_tag }}
+        <label for="{{ form.end_local.id_for_label }}">{{ form.end_local.label }}</label>
         {{ form.end_local }}
         <p class="hint" id="reschedule-end-help">{% trans "The new window stays with the same patient and the same physician." %}</p>
-        {% if form.end_local.errors %}<div class="field-errors" id="{{ form.end_local.auto_id }}_error">{% for error in form.end_local.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+        {% include "includes/field_errors.html" with field=form.end_local only %}
       </div>
     </div>
     {% else %}
     <h2 id="transition-form-title">{% trans "Reason" %}</h2>
     <div class="field{% if form.reason.errors %} field--error{% endif %}">
-      {{ form.reason.label_tag }}
+      <label for="{{ form.reason.id_for_label }}">{{ form.reason.label }}</label>
       {{ form.reason }}
       <p class="hint" id="cancel-reason-help">{% trans "Choose one listed reason. Cancellation keeps the appointment history." %}</p>
-      {% if form.reason.errors %}<div class="field-errors" id="{{ form.reason.auto_id }}_error">{% for error in form.reason.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+      {% include "includes/field_errors.html" with field=form.reason only %}
     </div>
     {% endif %}
     <div class="actions">

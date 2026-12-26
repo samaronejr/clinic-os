@@ -678,6 +678,17 @@ def _empty_and_invalid_search(page: Page, patients: str, root: Path) -> None:
     expect(page.locator("#id_q")).to_have_value("Z")
     assert _no_overflow(page)
     _capture(page, root, f"search-invalid-{width}")
+    alert.get_by_role("link").click()
+    assert _focused(page) == "id_q"
+
+    # A name beside a document number: the conflict does not hide the way to
+    # the document type that is missing.
+    page.locator("#id_identifier_value").fill("123")
+    _search(page, "Ana")
+    expect(alert).to_contain_text(gettext("Search by name or by document, not both."))
+    alert.get_by_role("link").click()
+    assert _focused(page) == "id_identifier_kind"
+    page.locator("#id_identifier_value").fill("")
 
 
 def _long_name(page: Page, root: Path) -> None:
@@ -711,6 +722,8 @@ def _invalid_registration(page: Page, base_url: str, patients: str, root: Path) 
     expect(page.locator("#id_full_name")).to_have_attribute("aria-invalid", "true")
     expect(page.locator("#id_full_name_error")).to_be_visible()
     assert _focused(page) == "intake-errors"
+    alert.get_by_role("link").click()
+    assert _focused(page) == "id_full_name"
 
 
 def _duplicate_registration(

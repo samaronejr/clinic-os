@@ -3,13 +3,12 @@
 {% block title %}Lista de espera · Clinic Ops{% endblock %}
 {% block content %}
 <section class="intake-shell" aria-labelledby="waitlist-title">
-  <p class="eyebrow">Agenda · {{ clinic.name }}</p>
   <h1 id="waitlist-title">Lista de espera</h1>
   <p class="lede">Uma abertura, uma oferta por vez. A ordem de chegada vale para quem pode comparecer no horário.</p>
   <p>Ofertas válidas por <strong>30 minutos</strong>. Uma oferta não reserva o horário: a disponibilidade é conferida ao aceitar. Horários da clínica: {{ clinic.timezone }}.</p>
-  <a class="button button--secondary" href="{% url 'scheduling:agenda' clinic.pk %}">Voltar à agenda</a>
+  <div class="actions actions--stack"><a class="button button--secondary" href="{% url 'scheduling:agenda' clinic.pk %}">Voltar à agenda</a></div>
   {% for message in messages %}<div class="feedback feedback--success" role="status">{{ message }}</div>{% endfor %}
-  {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ error }}</div>{% endif %}
+  {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>{{ error }}{% include "includes/error_links.html" with form=entry_form only %}{% include "includes/error_links.html" with form=offer_form only %}</div>{% endif %}
   <section class="panel" aria-labelledby="queue-title">
     <h2 id="queue-title">Fila e histórico</h2>
     <p>Solicitações expiradas, recusadas e atendidas permanecem no histórico. Sem classificação por urgência clínica.</p>
@@ -34,16 +33,18 @@
   <section class="panel" aria-labelledby="entry-title">
     <h2 id="entry-title">Registrar solicitação</h2>
     <p>Selecione um paciente cadastrado e seu profissional, com o início e o fim do período desejado.</p>
-    <form method="post" id="waitlist-entry-form">{% csrf_token %}
-      {{ entry_form.as_p }}
+    <form method="post" action="{{ request.get_full_path }}" id="waitlist-entry-form">{% csrf_token %}
+      {{ entry_form.non_field_errors }}
+      {% for field in entry_form %}{% include "includes/field.html" with field=field only %}{% endfor %}
       <button class="button" type="submit" name="action" value="add">Entrar na fila</button>
     </form>
   </section>
   <section class="panel" aria-labelledby="opening-title">
     <h2 id="opening-title">Oferecer uma abertura</h2>
     <p>Após cancelar uma consulta na agenda, informe o horário liberado. A primeira solicitação elegível recebe a oferta; nenhuma consulta é criada agora.</p>
-    <form method="post" id="waitlist-offer-form">{% csrf_token %}
-      {{ offer_form.as_p }}
+    <form method="post" action="{{ request.get_full_path }}" id="waitlist-offer-form">{% csrf_token %}
+      {{ offer_form.non_field_errors }}
+      {% for field in offer_form %}{% include "includes/field.html" with field=field only %}{% endfor %}
       <button class="button" type="submit" name="action" value="offer">Oferecer ao próximo da fila</button>
     </form>
   </section>

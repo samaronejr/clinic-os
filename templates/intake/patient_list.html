@@ -24,31 +24,31 @@
     {% csrf_token %}
     <div class="intake-search-fields">
       <div class="field intake-search-name{% if form.q.errors %} field--error{% endif %}">
-        {{ form.q.label_tag }}
+        <label for="{{ form.q.id_for_label }}">{{ form.q.label }}</label>
         {{ form.q }}
         <p class="hint" id="patient-search-help">{% trans "Enter at least two characters of the patient's name." %}</p>
-        {% if form.q.errors %}<div class="field-errors" id="{{ form.q.auto_id }}_error">{% for error in form.q.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+        {% include "includes/field_errors.html" with field=form.q only %}
       </div>
       <div class="field intake-search-date{% if form.birth_date.errors %} field--error{% endif %}">
-        {{ form.birth_date.label_tag }}
+        <label for="{{ form.birth_date.id_for_label }}">{{ form.birth_date.label }}</label>
         {{ form.birth_date }}
         <p class="hint" id="patient-search-birth-date-help">{% trans "Narrow same-name results using the recorded birth date." %}</p>
-        {% if form.birth_date.errors %}<div class="field-errors" id="{{ form.birth_date.auto_id }}_error">{% for error in form.birth_date.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+        {% include "includes/field_errors.html" with field=form.birth_date only %}
       </div>
     </div>
     <p class="hint">{% trans "Or search by exact document number." %}</p>
     <div class="intake-search-fields">
       <div class="field{% if form.identifier_kind.errors %} field--error{% endif %}">
-        {{ form.identifier_kind.label_tag }}
+        <label for="{{ form.identifier_kind.id_for_label }}">{{ form.identifier_kind.label }}</label>
         {{ form.identifier_kind }}
         <p class="hint" id="patient-search-identifier-kind-help">{% trans "Choose the document type." %}</p>
-        {% if form.identifier_kind.errors %}<div class="field-errors" id="{{ form.identifier_kind.auto_id }}_error">{% for error in form.identifier_kind.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+        {% include "includes/field_errors.html" with field=form.identifier_kind only %}
       </div>
       <div class="field{% if form.identifier_value.errors %} field--error{% endif %}">
-        {{ form.identifier_value.label_tag }}
+        <label for="{{ form.identifier_value.id_for_label }}">{{ form.identifier_value.label }}</label>
         {{ form.identifier_value }}
         <p class="hint" id="patient-search-identifier-value-help">{% trans "Enter the complete document number. This search uses an exact match." %}</p>
-        {% if form.identifier_value.errors %}<div class="field-errors" id="{{ form.identifier_value.auto_id }}_error">{% for error in form.identifier_value.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+        {% include "includes/field_errors.html" with field=form.identifier_value only %}
       </div>
     </div>
     <input type="hidden" name="page" value="1">

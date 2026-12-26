@@ -4,7 +4,7 @@
 {% block extra_head %}{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}
 <section class="intake-shell{% if portal_v2 %} portal-page portal-page--prose{% endif %}" aria-labelledby="offers-title">
-  {% if portal_v2 %}{% include "intake/partials/portal_back.html" only %}{% else %}<p class="eyebrow">Portal do paciente</p>{% endif %}
+  {% if portal_v2 %}{% include "intake/partials/portal_back.html" only %}{% endif %}
   <h1 id="offers-title">Suas ofertas de horário</h1>
   <p class="lede">{{ scope.clinic_name }} · Horários da clínica: {{ scope.timezone }}</p>
   <p>Uma oferta dura <strong>30 minutos</strong> e não reserva o horário. Sua consulta só é confirmada depois que você aceita e a disponibilidade é conferida.</p>

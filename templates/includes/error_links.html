@@ -1,0 +1,9 @@
+{% comment %}
+The part of an error summary that is about fields: a link to each visible field
+with an error. It stands beside the general errors, never instead of them. What
+nobody can go to stays plain text in the summary itself: general errors and
+those of hidden fields.
+
+Context:
+  form       Bound form (required).
+{% endcomment %}{% for field in form.visible_fields %}{% include "includes/error_link.html" with field=field only %}{% endfor %}
