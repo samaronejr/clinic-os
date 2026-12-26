@@ -573,7 +573,7 @@ def test_document_verification_journey(  # noqa: PLR0915 - one linear journey
             page, f"{base}/scheduling/clinics/{staff['clinic_a']}/agenda/day/{DAY}/1/"
         )
         press(page, "open")
-        click_to_navigate(page.get_by_role("button", name="Prescrição sintética"))
+        click_to_navigate(page.get_by_role("button", name="Prescrever"))
         press(page, "create")
         page.locator("#id_category").select_option("synthetic_non_controlled")
         for field, value in ITEM.items():

@@ -38,7 +38,7 @@
     <div><dt>Avaliação</dt><dd>{{ version.assessment }}</dd></div>
     <div><dt>Plano</dt><dd>{{ version.plan }}</dd></div>
   </dl>
-  <p class="hint">Resumo do conteúdo (SHA-256): <code>{{ version.content_digest }}</code></p>
+  <p class="hint">Código de integridade: <code>{{ version.content_digest }}</code></p>
   {% if amend_form %}
   <form method="post" action="{{ staff_url }}" id="amend-form" hx-post="{{ staff_url }}" hx-target="#notes-panel" hx-swap="outerHTML" data-auth-form>
     {% csrf_token %}<input type="hidden" name="session_id" value="{{ session.pk }}">

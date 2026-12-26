@@ -342,7 +342,7 @@ def _step_up_intent(
             ("Paciente", subject.patient_name),
             ("Médico", subject.issuer_name),
             ("Clínica", subject.clinic_name),
-            ("Resumo do conteúdo", f"SHA-256 {document.pdf_digest[:16]}…"),
+            ("Código de integridade", f"{document.pdf_digest[:16]}…"),
         ],
     )
 

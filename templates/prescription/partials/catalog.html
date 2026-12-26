@@ -13,7 +13,7 @@
     {% for entry in catalog_rows %}
     <li class="rx-item">
       <p>{{ entry.description }} · {{ entry.strength_form }}</p>
-      <p class="meta">{{ entry.code }} · {% trans "Source retrieved" %} {{ entry.source.retrieved_on|date:"d/m/Y" }} · SHA-256 <code class="rx-digest">{{ entry.source.checksum }}</code></p>
+      <p class="meta">{{ entry.code }} · {% trans "Source retrieved" %} {{ entry.source.retrieved_on|date:"d/m/Y" }} · código de integridade <code class="rx-digest">{{ entry.source.checksum }}</code></p>
       <div class="actions">
         <button class="button button--secondary" type="submit" name="use_catalog_id" value="{{ entry.pk }}" formnovalidate>{% trans "Use catalog entry" %}<span class="visually-hidden"> · {{ entry.description }}</span></button>
         <button class="button button--quiet" type="submit" name="favorite_add_id" value="{{ entry.pk }}" formnovalidate>{% trans "Add favorite" %}<span class="visually-hidden"> · {{ entry.description }}</span></button>

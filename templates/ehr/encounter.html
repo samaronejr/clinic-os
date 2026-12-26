@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load static tz i18n components ehr_ui ai_chart ai_decision scribe_review %}
-{% block title %}Atendimento · Clinic OS{% endblock %}
+{% block title %}Atendimento · Clinic Ops{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}"><link rel="stylesheet" href="{% static 'css/clinic-os-ehr.css' %}"><link rel="stylesheet" href="{% static 'css/clinic-os-scribe.css' %}"><script src="{% static 'js/ehr-autosave.js' %}" defer></script><script src="{% static 'js/scribe-capture.js' %}" defer></script><script src="{% static 'js/components/drawer.js' %}" defer></script>{% endblock %}
 {% block content %}
 <section class="shell-narrow intake-create" aria-labelledby="encounter-title">
@@ -81,7 +81,7 @@
         <div><dt>Avaliação</dt><dd>{{ version.assessment }}</dd></div>
         <div><dt>Plano</dt><dd>{{ version.plan }}</dd></div>
       </dl>
-      <p class="help-text">Resumo do conteúdo (SHA-256): <code>{{ version.content_digest }}</code></p>
+      <p class="help-text">Código de integridade: <code>{{ version.content_digest }}</code></p>
       {% if amend_form %}
       <form method="post" id="amend-form">{% csrf_token %}
         {% for hidden in amend_form.hidden_fields %}{{ hidden }}{% endfor %}
@@ -125,7 +125,7 @@
       <h2 id="review-title">Revisão da versão {{ review.version }} · {{ review.get_state_display }}</h2>
       {% if review.state == "superseded" %}<p class="feedback">Versão substituída pela versão {{ current.version }}. O conteúdo abaixo é o original preservado.</p>{% endif %}
       {% if review.finalized_at %}<p>Finalizada localmente em {{ review.finalized_at|date:"d/m/Y H:i" }} · Sem assinatura digital.</p>
-      <p class="help-text">Resumo do conteúdo (SHA-256): <code>{{ review.content_digest }}</code></p>{% endif %}
+      <p class="help-text">Código de integridade: <code>{{ review.content_digest }}</code></p>{% endif %}
       {% if review.amendment_of_id %}<p>Retificação da versão {{ review.amendment_of.version }} · Motivo: {{ review.amendment_reason }}</p>{% endif %}
       <dl class="record-review">
         <div><dt>Subjetivo</dt><dd>{{ review.subjective }}</dd></div>

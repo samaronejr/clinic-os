@@ -4,7 +4,8 @@
 acolhedora e objetiva, alinhada a “Mais tempo para o que importa”. Use verbos
 que descrevem a tarefa; explique o problema e a próxima ação segura. Não
 explique banco de dados, transporte HTTP ou detalhes de implementação ao usuário.
-A marca permanece Clinic OS até a decisão de nome do produto.
+O nome do produto na interface é Clinic Ops, escolhido pelo responsável em
+2026-12-25; identificadores, rotas e msgids em inglês continuam com Clinic OS.
 
 | Conceito | Texto na interface |
 | --- | --- |
@@ -28,6 +29,7 @@ A marca permanece Clinic OS até a decisão de nome do produto.
 | authentication code | código de autenticação |
 | two-step / step-up verification | verificação em duas etapas / confirmação de segurança |
 | sign in / sign out | entrar / sair |
+| digest | código de integridade |
 
 ## Formatos e limites
 

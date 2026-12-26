@@ -127,9 +127,7 @@ def test_public_desktop_mobile_keyboard_and_reflow(
         expect(page.get_by_role("button", name="Ver página da clínica")).to_be_focused()
         with expect_document(page):
             page.keyboard.press("Enter")
-        expect(
-            page.get_by_role("heading", name="Sua próxima consulta começa aqui.")
-        ).to_be_visible()
+        expect(page.get_by_role("heading", name="Agende sua consulta")).to_be_visible()
         expect(
             page.get_by_role("link", name="Verificar acesso do paciente")
         ).to_be_visible()

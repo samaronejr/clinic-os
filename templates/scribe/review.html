@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static i18n scribe_review workspace ai_availability %}
 {% block workspace_refusal %}{% if denied or invalid or conflict %}{% workspace_refusal %}{% endif %}{% endblock %}
-{% block title %}{% trans "Clinician AI review" %} · Clinic OS{% endblock %}
+{% block title %}{% trans "Clinician AI review" %} · Clinic Ops{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}"><link rel="stylesheet" href="{% static 'css/clinic-os-review.css' %}"><script src="{% static 'js/scribe-review.js' %}" defer></script>{% endblock %}
 {% block content %}
 <section class="shell-wide scribe-review" aria-labelledby="ai-review-title" data-note-review>

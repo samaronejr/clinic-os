@@ -784,7 +784,7 @@ def reception_records_arrival(case: Day, reception: Page) -> None:
     """Reception records arrival from the agenda (lifecycle v2, D-9)."""
     row = agenda_row(case, reception)
     click_to_navigate(row.locator('button[value="arrive"]'))
-    expect(agenda_row(case, reception)).to_contain_text("Paciente chegou")
+    expect(agenda_row(case, reception)).to_contain_text("Aguardando")
 
 
 def write_notes(case: Day, physician: Page) -> str:
@@ -952,7 +952,7 @@ def sign_document(case: Day, physician: Page, anonymous: Page) -> str:
     """Author, review, sign (synthetic provider), verify publicly, release."""
     base = case.base
     goto_settled(physician, case.url(f"/ehr/clinics/{case.clinic}/encounter/"))
-    click_to_navigate(physician.get_by_role("button", name="Prescrição sintética"))
+    click_to_navigate(physician.get_by_role("button", name="Prescrever"))
     press(physician, "create")
     physician.locator("#id_category").select_option("synthetic_non_controlled")
     for name, value in ITEM.items():
