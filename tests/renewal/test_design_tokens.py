@@ -27,6 +27,7 @@ RECEPTION_CSS: Final = CSS / "clinic-os-reception.css"
 INBOX_CSS: Final = CSS / "clinic-os-inbox.css"
 MESSAGES_CSS: Final = CSS / "clinic-os-messages.css"
 WEBSITE_CSS: Final = CSS / "clinic-os-website.css"
+PORTAL_CONTRAST_CSS: Final = CSS / "clinic-os-portal-contrast.css"
 AXE: Final = ROOT / "static" / "vendor" / "axe"
 AXE_SHA256: Final = "c24f097bd2f451d4f933e8bc7d8d539f8672a2ebcb5cc9f9f3eec8ca9470a0c1"
 AXE_LICENSE_SHA256: Final = (
@@ -88,6 +89,18 @@ DARK_UNCHANGED: Final = frozenset(
     {"--color-ink-on-dark", "--color-ink-on-dark-soft", "--color-ink-on-dark-muted"}
 )
 VIZ_SURFACES: Final = ("--color-surface", "--color-surface-raised")
+# Every selector that takes the overlay shadow: only what floats over the page.
+OVERLAY_SURFACES: Final = frozenset(
+    {
+        ".combobox-listbox",
+        ".command-palette",
+        ".dialog",
+        ".drawer--docked",
+        ".patient-banner:not(.patient-banner--specimen)",
+        ".scribe-decision",
+        ".toast",
+    }
+)
 CVD: Final[dict[str, tuple[tuple[float, float, float], ...]]] = {
     "protan": (
         (0.152286, 1.052583, -0.204868),
@@ -205,7 +218,7 @@ def contrast_rows(theme: str) -> list[tuple[str, str, str, str, str, float, floa
                 bg,
                 fg_value,
                 bg_value,
-                round(contrast(fg_value, bg_value), 2),
+                contrast(fg_value, bg_value),
                 minimum,
             )
         )
@@ -220,7 +233,7 @@ def contrast_rows(theme: str) -> list[tuple[str, str, str, str, str, float, floa
                     surface,
                     fg_value,
                     bg_value,
-                    round(contrast(fg_value, bg_value), 2),
+                    contrast(fg_value, bg_value),
                     UI,
                 )
             )
@@ -240,6 +253,9 @@ def test_token_blocks_exist_and_dark_overrides_every_semantic_color() -> None:
         light_colors - DARK_UNCHANGED - set(tokens["dark"])
     )
     assert {f"--viz-{n}" for n in range(1, 7)} <= set(tokens["dark"])
+    # A navy shadow cannot lift a surface off a navy canvas, so dark decides
+    # the one overlay shadow again.
+    assert "--shadow-overlay" in set(tokens["root"]) & set(tokens["dark"])
     assert set(tokens["compact"]) == {
         "--density-stack",
         "--density-cell-block",
@@ -262,6 +278,16 @@ def test_token_blocks_exist_and_dark_overrides_every_semantic_color() -> None:
 def test_every_token_pair_meets_its_contrast_floor(theme: str) -> None:
     failures = [row for row in contrast_rows(theme) if row[5] < row[6]]
     assert failures == []
+
+
+def test_portal_higher_contrast_draws_lines_at_the_text_floor() -> None:
+    sheet = _strip_comments(PORTAL_CONTRAST_CSS.read_text(encoding="utf-8"))
+    default = _theme("light")
+    chosen = default | _block(sheet, ":root")
+    for line in ("--color-line", "--color-control-border"):
+        for surface in ("--color-surface", "--color-surface-raised"):
+            ratio = contrast(_resolve(chosen, line), _resolve(default, surface))
+            assert ratio >= TEXT, (line, surface, round(ratio, 2))
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -299,13 +325,12 @@ def test_raw_values_live_only_in_the_token_blocks() -> None:
     assert "var(--paper" not in messages
 
 
-def test_component_styles_keep_the_flat_ledger_rules() -> None:
+def test_component_styles_keep_work_surfaces_flat() -> None:
     components = _strip_comments(COMPONENT_CSS.read_text(encoding="utf-8"))
     reception = _strip_comments(RECEPTION_CSS.read_text(encoding="utf-8"))
     inbox = _strip_comments(INBOX_CSS.read_text(encoding="utf-8"))
     website = _strip_comments(WEBSITE_CSS.read_text(encoding="utf-8"))
     for banned in (
-        "box-shadow",
         "gradient(",
         "backdrop-filter",
         "filter: blur",
@@ -319,6 +344,18 @@ def test_component_styles_keep_the_flat_ledger_rules() -> None:
         assert banned not in reception, f"{RECEPTION_CSS.name}: {banned}"
         assert banned not in inbox, f"{INBOX_CSS.name}: {banned}"
         assert banned not in website, f"{WEBSITE_CSS.name}: {banned}"
+    # Work surfaces stay flat; what floats takes the one overlay shadow.
+    for path, css in (
+        (COMPONENT_CSS, components),
+        (RECEPTION_CSS, reception),
+        (INBOX_CSS, inbox),
+        (WEBSITE_CSS, website),
+    ):
+        for value in re.findall(r"box-shadow\s*:\s*([^;}]+)", css, re.IGNORECASE):
+            assert value.strip() in {"var(--shadow-overlay)", "none"}, (
+                path.name,
+                value,
+            )
     # Every transition goes through the motion tokens and reduced motion
     # removes the reveal transitions.
     for value in re.findall(r"transition:\s*([^;]+);", components + inbox + website):
@@ -329,6 +366,19 @@ def test_component_styles_keep_the_flat_ledger_rules() -> None:
         }, value
     assert "@media (prefers-reduced-motion: reduce)" in components
     assert "@media (forced-colors: active)" in components
+
+
+def test_only_the_listed_surfaces_take_the_overlay_shadow() -> None:
+    users = {
+        " ".join(selector.split())
+        for path in CSS.glob("*.css")
+        for selectors, body in re.findall(
+            r"([^{}]+)\{([^{}]*)\}", _strip_comments(path.read_text(encoding="utf-8"))
+        )
+        if re.search(r"var\(\s*--shadow-overlay\b", body, re.IGNORECASE)
+        for selector in selectors.split(",")
+    }
+    assert users == OVERLAY_SURFACES
 
 
 def test_design_md_documents_exactly_the_implemented_raw_colors() -> None:

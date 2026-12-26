@@ -135,8 +135,8 @@ NOT_FOUND = 404
 MIN_TARGET_PX = 44
 NAVY = "rgb(15, 45, 58)"
 PRIMARY = "rgb(0, 122, 135)"
-SUNKEN = "rgb(238, 235, 228)"  # button-disabled background and a muted row
-SELECTION = "rgb(222, 245, 243)"
+SUNKEN = "rgb(231, 237, 240)"  # button-disabled background and a muted row
+SELECTION = "rgb(220, 240, 242)"
 DASH = "\u2013"  # the en dash between a start and an end
 BOOKING_FORM = "#scheduling-booking form"
 BOOKING_SUBMIT = f"{BOOKING_FORM} button[type=submit]"

@@ -258,6 +258,12 @@ a.is-active {
   color: var(--color-ink);
 }
 
+/* The recording decision keeps its own layout in clinic-os-scribe.css. */
+.dialog,
+.scribe-decision {
+  box-shadow: var(--shadow-overlay);
+}
+
 .dialog::backdrop {
   background: var(--color-scrim);
 }
@@ -358,6 +364,7 @@ a.is-active {
     inset-block: var(--space-4);
     inset-inline-end: var(--space-4);
     width: min(26rem, 40vw);
+    box-shadow: var(--shadow-overlay);
     transition: var(--transition-reveal);
   }
 
@@ -408,6 +415,7 @@ a.is-active {
   border: var(--line-1) solid var(--color-control-border);
   border-radius: var(--radius-1);
   background: var(--color-surface-raised);
+  box-shadow: var(--shadow-overlay);
 }
 
 .combobox-listbox[hidden] {
@@ -896,6 +904,7 @@ a.resource-grid-free {
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-2);
   background: var(--color-surface-raised);
+  box-shadow: var(--shadow-overlay);
   color: var(--color-ink);
 }
 
@@ -920,9 +929,11 @@ a.resource-grid-free {
   font-size: var(--text-body);
 }
 
+/* The palette floats as a whole, so the list inside it stays flat. */
 .command-palette .combobox-listbox {
   max-height: 22rem;
   border-color: var(--color-line);
+  box-shadow: none;
 }
 
 .command-palette-hint {
@@ -975,6 +986,7 @@ kbd {
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-1);
   background: var(--color-surface-raised);
+  box-shadow: var(--shadow-overlay);
   color: var(--color-ink);
   overflow-wrap: anywhere;
   transition: var(--transition-reveal);
@@ -1965,6 +1977,7 @@ a.citation:hover,
     position: sticky;
     z-index: 2;
     top: 0;
+    box-shadow: var(--shadow-overlay);
   }
 
   html:has(.patient-banner:not(.patient-banner--specimen)) {
