@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 SHELL_STATIC_ASSETS: Final = (
     "css/clinic-os.css",
+    "css/clinic-os-shell.css",
     "css/clinic-os-auth.css",
     "css/clinic-os-intake.css",
     "css/clinic-os-scheduling.css",
