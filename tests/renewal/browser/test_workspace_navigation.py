@@ -349,6 +349,19 @@ CARET_LINE_JS: Final = """() => new Promise((done) => requestAnimationFrame(
       length: field.value.length,
       floor: document.querySelector('.nav-list').getBoundingClientRect().top});
   })))"""
+# A Tab that is over before a frame comes, then a late scroll of the browser, perhaps
+# with a finger on the page: how far the page has scrolled once that frame is drawn.
+SHORT_TAB_JS: Final = """(touched) => new Promise((done) => {
+  const field = document.querySelector('#id_assessment');
+  const send = (event) => document.activeElement.dispatchEvent(event);
+  field.blur();
+  send(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true}));
+  field.focus({preventScroll: true});
+  send(new KeyboardEvent('keyup', {key: 'Tab', bubbles: true}));
+  scrollTo(0, 0);
+  if (touched) send(new PointerEvent('pointerdown', {bubbles: true}));
+  requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)));
+})"""
 # Where each part of the patient bar stands, and whether its words fit.
 BANNER_JS: Final = """() => {
   const banner = document.querySelector('[data-patient-banner]');
@@ -1367,6 +1380,13 @@ def _assert_held_tab_hides_nothing(page: Page) -> None:
     assert set(stops) >= SOAP_FIELDS, stops
 
 
+def _assert_a_short_tab_counts(page: Page) -> None:
+    """It brings the field into view too, but moves nothing under a finger."""
+    evaluate_js(page, SHORT_TAB_JS, arg=False)
+    assert _assert_focus_clear(page) == "id_assessment"
+    assert evaluate_js(page, SHORT_TAB_JS, arg=True) == 0
+
+
 def _assert_caret_line_shows(page: Page) -> None:
     """Back in a filled field that is taller than the room, the caret's line shows."""
     note = page.locator("#id_subjective")
@@ -1408,6 +1428,7 @@ def test_every_field_of_a_real_form_stops_above_the_bar(
             assert set(_tab_through_the_page(page)) >= SOAP_FIELDS, size
         page.set_viewport_size({"width": 390, "height": 480})
         _assert_held_tab_hides_nothing(page)
+        _assert_a_short_tab_counts(page)
         page.set_viewport_size({"width": 320, "height": 256})
         evaluate_js(page, ENLARGE_JS, {"fontSize": "200%"})
         _assert_caret_line_shows(page)

@@ -54,9 +54,11 @@ function revealFocusInScrollRegion(event) {
   target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-// The control that Tab has just reached in this page, while the key is down.
+// The control that Tab has just reached in this page, while the key is down, and the
+// frame that brings it into view.
 let tabIsDown = false;
 let reachedByTab = null;
+let revealFrame = 0;
 
 function revealAboveBottomBar(target) {
   const root = getComputedStyle(document.documentElement);
@@ -98,9 +100,13 @@ document.addEventListener("keydown", (event) => {
     event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey;
 });
 document.addEventListener("focusin", (event) => {
-  reachedByTab = tabIsDown ? event.target : null;
-  if (reachedByTab) {
-    requestAnimationFrame(() => revealAboveBottomBar(reachedByTab));
+  const target = tabIsDown ? event.target : null;
+  reachedByTab = target;
+  cancelAnimationFrame(revealFrame);
+  if (target) {
+    // The frame keeps its own target: a short press is over before it comes, and
+    // Firefox scrolls to the caret only after that.
+    revealFrame = requestAnimationFrame(() => revealAboveBottomBar(target));
   }
 });
 document.addEventListener("keyup", (event) => {
@@ -111,6 +117,7 @@ document.addEventListener("keyup", (event) => {
   reachedByTab = null;
 });
 document.addEventListener("pointerdown", () => {
+  cancelAnimationFrame(revealFrame);
   tabIsDown = false;
   reachedByTab = null;
 });

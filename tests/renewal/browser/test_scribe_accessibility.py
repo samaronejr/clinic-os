@@ -28,6 +28,7 @@ from renewal.browser.test_scribe_capture import (
     supported,
 )
 from renewal.browser.test_workspace_navigation import (
+    DRAWN_FOCUS_JS,
     ENLARGE_JS,
     MIN_TARGET_PX,
     VIEWS,
@@ -46,6 +47,9 @@ __all__ = ("capture_page",)
 
 # In a lower window the bottom bar ends the page while a capture is open.
 BAR_STAYS_FROM_PX = 640
+# A key press of no length is over before a frame comes, and Firefox scrolls after it.
+# One such press in four ended well by chance, so one alone proves nothing.
+SHORT_TABS = 4
 # The sentence that names each state comes first in its notice.
 NOTICES = {
     "recording": (
@@ -105,15 +109,13 @@ def _assert_recording_stays_in_view(page: Page) -> None:
     page.locator(".site-footer a").focus()
     foot = page.evaluate(FOOT_JS)
     assert foot["end"]["bottom"] <= foot["indicator"]["top"], foot
-    page.locator("#id_objective").focus()
-    page.keyboard.press("Tab")
-    field = page.locator("#id_assessment")
-    expect(field).to_be_focused()
-    box, notice = field.bounding_box(), indicator.bounding_box()
-    assert box is not None
-    assert notice is not None
-    assert box["y"] >= 0, box
-    assert box["y"] + box["height"] <= notice["y"], (box, notice)
+    for _ in range(SHORT_TABS):
+        page.locator("#id_objective").focus()
+        page.keyboard.press("Tab")
+        expect(page.locator("#id_assessment")).to_be_focused()
+        field, foot = evaluate_js(page, DRAWN_FOCUS_JS), page.evaluate(FOOT_JS)
+        assert field["top"] >= 0, field
+        assert field["bottom"] <= foot["indicator"]["top"], (field, foot)
 
 
 def _assert_state_seen(page: Page, state: str) -> None:
