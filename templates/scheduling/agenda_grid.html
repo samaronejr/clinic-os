@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n static clinic_locale %}
+{% load i18n static clinic_locale workspace %}
 {% block title %}{% trans "Agenda grid · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "See the clinic-local day, week or month by professional, room and equipment, and book or move appointments without exposing patient identifiers in the address bar." %}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
@@ -49,7 +49,7 @@ only in POST bodies.
         </div>{% endif %}
         <div class="field">
           <label for="agenda-filter-professional">{% trans "Professional" %}</label>
-          <select id="agenda-filter-professional" name="professional"><option value="">{% trans "All professionals" %}</option>{% for lane in board.professionals %}<option value="{{ lane.lane_id }}"{% if lane.lane_id == board.filters.professional_id %} selected{% endif %}>{{ lane.label }}</option>{% endfor %}</select>
+          <select id="agenda-filter-professional" name="professional"><option value="">{% trans "All professionals" %}</option>{% for lane in board.professionals %}<option value="{{ lane.lane_id }}"{% if lane.lane_id == board.filters.professional_id %} selected{% endif %}>{{ lane.label|person_label }}</option>{% endfor %}</select>
         </div>
         <div class="field">
           <label for="agenda-filter-resource">{% trans "Room or equipment" %}</label>

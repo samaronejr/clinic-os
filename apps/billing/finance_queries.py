@@ -25,6 +25,7 @@ from apps.billing.models import (
     SettlementAllocation,
 )
 from apps.billing.templatetags.billing_money import minor_brl, money_state
+from apps.core.person_labels import person_label
 from apps.identity.current_context import CurrentActorError, require_permission
 
 if TYPE_CHECKING:
@@ -158,7 +159,9 @@ def finance_context(
         cursor.execute(
             "SELECT * FROM clinic_app.billing_practitioners(%s)", [clinic_id]
         )
-        practitioners = [(str(key), label) for key, label in cursor.fetchall()]
+        practitioners = [
+            (str(key), person_label(label)) for key, label in cursor.fetchall()
+        ]
     invoices = tuple(
         Invoice.objects.filter(
             clinic_id=clinic_id, state__in=("open", "paid")
