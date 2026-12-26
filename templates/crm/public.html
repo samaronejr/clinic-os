@@ -1,4 +1,4 @@
-{% load static i18n tz %}
+{% load static i18n tz workspace %}
 <!doctype html>
 <html lang="pt-BR">
 <head>
@@ -91,7 +91,7 @@
               <input type="hidden" name="idempotency_key" value="{{ command_id }}">
               <input type="hidden" name="day" value="{{ day }}">
               <p><strong>{% timezone timezone %}{{ slot.start_at|date:"d/m/Y H:i" }}{% endtimezone %}</strong></p>
-              <p>{{ slot.practitioner }}</p>
+              <p>{{ slot.practitioner|person_label }}</p>
               <button type="submit">{% trans "Book this time" %}</button>
             </form>
           {% empty %}<p class="notice">{% trans "No times are available for this date. Choose another date or contact the clinic." %}</p>{% endfor %}

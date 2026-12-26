@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from apps.core.person_labels import person_label
 from apps.identity.current_context import CurrentActorError, require_permission
 from apps.identity.models import UserClinicRole
 from apps.identity.otp import privileged_totp_required
@@ -49,7 +50,7 @@ def _staff_catalog(clinic_id: UUID) -> tuple[tuple[UUID, str], ...]:
             "SELECT user_id,display_label FROM clinic_app.workflows_staff_catalog(%s)",
             [clinic_id],
         )
-        return tuple((row[0], row[1]) for row in cursor.fetchall())
+        return tuple((row[0], person_label(row[1])) for row in cursor.fetchall())
 
 
 def _manager(clinic_id: UUID) -> bool:

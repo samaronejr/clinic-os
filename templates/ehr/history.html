@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load tz %}
+{% load tz workspace %}
 {% block title %}Histórico clínico · Clinic Ops{% endblock %}
 {% block content %}
 <section class="shell-narrow intake-create" aria-labelledby="history-title">
@@ -31,16 +31,16 @@
     {% for entry in section.entries %}
       <article data-entry="{{ entry.entry_id }}" data-status="{{ entry.status }}">
         <h3>{{ entry.description }}</h3><p>{{ entry.get_status_display }} · Versão {{ entry.version }}</p>
-        <p>Autoria: {{ entry.assessment.author_label }} · {{ entry.assessment.created_at|date:"d/m/Y H:i:s" }} · Horário da clínica</p>
+        <p>Autoria: {{ entry.assessment.author_label|person_signature }} · {{ entry.assessment.created_at|date:"d/m/Y H:i:s" }} · Horário da clínica</p>
         <p>Motivo: {{ entry.assessment.reason }}</p>
         {% if section.can_write %}<form method="post" action="{{ request.get_full_path }}">{% csrf_token %}<input type="hidden" name="encounter_id" value="{{ encounter.pk }}"><input type="hidden" name="kind" value="{{ section.kind }}"><input type="hidden" name="entry_id" value="{{ entry.entry_id }}"><button class="button button--secondary" type="submit" name="action" value="edit">Corrigir ou resolver</button></form>{% endif %}
       </article>
     {% empty %}<p>Nenhum item registrado. Considere a situação da avaliação acima, não a ausência de itens.</p>{% endfor %}
     {% if section.assessments %}
     <details><summary>Histórico de versões e avaliações</summary>
-      {% for version in section.versions %}<article data-history-version="{{ version.version }}"><h3>{{ version.description }}</h3><p>{{ version.get_status_display }} · Versão {{ version.version }} · Revisão {{ version.assessment.revision }}</p><p>{{ version.assessment.author_label }} · {{ version.assessment.created_at|date:"d/m/Y H:i:s" }}</p><p>{{ version.assessment.reason }}</p></article>{% endfor %}
+      {% for version in section.versions %}<article data-history-version="{{ version.version }}"><h3>{{ version.description }}</h3><p>{{ version.get_status_display }} · Versão {{ version.version }} · Revisão {{ version.assessment.revision }}</p><p>{{ version.assessment.author_label|person_signature }} · {{ version.assessment.created_at|date:"d/m/Y H:i:s" }}</p><p>{{ version.assessment.reason }}</p></article>{% endfor %}
       <h3>Avaliações explícitas</h3>
-      {% for assessment in section.assessments %}<p data-assessment-revision="{{ assessment.revision }}">Revisão {{ assessment.revision }} · {{ assessment.get_state_display }} · {{ assessment.author_label }} · {{ assessment.created_at|date:"d/m/Y H:i:s" }} · {{ assessment.reason }}</p>{% endfor %}
+      {% for assessment in section.assessments %}<p data-assessment-revision="{{ assessment.revision }}">Revisão {{ assessment.revision }} · {{ assessment.get_state_display }} · {{ assessment.author_label|person_signature }} · {{ assessment.created_at|date:"d/m/Y H:i:s" }} · {{ assessment.reason }}</p>{% endfor %}
     </details>
     {% endif %}
   </section>

@@ -76,7 +76,7 @@
               <li{% if link.starts_group %} class="nav-group"{% endif %}><a class="nav-link" href="{{ link.url }}" data-module="{{ link.key }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}{% if link.badge %} <span class="nav-badge">{{ link.badge }}</span>{% endif %}{% include "includes/components/icon.html" with name=link.icon only %}</a></li>
             {% endfor %}
             <li class="nav-account">
-              <span class="nav-user">{{ workspace.username }}</span>
+              <span class="nav-user">{{ workspace.username|person_label }}</span>
               <a class="nav-link" href="/auth/logout/">{% trans "Sign out" %}</a>
             </li>
           </ul>

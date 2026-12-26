@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load tz static patient_portal %}
+{% load tz static patient_portal workspace %}
 {% block title %}Suas ofertas de horário · Clinic Ops{% endblock %}
 {% block extra_head %}{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}
@@ -17,7 +17,7 @@
   {% for offer in offers %}
   <article class="panel" data-offer="{{ offer.pk }}" data-state="{{ offer.state }}">
     <h2>{{ offer.start_at|date:"d/m/Y" }} · {{ offer.start_at|date:"H:i" }}–{{ offer.end_at|date:"H:i" }}</h2>
-    <p>{{ offer.entry.practitioner_label }}</p>
+    <p>{{ offer.entry.practitioner_label|person_label }}</p>
     <p><strong>{{ offer.get_state_display }}</strong></p>
     <p>Prazo para aceitar: <time datetime="{{ offer.expires_at|date:'c' }}">{{ offer.expires_at|date:"d/m/Y H:i" }}</time>. Validade: 30 minutos após a emissão.</p>
     {% if offer.state == 'pending' %}

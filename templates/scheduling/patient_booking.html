@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n tz static patient_portal %}
+{% load i18n tz static patient_portal workspace %}
 {% block title %}Suas consultas · Clinic Ops{% endblock %}
 {% block extra_head %}{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}
@@ -60,7 +60,7 @@
         <input type="hidden" name="slot" value="{{ slot.token }}">
         <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
         {% if appointment_id %}<input type="hidden" name="appointment_id" value="{{ appointment_id }}">{% endif %}
-        {% timezone scope.timezone %}<p><strong>{{ slot.start_at|date:"H:i" }}–{{ slot.end_at|date:"H:i" }}</strong> · {{ slot.practitioner }}</p>{% endtimezone %}
+        {% timezone scope.timezone %}<p><strong>{{ slot.start_at|date:"H:i" }}–{{ slot.end_at|date:"H:i" }}</strong> · {{ slot.practitioner|person_label }}</p>{% endtimezone %}
         <button class="button" type="submit" name="action" value="{% if appointment_id %}reschedule{% else %}book{% endif %}">{% if appointment_id %}Confirmar novo horário{% else %}Agendar este horário{% endif %}</button>
       </form>
     {% empty %}<p role="status">Não há horários disponíveis nesta data. Escolha outra data ou fale com a clínica.</p>{% endfor %}

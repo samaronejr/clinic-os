@@ -1,4 +1,4 @@
-{% load i18n clinic_locale %}{% comment %}
+{% load i18n clinic_locale workspace %}{% comment %}
 List view: the filtered week as the agenda ledger reads it, with every action
 the actor may take as a native POST form (move opens the move form page; the
 other actions post a per-render command id). Works with JavaScript off.
@@ -20,7 +20,7 @@ other actions post a per-render command id). Works with JavaScript off.
       {% for row in day.rows %}{% with item=row.item %}<tr class="agenda-row{% if item.appearance == 'inactive' %} table-row--muted{% endif %}" role="row" data-appointment-status="{{ item.status }}">
         <th scope="row" role="rowheader" class="agenda-time"><time datetime="{{ item.start_local }}">{{ item.start_time }}</time> – <time datetime="{{ item.end_local }}">{{ item.end_time }}</time></th>
         <td role="cell" class="agenda-patient">{{ item.patient_display_name }}</td>
-        <td role="cell" class="agenda-physician" data-label="{% trans "Professional" %}">{{ row.practitioner_label }}</td>
+        <td role="cell" class="agenda-physician" data-label="{% trans "Professional" %}">{{ row.practitioner_label|person_label }}</td>
         <td role="cell" class="agenda-resources" data-label="{% trans "Rooms and equipment" %}">{% if row.resource_labels %}{{ row.resource_labels|join:", " }}{% else %}<span class="agenda-no-resource">{% trans "None" %}</span>{% endif %}</td>
         <td role="cell" class="agenda-state"><span class="badge{% if item.appearance == 'inactive' %} badge--muted{% elif item.appearance == 'held' %} badge--warning{% endif %}">{{ item.status|appointment_label }}</span>{% if item.hold_expiring %} <span class="badge badge--warning">{% trans "Hold expiring" %}</span>{% endif %}</td>
         <td role="cell" class="agenda-actions">{% if item.movable or item.actions %}<div class="agenda-action-group">

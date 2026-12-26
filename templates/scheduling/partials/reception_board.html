@@ -1,4 +1,4 @@
-{% load i18n %}
+{% load i18n workspace %}
 <div id="reception-board">
   {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ error }} <a href="{{ action_url }}">{% trans "Refresh" %}</a></div>{% endif %}
   <form class="reception-date" method="post" action="{{ action_url }}">
@@ -127,7 +127,7 @@
       <input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}">
       <input type="hidden" name="practitioner_id" value="{{ item.id }}">
       <input type="hidden" name="expected_revision" value="{{ item.revision }}">
-      <label for="delay-{{ forloop.counter }}">{% blocktrans with name=item.label %}{{ name }} — delay in minutes{% endblocktrans %}</label>
+      <label for="delay-{{ forloop.counter }}">{% blocktrans with name=item.label|person_label %}{{ name }} — delay in minutes{% endblocktrans %}</label>
       <input id="delay-{{ forloop.counter }}" type="number" name="minutes" value="{{ item.minutes }}" min="0" max="720" required>
       <button type="submit" class="button--secondary">{% trans "Broadcast delay" %}</button>
     </form>
