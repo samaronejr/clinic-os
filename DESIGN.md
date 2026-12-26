@@ -850,28 +850,33 @@ such as a grid slot.
   retirement action; explicit table roles preserve semantics when rows become
   flex containers. The action's hidden context names the range, day and
   physician. Refused retirement marks only the affected row and never implies
-  cancellation. The agenda is the same ledger read by time: the clinic-local
-  range is the row header in tabular numerals, then patient, physician, a status
-  badge and the row actions (secondary "Reagendar", quiet "Cancelar", side by
-  side from 64rem, stacked in the narrower table); the week view opens one row
-  group per clinic-local day, the day view none. A cancelled row is the only
-  tint, `.table-row--muted` with a muted "Cancelada" badge and "Sem ação
-  disponível" in place of actions. The patient cell wraps even mid-word so the
-  actions never leave the screen.
-- **Date bar (agenda):** the period as a Heading `<time>` ("Terça-feira,
-  04/03/2031" or "Semana de … a …") with a success badge "hoje" when it
-  holds today; then secondary previous/next, a quiet "Hoje", and a quiet
-  Dia/Semana switch whose current item carries `aria-current="page"` on
-  Selection Tint (underlined in forced colors). Every step is a state-free
-  link; the bar wraps to two rows below 48rem.
-- **Agenda board:** the resource grid page uses the same date bar with a
-  Dia/Semana/Mês/Lista switch (Mês steps by month, Lista by week). Under it a
+  cancellation.
+- **Agenda list:** the same ledger read by time, one 56px row for each visit:
+  the clinic-local range in tabular numerals, the patient, the physician, the
+  visit state and the actions. "Reagendar" and "Cancelar" stay in the row as
+  quiet links and the next step is its one outlined button; a row that offers
+  nothing says nothing there. Closed visits (`.table-row--muted`) are the only
+  tint. The week opens each clinic-local day in words. The list answers to its
+  own width, not the window's: columns with headings from 68rem, the physician
+  under the patient from 60rem, two lines from 34rem, and on a phone time and
+  state, then who, then the actions. A name wraps even mid-word, so the actions
+  never leave the screen.
+- **Agenda page head:** shared by the list and every board. The title, icon
+  links to the previous and next period, a quiet "Hoje", the period ("sexta, 25
+  de dezembro" or "Semana de … a …") with a success badge "hoje" when it holds
+  today, "Agendar consulta" as the one filled action for whoever may book, and
+  the views as one segmented row whose current item carries
+  `aria-current="page"` (underlined in forced colors). The list leads to Dia,
+  Semana, Mês and Grade; the boards to Dia, Semana, Mês and Lista. Every step is
+  a state-free link. On a phone the period stands beside the title.
+- **Agenda board:** the resource grid page. Under the page head a
   filter toolbar (Unidade, Profissional, Sala ou equipamento, Tipo de
   atendimento, Situação) posts to the server and keeps no state in the URL,
   beside a "visões salvas" disclosure whose items are Open and Remove buttons.
-  The month view is a seven-column table in the scroll region: each day of the
-  month is a link to its day grid carrying a count badge; days outside the
-  month are sunken paper and today has a 2px Trust Teal border. Holds awaiting
+  The month view is a seven-column table that fits a 375px phone: each day of
+  the month is a link to its day grid with the number of visits in a badge; days
+  outside the month are sunken paper and today is the one filled day number. Holds
+  awaiting
   confirmation sit above the grid as a dashed Warning panel with Confirm and
   Release buttons, and one about to lapse adds a "Reserva expirando" warning
   badge. A remote change refetched by realtime raises a Stale state note with a
@@ -894,10 +899,8 @@ such as a grid slot.
   (charges, the patient list) turn each row into a block: the row header as the
   first line, each data cell prefixed by its column label from `data-label`, the
   action full width, with the same explicit roles. Other tables keep the scroll
-  region, except the agenda: its phone form is the day list (time first in Small
-  Label style, the patient in Label weight, "Médico:" from `data-label`, the
-  badge, then both actions on one full-width row), and the booking screen's
-  offered windows become one block per window (physician, then day · hours).
+  region, except the agenda list (above) and the booking screen's offered
+  windows, which become one block per window (physician, then day · hours).
 
 ### Panels
 - **Shape:** 0.5rem radius, 1px Rule border, white fill, 1.5rem padding, last

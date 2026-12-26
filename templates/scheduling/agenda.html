@@ -2,16 +2,40 @@
 {% load i18n clinic_locale static workspace %}
 {% block title %}{% trans "Clinic agenda · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Review the clinic-local day or week agenda without exposing patient identifiers in the address bar." %}{% endblock %}
-{% block extra_head %}<script src="{% static 'js/realtime.js' %}" defer></script>{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
+<link rel="stylesheet" href="{% static 'css/clinic-os-agenda.css' %}">
+<script src="{% static 'js/realtime.js' %}" defer></script>{% endblock %}
 {% block content %}
 <section class="agenda-shell" id="agenda-shell" aria-labelledby="agenda-title" data-realtime-topic="clinic:{{ clinic_id }}:agenda" data-realtime-enabled="{{ realtime_enabled|yesno:'true,false' }}" data-realtime-polling="{{ realtime_polling|yesno:'true,false' }}">
   {% csrf_token %}
-  <h1 id="agenda-title">{% trans "Clinic agenda" %}</h1>
-  <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
-  {% if can_manage %}<a class="button button--secondary" href="{% url 'scheduling:waitlist' clinic_id %}">Lista de espera</a>
-  <a class="button button--secondary" href="{% url 'scheduling:reminders' clinic_id %}">Lembretes de consulta</a>{% endif %}
-  <p class="lede" id="agenda-lede">{% blocktrans with timezone_key=timezone_key|zone_label %}Appointments use the clinic time zone ({{ timezone_key }}).{% endblocktrans %}</p>
-  {% if board_url %}<p class="agenda-board-entry"><a class="button button--secondary" href="{{ board_url }}">{% trans "Open the resource grid" %}</a></p>{% endif %}
+  <header class="page-head agenda-head">
+    <h1 id="agenda-title">{% trans "Clinic agenda" %}</h1>
+    <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
+    {% if agenda %}
+    <nav class="agenda-nav" aria-label="{% trans "Agenda navigation" %}">
+      <ul class="agenda-steps">
+        <li><a class="button button--quiet agenda-step" href="{{ previous_url }}">{% include "includes/components/icon.html" with name="chevron-left" only %}<span class="visually-hidden">{% if agenda.view == "day" %}{% trans "Previous day" %}{% else %}{% trans "Previous week" %}{% endif %}</span></a></li>
+        <li><a class="button button--quiet agenda-step" href="{{ next_url }}">{% include "includes/components/icon.html" with name="chevron-right" only %}<span class="visually-hidden">{% if agenda.view == "day" %}{% trans "Next day" %}{% else %}{% trans "Next week" %}{% endif %}</span></a></li>
+        <li><a class="button button--quiet" href="{{ today_url }}">{% trans "Today" %}</a></li>
+      </ul>
+    </nav>
+    <h2 class="page-head-context agenda-period" id="agenda-range-title">
+      <span class="agenda-period-text">{% if agenda.view == "day" %}<time datetime="{{ agenda.date|date:'Y-m-d' }}">{{ agenda.date|day_words }}</time>{% else %}{% blocktrans with start=week_start|date:"SHORT_DATE_FORMAT" end=week_end|date:"SHORT_DATE_FORMAT" start_iso=week_start|date:"Y-m-d" end_iso=week_end|date:"Y-m-d" %}Week of <time datetime="{{ start_iso }}">{{ start }}</time> to <time datetime="{{ end_iso }}">{{ end }}</time>{% endblocktrans %}{% endif %}</span>
+      {% if is_today %}<span class="badge badge--success">{% trans "today" %}</span>{% endif %}
+    </h2>
+    <div class="page-head-tools">
+      {% if can_manage %}<a class="button" href="{{ patient_list_url }}">{% trans "Book appointment" %}</a>{% endif %}
+      <nav aria-label="{% trans "Agenda view" %}">
+        <ul class="agenda-views segmented-options">
+          <li><a class="segmented-option" href="{{ day_view_url }}"{% if agenda.view == "day" %} aria-current="page"{% endif %}>{% trans "Day" %}</a></li>
+          <li><a class="segmented-option" href="{{ week_view_url }}"{% if agenda.view == "week" %} aria-current="page"{% endif %}>{% trans "Week" %}</a></li>
+          <li><a class="segmented-option" href="{{ month_url }}">{% trans "Month" %}</a></li>
+          <li><a class="segmented-option" href="{{ board_url }}">{% trans "Grid" %}</a></li>
+        </ul>
+      </nav>
+    </div>
+    {% endif %}
+  </header>
   {% for message in messages %}
     {% if "scheduling.appointment.booked" in message.tags %}
       <div class="feedback feedback--success" id="appointment-booked" role="status">
@@ -27,24 +51,13 @@
     <p><a href="{{ today_url }}">{% trans "Open today's agenda" %}</a></p>
   </div>
   {% endif %}
+  <div class="agenda-body">
+    {# Beside the count on a wide page and after the list on a phone, where the visits come first. Only one of the two is ever shown. #}
+    {% if can_manage %}<ul class="agenda-links{% if agenda %} agenda-links--wide{% endif %}">
+      <li><a class="button button--quiet" href="{% url 'scheduling:waitlist' clinic_id %}">Lista de espera</a></li>
+      <li><a class="button button--quiet" href="{% url 'scheduling:reminders' clinic_id %}">Lembretes de consulta</a></li>
+    </ul>{% endif %}
   {% if agenda %}
-  <div class="agenda-bar">
-    <h2 class="agenda-period" id="agenda-range-title">
-      <span class="agenda-period-text">{% if agenda.view == 'day' %}<time datetime="{{ agenda.date|date:'Y-m-d' }}">{{ agenda.date|date:"l"|capfirst }}, {{ agenda.date|date:"SHORT_DATE_FORMAT" }}</time>{% else %}{% blocktrans with start=week_start|date:"SHORT_DATE_FORMAT" end=week_end|date:"SHORT_DATE_FORMAT" start_iso=week_start|date:"Y-m-d" end_iso=week_end|date:"Y-m-d" %}Week of <time datetime="{{ start_iso }}">{{ start }}</time> to <time datetime="{{ end_iso }}">{{ end }}</time>{% endblocktrans %}{% endif %}</span>
-      {% if is_today %}<span class="badge badge--success">{% trans "today" %}</span>{% endif %}
-    </h2>
-    <nav class="agenda-nav" aria-label="{% trans "Agenda navigation" %}">
-      <ul class="agenda-steps">
-        <li><a class="button button--secondary" href="{{ previous_url }}">{% if agenda.view == 'day' %}{% trans "Previous day" %}{% else %}{% trans "Previous week" %}{% endif %}</a></li>
-        <li><a class="button button--quiet" href="{{ today_url }}">{% trans "Today" %}</a></li>
-        <li><a class="button button--secondary" href="{{ next_url }}">{% if agenda.view == 'day' %}{% trans "Next day" %}{% else %}{% trans "Next week" %}{% endif %}</a></li>
-      </ul>
-      <ul class="agenda-views" aria-label="{% trans "Agenda view" %}">
-        <li><a class="button button--quiet" href="{{ day_view_url }}"{% if agenda.view == 'day' %} aria-current="page"{% endif %}>{% trans "Day" %}</a></li>
-        <li><a class="button button--quiet" href="{{ week_view_url }}"{% if agenda.view == 'week' %} aria-current="page"{% endif %}>{% trans "Week" %}</a></li>
-      </ul>
-    </nav>
-  </div>
   <div id="agenda-results" class="agenda-results" hx-get="{{ request.path }}" hx-trigger="rt:agenda from:body, rt:poll from:body" hx-target="this" hx-select="#agenda-results" hx-swap="outerHTML" hx-sync="this:replace">
     <p class="page-head-status" data-refreshed-at>{% now "H:i" as time %}{% blocktrans %}Updated at {{ time }}{% endblocktrans %}</p>
     <p class="agenda-status" id="agenda-status" role="status">
@@ -52,48 +65,42 @@
       {% if agenda.page_count > 1 %}{% blocktrans with page=agenda.page pages=agenda.page_count %}Page {{ page }} of {{ pages }}.{% endblocktrans %}{% endif %}
     </p>
     {% if days %}
-    <div class="table-scroll" role="region" aria-labelledby="agenda-table-caption" tabindex="0">
-    <table class="table agenda-table{% if agenda.view == 'week' %} agenda-table--week{% endif %}" role="table" aria-labelledby="agenda-table-caption">
-      <caption id="agenda-table-caption">{% if agenda.view == 'day' %}{% trans "Appointments on this day" %}{% else %}{% trans "Appointments in this week" %}{% endif %}</caption>
+    <div class="table-scroll agenda-list-scroll" id="agenda-list" role="region" aria-labelledby="agenda-table-caption" tabindex="0">
+    <table class="table agenda-table agenda-table--columns" role="table" aria-labelledby="agenda-table-caption">
+      <caption class="visually-hidden" id="agenda-table-caption">{% if agenda.view == 'day' %}{% trans "Appointments on this day" %}{% else %}{% trans "Appointments in this week" %}{% endif %}</caption>
       <thead role="rowgroup">
         <tr role="row">
           <th scope="col" role="columnheader">{% trans "Time" %}</th>
           <th scope="col" role="columnheader">{% trans "Patient" %}</th>
           <th scope="col" role="columnheader">{% trans "Physician" %}</th>
           <th scope="col" role="columnheader">{% trans "Status" %}</th>
-          {% if can_transition %}<th scope="col" role="columnheader">{% trans "Actions" %}</th>{% endif %}
+          <th scope="col" role="columnheader"><span class="visually-hidden">{% trans "Actions" %}</span></th>
         </tr>
       </thead>
       {% for day in days %}
       <tbody class="agenda-day" role="rowgroup">
         {% if agenda.view == 'week' %}
         <tr class="agenda-day-row" role="row">
-          <th scope="rowgroup" role="rowheader" colspan="{% if can_transition %}5{% else %}4{% endif %}"><time datetime="{{ day.date|date:'Y-m-d' }}">{{ day.date|date:"l"|capfirst }}, {{ day.date|date:"SHORT_DATE_FORMAT" }}</time></th>
+          <th scope="rowgroup" role="rowheader" colspan="5"><time datetime="{{ day.date|date:'Y-m-d' }}">{{ day.date|day_words }}</time></th>
         </tr>
         {% endif %}
         {% for row in day.rows %}
-        <tr class="agenda-row{% if not row.is_active %} table-row--muted{% endif %}" role="row" data-appointment-status="{{ row.item.status }}">
+        <tr class="agenda-row{% if not row.is_active %} table-row--muted{% endif %}" role="row" data-appointment-status="{{ row.item.status }}"{% if forloop.first and forloop.parentloop.first %} data-work-start{% endif %}>
           <th scope="row" role="rowheader" class="agenda-time"><time datetime="{{ row.item.start_local }}">{{ row.start_time }}</time> – <time datetime="{{ row.item.end_local }}">{{ row.end_time }}</time></th>
-          <td role="cell" class="agenda-patient">{{ row.item.patient_display_name }}
-            {% if not can_transition %}{% for action, label in row.lifecycle_actions %}<form class="agenda-lifecycle" method="post" action="{% url 'scheduling:appointment-lifecycle' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ row.item.appointment_id }}"><input type="hidden" name="expected_revision" value="{{ row.item.revision }}"><input type="hidden" name="command_id" value="{{ row.command_id }}"><button class="button button--secondary" type="submit" name="action" value="{{ action }}">{{ label }}<span class="visually-hidden"> {% blocktrans with patient=row.item.patient_display_name start=row.start_time %}{{ patient }} at {{ start }}{% endblocktrans %}</span></button></form>{% endfor %}{% endif %}{% if row.item.practitioner_id == request.user.pk %}{% if row.can_open_encounter %}<form method="post" action="{% url 'ehr:encounter' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ row.item.appointment_id }}"><button class="button button--secondary" type="submit" name="action" value="open">Abrir atendimento</button></form>{% endif %}<form method="post" action="{% url 'intake:questionnaire-staff' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ row.item.appointment_id }}"><button class="button button--quiet" type="submit" name="action" value="appointment">Questionários<span class="visually-hidden"> de {{ row.item.patient_display_name }}</span></button></form>{% endif %}
-          </td>
-          <td role="cell" class="agenda-physician" data-label="{% trans "Physician" %}">{{ row.item.practitioner_display_identifier|person_label }}</td>
-          <td role="cell" class="agenda-state"><span class="badge{% if not row.is_active %} badge--muted{% endif %}">{{ row.item.status|appointment_label }}</span></td>
-          {% if can_transition %}
-          <td role="cell" class="agenda-actions">
-            {% if row.lifecycle_actions or row.is_scheduled and row.reschedule_url %}
-            <div class="agenda-action-group">
-              {% if row.is_scheduled and row.reschedule_url %}
-              <a class="button button--secondary" href="{{ row.reschedule_url }}">{% trans "Reschedule" %}<span class="visually-hidden"> {% blocktrans with patient=row.item.patient_display_name start=row.start_time %}{{ patient }} at {{ start }}{% endblocktrans %}</span></a>
-              <a class="button button--quiet" href="{{ row.cancel_url }}">{% trans "Cancel" %}<span class="visually-hidden"> {% blocktrans with patient=row.item.patient_display_name start=row.start_time %}{{ patient }} at {{ start }}{% endblocktrans %}</span></a>
-              {% endif %}
-              {% for action, label in row.lifecycle_actions %}<form class="agenda-lifecycle" method="post" action="{% url 'scheduling:appointment-lifecycle' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ row.item.appointment_id }}"><input type="hidden" name="expected_revision" value="{{ row.item.revision }}"><input type="hidden" name="command_id" value="{{ row.command_id }}"><button class="button button--secondary" type="submit" name="action" value="{{ action }}">{{ label }}<span class="visually-hidden"> {% blocktrans with patient=row.item.patient_display_name start=row.start_time %}{{ patient }} at {{ start }}{% endblocktrans %}</span></button></form>{% endfor %}
-            </div>
-            {% else %}
-            <span class="agenda-no-action">{% trans "No action available" %}</span>
+          <td role="cell" class="agenda-patient">{{ row.item.patient_display_name }}</td>
+          <td role="cell" class="agenda-physician">{{ row.item.practitioner_display_identifier|person_label }}</td>
+          <td role="cell" class="agenda-state">{% include "includes/components/visit_state.html" with status=row.item.status late=row.item.late only %}</td>
+          <td role="cell" class="agenda-actions">{% with pk=row.item.appointment_id own=row.item.practitioner_id %}
+            {% if row.is_scheduled and row.reschedule_url %}
+            <a class="button button--quiet" id="agenda-reschedule-{{ pk }}" href="{{ row.reschedule_url }}">{% trans "Reschedule" %}<span class="visually-hidden"> {% blocktrans with patient=row.item.patient_display_name start=row.start_time %}{{ patient }} at {{ start }}{% endblocktrans %}</span></a>
+            <a class="button button--quiet" id="agenda-cancel-{{ pk }}" href="{{ row.cancel_url }}">{% trans "Cancel" %}<span class="visually-hidden"> {% blocktrans with patient=row.item.patient_display_name start=row.start_time %}{{ patient }} at {{ start }}{% endblocktrans %}</span></a>
             {% endif %}
-          </td>
-          {% endif %}
+            {% if own == request.user.pk %}
+            <form method="post" action="{% url 'intake:questionnaire-staff' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ pk }}"><button class="button button--quiet" id="agenda-questionnaires-{{ pk }}" type="submit" name="action" value="appointment">Questionários<span class="visually-hidden"> de {{ row.item.patient_display_name }}</span></button></form>
+            {% if row.can_open_encounter %}<form method="post" action="{% url 'ehr:encounter' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ pk }}"><button class="button button--quiet" id="agenda-open-{{ pk }}" type="submit" name="action" value="open">Abrir atendimento<span class="visually-hidden"> de {{ row.item.patient_display_name }}</span></button></form>{% endif %}
+            {% endif %}
+            {% for action, label in row.lifecycle_actions %}<form class="agenda-lifecycle" method="post" action="{% url 'scheduling:appointment-lifecycle' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ pk }}"><input type="hidden" name="expected_revision" value="{{ row.item.revision }}"><input type="hidden" name="command_id" value="{{ row.command_id }}"><button class="button button--secondary" id="agenda-{{ action }}-{{ pk }}" type="submit" name="action" value="{{ action }}">{{ label }}<span class="visually-hidden"> {% blocktrans with patient=row.item.patient_display_name start=row.start_time %}{{ patient }} at {{ start }}{% endblocktrans %}</span></button></form>{% endfor %}
+          {% endwith %}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -101,24 +108,29 @@
     </table>
     </div>
     {% else %}
-    <div class="table-empty agenda-empty" id="agenda-empty">
+    <div class="table-empty agenda-empty" id="agenda-empty" data-work-start>
       {% if can_manage %}
         <p>{% if agenda.view == 'day' %}{% trans "No appointment on this day. To book one, find the patient in the registry and press “Book appointment”." %}{% else %}{% trans "No appointment in this week. To book one, find the patient in the registry and press “Book appointment”." %}{% endif %}</p>
         <div class="actions">
-          <a class="button button--secondary" href="{{ patient_list_url }}">{% trans "Find a patient to book" %}</a>
+          <a class="button button--secondary" id="agenda-empty-book" href="{{ patient_list_url }}">{% trans "Book appointment" %}</a>
         </div>
       {% else %}
-        <p>{% if agenda.view == 'day' %}{% trans "You have no appointment on this day." %}{% else %}{% trans "You have no appointment in this week." %}{% endif %}</p>
+        {% if agenda.view == 'day' %}{% trans "You have no appointment on this day." %}{% else %}{% trans "You have no appointment in this week." %}{% endif %}
       {% endif %}
     </div>
     {% endif %}
     {% if previous_page_url or next_page_url %}
     <nav class="agenda-pagination" aria-label="{% trans "Agenda result pages" %}">
-      {% if previous_page_url %}<a class="button button--secondary" href="{{ previous_page_url }}">{% trans "Previous page" %}</a>{% endif %}
-      {% if next_page_url %}<a class="button button--secondary" href="{{ next_page_url }}">{% trans "Next page" %}</a>{% endif %}
+      {% if previous_page_url %}<a class="button button--secondary" id="agenda-previous-page" href="{{ previous_page_url }}">{% trans "Previous page" %}</a>{% endif %}
+      {% if next_page_url %}<a class="button button--secondary" id="agenda-next-page" href="{{ next_page_url }}">{% trans "Next page" %}</a>{% endif %}
     </nav>
     {% endif %}
   </div>
+    {% if can_manage %}<ul class="agenda-links agenda-links--narrow">
+      <li><a class="button button--quiet" href="{% url 'scheduling:waitlist' clinic_id %}">Lista de espera</a></li>
+      <li><a class="button button--quiet" href="{% url 'scheduling:reminders' clinic_id %}">Lembretes de consulta</a></li>
+    </ul>{% endif %}
   {% endif %}
+  </div>
 </section>
 {% endblock %}

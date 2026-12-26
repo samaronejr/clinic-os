@@ -79,6 +79,7 @@ def _context(
         context["board_url"] = board_url(
             clinic_id, "day" if agenda.view == DAY_VIEW else "week", agenda.date
         )
+        context["month_url"] = board_url(clinic_id, "month", agenda.date)
     return context
 
 

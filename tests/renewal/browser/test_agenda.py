@@ -43,6 +43,11 @@ from django.utils.translation import gettext, ngettext
 from django_otp.oath import TOTP
 from playwright.sync_api import expect
 
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+)
 from renewal.browser._fixture_secrets import (
     fixture_dsn,
     lock_dsn,
@@ -125,6 +130,24 @@ FAILURE_DAYS = {1280: _tuesday(10), 768: _tuesday(11), 375: _tuesday(12)}
 NATIVE_DAY = _tuesday(20)
 REFLOW_DAY = _tuesday(30)
 LIFECYCLE_DAYS = {1280: _tuesday(40), 375: _tuesday(41)}
+DESK_DAY = _tuesday(50)
+REFRESH_DAY = _tuesday(51)
+WEEKDAYS = ("segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo")
+MONTHS = (
+    "janeiro",
+    "fevereiro",
+    "março",
+    "abril",
+    "maio",
+    "junho",
+    "julho",
+    "agosto",
+    "setembro",
+    "outubro",
+    "novembro",
+    "dezembro",
+)
+DESK_LINKS = ("Lista de espera", "Lembretes de consulta")
 PAGE_SIZE = 25
 ZOOM_WINDOW = 1280  # physical window width behind the 200% zoom scene
 ZOOM_FACTOR = 2
@@ -152,6 +175,33 @@ SETTLED_JS = (
     "!document.querySelector('.htmx-request, .htmx-settling, .htmx-added,"
     ' [aria-busy="true"]\')'
 )
+# How far the list scrolls sideways, and each control that leaves its row.
+FIT_JS = """() => {
+  const list = document.querySelector('#agenda-list');
+  const outside = [...list.querySelectorAll('.agenda-row')].flatMap((row) => {
+    const edge = row.getBoundingClientRect();
+    return [...row.querySelectorAll('a, button, .visit-state')].filter((item) => {
+      const box = item.getBoundingClientRect();
+      return box.left < edge.left - 0.5 || box.right > edge.right + 0.5;
+    }).map((item) => item.textContent.trim());
+  });
+  return {hidden: Math.max(0, list.scrollWidth - list.clientWidth - 1), outside};
+}"""
+# The left edge of every part of the rows, and how high the rows are.
+COLUMNS_JS = """() => {
+  const rows = [...document.querySelectorAll('.agenda-row')];
+  const left = (name) => [...new Set(rows.map((row) =>
+    Math.round(row.querySelector(name).getBoundingClientRect().left)))];
+  return {
+    time: left('.agenda-time'), patient: left('.agenda-patient'),
+    physician: left('.agenda-physician'), state: left('.agenda-state'),
+    heights: rows.map((row) => Math.round(row.getBoundingClientRect().height)),
+    inSight: rows.filter((row) => {
+      const box = row.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight;
+    }).length,
+  };
+}"""
 BUSY_JS = """
 async ([form, button, progress]) => {
   const f = document.querySelector(form);
@@ -592,10 +642,11 @@ def _cookie(page: Page, name: str) -> str:
 
 
 def _day_label(day: str) -> str:
+    """A day in words; every scene is years ahead, so its year is part of them."""
     civil = date.fromisoformat(day)
-    weekday = str(date_format(civil, "l"))
     return (
-        f"{weekday[:1].upper()}{weekday[1:]}, {date_format(civil, 'SHORT_DATE_FORMAT')}"
+        f"{WEEKDAYS[civil.weekday()]}, {civil.day} de {MONTHS[civil.month - 1]}"
+        f" de {civil.year}"
     )
 
 
@@ -721,11 +772,10 @@ def _select_clinic_and_open_today(
     expect(page.locator(".nav-clinic")).to_contain_text(CLINIC_A)
     expect(page.locator("h1")).to_have_text(gettext("Clinic agenda"))
     expect(page.locator(".eyebrow")).to_have_count(0)
-    expect(page.locator(".lede")).to_have_text(
-        gettext("Appointments use the clinic time zone (%(timezone_key)s).")
-        % {"timezone_key": gettext("Brasília time")}
-    )
+    # The day comes first: no introduction, and no word about the clinic's clock.
+    expect(page.locator("main .lede")).to_have_count(0)
     expect(page.locator("main")).not_to_contain_text(CLINIC_ZONE)
+    expect(page.locator("main")).not_to_contain_text(gettext("Brasília time"))
     expect(page.locator(".agenda-period .badge")).to_have_text(gettext("today"))
     expect(page.locator(".agenda-views a[aria-current=page]")).to_have_text(
         gettext("Day")
@@ -750,7 +800,7 @@ def _open_empty_day(
             "registry and press “Book appointment”."
         )
     )
-    expect(empty.locator("a.button")).to_have_text(gettext("Find a patient to book"))
+    expect(empty.locator("a, button")).to_have_text([gettext("Book appointment")])
     expect(page.locator(".agenda-table")).to_have_count(0)
     assert _no_overflow(page)
     _capture(page, root, f"empty-{_width(page)}")
@@ -919,8 +969,12 @@ def _keyboard_reaches_the_row_action(
 ) -> None:
     """Tab from the view switch into the ledger and onto its first row action."""
     page.locator(".agenda-views a").last.focus()
+    # The desk's links stand above the list where there is room beside the count.
+    for link in DESK_LINKS if _width(page) >= 768 else ():
+        page.keyboard.press("Tab")
+        assert page.evaluate("document.activeElement.textContent") == link
     page.keyboard.press("Tab")
-    assert _focused(page) == "table-scroll"
+    assert _focused(page) == "agenda-list"
     page.keyboard.press("Tab")
     label = str(page.evaluate("document.activeElement.textContent")).strip()
     assert label.startswith(gettext("Reschedule"))
@@ -1041,7 +1095,8 @@ def _cancel(
     expect(summary.locator(".badge")).to_have_text(gettext("Cancelled"))
     expect(summary).to_contain_text(gettext("Patient request"))
     expect(page.locator("form")).to_have_count(0)
-    expect(page.locator("button")).to_have_count(0)
+    # The one button left is the shell's own menu on a phone.
+    expect(page.locator("button")).to_have_class(["nav-more-button"])
     expect(page.locator("#transition-status")).to_have_attribute("role", "status")
     assert _no_overflow(page)
     _capture(page, root, f"cancelled-{width}")
@@ -1056,10 +1111,10 @@ def _cancel(
     row = _row_of(page, name)
     expect(row).to_have_class(re.compile("table-row--muted"))
     expect(row.locator(".badge")).to_have_text(gettext("Cancelled"))
-    expect(row.locator(".agenda-actions a")).to_have_count(0)
-    expect(row.locator(".agenda-no-action")).to_have_text(
-        gettext("No action available")
-    )
+    # Nothing can be done with it, so its last cell says nothing.
+    expect(row.locator(".agenda-actions")).to_have_text("")
+    expect(row.locator(".agenda-actions").locator("a, button")).to_have_count(0)
+    expect(page.locator("main")).not_to_contain_text(gettext("No action available"))
     background = row.evaluate("el => getComputedStyle(el).backgroundColor")
     assert background == SUNKEN
     expect(page.locator(STATUS)).to_have_text(_day_status(3))
@@ -1097,6 +1152,13 @@ def _paginated(
     assert len(_rows(page)) == PAGE_SIZE
     assert _no_overflow(page)
     _capture(page, root, f"paginated-{width}", full_page=False)
+    if width == 768:
+        # At the first wide layout, the page number used to sit under Waitlist.
+        for check_width in (671, 672, 700, width):
+            page.set_viewport_size({"width": check_width, "height": 900})
+            assert_seen(page.locator(STATUS))
+            if check_width >= 672:
+                assert_seen(page.locator(".agenda-links--wide a"))
     click_to_navigate(
         page.locator(".agenda-pagination a").filter(has_text=gettext("Next page")),
         hittable=True,
@@ -1755,9 +1817,19 @@ def _reflow(page: Page, root: Path) -> dict[str, object]:
         assert heights[width] >= MIN_TARGET_PX, (width, heights[width])
         assert len(_rows(page)) == 3
         _capture(page, root, f"list-{width}", full_page=False)
-    assert displays[1280] == displays[768] == "table-row"
-    assert displays[640] == displays[375] == displays[320] == "block"
+    assert displays[1280] == displays[768] == displays[640] == "grid"
+    assert displays[375] == displays[320] == "flex"
     _capture(page, root, "long-320")
+    # Long names give way, never the actions: the list fits every width, and also
+    # a wide window at a CSS zoom of 2, where it has a third of the room.
+    assert_reflows(page)
+    for width, zoom in ((1440, "1"), (1280, "1"), (768, "1"), (320, "1"), (1280, "2")):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.evaluate("zoom => { document.documentElement.style.zoom = zoom; }", zoom)
+        room = page.evaluate(FIT_JS)
+        assert room["hidden"] == 0, (width, zoom, room)
+        assert room["outside"] == [], (width, zoom, room)
+    page.evaluate("() => { document.documentElement.style.zoom = ''; }")
     report: dict[str, object] = {
         str(width): {"row_display": displays[width], "action_height": heights[width]}
         for width in WIDTHS
@@ -1769,7 +1841,7 @@ def _reflow(page: Page, root: Path) -> dict[str, object]:
 def _forced_colors(page: Page, root: Path) -> dict[str, object]:
     assert page.evaluate("matchMedia('(forced-colors: active)').matches")
     row_rule = page.evaluate(
-        f"getComputedStyle(document.querySelector('{ROWS} th')).borderBottomStyle"
+        f"getComputedStyle(document.querySelector('{ROWS}')).borderBottomStyle"
     )
     assert row_rule == "solid"
     current = page.evaluate(
@@ -1803,7 +1875,7 @@ def _zoom_200(page: Page, root: Path) -> dict[str, object]:
     row_display = str(
         page.evaluate(f"getComputedStyle(document.querySelector('{ROWS}')).display")
     )
-    assert row_display == "block"
+    assert row_display == "grid"
     height = float(
         page.evaluate(
             f"document.querySelector('{ROWS} .agenda-actions a')"
@@ -1887,6 +1959,175 @@ def test_reflow_forced_colors_reduced_motion_and_zoom_keep_the_agenda_usable(
     destination.parent.mkdir(mode=0o700, exist_ok=True)
     destination.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     destination.chmod(0o600)
+
+
+def _without_live_updates(page: Page) -> None:
+    """Refuse the live connection, so the page only refreshes when the test says so."""
+    page.route("**/rt/stream*", lambda route: route.abort())
+
+
+def _ordinary_day(staff: dict[str, str], day: str, visits: int) -> None:
+    """Fill one day with ordinary names, a visit every half hour from 07:00."""
+    names = ("Ana Beatriz Carvalho", "Otávio Reis", "Maria das Graças Oliveira")
+    _promise(staff, staff["physician_a_id"], (day, "07:00", "21:00"))
+    _seed_rows(
+        staff,
+        [
+            (
+                names[index % len(names)],
+                staff["physician_a_id"],
+                day,
+                f"{7 + index // 2:02d}:{index % 2 * 30:02d}",
+                f"{7 + index // 2:02d}:{index % 2 * 30 + 25:02d}",
+            )
+            for index in range(visits)
+        ],
+    )
+
+
+def test_the_day_is_in_sight_first_and_one_row_holds_one_visit(
+    agenda_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    agenda_staff: dict[str, str],
+) -> None:
+    """A desk sees ten visits at once, a phone the first; both without scrolling."""
+    staff = agenda_staff
+    root = renewal_artifact_root
+    _ordinary_day(staff, DESK_DAY, 14)
+    context = new_context(
+        agenda_browser,
+        locale="pt-BR",
+        timezone_id=BROWSER_ZONE,
+        viewport={"width": 1440, "height": 900},
+    )
+    page = context.new_page()
+    page.set_default_timeout(20_000)
+    _without_live_updates(page)
+    try:
+        _sign_in_receptionist(page, renewal_base_url, staff)
+        goto_settled(page, f"{renewal_base_url}{_agenda_path(staff, 'day', DESK_DAY)}")
+        # With the live status in sight the head is at its tallest.
+        expect(page.locator("[data-realtime-unavailable]")).to_be_visible()
+        assert_work_starts(page)
+        assert_reflows(page)
+        columns = page.evaluate(COLUMNS_JS)
+        assert columns["inSight"] >= 10, columns
+        assert set(columns["heights"]) == {56}, columns
+        for name in ("time", "patient", "physician", "state"):
+            assert len(columns[name]) == 1, columns
+        assert_seen(page.locator(".agenda-table thead th").first)
+        # One decision is filled: booking. The others are quiet or outlined.
+        filled = page.locator("main :is(a.button, button)").evaluate_all(
+            "(items, colour) => items.filter((item) => item.checkVisibility()"
+            " && getComputedStyle(item).backgroundColor === colour)"
+            ".map((item) => item.textContent.trim())",
+            PRIMARY,
+        )
+        assert filled == [gettext("Book appointment")]
+        assert_seen(page.locator(".agenda-links--wide a"))
+        _capture(page, root, "desk-1440", full_page=False)
+        page.set_viewport_size({"width": 375, "height": 812})
+        assert_seen(page.locator(".agenda-row").first.locator(".agenda-patient"))
+        assert_seen(
+            page.locator(
+                ".agenda-head :is(a.button:not(.agenda-step), .segmented-option)"
+            )
+        )
+        # The arrows show no words, so they carry a name and a full target.
+        for name in (gettext("Previous day"), gettext("Next day")):
+            step = page.get_by_role("link", name=name, exact=True)
+            box = step.bounding_box()
+            assert box is not None
+            assert min(box["width"], box["height"]) >= MIN_TARGET_PX, (name, box)
+            assert_seen(step.locator("svg"))
+        # On a phone the desk's links follow the visits, once on the page.
+        expect(page.locator(".agenda-links--wide")).to_be_hidden()
+        links = page.locator(".agenda-links--narrow a")
+        expect(links).to_have_text(list(DESK_LINKS))
+        links.last.scroll_into_view_if_needed()
+        assert_seen(links)
+        _capture(page, root, "desk-links-375", full_page=False)
+    finally:
+        context.close()
+
+
+def test_a_refresh_keeps_the_focus_the_place_and_an_unfinished_filter(
+    agenda_browser: Browser,
+    renewal_base_url: str,
+    agenda_staff: dict[str, str],
+) -> None:
+    """The page replaces its list on its own; nobody who is using it may notice."""
+    staff = agenda_staff
+    _ordinary_day(staff, REFRESH_DAY, 20)
+    clinic = f"/scheduling/clinics/{staff['clinic_a']}/agenda"
+    context = new_context(
+        agenda_browser, locale="pt-BR", viewport={"width": 1280, "height": 900}
+    )
+    page = context.new_page()
+    page.set_default_timeout(20_000)
+    _without_live_updates(page)
+    try:
+        _sign_in_receptionist(page, renewal_base_url, staff)
+        for path, region, controls, position in (
+            (
+                _agenda_path(staff, "day", REFRESH_DAY),
+                "#agenda-results",
+                '[id^="agenda-cancel-"]',
+                14,
+            ),
+            (
+                f"{clinic}/board/list/{REFRESH_DAY}/",
+                "#agenda-grid-results",
+                '[id^="agenda-arrive-"]',
+                14,
+            ),
+            (
+                _agenda_path(staff, "day", _tuesday(52)),
+                "#agenda-results",
+                "#agenda-empty a",
+                0,
+            ),
+            (
+                f"{clinic}/board/month/{REFRESH_DAY}/",
+                "#agenda-grid-results",
+                ".agenda-month-scroll",
+                0,
+            ),
+            (
+                f"{clinic}/board/month/{REFRESH_DAY}/",
+                "#agenda-grid-results",
+                f"#agenda-day-{REFRESH_DAY}",
+                0,
+            ),
+        ):
+            goto_settled(page, f"{renewal_base_url}{path}")
+            typed = page.locator("#agenda-filter-status")
+            if typed.count():
+                typed.select_option("cancelled")
+            target = page.locator(controls).nth(position)
+            target.scroll_into_view_if_needed()
+            target.focus()
+            before = page.evaluate("[document.activeElement.id, scrollY]")
+            assert before[0], path
+            old = page.locator(region).element_handle()
+            assert old is not None
+            with page.expect_response(
+                lambda response: response.request.headers.get("hx-request") == "true"
+            ) as refreshed:
+                # What realtime.js sends when a poll is due or a change arrives.
+                page.evaluate(
+                    "() => { document.body.dispatchEvent(new CustomEvent('rt:poll')); }"
+                )
+            assert refreshed.value.status == OK, path
+            old.wait_for_element_state("hidden")
+            wait_for_js(page, SETTLED_JS)
+            assert not old.evaluate("node => node.isConnected"), path
+            assert page.evaluate("[document.activeElement.id, scrollY]") == before, path
+            if typed.count():
+                expect(typed).to_have_value("cancelled")
+    finally:
+        context.close()
 
 
 @pytest.fixture(params=(1280, 375), ids=("1280px", "375px"))

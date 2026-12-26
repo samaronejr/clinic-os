@@ -130,9 +130,11 @@ def test_populated_agenda_exposes_an_accessible_table(
     assert response.status_code == 200
     _assert_shared_contract(document)
     caption = gettext("Appointments on this day")
-    assert f'<caption id="agenda-table-caption">{caption}</caption>'.encode() in (
-        response.content
-    )
+    # The page title names the table for the eye; the caption still names it aloud.
+    assert (
+        f'<caption class="visually-hidden" id="agenda-table-caption">{caption}'
+        "</caption>"
+    ).encode() in response.content
     assert document.attributes_for("agenda-status")["role"] == "status"
     assert {attributes.get("scope") for attributes in document.tagged("th")} == {
         "col",
