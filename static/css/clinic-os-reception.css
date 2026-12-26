@@ -1,4 +1,7 @@
+/* The board widens with its own width, not the window's: beside the rail, a
+   window zoomed with CSS still counts as wide. */
 .reception {
+  container-type: inline-size;
   display: grid;
   gap: var(--density-stack);
   min-width: 0;
@@ -159,7 +162,7 @@
   text-underline-offset: 0.3em;
 }
 
-@media (min-width: 64rem) {
+@container (min-width: 56rem) {
   .reception-layout {
     grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
   }

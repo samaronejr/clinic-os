@@ -23,12 +23,19 @@ from apps.core.patient_context import (
     unregister_context_switch_guard,
 )
 from apps.core.workspace import ACTIVE_CLINIC_SESSION_KEY
+from apps.identity.clinic_configuration import (
+    ConfigurationContent,
+    publish_configuration,
+)
 from apps.identity.models import RoleGrant, User, UserClinicRole
 from apps.identity.permissions import BUNDLES_V1, BUNDLES_V2
 from apps.tenancy.db import tenant_context
 from django.conf import settings
 from django.contrib.auth import SESSION_KEY
+from django.db import connection
+from django.template.loader import render_to_string
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext, ngettext
@@ -69,6 +76,14 @@ OTHER: Final = "Sintetico Navegacao Souza"
 NAV_LINK: Final = re.compile(
     r'<a class="nav-link" href="([^"]+)" data-module="([a-z]+)"'
 )
+# One item: its group mark, its key and everything inside its link.
+NAV_ITEM: Final = re.compile(
+    r'<li( class="nav-group")?><a class="nav-link" href="[^"]+" '
+    r'data-module="([a-z]+)"[^>]*>(.*?)</a>',
+    re.DOTALL,
+)
+# Running the clinic: a second group, after the destinations about its patients.
+MANAGEMENT: Final = ("finance", "operations", "automations", "reports", "settings")
 PRIVILEGED: Final = frozenset(
     {"physician", "clinic_admin", "owner", "clinic_manager", "org_admin"}
 )
@@ -141,6 +156,11 @@ EXPECTED: Final = {
     "org_admin": ["patients", "finance", "automations", "reports", "settings"],
 }
 CLINIC_A_NAME: Final = "Todo 8 Clinic A"
+# The clinic's published identity, and the roles its read policy lets see it.
+BRAND_NAME: Final = "Marca Sintética Impressa"
+BRAND_READERS: Final = frozenset(
+    {"owner", "clinic_admin", "receptionist", "physician", "org_admin"}
+)
 # Where /workspace/ sends a fresh session (no remembered clinic, no module URL):
 # the first delivered place the role's grants open in its clinic.
 LANDING: Final = {
@@ -308,6 +328,55 @@ def test_each_role_sees_its_exact_destination_set(
     # Every role with an open place gets the commands for it.
     assert 'data-command-open="command-palette"' in html
     assert 'id="command-palette"' in html
+
+
+@pytest.mark.parametrize("role", list(EXPECTED))
+def test_each_destination_has_its_icon_and_management_starts_one_group(
+    rbac_graph: RbacGraph, role: str
+) -> None:
+    client, _user = _client_for(rbac_graph, role)
+    items = NAV_ITEM.findall(_get(client, "/auth/protected/").content.decode())
+
+    assert [module for _group, module, _inner in items] == EXPECTED[role]
+    for _group, module, inner in items:
+        glyph = render_to_string("includes/components/icon.html", {"name": module})
+        assert re.search(r"<(path|rect|circle)\b", glyph), module
+        # After the words, so the link still starts with its name.
+        assert inner.strip().endswith(glyph.strip()), module
+    management = [module for module in EXPECTED[role] if module in MANAGEMENT]
+    assert [module for group, module, _inner in items if group] == management[:1]
+
+
+@pytest.mark.parametrize("role", list(EXPECTED))
+def test_every_role_prints_the_clinic_name_from_one_branding_read(
+    rbac_graph: RbacGraph, role: str
+) -> None:
+    publisher = create_role_actor(rbac_graph, UserClinicRole.Role.CLINIC_ADMIN)
+    with runtime_role(), tenant_context(publisher.pk, rbac_graph.organization_a):
+        publish_configuration(
+            clinic_id=rbac_graph.clinic_a,
+            expected_version=0,
+            logo=None,
+            remove_logo=False,
+            content=ConfigurationContent(display_name=BRAND_NAME),
+        )
+    client, _user = _client_for(rbac_graph, role)
+
+    with CaptureQueriesContext(connection) as queries:
+        html = _get(client, "/auth/protected/").content.decode()
+
+    assert sum("identity_clinicconfiguration" in query["sql"] for query in queries) == 1
+    letterhead = html.split('<div class="shell-content">', 1)[1].split("<main", 1)[0]
+    if role in BRAND_READERS:
+        assert "data-clinic-brand" in letterhead
+        assert f"<strong>{BRAND_NAME}</strong>" in letterhead
+    else:
+        # The policy returns nothing to this role: the registered name prints.
+        assert "data-clinic-brand" not in html
+        assert (
+            f'<p class="clinic-brand"><strong>{CLINIC_A_NAME}</strong></p>'
+            in letterhead
+        )
 
 
 @pytest.mark.parametrize("role", ["scheduler", "clinic_manager", "receptionist"])

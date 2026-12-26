@@ -1,13 +1,15 @@
-/* Closed branding tokens affect only this decorative clinic banner. It is
-   raised paper in light and raised navy in dark, and its text is always ink
-   (DESIGN.md Navy Ink Rule); the token only colors the 3px rule: ink for
-   navy, Trust Teal for teal, both decided for both themes. */
+/* The letterhead: which clinic a printed page comes from. On screen the
+   navigation names the clinic, so only paper shows it. Its text is always ink
+   (DESIGN.md Navy Ink Rule); the closed branding token only colors the 3px
+   rule: ink for navy, Trust Teal for teal. */
 .clinic-brand {
-  display: flex;
+  max-width: none;
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+  display: none;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-5);
   overflow-wrap: anywhere;
   background: var(--color-surface-raised);
   color: var(--color-ink);
@@ -20,8 +22,8 @@
   object-fit: contain;
 }
 .clinic-brand p { margin: 0; }
-@media (forced-colors: active) {
-  .clinic-brand { color: CanvasText; background: Canvas; }
+@media print {
+  .clinic-brand { display: flex; }
 }
 
 /* One questionnaire row: a bounded group under a rule, never a nested panel

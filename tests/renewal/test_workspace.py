@@ -139,6 +139,36 @@ def test_receptionist_sees_manager_modules_for_the_url_clinic(
     )
 
 
+def test_the_rail_holds_only_the_navigation_and_the_page_sits_beside_it(
+    rbac_graph: RbacGraph,
+) -> None:
+    client, _receptionist = receptionist_client(rbac_graph)
+
+    with runtime_role():
+        response = client.get(f"/scheduling/clinics/{rbac_graph.clinic_a}/agenda/")
+
+    html = response.content.decode()
+    assert '<body class="has-rail">' in html
+    assert re.search(r"<html [^>]*data-theme=", html)
+    # The section row, the page and the footer share one box after the header:
+    # the pinned patient bar can only stick inside the box that holds it.
+    marks = (
+        '<header class="site-header">',
+        'class="nav-account"',
+        "</header>",
+        '<div class="shell-content">',
+        'class="clinic-brand"',
+        'class="shell-subnav"',
+        '<main id="main-content"',
+        '<footer class="site-footer">',
+    )
+    assert [html.count(mark) for mark in marks] == [1] * len(marks)
+    assert sorted(marks, key=html.index) == list(marks)
+    footer = html.split('<footer class="site-footer">', 1)[1]
+    assert "Clinic Ops" in footer
+    assert footer.count("<a ") == 1
+
+
 def test_physician_never_sees_the_registry_and_the_route_still_denies(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -335,6 +365,9 @@ def test_authentication_screens_keep_a_brand_only_header(
     assert b'class="nav-list"' not in anonymous.content
     assert b'class="nav-brand"' in anonymous.content
     assert b"Clinic Ops" in anonymous.content
+    # The rail and the theme come with the workspace, on the same pages.
+    assert b"has-rail" not in anonymous.content
+    assert b"data-theme" not in anonymous.content
 
     client, _receptionist = receptionist_client(rbac_graph)
     with runtime_role():
@@ -342,6 +375,8 @@ def test_authentication_screens_keep_a_brand_only_header(
     assert logout.status_code == OK
     assert b'class="nav-list"' not in logout.content
     assert b"data-service-worker" not in logout.content
+    assert b"has-rail" not in logout.content
+    assert b"data-theme" not in logout.content
 
     # A session refused at the tenant boundary gets the same brand-only shell.
     session = client.session

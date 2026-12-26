@@ -403,7 +403,14 @@
   }
 }
 
+/* The patient's page has no rail beside it, so it widens sooner. */
 @media (min-width: 64rem) {
+  .billing-shell--patient .billing-facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 80rem) {
   .billing-facts {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

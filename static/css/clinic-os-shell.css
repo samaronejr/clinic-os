@@ -1,7 +1,23 @@
-/* Shell navigation. Keep its position after clinic-os.css in base.html. */
+/* Shell frame: the navigation, a left rail from 64rem and a wrapped band below
+   it, the box beside it, and what paper leaves out. Keep its position after
+   clinic-os.css in base.html. */
 .site-header {
   margin: 0;
   padding: 0;
+}
+
+/* The first tab stop, above everything a page pins. */
+.skip-link {
+  z-index: 11;
+}
+
+/* Everything beside the rail or under the band. The pinned patient bar can
+   only stick inside this box, so it runs to the end of the page. */
+.shell-content {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 
 .nav {
@@ -70,6 +86,7 @@
 
 .nav-switch {
   position: relative;
+  cursor: pointer;
 }
 
 .nav-switch-summary {
@@ -80,7 +97,6 @@
   flex-direction: column;
   justify-content: center;
   border-radius: var(--radius-1);
-  cursor: pointer;
   list-style: none;
 }
 
@@ -217,6 +233,12 @@
   white-space: nowrap;
 }
 
+/* Icons and the clinic's own logo need the room of the rail. */
+.nav-link .icon,
+.nav-clinic-logo {
+  display: none;
+}
+
 .nav-badge--error {
   background: var(--color-error-tint);
   color: var(--color-error);
@@ -253,12 +275,244 @@
     border: var(--line-1) solid var(--color-surface-dark-hover);
     border-radius: var(--radius-1);
     background: var(--color-surface-dark);
+    box-shadow: var(--shadow-overlay);
+  }
+
+  /* An open list floats over what follows it, so it clears away while the
+     keyboard is elsewhere and returns with it. A click that focuses nothing,
+     as in Safari, still opens it. While it is away, a click on the clinic only
+     drops the focus, which brings the list back instead of closing it unseen. */
+  .has-rail:has(:focus-visible) .nav-switch[open]:not(:focus-within) > * {
+    pointer-events: none;
+  }
+
+  .has-rail:has(:focus-visible) .nav-switch:not(:focus-within) .nav-switch-list {
+    opacity: 0;
   }
 }
 
 @media (min-width: 80rem) {
   .nav {
     padding-inline: var(--space-7);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Left rail                                                           */
+/* ------------------------------------------------------------------ */
+
+@media screen and (min-width: 64rem) {
+  .has-rail {
+    --shell-rail: 14.5rem;
+    display: grid;
+    grid-template-columns: var(--shell-rail) minmax(0, 1fr);
+  }
+
+  .has-rail > .site-header {
+    background: var(--color-surface-dark);
+  }
+
+  /* Pinned by its edges, which hold at any CSS zoom; a height in viewport
+     units doubles with it. A window too short for the rail scrolls it inside
+     itself, so Sair stays in reach and nothing covers the page. A page wider
+     than the window slides under it, the patient bar included. */
+  .has-rail > .site-header > .nav {
+    position: fixed;
+    z-index: 3;
+    inset-block: 0;
+    inset-inline-start: 0;
+    width: var(--shell-rail);
+    padding: var(--space-4) var(--space-3);
+    flex-flow: column nowrap;
+    align-items: stretch;
+    gap: var(--space-2);
+    overflow-y: auto;
+    scroll-padding-block: var(--space-4);
+    scrollbar-color: var(--color-ink-on-dark-muted) var(--color-surface-dark);
+    scrollbar-width: thin;
+  }
+
+  /* The skip link opens over the logo and wraps on the navy, so its ring is
+     the cyan one. */
+  .has-rail > .skip-link {
+    --color-focus: var(--color-focus-on-dark);
+    left: var(--space-3);
+    max-width: calc(var(--shell-rail) - 2 * var(--space-3));
+    padding-inline: var(--space-2);
+  }
+
+  /* The logo, the clinic, the search and every item share one left edge. */
+  .has-rail .nav-brand,
+  .has-rail p.nav-context,
+  .has-rail .nav-switch-summary {
+    margin-inline: 0;
+    padding-inline: var(--space-3);
+  }
+
+  .has-rail .nav-brand,
+  .has-rail .nav-context,
+  .has-rail .nav-command {
+    flex: none;
+  }
+
+  /* The clinic's logo stands before its label and name. Without one, the
+     first column is empty and takes no room. */
+  .has-rail p.nav-context,
+  .has-rail .nav-switch-summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: center;
+  }
+
+  .has-rail .nav-context-label,
+  .has-rail .nav-clinic {
+    grid-column: 2;
+  }
+
+  .has-rail .nav-switch-hint {
+    margin-inline-start: 0;
+  }
+
+  /* A logo is drawn for paper, so it keeps a white ground on the navy. */
+  .has-rail .nav-clinic-logo {
+    width: var(--space-7);
+    height: var(--space-7);
+    margin-inline-end: var(--space-2);
+    padding: var(--line-2);
+    display: block;
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    align-self: center;
+    border-radius: var(--radius-1);
+    background: var(--paper-raised);
+    object-fit: contain;
+  }
+
+  /* A shadow does not show on navy, so the open switcher and its floating list
+     share the lighter navy and read as one surface over the items. */
+  .has-rail .nav-switch[open] .nav-switch-summary,
+  .has-rail .nav-switch-list {
+    background: var(--color-surface-dark-hover);
+  }
+
+  .has-rail .nav-switch-list {
+    inset-inline: 0;
+    padding: var(--space-1);
+  }
+
+  .has-rail .nav-switch-list .nav-link:hover {
+    background: var(--color-surface-dark);
+  }
+
+  .has-rail .nav-command-key {
+    margin-inline-start: auto;
+  }
+
+  .has-rail .nav-list {
+    flex: 1 0 auto;
+    flex-flow: column nowrap;
+    align-items: stretch;
+    gap: var(--line-2);
+  }
+
+  .has-rail .nav-list .nav-link {
+    width: 100%;
+    flex-wrap: wrap;
+    box-shadow: none;
+  }
+
+  .has-rail .nav-link .icon {
+    display: block;
+    flex: none;
+    order: -1;
+  }
+
+  .has-rail .nav-badge {
+    margin-inline-start: auto;
+  }
+
+  /* The current place is a filled row with a cyan icon. */
+  .has-rail .nav-link[aria-current="page"] {
+    background: var(--color-surface-dark-hover);
+  }
+
+  .has-rail .nav-link[aria-current="page"] .icon {
+    color: var(--color-marker);
+  }
+
+  .has-rail .nav-link[aria-current="page"] .nav-badge {
+    background: var(--color-surface-dark);
+  }
+
+  /* Running the clinic follows caring for its patients, under a rule. */
+  .has-rail .nav-group:not(:first-child) {
+    margin-block-start: var(--space-2);
+    padding-block-start: var(--space-2);
+    border-block-start: var(--line-1) solid var(--color-surface-dark-hover);
+  }
+
+  .has-rail .nav-account {
+    margin-block-start: auto;
+    margin-inline-start: 0;
+    padding-block-start: var(--space-3);
+    padding-inline-start: var(--space-3);
+    flex-wrap: nowrap;
+  }
+
+  .has-rail .nav-user {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .has-rail .nav-account .nav-link {
+    width: auto;
+    flex: none;
+  }
+
+  /* The first tab's word stands on the page's left edge. On the right the row
+     uses most of the gutter, so long sections wrap later. */
+  .has-rail .shell-subnav .tabs {
+    padding-inline-end: var(--space-4);
+  }
+
+  .has-rail .shell-subnav .tabs-list {
+    margin-inline-start: calc(-1 * var(--space-4));
+  }
+
+  /* The pinned bar's shadow falls on the page below it, not on the rail. */
+  .has-rail .patient-banner {
+    clip-path: inset(0 0 calc(-1 * var(--space-6)));
+  }
+
+  /* The recording indicator keeps to the page, clear of the rail, and the
+     room it needs goes under the page only. */
+  .has-rail .scribe-persistent {
+    inset-inline-start: calc(var(--shell-rail) + var(--space-4));
+  }
+
+  .has-rail[data-scribe-live] {
+    padding-block-end: 0;
+  }
+
+  .has-rail[data-scribe-live] .shell-content {
+    padding-block-end: calc(var(--space-8) * 2);
+  }
+}
+
+/* Beside the rail and on paper, the title, the section row, the patient's name
+   and every column of the page start on one left edge. */
+@media print, screen and (min-width: 64rem) {
+  .has-rail main,
+  .has-rail .shell-subnav .tabs,
+  .has-rail .patient-banner-inner {
+    width: 100%;
+    max-width: 90rem;
+    margin-inline: 0;
+  }
+
+  /* A dialog keeps the automatic margins that center it. */
+  .has-rail main > :not(dialog) {
+    margin-inline: 0;
   }
 }
 
@@ -282,12 +536,15 @@
     clip-path: none;
   }
 
-  .nav,
-  .nav-switch-list {
+  .nav {
     border-bottom: var(--line-1) solid CanvasText;
   }
 
-  /* Forced colors repaint the navy band as Canvas. The band's dark-surface
+  .nav-switch-list {
+    border: var(--line-1) solid CanvasText;
+  }
+
+  /* Forced colors repaint the navy surface as Canvas. Its dark-surface
      inks would otherwise still resolve through -webkit-text-fill-color, so its
      text takes system colors outright: CanvasText, and LinkText for links,
      always over Canvas so engines that match the query without forcing
@@ -309,5 +566,84 @@
 
   .nav-badge {
     border-color: CanvasText;
+  }
+}
+
+@media screen and (min-width: 64rem) and (forced-colors: active) {
+  .has-rail > .site-header {
+    border-inline-end: var(--line-1) solid CanvasText;
+    background: Canvas;
+  }
+
+  .has-rail > .site-header > .nav {
+    border-bottom: 0;
+  }
+
+  .has-rail .nav-switch[open] .nav-switch-summary,
+  .has-rail .nav-switch-list,
+  .has-rail .nav-link[aria-current="page"],
+  .has-rail .nav-link[aria-current="page"] .nav-badge {
+    background: Canvas;
+  }
+
+  .has-rail .nav-link[aria-current="page"] .icon {
+    color: LinkText;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Paper: the page alone, headed by the clinic (clinic-os-settings.css) */
+/* ------------------------------------------------------------------ */
+
+@media print {
+  .has-rail,
+  .has-rail .shell-content {
+    display: block;
+  }
+
+  .has-rail
+    :is(
+      .skip-link,
+      .site-header,
+      .shell-subnav,
+      .site-footer,
+      .toast-region,
+      .patient-banner-actions
+    ) {
+    display: none;
+  }
+
+  .has-rail .shell-content .patient-banner {
+    position: static;
+    break-inside: avoid;
+    box-shadow: none;
+  }
+
+  /* Paper is white in both themes, so a dark screen prints with the light ink
+     and surfaces. Soft ink and the status colors have no name for their light
+     value, so they print as full ink: every status also says its word. */
+  html[data-theme="dark"] {
+    --color-ink: var(--brand-navy);
+    --color-ink-soft: var(--brand-navy);
+    --color-surface: var(--paper);
+    --color-surface-raised: var(--paper-raised);
+    --color-surface-sunken: var(--paper-sunken);
+    --color-line: var(--paper-line);
+    --color-control-border: var(--brand-navy);
+    --color-primary: var(--brand-teal-deep);
+    --color-primary-strong: var(--brand-teal-deep);
+    --color-on-primary: var(--paper-raised);
+    --color-selection: var(--paper-sunken);
+    --color-success: var(--brand-navy);
+    --color-success-tint: var(--paper-sunken);
+    --color-error: var(--brand-navy);
+    --color-error-tint: var(--paper-sunken);
+    --color-warning: var(--brand-navy);
+    --color-warning-tint: var(--paper-sunken);
+    --color-info: var(--brand-navy);
+    --color-info-tint: var(--paper-sunken);
+    --viz-1: var(--brand-teal-deep);
+    --viz-grid: var(--paper-line);
+    color-scheme: light;
   }
 }
