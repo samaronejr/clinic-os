@@ -155,7 +155,6 @@
 
 .agenda-busy-other {
   color: var(--color-ink-soft);
-  font-style: italic;
 }
 
 .agenda-slot-actions {

@@ -8,6 +8,8 @@ series also has its own marker shape so color is never the only carrier.
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
@@ -26,6 +28,16 @@ PAD_BOTTOM: Final = 30
 MARKER_RADIUS: Final = 4.5
 TICK_COUNT: Final = 4
 HEADROOM: Final = Decimal("0.1")
+# Axis text is 12 units high. These widths per character cover the shipped font
+# and the wider fallback fonts, so labels placed with them never touch.
+WIDE_CHAR: Final = 7.7
+NARROW_CHAR: Final = 4.8
+NARROW_CHARS: Final = frozenset(" ,-./:")
+LABEL_GAP: Final = 8.0
+# A clinic-local date as callers write it: 25/12/2026 or 25/12/2026 08:30.
+LOCAL_DATE: Final = re.compile(
+    r"(?P<day>(?P<short>\d{2}/\d{2})/(?P<year>\d{4}))(?: (?P<time>\d{2}:\d{2}))?"
+)
 
 
 class ChartDataError(ValueError):
@@ -34,10 +46,11 @@ class ChartDataError(ValueError):
 
 @dataclass(frozen=True)
 class ChartPoint:
-    """One plotted value with its display text."""
+    """One plotted value with its display text and its x label in full."""
 
     x: float
     y: float
+    label: str
     value: str
     out_of_range: bool
     marker_path: str
@@ -65,10 +78,11 @@ class ChartTick:
 
 @dataclass(frozen=True)
 class ChartLabel:
-    """A labelled x position."""
+    """One x label shown on the axis; the outer two are anchored inwards."""
 
     x: float
     label: str
+    anchor: str
 
 
 @dataclass(frozen=True)
@@ -234,8 +248,56 @@ def _parse(
     return parsed
 
 
+def _text_width(text: str) -> float:
+    return sum(NARROW_CHAR if char in NARROW_CHARS else WIDE_CHAR for char in text)
+
+
+def _axis_dates(labels: Sequence[str]) -> list[str]:
+    """Show day and month; the year if dates span years, the hour on shared days."""
+    dates = [LOCAL_DATE.fullmatch(label) for label in labels]
+    days = Counter(date["day"] for date in dates if date)
+    spans_years = len({date["year"] for date in dates if date}) > 1
+    texts: list[str] = []
+    for label, date in zip(labels, dates, strict=True):
+        if date is None:
+            texts.append(label)
+            continue
+        text = f"{date['short']}/{date['year'][2:]}" if spans_years else date["short"]
+        if date["time"] and days[date["day"]] > 1:
+            text = f"{text} {date['time']}"
+        texts.append(text)
+    return texts
+
+
+def _axis_labels(labels: Sequence[str], scale: _Scale) -> tuple[ChartLabel, ...]:
+    """Show the first label, the last, and as many between them as fit."""
+    texts = _axis_dates(labels)
+    first, last = texts[0], texts[-1]
+    if len(texts) == 1:
+        return (ChartLabel(x=round(scale.x_at(0), 1), label=first, anchor="middle"),)
+    boxes: list[tuple[float, float, float, str]] = []
+    for position, text in enumerate(texts[1:-1], start=1):
+        x, half = scale.x_at(position), _text_width(text) / 2
+        boxes.append((x + half, x - half, x, text))
+    shown = [ChartLabel(x=scale.left, label=first, anchor="start")]
+    free_from = scale.left + _text_width(first) + LABEL_GAP
+    free_to = scale.right - _text_width(last) - LABEL_GAP
+    # The label that ends first leaves the most room for the others. Labels taken
+    # this way never touch, so they also come out in point order.
+    for right, left, x, text in sorted(boxes):
+        if left >= free_from and right <= free_to:
+            shown.append(ChartLabel(x=round(x, 1), label=text, anchor="middle"))
+            free_from = right + LABEL_GAP
+    shown.append(ChartLabel(x=scale.right, label=last, anchor="end"))
+    return tuple(shown)
+
+
 def _draw(
-    index: int, name: str, values: list[Decimal | None], scale: _Scale
+    index: int,
+    name: str,
+    values: list[Decimal | None],
+    labels: Sequence[str],
+    scale: _Scale,
 ) -> ChartSeries:
     shape = MARKERS[index]
     points: list[ChartPoint] = []
@@ -247,6 +309,7 @@ def _draw(
             ChartPoint(
                 x=round(x, 1),
                 y=round(y, 1),
+                label=labels[position],
                 value=display_number(value),
                 out_of_range=scale.outside(value),
                 marker_path=marker_path(shape, x, y),
@@ -300,19 +363,24 @@ def trend_geometry(
         msg = "a trend needs at least one value"
         raise ChartDataError(msg)
     low, high, tick_step = _bounds(present, low_ref, high_ref)
-    scale = _Scale(
-        count=len(labels), low=low, high=high, ref_low=low_ref, ref_high=high_ref
-    )
-    drawn = tuple(
-        _draw(index, name, values, scale) for index, (name, values) in enumerate(parsed)
-    )
-    ticks: list[ChartTick] = []
+    tick_values: list[Decimal] = []
     value = low
     while value <= high:
-        ticks.append(
-            ChartTick(y=round(scale.y_at(value), 1), label=display_number(value))
-        )
+        tick_values.append(value)
         value += tick_step
+    tick_room = max(_text_width(display_number(value)) for value in tick_values)
+    scale = _Scale(
+        count=len(labels),
+        low=low,
+        high=high,
+        ref_low=low_ref,
+        ref_high=high_ref,
+        left=max(float(PAD_LEFT), round(tick_room + LABEL_GAP, 1)),
+    )
+    drawn = tuple(
+        _draw(index, name, values, labels, scale)
+        for index, (name, values) in enumerate(parsed)
+    )
     rows = tuple(
         ChartRow(
             label=label,
@@ -327,11 +395,11 @@ def trend_geometry(
         plot_right=scale.right,
         plot_bottom=scale.bottom,
         series=drawn,
-        ticks=tuple(ticks),
-        x_labels=tuple(
-            ChartLabel(x=round(scale.x_at(position), 1), label=label)
-            for position, label in enumerate(labels)
+        ticks=tuple(
+            ChartTick(y=round(scale.y_at(value), 1), label=display_number(value))
+            for value in tick_values
         ),
+        x_labels=_axis_labels(labels, scale),
         rows=rows,
         reference=_reference(scale),
         out_of_range_count=sum(

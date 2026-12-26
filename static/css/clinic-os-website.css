@@ -1249,10 +1249,6 @@
   font-weight: var(--weight-label);
 }
 
-.weights li:nth-child(3) {
-  font-weight: var(--weight-title);
-}
-
 .taglines {
   margin: 0 0 var(--space-4);
   padding: 0;

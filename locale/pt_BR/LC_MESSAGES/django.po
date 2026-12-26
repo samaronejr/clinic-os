@@ -10561,17 +10561,8 @@ msgstr "Fundo das telas"
 msgid "Type"
 msgstr "Tipografia"
 
-msgid "Avenir Next, then the system interface font. One family, tuned by weight."
-msgstr "Avenir Next e, na falta dela, a fonte de interface do sistema. Uma só família, ajustada pelo peso."
-
 msgid "Regular for reading"
 msgstr "Regular para leitura"
-
-msgid "Semibold for labels"
-msgstr "Seminegrito para rótulos"
-
-msgid "Bold for titles"
-msgstr "Negrito para títulos"
 
 msgid "Voice"
 msgstr "Voz"
@@ -12121,3 +12112,6 @@ msgstr "Você recebeu um convite para entrar na equipe da clínica no Clinic Ops
 
 msgid "Keep this code private. It expires in two days and cannot be used again after your account is activated."
 msgstr "Não compartilhe este código. Ele expira em dois dias e não pode ser usado novamente depois que sua conta for ativada."
+
+msgid "Semibold for titles and labels"
+msgstr "Seminegrito para títulos e rótulos"

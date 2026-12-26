@@ -71,39 +71,54 @@ colors:
   dark-viz-5: "#d8e062"
   dark-viz-6: "#b9e8b0"
 typography:
+  display:
+    fontFamily: "IBM Plex Sans, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "2rem"
+    fontWeight: 600
+    lineHeight: 1.2
   title:
-    fontFamily: "Avenir Next, Segoe UI Variable Text, Segoe UI, system-ui, Helvetica Neue, Arial, sans-serif"
-    fontSize: "1.75rem"
-    fontWeight: 700
+    fontFamily: "IBM Plex Sans, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "1.5rem"
+    fontWeight: 600
     lineHeight: 1.2
     letterSpacing: "-0.01em"
   heading:
-    fontFamily: "Avenir Next, Segoe UI Variable Text, Segoe UI, system-ui, Helvetica Neue, Arial, sans-serif"
-    fontSize: "1.25rem"
-    fontWeight: 650
+    fontFamily: "IBM Plex Sans, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "1.125rem"
+    fontWeight: 600
     lineHeight: 1.3
   lede:
-    fontFamily: "Avenir Next, Segoe UI Variable Text, Segoe UI, system-ui, Helvetica Neue, Arial, sans-serif"
-    fontSize: "1.125rem"
-    fontWeight: 400
-    lineHeight: 1.55
-  body:
-    fontFamily: "Avenir Next, Segoe UI Variable Text, Segoe UI, system-ui, Helvetica Neue, Arial, sans-serif"
+    fontFamily: "IBM Plex Sans, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
     fontSize: "1rem"
     fontWeight: 400
-    lineHeight: 1.55
+    lineHeight: 1.5
+  body:
+    fontFamily: "IBM Plex Sans, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "1rem"
+    fontWeight: 400
+    lineHeight: 1.5
+  body-rail:
+    fontFamily: "IBM Plex Sans, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "0.9375rem"
+    fontWeight: 400
+    lineHeight: 1.5
   small:
-    fontFamily: "Avenir Next, Segoe UI Variable Text, Segoe UI, system-ui, Helvetica Neue, Arial, sans-serif"
+    fontFamily: "IBM Plex Sans, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.5
   label:
-    fontFamily: "Avenir Next, Segoe UI Variable Text, Segoe UI, system-ui, Helvetica Neue, Arial, sans-serif"
+    fontFamily: "IBM Plex Sans, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
     fontSize: "0.875rem"
     fontWeight: 600
     lineHeight: 1.4
+  meta:
+    fontFamily: "IBM Plex Sans, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "0.8125rem"
+    fontWeight: 400
+    lineHeight: 1.5
   micro:
-    fontFamily: "Avenir Next, Segoe UI Variable Text, Segoe UI, system-ui, Helvetica Neue, Arial, sans-serif"
+    fontFamily: "IBM Plex Sans, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
     fontSize: "0.75rem"
     fontWeight: 400
     fontFeature: "tnum"
@@ -312,7 +327,7 @@ states. Theme and density are per-user preferences stored on the server
 **Key Characteristics:**
 - Cool neutral canvas, flat white work surfaces, one shadow for what floats
 - Navy text, dark-teal actions, cyan reserved for current and selected markers
-- One UI sans family, fixed rem scale, tabular numerals for data
+- One shipped font in two weights, fixed rem scale, figures of one width
 - Every primitive carries default, focus, disabled, loading, error and success
 - Plain-language loading and status; no spinners, no decorative motion
 - Light by default; a navy dark theme and a compact density on request, per
@@ -435,32 +450,51 @@ defect.
 
 ## Typography
 
-**UI Font:** Avenir Next (with Segoe UI Variable Text, Segoe UI, system-ui,
-Helvetica Neue, Arial, sans-serif)
+**UI font:** IBM Plex Sans, Regular (400) and SemiBold (600). While it loads,
+and for the characters it lacks, the browser uses Segoe UI Variable Text,
+Segoe UI, system-ui or sans-serif.
 
-**Character:** one workhorse sans for everything, tuned by weight rather than
-by family. The previous serif body stack was retired: a clinical workspace
-mixes labels, controls, data and prose on one screen, and a single family keeps
-them reading as one instrument. Numerals in tables, badges and codes are
-tabular.
+**Character:** one shipped sans for everything, codes included, so every
+computer shows the same shapes and breaks lines in the same places. Its I, l
+and 1 cannot be confused in a dose or a code. Its figures all have one width,
+so times, amounts, doses and codes line up.
+
+**Files:** two unmodified WOFF2 files and their licence, in
+`static/vendor/ibm-plex-sans/`. The licence reserves the font's name, so the
+files are never subset, converted or renamed. `clinic-os.css` declares them,
+and every document that links that sheet preloads them. The service worker does
+not keep them. They hold Latin-1, which covers every character of the pt-BR
+catalogue. A few symbols, such as the arrow in the duplicate-patient notice, and
+some names use a fallback font.
 
 ### Hierarchy
-- **Title** (700, 1.75rem, 1.2): one per page; balanced wrapping, tight
-  -0.01em tracking.
-- **Heading** (650, 1.25rem, 1.3): panel, section and table-caption headings.
-- **Lede** (400, 1.125rem, 1.55): one introductory sentence under the title,
-  in Navy Gray.
-- **Body** (400, 1rem, 1.55): copy, inputs, buttons and table cells; prose
-  measure at most 65ch.
-- **Small** (400, 0.875rem, 1.5): hints, metadata, badges, table meta.
+- **Display** (600, 2rem, 1.2): one time or one amount per screen.
+- **Title** (600, 1.5rem, 1.2): one per page, with tight -0.01em tracking.
+- **Heading** (600, 1.125rem, 1.3): panel, section and table-caption headings.
+- **Lede** (400, 1rem, 1.5): one introductory sentence in Navy Gray, for
+  portal and public pages. Working screens open with the work; those that still
+  have a lede lose it when they are rebuilt.
+- **Body** (400, 1rem, 1.5): copy, inputs, buttons and table cells; prose
+  measure at most 65ch. Pages with the left rail (`.has-rail`) use 0.9375rem
+  from 64rem.
+- **Small** (400, 0.875rem, 1.5): hints, badges and table notes.
 - **Label** (600, 0.875rem, 1.4): field labels, navigation items, status
   titles; sentence case, never uppercase tracking.
-- **Micro** (400, 0.75rem, tabular): chart axis labels only, inside the SVG
-  where they scale with the drawing; never for prose or controls.
+- **Meta** (400, 0.8125rem, 1.5): details about a record, such as its version,
+  source or receipt number.
+- **Micro** (400, 0.75rem): chart axis labels only, inside the SVG where they
+  scale with the drawing; never for prose or controls.
+
+Titles and headings balance their lines. Below 48rem a field is never under
+1rem, because iOS zooms the page when a smaller one takes focus.
 
 ### Named Rules
-**The Fixed Scale Rule.** Sizes are fixed rem steps (ratio about 1.14 to
-1.4), not viewport clamps; the workspace is read at a steady distance.
+**The Two Weights Rule.** Text is 400 or 600. No other weight and no italic is
+shipped, and `font-synthesis: none` keeps the browser from faking them.
+Emphasis is weight 600, never a slant.
+
+**The Fixed Scale Rule.** Sizes are fixed rem steps, not viewport clamps; the
+workspace is read at a steady distance.
 
 ## Layout
 
@@ -807,7 +841,11 @@ name, so a page that repeats one keeps every landmark name unique.
   anchors that outline their region in Trust Teal.
 - **Chart:** server-rendered SVG trend (`apps/core/charts.py`) with a text
   summary, a legend that names every series and the reference range, and a
-  "Ver dados em tabela" disclosure holding the same rows as a table.
+  "Ver dados em tabela" disclosure holding the same rows as a table. Dates on
+  the axis read "25/12", or "25/12/26" when the points fall in more than one
+  year, with the hour only when points share a day. The first and the last date
+  always show, and between them as many as fit without touching. The table and
+  each point's own text keep the full date and time.
 
 Motion: state reveals (drawer, toast) animate opacity over `--duration-2`
 (160ms) and transform over `--duration-3` (240ms) with the shared ease-out;
@@ -829,9 +867,9 @@ semantic color tokens unchanged, and add no color, shadow, gradient, glass,
 motion or font file. What changes is scale and rhythm, through tokens scoped
 to `.site`:
 
-- **Display** (700, `--text-display` 2.25rem, 3rem from 48rem, 3.5rem from
+- **Display** (600, `--text-display` 2.25rem, 3rem from 48rem, 3.5rem from
   64rem; leading 1.08; tracking -0.022em): one per page, the page's promise.
-- **Display 2** (700, `--text-display-2` 1.625rem, 2rem from 48rem): section
+- **Display 2** (600, `--text-display-2` 1.625rem, 2rem from 48rem): section
   headings.
 - **Section rhythm** (`--site-section`): `--space-8` vertical padding,
   growing to 4rem from 48rem; width `--site-width` 76rem; gutters 16, 24 and
