@@ -18,10 +18,12 @@ from ops.release import activation, profile_records, profiles, readiness
 from database_urls import database_url_for_name
 from provider_gate_support import APPROVER, seed_capabilities
 from release.profile_support import (
+    EVALUATED_AT,
     RELEASE,
     context,
     record_path,
     signed_bundle,
+    simulate_approval_checks,
     write_record,
 )
 from renewal.test_live_activation import _live_environment
@@ -107,7 +109,7 @@ def test_each_profile_has_exact_missing_record_list(tmp_path: Path, name: str) -
     profile = profiles.PROFILES[name]
     assert profile.required_records == EXPECTED[name]
     report = profile_records.evaluate(
-        profile_records.Evaluation(tmp_path, profile, RELEASE, datetime.now(UTC), {})
+        profile_records.Evaluation(tmp_path, profile, RELEASE, EVALUATED_AT, {})
     )
     assert report["missing_records"] == list(EXPECTED[name])
     assert report["errors"] == []
@@ -144,7 +146,7 @@ def approved(
 ) -> tuple[Path, dict[str, str], Ed25519PrivateKey]:
     root = _live_bundle(tmp_path)
     environment, key = signed_bundle(root)
-    monkeypatch.setattr(profile_records, "provider_findings", lambda *_args: [])
+    simulate_approval_checks(monkeypatch)
     return root, environment, key
 
 
@@ -232,10 +234,17 @@ def test_reverification_expires_after_ninety_days(
     approved: tuple[Path, dict[str, str], Ed25519PrivateKey],
 ) -> None:
     root, environment, _key = approved
-    now = datetime(2026, 9, 24, tzinfo=UTC) + timedelta(days=90, seconds=1)
-    report = profile_records.evaluate(context(root, environment, now=now))
-    assert "reverification-RV-04" in report["missing_records"]
-    assert "reverification-RV-06" not in report["missing_records"]
+    cutoff = datetime(2026, 9, 24, tzinfo=UTC) + timedelta(days=90)
+    current = profile_records.evaluate(context(root, environment, now=cutoff))
+    assert current["missing_records"] == []
+    expired = profile_records.evaluate(
+        context(root, environment, now=cutoff + timedelta(seconds=1))
+    )
+    assert expired["missing_records"] == [
+        "reverification-RV-04",
+        "reverification-RV-05",
+        "reverification-RV-07",
+    ]
 
 
 def test_unsigned_file_is_not_an_approval(tmp_path: Path) -> None:
@@ -244,7 +253,7 @@ def test_unsigned_file_is_not_an_approval(tmp_path: Path) -> None:
     path.write_text('{"decision":"approved","owner":"forged"}')
     result = profile_records.evaluate(
         profile_records.Evaluation(
-            tmp_path, profiles.PROFILES["core-live"], RELEASE, datetime.now(UTC), {}
+            tmp_path, profiles.PROFILES["core-live"], RELEASE, EVALUATED_AT, {}
         )
     )
     assert "closed schema" in result["records"]["EG-1"]["findings"][0]
