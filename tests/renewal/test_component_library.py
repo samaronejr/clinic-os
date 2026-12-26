@@ -9,6 +9,7 @@ from __future__ import annotations
 import itertools
 import re
 from decimal import Decimal
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Final
 
@@ -68,6 +69,18 @@ PRIMITIVES: Final = ("navigation", "field", "action", "status", "table", "panel"
 SPEC: Final = re.compile(r'data-primitive="([a-z_]+)" data-state="([a-z-]+)"')
 
 
+class RenderedIconParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.elements: list[tuple[str, dict[str, str | None]]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.elements.append((tag, dict(attrs)))
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+
+
 def test_state_vocabulary_is_exactly_sc8_in_order() -> None:
     assert tuple(state.key for state in COMPONENT_STATES) == SC8_STATES
     assert {state.key for state in PRIMITIVE_EXTRA_STATES} == {
@@ -103,6 +116,51 @@ def test_showcase_renders_every_component_and_primitive_in_every_state() -> None
     assert "vendor/axe" not in html
     for script in sorted(COMPONENT_JS.glob("*.js")):
         assert f"js/components/{script.name}" in html, script.name
+
+
+def test_literal_icon_includes_reference_drawn_decorative_glyphs() -> None:
+    icon_template = (ROOT / "templates/includes/components/icon.html").read_text(
+        encoding="utf-8"
+    )
+    drawn_names = re.findall(r'name == "([^"]+)"', icon_template)
+    include_names = {
+        name
+        for path in (ROOT / "templates").rglob("*.html")
+        for name in re.findall(
+            r'icon\.html" with name="([^"]+)"', path.read_text(encoding="utf-8")
+        )
+    }
+
+    assert include_names, "no literal icon includes found in templates"
+    assert drawn_names, "no drawn icon names found in icon.html"
+    drawn_name_set = set(drawn_names)
+    assert len(drawn_names) == len(drawn_name_set), "duplicate drawn icon name"
+    for name in sorted(include_names):
+        assert name in drawn_name_set, f"icon include names undrawn glyph {name!r}"
+
+    gallery = (
+        render_to_string("identity/showcase.html")
+        .split('<section class="spec-section" id="icons">', 1)[1]
+        .split("</section>", 1)[0]
+    )
+    specimens = re.findall(r'<article class="spec"><h3>([^<]+)</h3>', gallery)
+    assert specimens == drawn_names
+
+    for name in drawn_names:
+        html = render_to_string("includes/components/icon.html", {"name": name})
+        parser = RenderedIconParser()
+        parser.feed(html)
+        parser.close()
+        assert parser.elements, name
+        root, attributes = parser.elements[0]
+        assert root == "svg", name
+        assert attributes.get("class") == "icon", name
+        assert attributes.get("aria-hidden") == "true", name
+        has_shape = any(
+            tag in {"circle", "ellipse", "line", "path", "polygon", "polyline", "rect"}
+            for tag, _ in parser.elements[1:]
+        )
+        assert has_shape, name
 
 
 def test_component_scripts_are_strict_plain_and_storage_free() -> None:
