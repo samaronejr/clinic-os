@@ -136,6 +136,8 @@ OVERLAY_SURFACES: Final = frozenset(
         ".command-palette",
         ".dialog",
         ".drawer--docked",
+        ".has-rail .nav-list",
+        ".nav-more-list",
         ".nav-switch-list",
         ".patient-banner:not(.patient-banner--specimen)",
         ".scribe-decision",

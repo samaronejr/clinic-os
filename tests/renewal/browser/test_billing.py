@@ -34,6 +34,7 @@ from renewal.browser._fixture_secrets import new_access_code
 from renewal.browser._navigation import (
     click_to_navigate,
     goto_settled,
+    open_module,
     track_background_refreshes,
 )
 from renewal.browser._protected import encrypt
@@ -365,7 +366,7 @@ def test_charge_instructions_refresh_and_receipt_stay_exact(  # noqa: PLR0915 - 
 
         sign_in_manager(admin, base, staff, manager)
         # The ledger is reachable from the shell, not only by typed URL.
-        click_to_navigate(admin.locator("a[data-module=finance]"))
+        open_module(admin, "finance")
         ledger = ledger_url(base, staff)
         assert admin.url == f"{base}/billing/clinics/{staff['clinic_a']}/finance/"
         expect(

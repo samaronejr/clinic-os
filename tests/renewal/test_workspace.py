@@ -43,9 +43,12 @@ NAV_LINK: Final = re.compile(
     r'<a class="nav-link" href="([^"]+)" data-module="([a-z]+)"( aria-current="page")?>'
 )
 NAV_CLINIC: Final = re.compile(
-    r'<strong class="nav-clinic">([^<]+?)\s*(?:<span|</strong>)'
+    r'<strong class="nav-clinic">(?:<span class="nav-clinic-name">)?([^<]+?)\s*</'
 )
 PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
+# The bottom bar reaches the edge of a phone with a home indicator only when the
+# page asks for the whole screen.
+WHOLE_SCREEN: Final = b"initial-scale=1, viewport-fit=cover"
 # A physician sees every IA destination their bundle and routes open (plan
 # annex IA, todo 13): Patients leads to consent, never to the registry, and
 # the clinic billing ledger stays hidden. Task 53: Automations leads a
@@ -167,6 +170,7 @@ def test_the_rail_holds_only_the_navigation_and_the_page_sits_beside_it(
     footer = html.split('<footer class="site-footer">', 1)[1]
     assert "Clinic Ops" in footer
     assert footer.count("<a ") == 1
+    assert WHOLE_SCREEN in response.content
 
 
 def test_physician_never_sees_the_registry_and_the_route_still_denies(
@@ -365,9 +369,10 @@ def test_authentication_screens_keep_a_brand_only_header(
     assert b'class="nav-list"' not in anonymous.content
     assert b'class="nav-brand"' in anonymous.content
     assert b"Clinic Ops" in anonymous.content
-    # The rail and the theme come with the workspace, on the same pages.
+    # The rail, the theme and the phone's bars come with the workspace.
     assert b"has-rail" not in anonymous.content
     assert b"data-theme" not in anonymous.content
+    assert WHOLE_SCREEN not in anonymous.content
 
     client, _receptionist = receptionist_client(rbac_graph)
     with runtime_role():

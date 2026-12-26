@@ -84,6 +84,8 @@ NAV_ITEM: Final = re.compile(
 )
 # Running the clinic: a second group, after the destinations about its patients.
 MANAGEMENT: Final = ("finance", "operations", "automations", "reports", "settings")
+# What a phone's bottom bar shows; "Mais" holds the rest and the account.
+BAR_PLACES: Final = 4
 PRIVILEGED: Final = frozenset(
     {"physician", "clinic_admin", "owner", "clinic_manager", "org_admin"}
 )
@@ -345,6 +347,47 @@ def test_each_destination_has_its_icon_and_management_starts_one_group(
         assert inner.strip().endswith(glyph.strip()), module
     management = [module for module in EXPECTED[role] if module in MANAGEMENT]
     assert [module for group, module, _inner in items if group] == management[:1]
+
+
+@pytest.mark.parametrize("role", list(EXPECTED))
+def test_mais_holds_what_the_bar_has_no_room_for_and_the_account(
+    rbac_graph: RbacGraph, role: str
+) -> None:
+    client, _user = _client_for(rbac_graph, role)
+    html = _get(client, "/auth/protected/").content.decode()
+    items = html.split('<ul class="nav-list">', 1)[1].split("</nav>", 1)[0]
+    bar, menu = items.split('<li class="nav-more">', 1)
+    button, listed = menu.split("</button>", 1)
+
+    assert [key for _href, key in NAV_LINK.findall(bar)] == EXPECTED[role][:BAR_PLACES]
+    assert [key for _href, key in NAV_LINK.findall(listed)] == (
+        EXPECTED[role][BAR_PLACES:]
+    )
+    # Every role finds Sair in the same place, last, even with four places or fewer.
+    assert listed.index('class="nav-account"') > listed.rfind("data-module")
+    assert items.count('href="/auth/logout/"') == 1
+    assert 'href="/auth/logout/"' in listed
+    # The browser opens the menu by itself, so it works without JavaScript.
+    assert re.fullmatch(
+        r'\s*<button class="nav-more-button" type="button" popovertarget="nav-more">'
+        rf"{gettext('More')}<svg .*</svg>\s*",
+        button,
+        re.DOTALL,
+    )
+    assert '<ul class="nav-more-list" id="nav-more" popover>' in listed
+
+
+def test_mais_is_marked_only_when_it_holds_the_current_place(
+    rbac_graph: RbacGraph,
+) -> None:
+    client, _user = _client_for(rbac_graph, "receptionist")
+    clinic = {"clinic_id": rbac_graph.clinic_a}
+    agenda = _get(client, reverse("scheduling:agenda", kwargs=clinic))
+    finance = _get(client, reverse("billing:finance", kwargs=clinic))
+
+    marked = 'popovertarget="nav-more" data-current aria-current="true">'
+    assert marked not in agenda.content.decode()
+    assert marked in finance.content.decode()
 
 
 @pytest.mark.parametrize("role", list(EXPECTED))
@@ -1085,6 +1128,13 @@ def test_choosing_a_patient_pins_the_banner_without_leaking_identity(
     assert re.findall(
         r'<button class="button--quiet" type="submit">([^<]+)</button>', banner
     ) == [gettext("Book appointment"), gettext("Contacts"), gettext("Access")]
+    # A phone shows only the cross; the words stay in the button as its name.
+    assert re.search(
+        rf'patient-banner-close" type="submit"><svg .*</svg>\s*'
+        rf"<span>{gettext('Close patient')}</span></button>",
+        banner,
+        re.DOTALL,
+    )
 
     closed = _post(client, CLOSE, {"next": agenda})
     assert closed.status_code == FOUND

@@ -1,17 +1,20 @@
-/* Shell frame: the navigation, a left rail from 64rem and a wrapped band below
-   it, the box beside it, and what paper leaves out. Keep its position after
-   clinic-os.css in base.html. */
+/* Shell frame: the navigation (a rail from 64rem, two bars below it), the box of
+   the page, and paper. Keep it after clinic-os.css in base.html. */
 .site-header {
   margin: 0;
   padding: 0;
 }
 
-/* The first tab stop, above everything a page pins. */
-.skip-link {
-  z-index: 11;
+.has-rail > .site-header {
+  background: var(--color-surface-dark);
 }
 
-/* Everything beside the rail or under the band. The pinned patient bar can
+/* The first tab stop, above everything a page pins. */
+.skip-link {
+  z-index: 12;
+}
+
+/* Everything beside the rail or between the bars. The pinned patient bar can
    only stick inside this box, so it runs to the end of the page. */
 .shell-content {
   min-width: 0;
@@ -23,7 +26,7 @@
 .nav {
   --color-focus: var(--color-focus-on-dark);
   min-height: 3.5rem;
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-2) min(var(--space-4), 5%);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -33,6 +36,7 @@
 }
 
 .nav-brand {
+  min-width: min(var(--control-height), 16%);
   min-height: var(--control-height);
   display: inline-flex;
   align-items: center;
@@ -50,20 +54,10 @@
   height: var(--space-6);
 }
 
-.nav-wordmark {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-
 .nav-context {
+  container-type: inline-size;
   min-width: 0;
+  max-width: none;
   margin: 0;
   flex: 1 1 10rem;
   color: var(--color-ink-on-dark-soft);
@@ -71,12 +65,7 @@
   line-height: var(--leading-small);
 }
 
-.nav-context-label {
-  display: block;
-}
-
 .nav-clinic {
-  display: block;
   color: var(--color-ink-on-dark);
   font-size: var(--text-body);
   font-weight: var(--weight-label);
@@ -104,12 +93,19 @@
   display: none;
 }
 
-.nav-switch-summary:hover {
+/* A shadow does not show on navy, so the open switcher and its floating list
+   share the lighter navy and read as one surface. */
+.nav-switch-summary:hover,
+.nav-switch[open] .nav-switch-summary,
+.nav-switch-list {
   background: var(--color-surface-dark-hover);
 }
 
+.nav-switch-list .nav-link:hover {
+  background: var(--color-surface-dark);
+}
+
 .nav-switch-hint {
-  margin-inline-start: var(--space-1);
   color: var(--color-ink-on-dark-soft);
   font-size: var(--text-small);
   font-weight: 400;
@@ -122,14 +118,45 @@
   text-decoration: none;
 }
 
-.nav-switch-list {
-  min-width: 12rem;
+/* Both lists open over the page; the browser itself opens and closes them. */
+.nav-switch-list,
+.nav-more-list {
   margin: 0;
-  padding: var(--space-1) 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  padding: var(--space-2);
+  border: var(--line-1) solid var(--color-surface-dark-hover);
+  box-shadow: var(--shadow-overlay);
+  color: inherit;
   list-style: none;
+}
+
+.nav-switch-list {
+  position: absolute;
+  z-index: 12;
+  inset-inline-start: calc(-1 * var(--space-2));
+  top: 100%;
+  min-width: 12rem;
+  display: grid;
+  gap: var(--space-1);
+  border-radius: var(--radius-1);
+}
+
+/* An open list covers what follows, so it clears away while the keyboard is
+   elsewhere. A click that focuses nothing, as in Safari, still opens it; while it
+   is away, a click on the clinic only drops the focus, which brings it back. */
+.has-rail:has(:focus-visible) .nav-switch[open]:not(:focus-within) > * {
+  pointer-events: none;
+}
+
+.has-rail:has(:focus-visible) .nav-switch:not(:focus-within) .nav-switch-list {
+  opacity: 0;
+}
+
+/* Flush with the bottom bar, at the end where "Mais" is. */
+.nav-more-list {
+  inset: auto env(safe-area-inset-right, 0px) var(--shell-floor) auto;
+  width: min(28rem, 100%);
+  max-height: calc(100% - var(--shell-floor) - var(--space-4));
+  background: var(--color-surface-dark);
 }
 
 .nav-switch-list .nav-link {
@@ -142,36 +169,45 @@
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  flex: 1 1 100%;
-  align-items: center;
-  gap: var(--space-1);
+  flex: 1 1 auto;
+  gap: var(--line-2);
   list-style: none;
 }
 
-.nav-account {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-inline-start: auto;
+/* An item fills its place in the list, which is never narrower than its words. */
+:where(.nav-list li) {
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr);
 }
 
-/* The account name is desk context; a phone is personal and keeps only Sair. */
+.nav-account {
+  padding-inline-start: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .nav-user {
-  display: none;
+  min-width: 0;
+  flex: 1;
   color: var(--color-ink-on-dark-soft);
   font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
 
-.nav-link {
+.nav-link,
+.nav-more-button {
+  min-width: var(--control-height);
   min-height: var(--control-height);
   padding: var(--space-2) var(--space-3);
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-start;
   gap: var(--space-2);
+  border: 0;
   border-radius: var(--radius-1);
-  box-shadow: inset 0 calc(-1 * var(--line-3)) 0 transparent;
+  background: transparent;
   color: var(--color-ink-on-dark-soft);
   font-weight: var(--weight-label);
   overflow-wrap: anywhere;
@@ -179,24 +215,25 @@
   transition: var(--transition-state);
 }
 
-.nav-link:hover {
+/* The current place is filled; "Mais" stands for one that it holds. */
+.nav-link:hover,
+.nav-more-button:hover,
+.nav-link[aria-current="page"],
+.nav-more-button[data-current] {
   background: var(--color-surface-dark-hover);
   color: var(--color-ink-on-dark);
 }
 
-.nav-link[aria-current="page"] {
-  box-shadow: inset 0 calc(-1 * var(--line-3)) 0 var(--color-marker);
-  color: var(--color-ink-on-dark);
+.nav-link[aria-current="page"] svg,
+.nav-more-button[data-current] svg {
+  color: var(--color-marker);
 }
 
-.nav-link[aria-disabled="true"] {
-  color: var(--color-ink-on-dark-muted);
-  cursor: not-allowed;
-}
-
+.nav-link[aria-disabled="true"],
 .nav-link[aria-disabled="true"]:hover {
   background: transparent;
   color: var(--color-ink-on-dark-muted);
+  cursor: not-allowed;
 }
 
 .nav-progress {
@@ -218,6 +255,7 @@
 
 .nav-badge {
   min-width: 1.5rem;
+  margin-inline-start: auto;
   padding: 0 var(--space-2);
   display: inline-flex;
   align-items: center;
@@ -233,10 +271,12 @@
   white-space: nowrap;
 }
 
-/* Icons and the clinic's own logo need the room of the rail. */
+/* A click lands on the item, not on its drawing: from there WebKit's Tab would
+   skip the menu that the click opened. */
 .nav-link .icon,
-.nav-clinic-logo {
-  display: none;
+.nav-more-button .icon {
+  order: -1;
+  pointer-events: none;
 }
 
 .nav-badge--error {
@@ -253,47 +293,137 @@
   .nav {
     padding-inline: var(--space-5);
   }
-
-  .nav-context {
-    flex: 0 1 auto;
-  }
-
-  .nav-list {
-    flex: 1 1 auto;
-  }
-
-  .nav-user {
-    display: inline;
-  }
-
-  .nav-switch-list {
-    position: absolute;
-    z-index: 1;
-    inset-inline-start: calc(-1 * var(--space-2));
-    top: 100%;
-    padding: var(--space-2);
-    border: var(--line-1) solid var(--color-surface-dark-hover);
-    border-radius: var(--radius-1);
-    background: var(--color-surface-dark);
-    box-shadow: var(--shadow-overlay);
-  }
-
-  /* An open list floats over what follows it, so it clears away while the
-     keyboard is elsewhere and returns with it. A click that focuses nothing,
-     as in Safari, still opens it. While it is away, a click on the clinic only
-     drops the focus, which brings the list back instead of closing it unseen. */
-  .has-rail:has(:focus-visible) .nav-switch[open]:not(:focus-within) > * {
-    pointer-events: none;
-  }
-
-  .has-rail:has(:focus-visible) .nav-switch:not(:focus-within) .nav-switch-list {
-    opacity: 0;
-  }
 }
 
 @media (min-width: 80rem) {
   .nav {
     padding-inline: var(--space-7);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Phone and tablet: a bar on top, and one in reach of the thumb       */
+/* ------------------------------------------------------------------ */
+
+@media screen and (max-width: 63.999rem) {
+  /* The bottom bar, with the home indicator under it. What floats stands on the
+     floor; a control that takes the focus stops 1em above the bar. It is em, as
+     WebKit takes a rem of the root for 16px at any text size. */
+  html[data-theme] {
+    --shell-bar: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+    scroll-padding-block-end: calc(4.5em + env(safe-area-inset-bottom, 0px));
+  }
+
+  .has-rail {
+    --shell-floor: var(--shell-bar);
+    padding-block-end: var(--shell-bar);
+  }
+
+  /* Clear of a notch; the navy still runs to the edge of the screen. */
+  .has-rail > :is(.site-header, .shell-content) {
+    padding-inline: env(safe-area-inset-left, 0px)
+      env(safe-area-inset-right, 0px);
+  }
+
+  .has-rail > .site-header > .nav {
+    padding-block: 0;
+    flex-wrap: nowrap;
+    gap: min(var(--space-3), 5%);
+  }
+
+  /* The mark stands for the whole logo. */
+  .has-rail .nav-logo {
+    width: min(1.75rem, 12vw);
+    height: auto;
+    aspect-ratio: 7 / 8;
+    object-fit: cover;
+    object-position: left;
+  }
+
+  /* Large text leaves few words to a line. Then two lines name the clinic, so
+     that the patient below, with the allergy, still opens in the window. */
+  @container (max-width: 10rem) {
+    .has-rail :is(p > .nav-clinic, .nav-clinic-name) {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+      font-size: var(--text-small);
+    }
+  }
+
+  .has-rail .nav-context-label,
+  .has-rail .nav-clinic-logo,
+  .has-rail .nav-list > li > .nav-link .nav-badge {
+    display: none;
+  }
+
+  /* Items are equally wide, or as wide as their longest word; larger text
+     scrolls inside the bar. The screen ends here, so a ring stays inside. */
+  .has-rail .nav-list {
+    --ring-offset: calc(-1 * var(--ring-width));
+    position: fixed;
+    z-index: 3;
+    inset: auto 0 0;
+    min-height: var(--shell-bar);
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+    display: grid;
+    grid-auto-columns: minmax(min-content, 1fr);
+    grid-auto-flow: column;
+    overflow-x: auto;
+    border-block-start: var(--line-1) solid var(--color-surface-dark-hover);
+    background: var(--color-surface-dark);
+    box-shadow: var(--shadow-overlay);
+  }
+
+  .has-rail .nav-list :is(.nav-link, .nav-more-button) {
+    padding: var(--line-2);
+    flex-flow: column nowrap;
+    justify-content: center;
+    row-gap: var(--line-2);
+    font-size: var(--text-micro);
+    line-height: var(--leading-title);
+    overflow-wrap: normal;
+    text-align: center;
+  }
+
+  /* In the open menu an item is a row again. The list also stays while it
+     holds the focus, which a link keeps when a narrower window puts it here. */
+  .has-rail .nav-more-list:focus-within:not(:popover-open) {
+    display: block;
+  }
+
+  .has-rail .nav-more-list:popover-open .nav-link,
+  .has-rail .nav-more-list:focus-within:not(:popover-open) .nav-link {
+    padding: var(--space-2) var(--space-3);
+    flex-flow: row;
+    justify-content: flex-start;
+    font-size: var(--text-body);
+  }
+
+  /* Like the switcher, it is never over what the keyboard is on. Inside a date
+     field only :focus-within tells. */
+  .has-rail:has(:focus-visible, input:focus-within)
+    .nav-more:not(:focus-within)
+    :popover-open:not(:focus-within) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* A browser without popover (iOS 16) has no menu and drops the rules above that
+   name :popover-open: its bar scrolls through every item. */
+@supports not selector(:popover-open) {
+  @media screen and (max-width: 63.999rem) {
+    .has-rail .nav-more,
+    .has-rail .nav-more-list {
+      display: contents;
+    }
+
+    .has-rail .nav-more-button,
+    .has-rail .nav-user {
+      display: none;
+    }
   }
 }
 
@@ -308,13 +438,8 @@
     grid-template-columns: var(--shell-rail) minmax(0, 1fr);
   }
 
-  .has-rail > .site-header {
-    background: var(--color-surface-dark);
-  }
-
-  /* Pinned by its edges, which hold at any CSS zoom; a height in viewport
-     units doubles with it. A window too short for the rail scrolls it inside
-     itself, so Sair stays in reach and nothing covers the page. A page wider
+  /* Pinned by its edges: viewport units double with a CSS zoom. A window too
+     short scrolls the rail inside itself, so Sair stays in reach; a page wider
      than the window slides under it, the patient bar included. */
   .has-rail > .site-header > .nav {
     position: fixed;
@@ -332,8 +457,7 @@
     scrollbar-width: thin;
   }
 
-  /* The skip link opens over the logo and wraps on the navy, so its ring is
-     the cyan one. */
+  /* It opens over the logo and wraps on the navy, so its ring is cyan. */
   .has-rail > .skip-link {
     --color-focus: var(--color-focus-on-dark);
     left: var(--space-3);
@@ -349,9 +473,7 @@
     padding-inline: var(--space-3);
   }
 
-  .has-rail .nav-brand,
-  .has-rail .nav-context,
-  .has-rail .nav-command {
+  .has-rail > .site-header > .nav > :not(.nav-list) {
     flex: none;
   }
 
@@ -369,10 +491,6 @@
     grid-column: 2;
   }
 
-  .has-rail .nav-switch-hint {
-    margin-inline-start: 0;
-  }
-
   /* A logo is drawn for paper, so it keeps a white ground on the navy. */
   .has-rail .nav-clinic-logo {
     width: var(--space-7);
@@ -388,20 +506,9 @@
     object-fit: contain;
   }
 
-  /* A shadow does not show on navy, so the open switcher and its floating list
-     share the lighter navy and read as one surface over the items. */
-  .has-rail .nav-switch[open] .nav-switch-summary,
-  .has-rail .nav-switch-list {
-    background: var(--color-surface-dark-hover);
-  }
-
   .has-rail .nav-switch-list {
     inset-inline: 0;
     padding: var(--space-1);
-  }
-
-  .has-rail .nav-switch-list .nav-link:hover {
-    background: var(--color-surface-dark);
   }
 
   .has-rail .nav-command-key {
@@ -411,33 +518,22 @@
   .has-rail .nav-list {
     flex: 1 0 auto;
     flex-flow: column nowrap;
-    align-items: stretch;
-    gap: var(--line-2);
   }
 
-  .has-rail .nav-list .nav-link {
-    width: 100%;
-    flex-wrap: wrap;
-    box-shadow: none;
+  /* What "Mais" holds stands in line. A menu that is open when a tablet turns
+     moves to the foot of the rail; the button stays only while focused. */
+  .has-rail .nav-more,
+  .has-rail .nav-more-list {
+    display: contents;
   }
 
-  .has-rail .nav-link .icon {
-    display: block;
-    flex: none;
-    order: -1;
+  .has-rail .nav-more-list:popover-open {
+    inset: auto auto 0 0;
+    width: var(--shell-rail);
   }
 
-  .has-rail .nav-badge {
-    margin-inline-start: auto;
-  }
-
-  /* The current place is a filled row with a cyan icon. */
-  .has-rail .nav-link[aria-current="page"] {
-    background: var(--color-surface-dark-hover);
-  }
-
-  .has-rail .nav-link[aria-current="page"] .icon {
-    color: var(--color-marker);
+  .has-rail .nav-more-button:not(:focus) {
+    display: none;
   }
 
   .has-rail .nav-link[aria-current="page"] .nav-badge {
@@ -445,7 +541,7 @@
   }
 
   /* Running the clinic follows caring for its patients, under a rule. */
-  .has-rail .nav-group:not(:first-child) {
+  .has-rail .nav-group:not(.nav-list > :first-child) {
     margin-block-start: var(--space-2);
     padding-block-start: var(--space-2);
     border-block-start: var(--line-1) solid var(--color-surface-dark-hover);
@@ -453,49 +549,17 @@
 
   .has-rail .nav-account {
     margin-block-start: auto;
-    margin-inline-start: 0;
     padding-block-start: var(--space-3);
-    padding-inline-start: var(--space-3);
-    flex-wrap: nowrap;
   }
 
-  .has-rail .nav-user {
-    min-width: 0;
-    flex: 1;
-  }
-
-  .has-rail .nav-account .nav-link {
-    width: auto;
-    flex: none;
-  }
-
-  /* The first tab's word stands on the page's left edge. On the right the row
-     uses most of the gutter, so long sections wrap later. */
+  /* The section row uses most of the gutter, so long sections wrap later. */
   .has-rail .shell-subnav .tabs {
     padding-inline-end: var(--space-4);
-  }
-
-  .has-rail .shell-subnav .tabs-list {
-    margin-inline-start: calc(-1 * var(--space-4));
   }
 
   /* The pinned bar's shadow falls on the page below it, not on the rail. */
   .has-rail .patient-banner {
     clip-path: inset(0 0 calc(-1 * var(--space-6)));
-  }
-
-  /* The recording indicator keeps to the page, clear of the rail, and the
-     room it needs goes under the page only. */
-  .has-rail .scribe-persistent {
-    inset-inline-start: calc(var(--shell-rail) + var(--space-4));
-  }
-
-  .has-rail[data-scribe-live] {
-    padding-block-end: 0;
-  }
-
-  .has-rail[data-scribe-live] .shell-content {
-    padding-block-end: calc(var(--space-8) * 2);
   }
 }
 
@@ -517,7 +581,8 @@
 }
 
 @media (forced-colors: active) {
-  .nav-link[aria-current="page"] {
+  .nav-link[aria-current="page"],
+  .nav-more-button[data-current] {
     text-decoration: underline;
     text-decoration-thickness: var(--line-2);
     text-underline-offset: 0.3em;
@@ -540,19 +605,15 @@
     border-bottom: var(--line-1) solid CanvasText;
   }
 
-  .nav-switch-list {
-    border: var(--line-1) solid CanvasText;
-  }
-
-  /* Forced colors repaint the navy surface as Canvas. Its dark-surface
-     inks would otherwise still resolve through -webkit-text-fill-color, so its
-     text takes system colors outright: CanvasText, and LinkText for links,
-     always over Canvas so engines that match the query without forcing
-     backgrounds (WebKit's emulation) never keep navy behind them. */
+  /* Forced colors repaint the navy as Canvas, but its inks would still resolve
+     through -webkit-text-fill-color, so text takes system colors outright. It
+     sets Canvas too, for engines that match the query without forcing
+     backgrounds (WebKit's emulation). */
   .nav,
   .nav * {
+    border-color: CanvasText !important;
     color: CanvasText;
-    background-color: Canvas;
+    background-color: Canvas !important;
   }
 
   .nav a[href],
@@ -562,10 +623,6 @@
 
   .nav-link[aria-disabled="true"] {
     color: GrayText;
-  }
-
-  .nav-badge {
-    border-color: CanvasText;
   }
 }
 
@@ -577,17 +634,6 @@
 
   .has-rail > .site-header > .nav {
     border-bottom: 0;
-  }
-
-  .has-rail .nav-switch[open] .nav-switch-summary,
-  .has-rail .nav-switch-list,
-  .has-rail .nav-link[aria-current="page"],
-  .has-rail .nav-link[aria-current="page"] .nav-badge {
-    background: Canvas;
-  }
-
-  .has-rail .nav-link[aria-current="page"] .icon {
-    color: LinkText;
   }
 }
 
@@ -601,15 +647,8 @@
     display: block;
   }
 
-  .has-rail
-    :is(
-      .skip-link,
-      .site-header,
-      .shell-subnav,
-      .site-footer,
-      .toast-region,
-      .patient-banner-actions
-    ) {
+  .has-rail :is(.skip-link, .site-header, .shell-subnav, .site-footer),
+  .has-rail :is(.toast-region, .patient-banner-actions) {
     display: none;
   }
 

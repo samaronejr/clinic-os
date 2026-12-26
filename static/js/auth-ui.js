@@ -54,6 +54,67 @@ function revealFocusInScrollRegion(event) {
   target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+// The control that Tab has just reached in this page, while the key is down.
+let tabIsDown = false;
+let reachedByTab = null;
+
+function revealAboveBottomBar(target) {
+  const root = getComputedStyle(document.documentElement);
+  const padding = parseFloat(root.scrollPaddingBottom);
+  if (
+    !padding ||
+    !(target instanceof Element) ||
+    !target.closest(".nav-list, .shell-subnav, main, .site-footer")
+  ) {
+    return;
+  }
+  // Browsers scroll no further than the caret line of a text area, and some leave a
+  // control that shows in part. Bring all of it above the phone's bottom bar, or into
+  // a row that scrolls.
+  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  // The padding ends 1em above the bar (clinic-os-shell.css).
+  const top = parseFloat(root.scrollPaddingTop) || 0;
+  const bar = window.innerHeight - padding + parseFloat(root.fontSize);
+  const box = target.getBoundingClientRect();
+  if (box.top >= top && box.bottom <= bar) {
+    return;
+  }
+  if (box.height <= bar - top) {
+    window.scrollBy(0, box.top - top);
+  } else if (!target.selectionEnd) {
+    // Taller than the room: its first lines, or the line with the caret at the end of
+    // a text. For a caret inside a text the browser's own scroll has done it.
+    target.scrollIntoView({ block: "start", inline: "nearest" });
+  } else if (target.selectionEnd === target.value.length) {
+    target.scrollIntoView({ block: "end", inline: "nearest" });
+  }
+}
+
+// Only for a Tab that went down in this page and moved its focus, at every repeat of a
+// held key and once more on release. Never for a click or a touch: a page that moves
+// under it loses it. Other keys, a screen reader's too, pass untouched.
+document.addEventListener("keydown", (event) => {
+  tabIsDown =
+    event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey;
+});
+document.addEventListener("focusin", (event) => {
+  reachedByTab = tabIsDown ? event.target : null;
+  if (reachedByTab) {
+    requestAnimationFrame(() => revealAboveBottomBar(reachedByTab));
+  }
+});
+document.addEventListener("keyup", (event) => {
+  if (event.key === "Tab") {
+    revealAboveBottomBar(reachedByTab);
+  }
+  tabIsDown = false;
+  reachedByTab = null;
+});
+document.addEventListener("pointerdown", () => {
+  tabIsDown = false;
+  reachedByTab = null;
+});
+
 document.addEventListener("DOMContentLoaded", () => focusAuthError(document));
 document.addEventListener("focusin", revealFocusInScrollRegion);
 

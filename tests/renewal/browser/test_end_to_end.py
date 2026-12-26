@@ -48,6 +48,7 @@ from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
     goto_settled,
+    open_module,
     reload_settled,
     track_background_refreshes,
 )
@@ -541,7 +542,7 @@ def press_stepped(page: Page, staff: dict[str, str], action: str) -> None:
 def configure_clinic(case: Day, admin: Page, manager: dict[str, str]) -> None:
     """The clinic administrator publishes the day's templates and texts."""
     sign_in_manager(admin, case.base, case.staff, manager)
-    click_to_navigate(admin.locator("a[data-module=settings]"))
+    open_module(admin, "settings")
     specialty = admin.locator('[data-settings-form="specialty"]')
     specialty.locator("#id_key").fill(f"jornada-{case.tag}")
     specialty.locator("#id_title").fill(case.specialty_title)
@@ -1068,7 +1069,7 @@ def patient_downloads_document(case: Day, patient: Page, document: str) -> None:
 
 def charge_and_receipt(case: Day, reception: Page, patient: Page) -> None:
     """Reception charges the visit; the patient pays synthetically; receipt."""
-    click_to_navigate(reception.locator("a[data-module=finance]"))
+    open_module(reception, "finance")
     # Since plan item 56 the finance module lands on its workspace; reception's
     # charge ledger is the workspace's Charges link, one step further.
     assert reception.url == case.url(f"/billing/clinics/{case.clinic}/finance/")

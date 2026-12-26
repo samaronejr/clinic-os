@@ -9,7 +9,8 @@
     <meta charset="utf-8">
     {# htmx reads the first htmx-config meta; this one renders before every child block. #}
     <meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"attributesToSettle":["class","width","height"],"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {# With the whole screen the bottom bar reaches the edge, and the safe-area insets have a value. #}
+    <meta name="viewport" content="width=device-width, initial-scale=1{% if workspace %}, viewport-fit=cover{% endif %}">
     <meta name="description" content="{% block meta_description %}{% trans "Clinic OS secure clinical workspace." %}{% endblock %}">
     <meta name="theme-color" content="#0f2d3a">
     <title>{% block title %}Clinic Ops{% endblock %}</title>
@@ -43,7 +44,7 @@
       <nav class="nav" aria-label="{% trans "Workspace" %}">
         <a class="nav-brand" href="{% if workspace %}{{ workspace.home_url }}{% else %}/{% endif %}">
           <img class="nav-logo" src="{% static 'brand/clinic-ops-logo-compact-dark.svg' %}" alt="" width="144" height="32">
-          <span class="nav-wordmark">Clinic Ops</span>
+          <span class="nav-wordmark visually-hidden">Clinic Ops</span>
         </a>
         {% if workspace %}
           {% if workspace.clinic and workspace.other_clinics %}
@@ -51,7 +52,7 @@
               <summary class="nav-switch-summary">
                 {% if branding.logo_png %}<img class="nav-clinic-logo" src="{% url 'identity:clinic-logo' workspace.clinic.id %}" alt="" width="40" height="40">{% endif %}
                 <span class="nav-context-label">{% trans "Clinic" %}</span>
-                <strong class="nav-clinic">{{ workspace.clinic.name }} <span class="nav-switch-hint">{% trans "change" %}</span></strong>
+                <strong class="nav-clinic"><span class="nav-clinic-name">{{ workspace.clinic.name }}</span> <span class="nav-switch-hint">{% trans "change" %}</span></strong>
               </summary>
               <ul class="nav-switch-list">
                 {% for clinic in workspace.other_clinics %}
@@ -71,13 +72,22 @@
           {% if workspace.clinic %}
             <a class="nav-command" href="{% url 'workspace-command' %}" data-command-open="command-palette" aria-keyshortcuts="Control+K Meta+K">{% include "includes/components/icon.html" with name="search" only %}<span>{% trans "Search" %}</span> <kbd class="nav-command-key">Ctrl K</kbd></a>
           {% endif %}
+          {# One list. Below 64rem it is the bottom bar: four places, and "Mais" opens the rest. Beside the page the rail shows all of it in line. #}
           <ul class="nav-list">
-            {% for link in workspace.links %}
+            {% for link in workspace.links|slice:":4" %}
               <li{% if link.starts_group %} class="nav-group"{% endif %}><a class="nav-link" href="{{ link.url }}" data-module="{{ link.key }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}{% if link.badge %} <span class="nav-badge">{{ link.badge }}</span>{% endif %}{% include "includes/components/icon.html" with name=link.icon only %}</a></li>
             {% endfor %}
-            <li class="nav-account">
-              <span class="nav-user">{{ workspace.username|person_label }}</span>
-              <a class="nav-link" href="/auth/logout/">{% trans "Sign out" %}</a>
+            <li class="nav-more">
+              <button class="nav-more-button" type="button" popovertarget="nav-more"{% for link in workspace.links|slice:"4:" %}{% if link.current %} data-current aria-current="true"{% endif %}{% endfor %}>{% trans "More" %}{% include "includes/components/icon.html" with name="more" only %}</button>
+              <ul class="nav-more-list" id="nav-more" popover>
+                {% for link in workspace.links|slice:"4:" %}
+                  <li{% if link.starts_group %} class="nav-group"{% endif %}><a class="nav-link" href="{{ link.url }}" data-module="{{ link.key }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}{% if link.badge %} <span class="nav-badge">{{ link.badge }}</span>{% endif %}{% include "includes/components/icon.html" with name=link.icon only %}</a></li>
+                {% endfor %}
+                <li class="nav-account">
+                  <span class="nav-user">{{ workspace.username|person_label }}</span>
+                  <a class="nav-link" href="/auth/logout/">{% trans "Sign out" %}</a>
+                </li>
+              </ul>
             </li>
           </ul>
         {% endif %}
