@@ -12,7 +12,7 @@ EXPECTED = (
     "timeout 300s uv run ruff check .",
     "timeout 300s uv run ruff format --check .",
     "timeout 600s uv run mypy .",
-    "timeout 600s uv run pip-audit --local",
+    "timeout 600s uv run python -m ops.testing.ci_python_workload pip_audit --local",
     "timeout 600s uv run pytest -q tests/infra/test_production_settings.py "
     "tests/infra/test_release_settings.py tests/browser/test_browser_settings.py "
     "tests/infra/test_database_options.py tests/infra/test_data_mode.py "
