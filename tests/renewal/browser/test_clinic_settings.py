@@ -18,6 +18,10 @@ from django.utils.translation import gettext
 from PIL import Image
 from playwright.sync_api import expect
 
+from renewal.browser._error_summary import (
+    assert_links_reach_fields,
+    assert_summary_leads_on,
+)
 from renewal.browser._fixture_secrets import lock_dsn
 from renewal.browser._navigation import (
     click_to_navigate,
@@ -639,10 +643,12 @@ def keyboard_save(page: Page, scene: AIScene) -> dict[str, object]:
 
 
 def keyboard_error(page: Page, scene: AIScene, state: str) -> dict[str, Any]:
-    """An invalid limit by keyboard: 400, focus on the error summary, Tab on."""
+    """Two invalid limits by keyboard; then one is corrected through its link."""
     scene.phase = f"{state}-keyboard-error"
-    tab_to(page, scene, "#id_monthly_budget_micros")
-    type_value(page, "-1")
+    invalid = ("id_monthly_budget_micros", "id_limit_front_desk")
+    for field in invalid:
+        tab_to(page, scene, f"#{field}")
+        type_value(page, "-1")
     status = keyboard_submit(page)
     assert status == 400
     assert evaluate_js(page, SUMMARY_FOCUSED_JS)
@@ -654,7 +660,23 @@ def keyboard_error(page: Page, scene: AIScene, state: str) -> dict[str, Any]:
     shot = shoot(page, scene, f"{state}-error-summary-focus", viewport=True)
     budget = evaluate_js(page.locator("#id_monthly_budget_micros"), FIELD_STATE_JS)
     assert budget["invalid"] == "true", budget
+    first = page.locator("#id_enabled")
+    assert_summary_leads_on(page, invalid, first)
+    # Back to a link: its ring counts like that of any other stop.
+    page.keyboard.press("Shift+Tab")
+    link = focused(page, scene)
+    assert link is not None
+    assert link["label"] == "a", link
     page.keyboard.press("Tab")
+    assert_links_reach_fields(page, invalid)
+    if selected_engine() == "webkit":
+        # WebKit focuses the field of a followed link, but it takes no typing
+        # until it is entered with Tab.
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Tab")
+    type_value(page, "250000")
+    assert keyboard_submit(page) == status
+    assert_summary_leads_on(page, invalid[1:], first)
     after = focused(page, scene)
     assert after is not None
     assert after["label"] == "#id_enabled", after

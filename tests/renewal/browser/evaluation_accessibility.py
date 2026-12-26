@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from apps.ai.evaluation.protocol import ERROR_LABELS
-from playwright.sync_api import expect
 
+from renewal.browser._error_summary import assert_summary_leads_on
 from renewal.browser._page_wait import evaluate_js
 from renewal.browser.engines import full_page_screenshot
 
@@ -15,6 +15,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from playwright.sync_api import Page
+
+# Every review item in form order: the first option of each, then the time.
+REVIEW_ITEMS: Final = (
+    *(f"id_{label}_0" for label in ERROR_LABELS),
+    "id_correction_ms",
+)
 
 
 def tab_to(page: Page, selector: str) -> None:
@@ -73,18 +79,9 @@ def fill_rating(page: Page, *, negation: int) -> list[str]:
 
 def required_states(page: Page, folder: Path, scene: str) -> dict[str, object]:
     """Observe the real required-error page, not the older settings surface."""
-    selector = "[data-focus-error]"
-    expect(page.locator(selector)).to_be_visible()
-    automatic = evaluate_js(
-        page, "(selector) => document.activeElement.matches(selector)", selector
-    )
-    page.locator(selector).focus()
-    assert evaluate_js(
-        page, "(selector) => document.activeElement.matches(selector)", selector
-    )
-    page.keyboard.press("Tab")
+    full_page_screenshot(page, folder / f"{scene}-required.png")
     first = page.locator('[data-evaluation-rating] input[type="radio"]').first
-    assert evaluate_js(first, "(element) => element === document.activeElement")
+    assert_summary_leads_on(page, REVIEW_ITEMS, first)
     original = page.viewport_size
     assert original is not None
     reflow = []
@@ -151,8 +148,7 @@ def required_states(page: Page, folder: Path, scene: str) -> dict[str, object]:
     )
     page.emulate_media(reduced_motion="no-preference")
     return {
-        "automatic_error_focus": automatic,
-        "summary_focus_and_tab_return_to_first_rating": True,
+        "summary_links_then_first_rating": REVIEW_ITEMS,
         "reflow_method": "1280x900 CSS viewport proxies; not browser zoom",
         "reflow": reflow,
         "motion_control": before,

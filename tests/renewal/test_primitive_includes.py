@@ -90,6 +90,33 @@ def test_templates_write_their_labels_without_djangos_colon() -> None:
     ] == []
 
 
+def test_a_summary_with_links_takes_the_focus_without_a_script() -> None:
+    templates = Path(__file__).resolve().parents[2] / "templates"
+    summary = re.compile(
+        r'<([^<>]*data-focus-error[^<>]*)>(?:(?!data-focus-error).)*?"includes/error_link',
+        re.DOTALL,
+    )
+    assert [
+        path.relative_to(templates).as_posix()
+        for path in sorted(templates.rglob("*.html"))
+        for attributes in summary.findall(path.read_text(encoding="utf-8"))
+        if "autofocus" not in attributes
+    ] == []
+
+
+def test_a_page_with_a_linked_summary_names_the_address_of_each_form() -> None:
+    # A followed link stays in the address. A form without an action would send
+    # it along, and the browser would focus that field instead of the summary.
+    templates = Path(__file__).resolve().parents[2] / "templates"
+    assert [
+        f"{path.relative_to(templates).as_posix()}: {tag}"
+        for path in sorted(templates.rglob("*.html"))
+        if '"includes/error_link' in (html := path.read_text(encoding="utf-8"))
+        for tag in re.findall(r"<form\b[^>]*>", html)
+        if not re.search(r"\saction=", tag)
+    ] == []
+
+
 def test_notice_include_maps_tone_to_role_class_and_focus_target() -> None:
     error = render_to_string(
         "includes/notice.html",
