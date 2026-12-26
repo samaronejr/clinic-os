@@ -214,6 +214,15 @@ def _session_clinic() -> UUID | None:
     return row[0] if row is not None and isinstance(row[0], UUID) else None
 
 
+def patient_timezone() -> str:
+    """Only booking authority reveals the clinic clock to patient sessions."""
+    try:
+        scope = patient_booking_scope()
+    except AppointmentAccessDeniedError:
+        return ""
+    return scope.timezone if scope else ""
+
+
 def _next_appointment() -> NextAppointment | None:
     scope = patient_booking_scope()
     if scope is None:

@@ -76,7 +76,7 @@ from apps.intake.patient_access import (
     patient_session_overview,
     redeem_invitation,
 )
-from apps.intake.portal import portal_home
+from apps.intake.portal import patient_timezone, portal_home
 from apps.intake.services import (
     ContactConflictError,
     ContactInputError,
@@ -284,6 +284,7 @@ def patient_list_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase
     form = PatientSearchForm(data=request.POST)
     results: PatientSearchPage | None = None
     birth_date: date | None = None
+    results_timezone = None
     if form.is_valid():
         birth_date = form.cleaned_data["birth_date"]
         try:
@@ -301,16 +302,19 @@ def patient_list_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase
                     page=form.selected_page(),
                     birth_date=birth_date,
                 )
+            # Only a standalone fragment with merge history needs a clock:
+            # full pages inherit the workspace zone and birthdays are civil.
+            if _is_htmx(request) and any(item.unified_at for item in results.items):
+                results_timezone = authorized_manager_clinic(clinic_id).timezone
         except PatientAccessDeniedError as error:
             raise Http404 from error
         except DemographicsInputError:
             form.add_error("identifier_value", _("Enter a valid document number."))
         except PatientSearchInputError:
             form.add_error(None, INVALID_CREATE_MESSAGE)
-    return _render_search(
-        request,
-        _search_context(clinic_id, form, results, birth_date),
-    )
+    context = _search_context(clinic_id, form, results, birth_date)
+    context["results_timezone"] = results_timezone
+    return _render_search(request, context)
 
 
 def _create_context(
@@ -1374,6 +1378,7 @@ def patient_home_view(request: HttpRequest) -> HttpResponseBase:
     context: dict[str, object] = {
         "overview": overview,
         "unified_at": patient_alias_overview(),
+        "patient_timezone": patient_timezone(),
     }
     if not settings.PATIENT_PORTAL_V2:
         return render(request, "intake/patient_home_v1.html", context)

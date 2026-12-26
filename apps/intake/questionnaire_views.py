@@ -19,6 +19,7 @@ from apps.identity.current_context import CurrentActorError
 from apps.identity.otp import privileged_totp_required
 from apps.intake.access import PatientAccessDeniedError
 from apps.intake.branching import MAX_NUMBER, definition_parts, visible_questions
+from apps.intake.portal import patient_timezone
 from apps.intake.questionnaires import (
     answer_values,
     appointment_enrollment,
@@ -235,6 +236,7 @@ def patient_questionnaires(request: HttpRequest) -> HttpResponse:
             "notice": notice,
             "failure": failure,
             "carry_sources": sources,
+            "patient_timezone": patient_timezone(),
         },
     )
 

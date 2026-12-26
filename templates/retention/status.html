@@ -13,7 +13,7 @@
   </p>
   {% endfor %}
   {% if error %}<div class="feedback feedback--error" role="alert" id="retention-error">{{ error }}</div>{% endif %}
-  {% if disposal %}<p class="feedback feedback--success" role="status" id="disposal-result">{{ disposal }}</p>{% endif %}
+  {% if disposal %}<p class="feedback feedback--success" role="status" id="disposal-result">Elegível desde {{ disposal.eligible_at|date:"d/m/Y H:i" }}. Nenhuma remoção automática existe; a eliminação exige um processo aprovado.</p>{% endif %}
   {% for message in messages %}<p class="feedback feedback--success" role="status">{{ message }}</p>{% endfor %}
 
   <section class="panel" aria-labelledby="policies-title">

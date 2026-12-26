@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% load tz workspace %}
+{% load tz workspace clinic_locale %}
 {% block title %}Lista de espera · Clinic Ops{% endblock %}
 {% block content %}
 <section class="intake-shell" aria-labelledby="waitlist-title">
   <h1 id="waitlist-title">Lista de espera</h1>
   <p class="lede">Uma abertura, uma oferta por vez. A ordem de chegada vale para quem pode comparecer no horário.</p>
-  <p>Ofertas válidas por <strong>30 minutos</strong>. Uma oferta não reserva o horário: a disponibilidade é conferida ao aceitar. Horários da clínica: {{ clinic.timezone }}.</p>
+  <p>Ofertas válidas por <strong>30 minutos</strong>. Uma oferta não reserva o horário: a disponibilidade é conferida ao aceitar. {{ clinic.timezone|zone_label }}.</p>
   <div class="actions actions--stack"><a class="button button--secondary" href="{% url 'scheduling:agenda' clinic.pk %}">Voltar à agenda</a></div>
   {% for message in messages %}<div class="feedback feedback--success" role="status">{{ message }}</div>{% endfor %}
   {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ error }}{% include "includes/error_links.html" with form=entry_form only %}{% include "includes/error_links.html" with form=offer_form only %}</div>{% endif %}

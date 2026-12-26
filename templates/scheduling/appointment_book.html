@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% load i18n %}
+{% load i18n clinic_locale %}
 {% block title %}{% trans "Book an appointment · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Book a clinic appointment inside a promised availability window without exposing patient identifiers in the address bar." %}{% endblock %}
 {% block content %}
 <section class="scheduling-task booking-shell" aria-labelledby="booking-title">
   <h1 id="booking-title">{% trans "Book an appointment" %}</h1>
-  <p class="lede" id="booking-lede">{% blocktrans %}Every time below is this clinic's local time ({{ timezone_key }}). Choose any start and end inside a window the physician offers.{% endblocktrans %}</p>
+  <p class="lede" id="booking-lede">{% blocktrans with timezone_key=timezone_key|zone_label %}Every time below is this clinic's local time ({{ timezone_key }}). Choose any start and end inside a window the physician offers.{% endblocktrans %}</p>
   <p class="booking-patient"><span class="booking-patient-label">{% trans "Patient" %}</span> <strong id="booking-patient">{{ patient_display_name }}</strong></p>
   {% include "scheduling/partials/booking_panel.html" %}
 </section>

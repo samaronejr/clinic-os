@@ -74,7 +74,8 @@ def test_day_agenda_shows_the_local_range_zone_label_and_status_only(
     assert SYNTHETIC_PATIENT.encode() in body
     assert local_time_markup(INSIDE_START) in body
     assert local_time_markup(INSIDE_END) in body
-    assert b"America/Sao_Paulo" in body
+    assert gettext("Brasília time").encode() in body
+    assert b"America/Sao_Paulo" not in body
     assert gettext("Scheduled").encode() in body
     assert b"1988-04-05" not in body
     assert audit_event_types(rbac_graph, context.actor).count(AGENDA_VIEWED_EVENT) == 1

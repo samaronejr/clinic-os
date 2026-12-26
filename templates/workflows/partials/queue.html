@@ -1,4 +1,4 @@
-{% load i18n tz %}
+{% load i18n tz clinic_locale %}
 <section id="tasks-panel" class="tasks-panel" data-tasks-state="{{ state }}">
   {% if message %}<div class="feedback{% if state == 'error' or state == 'conflict' %} feedback--error{% else %} feedback--success{% endif %}" role="status" tabindex="-1"{% if state == 'error' or state == 'conflict' %} data-focus-error{% endif %}>{{ message }}</div>{% endif %}
   <p class="feedback" data-task-progress role="status" hidden>{% trans "Saving task changes..." %}</p>
@@ -108,7 +108,7 @@
           {{ create_form.due_date.errors }}{{ create_form.due_time.errors }}
         {% elif field.name != 'due_time' %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endif %}
       {% endfor %}
-      <p class="field-hint">{% trans "Clinic time zone" %}: {{ clinic.timezone }}</p>
+    <p class="field-hint">{% trans "Clinic time zone" %}: {{ clinic.timezone|zone_label }}</p>
       <button type="submit" class="button" name="action" value="create">{% trans "Create task" %}</button>
       <p class="feedback feedback--error" data-network-error hidden>{% trans "Connection unavailable. Your task has not been saved. Try again when connected." %}</p>
     </form>

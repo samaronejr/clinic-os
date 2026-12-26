@@ -18,7 +18,7 @@
       <p>{% trans "Arrivals, readiness and rooms in one place." %}</p></div>
     <a class="button button--secondary" href="{{ action_url }}">{% trans "Refresh" %}</a>
   </header>
-  <p class="feedback feedback--warning" data-realtime-unavailable role="status" hidden>{% trans "Realtime updates unavailable" %}</p>
+  <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
   <p class="feedback feedback--warning" data-reception-stale role="status" hidden>{% trans "The queue changed. Finish this form, then refresh." %}</p>
   <p class="feedback" data-reception-saving role="status" hidden>{% trans "Updating reception..." %}</p>
   <p class="feedback feedback--warning" data-reception-offline role="status" hidden>{% trans "Connection unavailable. No update has been confirmed. Refresh when you reconnect." %}</p>

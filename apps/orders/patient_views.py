@@ -13,6 +13,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from apps.ehr.attachment_storage import AttachmentStorageError
+from apps.intake.portal import patient_timezone
 from apps.orders.patient_results import patient_result_file, patient_results
 from apps.orders.values import OrdersAccessDeniedError
 
@@ -47,6 +48,7 @@ def patient_results_view(request: HttpRequest) -> HttpResponseBase:
                 TEMPLATE,
                 {
                     "results": patient_results(),
+                    "patient_timezone": patient_timezone(),
                     "error": gettext(
                         "This file is not available right now. Try again later or "
                         "ask the clinic team for a copy."
@@ -66,4 +68,8 @@ def patient_results_view(request: HttpRequest) -> HttpResponseBase:
         results = patient_results()
     except OrdersAccessDeniedError:
         return _refused(request)
-    return render(request, TEMPLATE, {"results": results})
+    return render(
+        request,
+        TEMPLATE,
+        {"results": results, "patient_timezone": patient_timezone()},
+    )

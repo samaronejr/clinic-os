@@ -566,7 +566,15 @@ def _open_blank(page: Page, base_url: str, list_path: str, root: Path) -> None:
     expect(page.locator(".nav-clinic")).to_contain_text(CLINIC_A)
     expect(page.locator("h1")).to_have_text(gettext("Physician availability"))
     expect(page.locator(".eyebrow")).to_have_count(0)
-    expect(page.locator(".lede")).to_contain_text(CLINIC_ZONE)
+    expect(page.locator(".lede")).to_have_text(
+        gettext(
+            "Hours follow the clinic time zone (%(timezone_key)s). "
+            "Retiring a period stops new bookings in it and never cancels "
+            "an appointment."
+        )
+        % {"timezone_key": gettext("Brasília time")}
+    )
+    expect(page.locator("main")).not_to_contain_text(CLINIC_ZONE)
     expect(page.locator(STATUS)).to_have_text(
         gettext("No active availability windows for this clinic.")
     )

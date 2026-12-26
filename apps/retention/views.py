@@ -27,6 +27,7 @@ from apps.identity.models import UserClinicRole
 from apps.identity.otp import privileged_totp_required
 from apps.intake.models import Patient
 from apps.intake.patient_access import patient_session_overview
+from apps.intake.portal import patient_timezone
 from apps.retention.forms import (
     DisposalForm,
     ExportForm,
@@ -312,19 +313,7 @@ def _disposal(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
             error="Descarte negado: o registro está retido ou sem política "
             "aprovada. Nada foi removido.",
         )
-    eligible = (
-        decision.eligible_at.strftime("%d/%m/%Y %H:%M")
-        if decision.eligible_at is not None
-        else ""
-    )
-    return _render(
-        request,
-        clinic_id,
-        disposal=(
-            f"Elegível desde {eligible}. Nenhuma remoção automática "
-            "existe; a eliminação exige um processo aprovado."
-        ),
-    )
+    return _render(request, clinic_id, disposal=decision)
 
 
 @never_cache
@@ -422,5 +411,9 @@ def patient_records(request: HttpRequest) -> HttpResponseBase:
     return render(
         request,
         "retention/patient_records.html",
-        {"records": records, "overview": overview},
+        {
+            "records": records,
+            "overview": overview,
+            "patient_timezone": patient_timezone(),
+        },
     )

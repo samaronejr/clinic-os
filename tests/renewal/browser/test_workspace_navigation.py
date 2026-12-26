@@ -977,16 +977,13 @@ def test_a_short_window_scrolls_the_rail_inside_itself(
         context.close()
 
 
-def test_the_agenda_without_live_updates_warns_right_above_its_title(
+def test_the_agenda_without_live_updates_warns_right_below_its_title(
     nav_browser: Browser,
     renewal_base_url: str,
     renewal_artifact_root: Path,
     nav_staff: dict[str, str],
 ) -> None:
-    """This suite has no realtime service, so the agenda opens with its warning.
-
-    The warning takes the title past the budget that _assert_rail holds elsewhere.
-    """
+    """The fallback stays adjacent to the title without displacing it."""
     context = nav_browser.new_context(
         locale="pt-BR", viewport={"width": 1280, "height": 900}
     )
@@ -1005,10 +1002,13 @@ def test_the_agenda_without_live_updates_warns_right_above_its_title(
             frame = _assert_frame(page)
             words = page.locator("main").inner_text().split("\n")
             first = [line.strip() for line in words if line.strip()][:2]
-            assert first == [warning.inner_text(), title.inner_text()]
-            above = warning.bounding_box()
-            assert above is not None
-            assert frame["title"]["top"] >= above["y"] + above["height"], frame
+            assert first == [title.inner_text(), warning.inner_text()]
+            below = warning.bounding_box()
+            heading = title.bounding_box()
+            assert below is not None
+            assert heading is not None
+            assert below["y"] >= heading["y"] + heading["height"], frame
+            assert frame["title"]["top"] <= MAX_TITLE_TOP_PX, frame
         _capture(page, renewal_artifact_root, "agenda-warning-1024", full_page=False)
     finally:
         context.close()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -63,6 +64,7 @@ from renewal.browser.test_teleconsult import (
     _room_operation,
     _worker,
 )
+from renewal.browser.test_workspace_navigation import MAX_TITLE_TOP_PX
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -218,21 +220,46 @@ def _ticket_replay(page: Page) -> None:
     assert status == [200, 403]
 
 
+def _agenda_title(page: Page) -> None:
+    for width in (1440, 1280, 1024):
+        page.set_viewport_size({"width": width, "height": 900})
+        title = page.locator("#agenda-title").bounding_box()
+        assert title is not None
+        assert 0 <= title["y"] <= MAX_TITLE_TOP_PX, (width, title)
+
+
 def _degraded(page: Page, base_url: str, staff: dict[str, str], root: Path) -> None:
     _sign_in_receptionist(page, base_url, staff)
     goto_settled(page, base_url + f"/scheduling/clinics/{staff['clinic_b']}/agenda/")
     _connected(page)
+    warning = page.locator("[data-realtime-unavailable]")
+    expect(warning).to_be_hidden()
+    _agenda_title(page)
     page.clock.install()
     assert page.request.post(base_url + "/_realtime-test/stop").status == 204
-    expect(page.locator("[data-realtime-unavailable]")).to_be_visible()
-    expect(page.locator("[data-realtime-unavailable]")).to_have_text(
-        gettext("Realtime updates unavailable")
+    expect(warning).to_be_visible()
+    expect(warning).to_have_text(
+        gettext("Live updates are off. This page refreshes every 30 seconds.")
     )
+    _agenda_title(page)
+    stamp = page.locator("#agenda-results [data-refreshed-at]")
+    expect(stamp).to_be_visible()
+    original = stamp.element_handle()
+    assert original is not None
     with page.expect_response(
         lambda response: response.request.headers.get("hx-request") == "true"
     ) as polling:
         page.clock.fast_forward(30000)
     assert polling.value.status == 200
+    # Only the browser clock advanced. Two server renders may share a minute;
+    # require a new node with exactly the value the poll returned.
+    match = re.search(r"data-refreshed-at>([^<]+)</p>", polling.value.text())
+    assert match is not None
+    assert re.fullmatch(r"Atualizado às (?:[01]\d|2[0-3]):[0-5]\d", match[1])
+    original.wait_for_element_state("hidden")
+    assert not original.evaluate("node => node.isConnected")
+    expect(stamp).to_have_text(match[1])
+    expect(stamp).to_be_visible()
     full_page_screenshot(page, root / "degraded.png")
 
 
@@ -728,6 +755,42 @@ def _seed_visit(staff: dict[str, str], name: str) -> str:
     return str(day[0])
 
 
+def _failed_worklist_poll(page: Page, url: str) -> None:
+    """A failed poll is not an edit conflict or a successful refresh."""
+    page.clock.install()
+    page.route("**/rt/stream", lambda route: route.abort("connectionfailed"))
+    goto_settled(page, url)
+    board = page.locator('[data-worklist="today"]')
+    expect(board).to_have_attribute("data-realtime-state", "offline")
+    offline = board.locator("[data-worklist-offline]")
+    stamp = board.locator("[data-refreshed-at]")
+    expect(offline).to_be_hidden()
+    expect(stamp).to_be_visible()
+    old = stamp.inner_text()
+    page.route(url, lambda route: route.abort("connectionfailed"), times=1)
+    with page.expect_event(
+        "requestfailed",
+        predicate=lambda req: (
+            req.url == url and req.headers.get("hx-request") == "true"
+        ),
+    ):
+        page.clock.fast_forward(30000)
+    expect(offline).to_be_visible()
+    expect(board.locator("[data-worklist-stale]")).to_be_hidden()
+    expect(stamp).to_have_text(old)
+    with page.expect_response(url) as recovered:
+        page.clock.fast_forward(30000)
+    assert recovered.value.status == 200
+    # Browser time moves independently of server time. The successful read
+    # must display its own server minute, even across a minute boundary.
+    match = re.search(r"data-refreshed-at>([^<]+)</p>", recovered.value.text())
+    assert match is not None
+    assert re.fullmatch(r"Atualizado às (?:[01]\d|2[0-3]):[0-5]\d", match[1])
+    expect(offline).to_be_hidden()
+    expect(stamp).to_be_visible()
+    expect(stamp).to_have_text(match[1])
+
+
 def test_arrival_refreshes_a_connected_clinician_today(
     renewal_page: Page,
     renewal_base_url: str,
@@ -784,6 +847,7 @@ def test_arrival_refreshes_a_connected_clinician_today(
         expect(visit).to_have_attribute("data-today-status", "arrived")
         assert physician.evaluate("window.sameDocument === true")
         _accessibility(physician, root, 1280)
+        _failed_worklist_poll(physician, f"{base}/clinics/{staff['clinic_a']}/today/")
 
 
 def test_two_sessions_refetch_and_fail_closed_without_realtime(
