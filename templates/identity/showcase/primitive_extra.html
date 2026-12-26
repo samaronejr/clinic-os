@@ -1,5 +1,5 @@
 {% load i18n %}{% if primitive == "navigation" %}<nav class="nav" aria-label="{% blocktrans with state=label %}Workspace, {{ state }}{% endblocktrans %}">
-  <a class="nav-brand" href="#navigation">Clinic OS</a>
+  <a class="nav-brand" href="#navigation">Clinic Ops</a>
   {% if state == "empty" %}<p class="nav-context">{% trans "No module is enabled for your role yet." %}</p>
   {% else %}<ul class="nav-list">
     <li><a class="nav-link{% if state == "hover" %} is-hover{% elif state == "active" %} is-active{% endif %}" href="#navigation"{% if state == "active" %} aria-current="page"{% endif %}>Agenda{% if state == "stale" %} <span class="nav-badge nav-badge--warning">{% trans "out of date" %}</span>{% elif state == "conflict" %} <span class="nav-badge nav-badge--warning">{% trans "1 conflict" %}</span>{% elif state == "offline" %} <span class="nav-badge nav-badge--info">{% trans "offline" %}</span>{% endif %}</a></li>

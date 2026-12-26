@@ -55,7 +55,7 @@
     <article class="spec" data-primitive="navigation" data-state="default">
       <h3>{% trans "Default" %}</h3>
       <nav class="nav" aria-label="{% trans "Workspace, default" %}">
-        <a class="nav-brand" href="#navigation">Clinic OS</a>
+        <a class="nav-brand" href="#navigation">Clinic Ops</a>
         <p class="nav-context">Clínica Vila Mariana</p>
         <ul class="nav-list">
           <li><a class="nav-link" href="#navigation" aria-current="page">Agenda</a></li>
@@ -66,7 +66,7 @@
     <article class="spec" data-primitive="navigation" data-state="focus">
       <h3>{% trans "Focus" %}</h3>
       <nav class="nav" aria-label="{% trans "Workspace, focus" %}">
-        <a class="nav-brand" href="#navigation">Clinic OS</a>
+        <a class="nav-brand" href="#navigation">Clinic Ops</a>
         <ul class="nav-list">
           <li><a class="nav-link" href="#navigation">Agenda</a></li>
           <li><a class="nav-link is-focus" href="#navigation">{% trans "Patients" %}</a></li>
@@ -76,7 +76,7 @@
     <article class="spec" data-primitive="navigation" data-state="disabled">
       <h3>{% trans "Disabled" %}</h3>
       <nav class="nav" aria-label="{% trans "Workspace, disabled item" %}">
-        <a class="nav-brand" href="#navigation">Clinic OS</a>
+        <a class="nav-brand" href="#navigation">Clinic Ops</a>
         <ul class="nav-list">
           <li><a class="nav-link" href="#navigation" aria-current="page">Agenda</a></li>
           <li><a class="nav-link" role="link" aria-disabled="true">{% trans "Billing (not yet available)" %}</a></li>
@@ -86,7 +86,7 @@
     <article class="spec" data-primitive="navigation" data-state="loading">
       <h3>{% trans "Loading" %}</h3>
       <nav class="nav" aria-label="{% trans "Workspace, loading item" %}">
-        <a class="nav-brand" href="#navigation">Clinic OS</a>
+        <a class="nav-brand" href="#navigation">Clinic Ops</a>
         <ul class="nav-list">
           <li><a class="nav-link" href="#navigation">Agenda</a></li>
           <li><a class="nav-link" href="#navigation" aria-busy="true">{% trans "Patients" %} <span class="nav-progress" role="status">{% trans "opening…" %}</span></a></li>
@@ -96,7 +96,7 @@
     <article class="spec" data-primitive="navigation" data-state="error">
       <h3>{% trans "Error" %}</h3>
       <nav class="nav" aria-label="{% trans "Workspace, error badge" %}">
-        <a class="nav-brand" href="#navigation">Clinic OS</a>
+        <a class="nav-brand" href="#navigation">Clinic Ops</a>
         <ul class="nav-list">
           <li><a class="nav-link" href="#navigation" aria-current="page">Agenda <span class="nav-badge nav-badge--error">{% trans "2 conflicts" %}</span></a></li>
           <li><a class="nav-link" href="#navigation">{% trans "Patients" %}</a></li>
@@ -106,7 +106,7 @@
     <article class="spec" data-primitive="navigation" data-state="success">
       <h3>{% trans "Success" %}</h3>
       <nav class="nav" aria-label="{% trans "Workspace, success badge" %}">
-        <a class="nav-brand" href="#navigation">Clinic OS</a>
+        <a class="nav-brand" href="#navigation">Clinic Ops</a>
         <ul class="nav-list">
           <li><a class="nav-link" href="#navigation">Agenda</a></li>
           <li><a class="nav-link" href="#navigation">{% trans "Reminders" %} <span class="nav-badge nav-badge--success">{% trans "sent" %}</span></a></li>
@@ -562,6 +562,53 @@
     </article>{% endfor %}
   </div>
 </section>
+<section class="spec-section" id="icons">
+  <div class="spec-grid">
+    <article class="spec"><h3>check</h3>{% include "includes/components/icon.html" with name="check" only %}</article>
+    <article class="spec"><h3>alert</h3>{% include "includes/components/icon.html" with name="alert" only %}</article>
+    <article class="spec"><h3>lock</h3>{% include "includes/components/icon.html" with name="lock" only %}</article>
+    <article class="spec"><h3>offline</h3>{% include "includes/components/icon.html" with name="offline" only %}</article>
+    <article class="spec"><h3>refresh</h3>{% include "includes/components/icon.html" with name="refresh" only %}</article>
+    <article class="spec"><h3>eye</h3>{% include "includes/components/icon.html" with name="eye" only %}</article>
+    <article class="spec"><h3>speech</h3>{% include "includes/components/icon.html" with name="speech" only %}</article>
+    <article class="spec"><h3>import</h3>{% include "includes/components/icon.html" with name="import" only %}</article>
+    <article class="spec"><h3>draft</h3>{% include "includes/components/icon.html" with name="draft" only %}</article>
+    <article class="spec"><h3>close</h3>{% include "includes/components/icon.html" with name="close" only %}</article>
+    <article class="spec"><h3>chevron-left</h3>{% include "includes/components/icon.html" with name="chevron-left" only %}</article>
+    <article class="spec"><h3>chevron-right</h3>{% include "includes/components/icon.html" with name="chevron-right" only %}</article>
+    <article class="spec"><h3>calendar</h3>{% include "includes/components/icon.html" with name="calendar" only %}</article>
+    <article class="spec"><h3>search</h3>{% include "includes/components/icon.html" with name="search" only %}</article>
+    <article class="spec"><h3>clock</h3>{% include "includes/components/icon.html" with name="clock" only %}</article>
+    <article class="spec"><h3>document</h3>{% include "includes/components/icon.html" with name="document" only %}</article>
+    <article class="spec"><h3>compare</h3>{% include "includes/components/icon.html" with name="compare" only %}</article>
+    <article class="spec"><h3>plus</h3>{% include "includes/components/icon.html" with name="plus" only %}</article>
+    <article class="spec"><h3>minus</h3>{% include "includes/components/icon.html" with name="minus" only %}</article>
+    <article class="spec"><h3>today</h3>{% include "includes/components/icon.html" with name="today" only %}</article>
+    <article class="spec"><h3>agenda</h3>{% include "includes/components/icon.html" with name="agenda" only %}</article>
+    <article class="spec"><h3>patients</h3>{% include "includes/components/icon.html" with name="patients" only %}</article>
+    <article class="spec"><h3>inbox</h3>{% include "includes/components/icon.html" with name="inbox" only %}</article>
+    <article class="spec"><h3>messages</h3>{% include "includes/components/icon.html" with name="messages" only %}</article>
+    <article class="spec"><h3>finance</h3>{% include "includes/components/icon.html" with name="finance" only %}</article>
+    <article class="spec"><h3>operations</h3>{% include "includes/components/icon.html" with name="operations" only %}</article>
+    <article class="spec"><h3>automations</h3>{% include "includes/components/icon.html" with name="automations" only %}</article>
+    <article class="spec"><h3>reports</h3>{% include "includes/components/icon.html" with name="reports" only %}</article>
+    <article class="spec"><h3>settings</h3>{% include "includes/components/icon.html" with name="settings" only %}</article>
+    <article class="spec"><h3>more</h3>{% include "includes/components/icon.html" with name="more" only %}</article>
+    <article class="spec"><h3>pill</h3>{% include "includes/components/icon.html" with name="pill" only %}</article>
+    <article class="spec"><h3>flask</h3>{% include "includes/components/icon.html" with name="flask" only %}</article>
+    <article class="spec"><h3>paperclip</h3>{% include "includes/components/icon.html" with name="paperclip" only %}</article>
+    <article class="spec"><h3>bed</h3>{% include "includes/components/icon.html" with name="bed" only %}</article>
+    <article class="spec"><h3>room</h3>{% include "includes/components/icon.html" with name="room" only %}</article>
+    <article class="spec"><h3>user</h3>{% include "includes/components/icon.html" with name="user" only %}</article>
+    <article class="spec"><h3>phone</h3>{% include "includes/components/icon.html" with name="phone" only %}</article>
+    <article class="spec"><h3>pix</h3>{% include "includes/components/icon.html" with name="pix" only %}</article>
+    <article class="spec"><h3>download</h3>{% include "includes/components/icon.html" with name="download" only %}</article>
+    <article class="spec"><h3>filter</h3>{% include "includes/components/icon.html" with name="filter" only %}</article>
+    <article class="spec"><h3>trash</h3>{% include "includes/components/icon.html" with name="trash" only %}</article>
+    <article class="spec"><h3>external</h3>{% include "includes/components/icon.html" with name="external" only %}</article>
+    <article class="spec"><h3>accessibility</h3>{% include "includes/components/icon.html" with name="accessibility" only %}</article>
+  </div>
+</section>
 <section class="spec-section" id="behaviors" aria-labelledby="behaviors-title">
   <h2 id="behaviors-title">{% trans "Behaviors" %}</h2>
   <p>{% trans "Live components for keyboard review: open, move and close them; focus returns to the control that opened them." %}</p>
@@ -602,7 +649,7 @@
     <article class="spec" data-stress="long-labels">
       <h3>{% trans "Long labels" %}</h3>
       <nav class="nav" aria-label="{% trans "Workspace, long item" %}">
-        <a class="nav-brand" href="#stress">Clinic OS</a>
+        <a class="nav-brand" href="#stress">Clinic Ops</a>
         <ul class="nav-list">
           <li><a class="nav-link" href="#stress" aria-current="page">Agenda</a></li>
           <li><a class="nav-link" href="#stress">Reagendamentos pendentes de confirmação pelo paciente <span class="nav-badge">14</span></a></li>
