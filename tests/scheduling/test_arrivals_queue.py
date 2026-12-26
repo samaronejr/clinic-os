@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import Barrier
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -25,6 +26,7 @@ from apps.scheduling.models import (
     RoomStatus,
 )
 from apps.scheduling.reception import (
+    ArrivalReadiness,
     ReceptionAccessDeniedError,
     ReceptionConflictError,
     ReceptionInputError,
@@ -40,8 +42,9 @@ from apps.scheduling.reception_queries import view_reception_day
 from apps.scheduling.resource_services import ResourceInput, create_resource
 from apps.tenancy.db import tenant_context
 from django.db import connection, connections, transaction
+from django.template.loader import render_to_string
 from django.test import Client
-from django.utils.translation import gettext
+from django.utils.translation import gettext, pgettext
 
 from identity.permission_support import owner_context, permission_actor
 from patient_http_support import receptionist_client
@@ -54,6 +57,8 @@ from scheduling.appointment_service_support import (
 
 if TYPE_CHECKING:
     from uuid import UUID
+
+    from pytest_django.fixtures import DjangoAssertNumQueries
 
     from rbac_fixtures import RbacGraph
 
@@ -95,6 +100,316 @@ def _arrive(setup: ReceptionSetup, *, command_id: UUID | None = None) -> QueueEn
     )
 
 
+def _arrival_buttons(html: str) -> list[str]:
+    """Return the opening tag of each button that offers to register an arrival."""
+    words = re.escape(gettext("Register arrival"))
+    return re.findall(rf"(<button[^>]*>){words}</button>", html)
+
+
+def test_board_uses_the_existing_day_and_practitioner_queries(
+    rbac_graph: RbacGraph, django_assert_max_num_queries: DjangoAssertNumQueries
+) -> None:
+    setup = _setup(rbac_graph)
+    with (
+        runtime_role(),
+        tenant_context(setup.booking.actor_id, setup.booking.organization_id),
+    ):
+        _arrive(setup)
+        create_synthetic_appointment(
+            setup.booking,
+            start_local="2035-06-02T10:00",
+            end_local="2035-06-02T11:00",
+        )
+    client, _ = receptionist_client(rbac_graph)
+    url = f"/scheduling/clinics/{setup.booking.clinic_id}/reception/"
+    with runtime_role(), django_assert_max_num_queries(97):
+        response = client.post(url, {"intent": "view", "day": "2035-06-02"})
+    assert response.status_code == 200
+    assert response.context["visit_count"] == 2
+    assert response.context["waiting_count"] == 1
+    assert response.content.count(b"data-work-start") == 1
+    assert response.content.count(b'data-visit-state="scheduled"') == 1
+    assert response.content.count(b'data-visit-state="arrived"') == 1
+    assert b'type="hidden" name="location_id"' in response.content
+    assert gettext("No issued payment pending").encode() not in response.content
+    assert pgettext("visit state", "Late").encode() not in response.content
+
+
+def test_the_next_action_moves_on_and_marks_where_work_starts(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = _setup(rbac_graph)
+    with (
+        runtime_role(),
+        tenant_context(setup.booking.actor_id, setup.booking.organization_id),
+    ):
+        for hour in (10, 11):
+            create_synthetic_appointment(
+                setup.booking,
+                start_local=f"2035-06-02T{hour}:00",
+                end_local=f"2035-06-02T{hour + 1}:00",
+            )
+    client, _ = receptionist_client(rbac_graph)
+    url = f"/scheduling/clinics/{setup.booking.clinic_id}/reception/"
+    view = {"intent": "view", "day": "2035-06-02"}
+    with runtime_role():
+        nobody_waits = client.post(url, view).content.decode()
+    with (
+        runtime_role(),
+        tenant_context(setup.booking.actor_id, setup.booking.organization_id),
+    ):
+        entry = _arrive(setup)
+    with runtime_role():
+        one_waits = client.post(url, view).content.decode()
+    for html, offers, start_class in (
+        (nobody_waits, 3, "reception-arrival"),
+        (one_waits, 2, "reception-queue-row reception-next"),
+    ):
+        buttons = _arrival_buttons(html)
+        assert len(buttons) == offers
+        filled = ["button--secondary" not in button for button in buttons]
+        assert filled == [True, *[False] * (offers - 1)]
+        assert re.findall(r'class="([^"]*)" data-work-start', html) == [start_class]
+        assert html.count("data-work-start") == 1
+        calls = re.findall(
+            rf"(<button[^>]*>){re.escape(gettext('Call to room'))}</button>", html
+        )
+        assert all("button--secondary" in call for call in calls)
+        # A link inside a form would hold live updates back while it has the focus.
+        outside = re.sub(r"<form.*?</form>", "", html, flags=re.DOTALL)
+        assert f'href="{url}">{gettext("Refresh")}' in outside
+    ticket = one_waits.split("data-work-start")[1].split("</article>")[0]
+    assert entry.ticket_code in ticket
+    assert gettext("Call to room") in ticket
+
+
+def test_the_next_caller_is_the_first_to_arrive_at_any_desk(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = _setup(rbac_graph)
+    clinic_id = setup.booking.clinic_id
+    context = (setup.booking.actor_id, setup.booking.organization_id)
+    with runtime_role(), tenant_context(*context):
+        annex = create_resource(
+            clinic_id=clinic_id, content=ResourceInput(name="Annex", kind="location")
+        )
+        second = create_synthetic_appointment(
+            setup.booking, start_local="2035-06-02T10:00", end_local="2035-06-02T11:00"
+        )
+        # The queue is read desk by desk, so the first to arrive goes to the last one.
+        low, high = sorted((setup.location, annex), key=lambda desk: desk.pk)
+        first_entry, second_entry = (
+            mark_arrived(
+                clinic_id=clinic_id,
+                appointment_id=visit.pk,
+                location_id=desk.pk,
+                expected_revision=visit.revision,
+                command_id=uuid4(),
+            )
+            for visit, desk in ((setup.appointment, high), (second, low))
+        )
+    client, _ = receptionist_client(rbac_graph)
+    url = f"/scheduling/clinics/{clinic_id}/reception/"
+    with runtime_role():
+        waiting = client.get(url)
+    assert [entry.pk for entry in waiting.context["queue"]] == [
+        first_entry.pk,
+        second_entry.pk,
+    ]
+    assert waiting.context["next_call"] == first_entry.pk
+    rows = waiting.content.decode().split('<article class="reception-queue-row')[1:]
+    assert ["reception-next" in row for row in rows] == [True, False]
+    for row, entry, desk in zip(
+        rows, (first_entry, second_entry), (high, low), strict=True
+    ):
+        assert entry.ticket_code in row
+        assert desk.name in row
+        assert f'name="queue_entry_id" value="{entry.pk}"' in row
+    with runtime_role(), tenant_context(*context):
+        call_to_room(
+            clinic_id=clinic_id,
+            queue_entry_id=first_entry.pk,
+            room_id=setup.room.pk,
+            room_unit=1,
+            expected_revision=first_entry.revision,
+        )
+    with runtime_role():
+        called = client.get(url)
+    assert called.context["next_call"] == second_entry.pk
+    past = called.content.decode().split('<article class="reception-queue-row')[2]
+    assert first_entry.ticket_code in past
+    assert gettext("Called") in past
+    assert high.name in past
+
+
+def test_older_calls_stay_on_the_page_behind_a_link(rbac_graph: RbacGraph) -> None:
+    setup = _setup(rbac_graph)
+    clinic_id = setup.booking.clinic_id
+    client, _ = receptionist_client(rbac_graph)
+    url = f"/scheduling/clinics/{clinic_id}/reception/"
+    calls: list[str] = []
+    boards: list[str] = []
+    with (
+        runtime_role(),
+        tenant_context(setup.booking.actor_id, setup.booking.organization_id),
+    ):
+        ward = create_resource(
+            clinic_id=clinic_id,
+            content=ResourceInput(name="Synthetic ward", kind="room", capacity=5),
+        )
+    for unit, start_at in enumerate(("08:00", "08:30", "10:00", "10:30", "11:00"), 1):
+        hour, minute = start_at.split(":")
+        end_at = f"{hour}:30" if minute == "00" else f"{int(hour) + 1:02d}:00"
+        with (
+            runtime_role(),
+            tenant_context(setup.booking.actor_id, setup.booking.organization_id),
+        ):
+            visit = create_synthetic_appointment(
+                setup.booking,
+                start_local=f"2035-06-02T{start_at}",
+                end_local=f"2035-06-02T{end_at}",
+            )
+            entry = mark_arrived(
+                clinic_id=clinic_id,
+                appointment_id=visit.pk,
+                location_id=setup.location.pk,
+                expected_revision=visit.revision,
+                command_id=uuid4(),
+            )
+            call_to_room(
+                clinic_id=clinic_id,
+                queue_entry_id=entry.pk,
+                room_id=ward.pk,
+                room_unit=unit,
+                expected_revision=entry.revision,
+            )
+        calls.append(entry.ticket_code)
+        with runtime_role():
+            boards.append(client.get(url).content.decode())
+    third, last = boards[2], boards[-1]
+    assert "older-open" not in third
+    assert "reception-older" not in third
+    assert re.findall(r'class="reception-ticket">([^<]+)<', last) == calls[::-1]
+    rows = last.split('<article class="reception-queue-row')[1:]
+    assert ["reception-older" in row for row in rows] == [False] * 3 + [True] * 2
+    assert last.count('class="older-open"') == 1
+    assert not re.search(r"<details[^>]*\sopen", last)
+
+
+def test_an_active_delay_is_on_show_while_its_form_stays_closed(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = _setup(rbac_graph)
+    client, _ = receptionist_client(rbac_graph)
+    url = f"/scheduling/clinics/{setup.booking.clinic_id}/reception/"
+    with runtime_role():
+        on_time = client.get(url).content.decode()
+    with (
+        runtime_role(),
+        tenant_context(setup.booking.actor_id, setup.booking.organization_id),
+    ):
+        broadcast_clinician_delay(
+            clinic_id=setup.booking.clinic_id,
+            practitioner_id=setup.booking.practitioner_id,
+            minutes=15,
+            expected_revision=0,
+        )
+    with runtime_role():
+        delayed = client.get(url).content.decode()
+    assert "reception-delays" not in on_time
+    outside = re.sub(r"<details.*?</details>", "", delayed, flags=re.DOTALL)
+    on_show = outside.split('class="reception-delays"')[1].split("</section>")[0]
+    minutes = gettext("%(name)s · %(minutes)s minutes") % {"name": "", "minutes": 15}
+    assert minutes in on_show
+    for html in (on_time, delayed):
+        assert 'name="minutes"' in html
+        # reception.js holds live updates back while any disclosure is open.
+        assert not re.search(r"<details[^>]*\sopen", html)
+
+
+@pytest.mark.parametrize("htmx", [False, True], ids=["page", "partial"])
+def test_a_refusal_stands_outside_every_form(
+    rbac_graph: RbacGraph, *, htmx: bool
+) -> None:
+    setup = _setup(rbac_graph)
+    client, _ = receptionist_client(rbac_graph)
+    with runtime_role():
+        response = client.post(
+            f"/scheduling/clinics/{setup.booking.clinic_id}/reception/",
+            {
+                "intent": "arrive",
+                "appointment_id": str(setup.appointment.pk),
+                "location_id": str(setup.location.pk),
+                "command_id": str(uuid4()),
+                "expected_revision": str(setup.appointment.revision + 1),
+                "day": "2035-06-02",
+            },
+            headers={"HX-Request": "true"} if htmx else {},
+        )
+    assert response.status_code == 409
+    html = response.content.decode()
+    assert html.count("data-focus-error") == 1
+    # A focused form counts as a form in use, which would hold live updates back.
+    assert "data-focus-error" in re.sub(r"<form.*?</form>", "", html, flags=re.DOTALL)
+    # A live update replaces the board; the page's refusal has to outlast it.
+    board = html.split('id="reception-board"')[1]
+    assert ("data-focus-error" in board) == htmx
+
+
+def test_readiness_only_lists_exceptions_and_keeps_location_choices(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = _setup(rbac_graph)
+    with (
+        runtime_role(),
+        tenant_context(setup.booking.actor_id, setup.booking.organization_id),
+    ):
+        create_resource(
+            clinic_id=setup.booking.clinic_id,
+            content=ResourceInput(name="Second desk", kind="location"),
+        )
+        screen = view_reception_day(
+            clinic_id=setup.booking.clinic_id, day=setup.appointment.start_at.date()
+        )
+    (arrival,) = screen.arrivals
+
+    def board(readiness: ArrivalReadiness, *, late: bool = False) -> str:
+        row = replace(arrival, readiness=readiness, late=late)
+        return render_to_string(
+            "scheduling/partials/reception_board.html",
+            {
+                "screen": screen,
+                "arrivals": [(row, "ana.silva", None)],
+                "can_manage_reception": True,
+                "visit_count": 1,
+                "waiting_count": 0,
+                "csrf_token": "synthetic",
+            },
+        )
+
+    clear = board(ArrivalReadiness(0, 0, None, identity_document_recorded=True))
+    assert "reception-readiness" not in clear
+    assert gettext("Payment status unavailable for this role") not in clear
+    assert "Ana Silva" in clear
+    assert '<select id="arrival-location-1" name="location_id">' in clear
+    assert "Second desk" in clear
+    tasks = ArrivalReadiness(
+        2, 1, payment_pending=True, identity_document_recorded=False
+    )
+    pending = board(tasks)
+    assert gettext("Pending items:") in pending
+    # Everything is pending, and the arrival can be registered all the same.
+    (button,) = _arrival_buttons(pending)
+    assert "disabled" not in button
+    assert gettext("payment") in pending.split('class="reception-readiness"')[1]
+    restricted = board(replace(tasks, payment_pending=None))
+    assert gettext("payment") not in restricted.split('class="reception-readiness"')[1]
+    late_word = pgettext("visit state", "Late")
+    assert gettext("Scheduled") in clear
+    assert late_word not in clear
+    assert late_word in board(tasks, late=True)
+
+
 def test_arrival_enqueues_once_and_server_computes_readiness(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -116,6 +431,38 @@ def test_arrival_enqueues_once_and_server_computes_readiness(
         assert readiness.forms_pending == 0
         assert readiness.payment_pending is False
         assert readiness.identity_document_recorded is False
+
+
+def test_a_ticket_without_a_room_stays_visible_but_cannot_be_called(
+    rbac_graph: RbacGraph,
+) -> None:
+    booking = seed_appointment_setup(rbac_graph)
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        appointment = create_synthetic_appointment(booking)
+        location = create_resource(
+            clinic_id=booking.clinic_id,
+            content=ResourceInput(name="Solo desk", kind="location"),
+        )
+        entry = mark_arrived(
+            clinic_id=booking.clinic_id,
+            appointment_id=appointment.pk,
+            location_id=location.pk,
+            expected_revision=appointment.revision,
+            command_id=uuid4(),
+        )
+    client, _ = receptionist_client(rbac_graph)
+    with runtime_role():
+        response = client.get(
+            f"/scheduling/clinics/{booking.clinic_id}/reception/",
+            headers={"HX-Request": "true"},
+        )
+    assert response.status_code == 200
+    assert response.context["first_call"] is None
+    assert response.context["waiting_count"] == 1
+    assert entry.ticket_code.encode() in response.content
+    assert gettext("No active room configured.").encode() in response.content
+    assert b"disabled>" + gettext("Call to room").encode() in response.content
+    assert response.content.count(b"data-work-start") == 1
 
 
 def test_nurse_calls_arrived_ticket_without_gaining_appointment_moves(
