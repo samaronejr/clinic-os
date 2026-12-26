@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n static patient_portal %}
+{% load i18n static patient_portal workspace %}
 {% block title %}{% trans "Your records · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "View and export the records the clinic released to you." %}{% endblock %}
 {% block extra_head %}{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
@@ -15,7 +15,7 @@
     {% for record in records %}
     <article class="record-review" data-release="{{ record.release_id }}" data-version="{{ record.version_id }}" data-state="{{ record.state }}">
       <h3>Documento versão {{ record.version }}{% if record.state == "superseded" %} · substituído{% endif %}</h3>
-      <p>Finalizado em {{ record.finalized_at|date:"d/m/Y H:i" }} · Autor: {{ record.author_label }}{% if record.amendment_of_version %} · Retifica a versão {{ record.amendment_of_version }}{% endif %}</p>
+      <p>Finalizado em {{ record.finalized_at|date:"d/m/Y H:i" }} · Autor: {{ record.author_label|person_signature }}{% if record.amendment_of_version %} · Retifica a versão {{ record.amendment_of_version }}{% endif %}</p>
       <dl class="record-review">
         <div><dt>Subjetivo</dt><dd>{{ record.subjective }}</dd></div>
         <div><dt>Objetivo</dt><dd>{{ record.objective }}</dd></div>

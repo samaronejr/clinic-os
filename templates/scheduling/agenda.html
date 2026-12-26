@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n clinic_locale static %}
+{% load i18n clinic_locale static workspace %}
 {% block title %}{% trans "Clinic agenda · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Review the clinic-local day or week agenda without exposing patient identifiers in the address bar." %}{% endblock %}
 {% block extra_head %}<script src="{% static 'js/realtime.js' %}" defer></script>{% endblock %}
@@ -76,7 +76,7 @@
           <td role="cell" class="agenda-patient">{{ row.item.patient_display_name }}
             {% if not can_transition %}{% for action, label in row.lifecycle_actions %}<form class="agenda-lifecycle" method="post" action="{% url 'scheduling:appointment-lifecycle' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ row.item.appointment_id }}"><input type="hidden" name="expected_revision" value="{{ row.item.revision }}"><input type="hidden" name="command_id" value="{{ row.command_id }}"><button class="button button--secondary" type="submit" name="action" value="{{ action }}">{{ label }}<span class="visually-hidden"> {% blocktrans with patient=row.item.patient_display_name start=row.start_time %}{{ patient }} at {{ start }}{% endblocktrans %}</span></button></form>{% endfor %}{% endif %}{% if row.item.practitioner_id == request.user.pk %}{% if row.can_open_encounter %}<form method="post" action="{% url 'ehr:encounter' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ row.item.appointment_id }}"><button class="button button--secondary" type="submit" name="action" value="open">Abrir atendimento</button></form>{% endif %}<form method="post" action="{% url 'intake:questionnaire-staff' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ row.item.appointment_id }}"><button class="button button--quiet" type="submit" name="action" value="appointment">Questionários<span class="visually-hidden"> de {{ row.item.patient_display_name }}</span></button></form>{% endif %}
           </td>
-          <td role="cell" class="agenda-physician" data-label="{% trans "Physician" %}">{{ row.item.practitioner_display_identifier }}</td>
+          <td role="cell" class="agenda-physician" data-label="{% trans "Physician" %}">{{ row.item.practitioner_display_identifier|person_label }}</td>
           <td role="cell" class="agenda-state"><span class="badge{% if not row.is_active %} badge--muted{% endif %}">{{ row.item.status|appointment_label }}</span></td>
           {% if can_transition %}
           <td role="cell" class="agenda-actions">

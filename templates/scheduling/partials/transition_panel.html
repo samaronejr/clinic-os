@@ -1,4 +1,4 @@
-{% load i18n clinic_locale %}
+{% load i18n clinic_locale workspace %}
 <div id="scheduling-transition" class="panel transition-panel{% if not is_scheduled %} transition-panel--terminal{% endif %}">
   {% if form.errors %}
   <div class="feedback feedback--error" id="transition-errors" role="alert" tabindex="-1" data-focus-error autofocus>
@@ -20,7 +20,7 @@
       </tr>
       <tr role="row">
         <th scope="row" role="rowheader">{% trans "Physician" %}</th>
-        <td role="cell">{{ appointment.practitioner_display_identifier }}</td>
+        <td role="cell">{{ appointment.practitioner_display_identifier|person_label }}</td>
       </tr>
       <tr role="row">
         <th scope="row" role="rowheader">{% trans "Status" %}</th>

@@ -19,6 +19,7 @@ from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods
 
+from apps.core.person_labels import person_label
 from apps.identity.otp import privileged_totp_required
 from apps.intake.alias_access import PatientAliasedError
 from apps.scheduling.access import authorized_agenda_scope, authorized_view_scope
@@ -42,7 +43,10 @@ from apps.scheduling.appointment_forms import (
     AppointmentCreateForm,
     AppointmentPrepareForm,
 )
-from apps.scheduling.availability_presenter import manager_choices
+from apps.scheduling.availability_presenter import (
+    manager_choices,
+    practitioner_choices,
+)
 from apps.scheduling.booking_entry import _configure_resources
 from apps.scheduling.resource_booking import (
     authorized_service_clinic,
@@ -101,7 +105,7 @@ def _is_htmx(request: HttpRequest) -> bool:
 
 def _choices(preparation: BookingPreparation) -> tuple[tuple[str, str], ...]:
     return tuple(
-        (str(entry.practitioner_id), entry.display_identifier)
+        (str(entry.practitioner_id), person_label(entry.display_identifier))
         for entry in preparation.practitioners
     )
 
@@ -251,10 +255,11 @@ def _created(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
     if request.POST.get("service_type_id"):
         _authorize_service_practitioner(request, clinic_id)
         choices = tuple(
-            (str(pk), label) for pk, label in service_practitioners(clinic_id)
+            (str(pk), person_label(label))
+            for pk, label in service_practitioners(clinic_id)
         )
     else:
-        choices = manager_choices(clinic_id)
+        choices = practitioner_choices(manager_choices(clinic_id))
     form = AppointmentCreateForm(choices, request.POST)
     _configure_resources(form, clinic_id)
     if form.is_valid() and _booked(form, clinic_id):

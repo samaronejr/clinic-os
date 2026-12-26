@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load tz %}
+{% load tz workspace %}
 {% block title %}Lista de espera · Clinic Ops{% endblock %}
 {% block content %}
 <section class="intake-shell" aria-labelledby="waitlist-title">
@@ -16,7 +16,7 @@
     {% for row in rows %}{% with entry=row.entry %}
     <article class="patient-detail" data-entry="{{ entry.pk }}" data-state="{{ entry.state }}">
       <h3>#{{ entry.pk }} · {{ entry.patient.full_name }}</h3>
-      <p>{{ entry.practitioner_label }} · {{ entry.get_state_display }}</p>
+      <p>{{ entry.practitioner_label|person_label }} · {{ entry.get_state_display }}</p>
       <p>Período solicitado: {{ entry.start_at|date:"d/m/Y H:i" }} a {{ entry.end_at|date:"d/m/Y H:i" }}</p>
       {% for notice in row.offers %}{% with offer=notice.offer %}
       <div data-offer="{{ offer.pk }}" data-state="{{ offer.state }}">
