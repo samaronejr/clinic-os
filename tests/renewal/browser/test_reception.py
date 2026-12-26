@@ -28,6 +28,7 @@ from renewal.browser.test_agenda import (
 )
 from renewal.browser.test_agenda_grid import _set_preferences
 from renewal.browser.test_agenda_slice import SliceWorld
+from renewal.browser.test_workspace_navigation import MAX_TITLE_TOP_PX
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,6 +38,13 @@ if TYPE_CHECKING:
 __all__ = ("agenda_staff",)
 
 NO_OVERFLOW: Final = "document.documentElement.scrollWidth <= innerWidth"
+# Whatever reaches past its own column, where it would lie over the other one.
+SPILLS_JS: Final = """() => ['.reception-main', '.reception-rooms'].flatMap((name) => {
+  const column = document.querySelector(name).getBoundingClientRect();
+  return Array.from(document.querySelectorAll(name + ' *')).filter((el) =>
+    el.checkVisibility() && el.getBoundingClientRect().right > column.right + 0.1
+  ).map((el) => [name, el.tagName, el.textContent.trim().slice(0, 30)]);
+})"""
 SENTINELS: Final = (
     FixtureSecret("SINTETICO-SENTINELA-PATIENT"),
     FixtureSecret("Consulta sintética"),
@@ -452,6 +460,56 @@ def test_reception_reflows_and_is_accessible(
     reception_page.get_by_role("contentinfo").scroll_into_view_if_needed()
     reception_page.screenshot(path=str(root / f"{name}-end.png"))
     _axe(reception_page, renewal_base_url, root / f"axe-{name}.json")
+
+
+def test_titles_start_near_the_top_while_live_updates_run(
+    reception_page: Page,
+    renewal_base_url: str,
+    reception_world: SliceWorld,
+) -> None:
+    """The agenda's warning stands above its title, so this needs a live connection."""
+    reception = _url(renewal_base_url, reception_world)
+    agenda = reception.replace("/reception/", "/agenda/")
+    for url, shell in ((reception, ".reception"), (agenda, "#agenda-shell")):
+        goto_settled(reception_page, url)
+        for width in (1440, 1280, 1024):
+            reception_page.set_viewport_size({"width": width, "height": 900})
+            expect(reception_page.locator(shell)).to_have_attribute(
+                "data-realtime-state", "connected"
+            )
+            warning = reception_page.locator("[data-realtime-unavailable]")
+            expect(warning).to_be_hidden()
+            title = reception_page.locator("main h1").bounding_box()
+            assert title is not None
+            assert title["y"] <= MAX_TITLE_TOP_PX, (shell, width, title)
+
+
+def test_css_zoom_keeps_the_queue_and_the_rooms_apart(
+    reception_page: Page,
+    renewal_artifact_root: Path,
+    reception_world: SliceWorld,
+) -> None:
+    """At the frozen suites' CSS zoom the media queries still see a wide window."""
+    seeded = reception_world.seed_day()
+    root = renewal_artifact_root / "reception"
+    root.mkdir(mode=0o700, exist_ok=True)
+    reception_page.set_viewport_size({"width": 1280, "height": 900})
+    _day(reception_page, seeded.day)
+    _arrival(reception_page, seeded.by_physician[reception_world.physicians[0]][0])
+    expect(reception_page.locator(".reception-call").first).to_be_visible()
+    # At the normal size the rooms stand beside the arrivals.
+    main = reception_page.locator(".reception-main").bounding_box()
+    rooms = reception_page.locator(".reception-rooms").bounding_box()
+    assert main is not None
+    assert rooms is not None
+    assert rooms["x"] >= main["x"] + main["width"]
+    assert evaluate_js(reception_page, SPILLS_JS) == []
+
+    evaluate_js(reception_page, "() => { document.documentElement.style.zoom = '2'; }")
+    assert evaluate_js(reception_page, NO_OVERFLOW)
+    assert evaluate_js(reception_page, SPILLS_JS) == []
+    reception_page.locator(".reception-call").first.scroll_into_view_if_needed()
+    reception_page.screenshot(path=str(root / "css-zoom-2-queue.png"))
 
 
 def test_native_forms_work_without_javascript(

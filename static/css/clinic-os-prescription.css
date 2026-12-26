@@ -37,6 +37,7 @@
 /* ------------------------------------------------------------------ */
 
 .rx-context {
+  container-type: inline-size;
   min-width: 0;
   margin: 0 0 var(--space-5);
   padding: var(--space-3) var(--space-4);
@@ -449,17 +450,8 @@ form[data-once][aria-busy="true"] .rx-once-status {
 /* ------------------------------------------------------------------ */
 
 @media (min-width: 48rem) {
-  .rx-context-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .rx-context-fact--patient {
-    grid-column: auto;
-  }
-
   .rx-steps {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
   }
 
   .rx-facts {
@@ -471,9 +463,23 @@ form[data-once][aria-busy="true"] .rx-once-status {
   }
 }
 
-@media (min-width: 64rem) {
-  .rx-context-grid {
-    grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+/* Zoomed with CSS, the window still counts as wide while the band is narrow, so
+   the facts stand side by side only when the band has the room too. */
+@container (min-width: 24rem) {
+  @media (min-width: 48rem) {
+    .rx-context-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .rx-context-fact--patient {
+      grid-column: auto;
+    }
+  }
+
+  @media (min-width: 80rem) {
+    .rx-context-grid {
+      grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+    }
   }
 }
 

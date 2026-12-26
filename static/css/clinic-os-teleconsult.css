@@ -274,8 +274,8 @@
 }
 
 /* Clinician workspace: the patient's identity as the page title, then a
-   panel switch below 64rem (one panel at a time, the other stays mounted so
-   edits survive) and, from 64rem, the video panel kept in view beside the
+   panel switch below 80rem (one panel at a time, the other stays mounted so
+   edits survive) and, from 80rem, the video panel kept in view beside the
    notes panel. Every value is a token from clinic-os.css. */
 .tc-workspace {
   min-width: 0;
@@ -384,7 +384,7 @@
   margin-bottom: 0;
 }
 
-/* With JavaScript below 64rem only the active panel is shown; the other
+/* With JavaScript below 80rem only the active panel is shown; the other
    stays in the document so its fields, stream and state are untouched. */
 .tc-workspace[data-active="video"] .tc-panel--notes,
 .tc-workspace[data-active="notes"] .tc-panel--video {
@@ -526,15 +526,16 @@
   }
 }
 
+/* The patient's room has no rail beside it, so it widens sooner. */
 @media (min-width: 64rem) {
   .tele-room-grid {
     grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr);
   }
+}
 
-  .tc-switch {
-    display: none;
-  }
-
+/* teleconsult-clinician.js switches panels at the same width, and hides the
+   switch itself once the focus is out of it. */
+@media (min-width: 80rem) {
   .tc-workspace[data-active] .tc-panel {
     display: block;
   }

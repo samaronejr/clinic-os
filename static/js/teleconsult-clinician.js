@@ -1,7 +1,7 @@
 /* Clinician workspace: the patient's video beside the encounter notes.
 
    Scope: only the page carrying `data-teleconsult="clinician"`. Three jobs:
-   a panel switch below 64rem so a phone shows one accessible panel at a
+   a panel switch below 80rem so a phone shows one accessible panel at a
    time without unmounting the other; unsaved-note tracking around the
    shell's htmx saves (the server decides what was stored, this only says
    so); and the physician's local media plus the session state. The state is
@@ -18,7 +18,7 @@
     return;
   }
 
-  var WIDE = window.matchMedia("(min-width: 64rem)");
+  var WIDE = window.matchMedia("(min-width: 80rem)");
   var SWAPPABLE = { 400: true, 409: true, 503: true };
   var LABELS = {
     waiting: "Aguardando",
@@ -181,7 +181,7 @@
   }
 
   /* ---------------------------------------------------------------- */
-  /* Panels: one at a time below 64rem, both from 64rem.               */
+  /* Panels: one at a time below 80rem, both from 80rem.               */
   /* ---------------------------------------------------------------- */
   var switcher = root.querySelector("[data-switch]");
   var tabs = Array.prototype.slice.call(switcher.querySelectorAll("[data-tab]"));
@@ -219,16 +219,26 @@
     });
   }
 
+  /* Crossing 80rem hides a panel or the switch, never what has the focus: a
+     narrower window keeps the panel in use, and a wider one moves on from a
+     tab to the panel it stood for. */
   function layout() {
+    var focused = document.activeElement;
+    var panel = focused.closest("[data-panel]");
     if (WIDE.matches) {
       switcher.hidden = true;
       root.removeAttribute("data-active");
       applyRoles(false);
+      if (tabs.indexOf(focused) !== -1) {
+        panel = panelFor(focused.getAttribute("data-tab"));
+        panel.tabIndex = -1;
+        panel.focus({ preventScroll: true });
+      }
       return;
     }
     switcher.hidden = false;
     applyRoles(true);
-    showPanel(root.getAttribute("data-active") || "video", false);
+    showPanel(panel ? panel.getAttribute("data-panel") : "video", false);
   }
 
   tabs.forEach(function (tab, index) {

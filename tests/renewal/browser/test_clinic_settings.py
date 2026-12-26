@@ -280,13 +280,19 @@ def publish_brand(page: Page, width: int) -> int:
     )
     submit(page, "settings")
     expect(page.locator("[data-configuration-version]")).to_have_text(str(version + 1))
-    expect(page.locator("[data-clinic-brand] strong")).to_have_text(
-        f"Marca Sintética {width}"
-    )
+    # The letterhead only prints. On screen the clinic's logo sits in the rail,
+    # which starts at 64rem.
+    letterhead = page.locator("[data-clinic-brand]")
+    expect(letterhead).to_be_hidden()
+    expect(letterhead.locator("strong")).to_have_text(f"Marca Sintética {width}")
     assert contrast(page) >= 4.5
-    assert page.locator("[data-clinic-brand] img").evaluate(
-        "e => e.complete && e.naturalWidth > 0"
-    )
+    logo = page.locator(".nav-context .nav-clinic-logo")
+    expect(logo).to_be_visible(visible=width >= 1024)
+    for picture in (logo, letterhead.locator("img")):
+        assert picture.evaluate("e => e.complete && e.naturalWidth > 0")
+    page.emulate_media(media="print")
+    expect(letterhead).to_be_visible()
+    page.emulate_media(media="screen")
     return version + 1
 
 

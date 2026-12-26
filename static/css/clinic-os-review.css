@@ -68,7 +68,8 @@
   display: none !important;
 }
 
-@media (max-width: 70rem) {
+/* Three texts side by side need the whole window beside the rail. */
+@media (max-width: 79.99rem) {
   .review-grid {
     grid-template-columns: minmax(0, 1fr);
   }
