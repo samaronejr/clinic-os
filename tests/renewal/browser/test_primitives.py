@@ -2002,6 +2002,214 @@ def test_segmented_options_fill_their_track_inside_a_field(
 
 
 # --------------------------------------------------------------------------
+# Visit scale and tables
+# --------------------------------------------------------------------------
+
+VISIT_STATES_JS = """(states) => states.map((state) => {
+  const box = state.getBoundingClientRect();
+  const glyph = state.querySelector('svg');
+  const style = getComputedStyle(state);
+  return {status: state.dataset.visitState, word: state.innerText.trim(),
+    ink: style.color, stroke: getComputedStyle(glyph).stroke,
+    glyph: glyph.getBoundingClientRect().width, height: box.height,
+    line: parseFloat(style.lineHeight),
+    struck: style.textDecorationLine.includes('line-through')};
+})"""
+# WebKit answers the forced-colors query without forcing any color.
+FORCES_COLORS_JS = """() => {
+  const probe = document.body.appendChild(document.createElement('i'));
+  probe.style.color = 'rgb(1, 2, 3)';
+  const forced = getComputedStyle(probe).color !== 'rgb(1, 2, 3)';
+  probe.remove();
+  return forced;
+}"""
+# The boxes of a record's texts and of its action, from the table's top left.
+RECORD_JS = """(row) => {
+  const origin = row.closest('table').getBoundingClientRect();
+  const place = (box) => ({left: box.left - origin.left, top: box.top - origin.top,
+    right: origin.right - box.right, bottom: box.bottom - origin.top});
+  const text = (cell) => {
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    return place(range.getBoundingClientRect());
+  };
+  const action = row.querySelector('.button');
+  return {row: place(row.getBoundingClientRect()),
+    texts: Array.from(row.cells).slice(0, -1).map(text),
+    action: action && place(action.getBoundingClientRect())};
+}"""
+# Where the first words of each part of a row stand, from the top of the row.
+BASELINES_JS = """(row) => {
+  const parts = row.querySelectorAll('th, .badge, .num, .button');
+  return Array.from(parts, (part) => {
+    const words = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+    while (words.nextNode() && !words.currentNode.data.trim());
+    const text = words.currentNode;
+    const line = document.createElement('span');
+    const mark = document.createElement('span');
+    mark.style.display = 'inline-block';
+    text.before(line);
+    line.append(text, mark);
+    const baseline = mark.getBoundingClientRect().bottom;
+    line.replaceWith(text);
+    return baseline - row.getBoundingClientRect().top;
+  });
+}"""
+
+
+def _middle(box: dict[str, float]) -> float:
+    return (box["top"] + box["bottom"]) / 2
+
+
+TABLE_ROLES = {
+    "table": "table",
+    "thead": "rowgroup",
+    "tbody": "rowgroup",
+    "tr": "row",
+    "thead th": "columnheader",
+    "tbody th": "rowheader",
+    "td": "cell",
+}
+
+
+@pytest.mark.parametrize("mode", ["light", "dark", "forced"])
+def test_every_visit_state_reads_without_its_color(
+    mode: str, showcase: Showcase
+) -> None:
+    forced = mode == "forced"
+    context, page = _open_showcase(
+        showcase,
+        MATRIX_VIEWPORTS["1280"],
+        forced_colors="active" if forced else None,
+        preferences=("light" if forced else mode, "comfortable"),
+    )
+    try:
+        scale = page.locator("[data-visit-scale]")
+        states = scale.locator("[data-visit-state]").evaluate_all(VISIT_STATES_JS)
+        # Each of the nine stored statuses, and a scheduled visit that is late.
+        assert len(states) == len({state["status"] for state in states}) + 1 == 10
+        assert len({state["word"] for state in states}) == len(states)
+        for state in states:
+            # The word is the whole text of its cell, so it is heard once.
+            cell = scale.get_by_role("cell", name=state["word"], exact=True)
+            expect(cell).to_have_count(1)
+            assert state["stroke"] == state["ink"], state
+            assert state["glyph"] == 16, state
+            assert state["height"] < 2 * state["line"], state
+            assert state["struck"] is (state["status"] == "cancelled"), state
+        if page.evaluate(FORCES_COLORS_JS):
+            assert forced
+            # One ink for every state: word and glyph carry all of it.
+            assert len({state["ink"] for state in states}) == 1
+        else:
+            rows = scale.evaluate(CONTRAST_JS)
+            assert rows
+            assert [row for row in rows if row["ratio"] < MIN_CONTRAST] == []
+        capture = showcase.root / "visit-scale" / f"{mode}.png"
+        capture.parent.mkdir(mode=0o700, exist_ok=True)
+        capture.write_bytes(scale.screenshot())
+        capture.chmod(0o600)
+        _record(
+            showcase.report,
+            assertion="ten visit states: a word and a glyph each, in every color mode",
+            mode=mode,
+            capture=str(capture),
+            states=states,
+        )
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize(("density", "height"), [("comfortable", 56), ("compact", 52)])
+def test_a_table_row_with_a_button_keeps_its_height(
+    density: str, height: int, showcase: Showcase
+) -> None:
+    context, page = _open_showcase(
+        showcase, MATRIX_VIEWPORTS["1280"], preferences=("light", density)
+    )
+    try:
+        table = page.locator('[data-table="records"] .table')
+        rows = [row.evaluate(RECORD_JS) for row in table.locator("tbody tr").all()]
+        measured = [
+            row["row"]["bottom"] - row["row"]["top"] for row in rows if row["action"]
+        ]
+        assert measured == [pytest.approx(height, abs=0.25)] * 2
+        # Name, state, amount and action stand on one line.
+        lines = table.locator("tbody tr").first.evaluate(BASELINES_JS)
+        assert len(lines) == 4
+        assert lines == [pytest.approx(lines[0], abs=0.25)] * 4
+        # Amounts end on one line, under the end of their heading.
+        heading = table.locator("thead .num").evaluate(
+            """(cell) => {
+              const range = document.createRange();
+              range.selectNodeContents(cell);
+              return cell.closest('table').getBoundingClientRect().right
+                - range.getBoundingClientRect().right;
+            }"""
+        )
+        for row in rows:
+            assert row["texts"][-1]["right"] == pytest.approx(heading, abs=1), row
+        expect(table.locator("thead .num")).to_have_css("font-size", "13px")
+        expect(table.locator("tbody .num").first).to_have_css(
+            "font-variant-numeric", "tabular-nums"
+        )
+        # No stripes, and a hidden caption leaves no gap above the headings.
+        stripes = table.locator("tbody tr").evaluate_all(
+            "(rows) => rows.map((row) => getComputedStyle(row).backgroundColor)"
+        )
+        assert len(set(stripes)) == 1
+        assert table.evaluate(
+            "(t) => t.tHead.getBoundingClientRect().top - t.getBoundingClientRect().top"
+        ) == pytest.approx(0, abs=1)
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("density", ["comfortable", "compact"])
+@pytest.mark.parametrize("width", [390, 320])
+def test_an_ordinary_record_is_two_lines_on_a_phone(
+    width: int, density: str, showcase: Showcase
+) -> None:
+    context, page = _open_showcase(
+        showcase, (width, 844), preferences=("light", density)
+    )
+    try:
+        specimen = page.locator('[data-table="records"]')
+        rows = specimen.locator("tbody tr")
+        records = [row.evaluate(RECORD_JS) for row in rows.all()]
+        assert [bool(record["action"]) for record in records] == [True, True, False]
+        for record in records:
+            name, *facts = record["texts"]
+            assert all(fact["top"] >= name["bottom"] - 1 for fact in facts), record
+            # Amounts end where the actions do, at the end of the table.
+            assert facts[-1]["right"] == pytest.approx(0, abs=1), record
+        # A name, a state, a date and an amount, with a long and a short action.
+        for record in records[:2]:
+            (name, *facts), action = record["texts"], record["action"]
+            assert name["bottom"] - name["top"] < 30, record
+            middles = [_middle(fact) for fact in facts]
+            assert middles == [pytest.approx(middles[0], abs=2)] * 3, record
+            assert action["right"] == pytest.approx(0, abs=1), record
+            assert action["bottom"] - action["top"] == pytest.approx(44, abs=0.5)
+            assert _middle(action) == pytest.approx(_middle(name), abs=2), record
+            assert action["bottom"] <= min(fact["top"] for fact in facts) + 1, record
+        # A longer name wraps; no text is cut, covered or off the page.
+        assert specimen.evaluate(TEXT_OVERLAP_JS) == []
+        cut = "(parts) => parts.filter((p) => p.scrollWidth > p.clientWidth).length"
+        assert rows.locator("th, td, .button").evaluate_all(cut) == 0
+        region = specimen.locator(".table-scroll")
+        assert region.evaluate("(r) => r.scrollWidth <= r.clientWidth")
+        # An element that changes display can lose its role: the markup names them.
+        for selector, role in TABLE_ROLES.items():
+            found = specimen.locator(selector)
+            assert found.count() > 0, selector
+            for element in found.all():
+                expect(element).to_have_attribute("role", role)
+    finally:
+        context.close()
+
+
+# --------------------------------------------------------------------------
 # The budget and reflow helpers themselves: each page below breaks one rule
 # --------------------------------------------------------------------------
 

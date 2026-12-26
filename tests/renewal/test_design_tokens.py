@@ -92,6 +92,7 @@ PAIRS: Final = (
     ("--color-ink-soft", "--color-surface", TEXT, "hints on canvas"),
     ("--color-ink-soft", "--color-surface-raised", TEXT, "hints on panels"),
     ("--color-ink-soft", "--color-surface-sunken", TEXT, "disabled text"),
+    ("--color-ink-soft", "--color-selection", TEXT, "quiet state on selected rows"),
     ("--color-primary", "--color-surface", TEXT, "links on canvas"),
     ("--color-primary", "--color-surface-raised", TEXT, "links on panels"),
     ("--color-primary-strong", "--color-surface-raised", TEXT, "secondary action"),

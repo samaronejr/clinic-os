@@ -987,6 +987,141 @@ a.resource-grid-free {
 }
 
 /* ------------------------------------------------------------------ */
+/* Visit scale: one tone per state of a visit, on every screen         */
+/* ------------------------------------------------------------------ */
+
+/* A tone sets ink and tint only, and comes after the resource grid, so a slot
+   can take it too. The word and the glyph say the same without color. The word
+   alone gives the badge its baseline. */
+.visit-state {
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.visit-state > .icon {
+  width: var(--space-4);
+  height: var(--space-4);
+  align-self: center;
+}
+
+.visit-state--neutral,
+.visit-state--off {
+  background: transparent;
+  color: var(--color-ink-soft);
+}
+
+.visit-state--off {
+  text-decoration: line-through;
+}
+
+.visit-state--pending {
+  background: var(--color-info-tint);
+  color: var(--color-info);
+}
+
+.visit-state--waiting {
+  background: var(--color-warning-tint);
+  color: var(--color-warning);
+}
+
+.visit-state--active {
+  background: var(--color-selection);
+  color: var(--color-primary-strong);
+}
+
+.visit-state--done {
+  background: var(--color-success-tint);
+  color: var(--color-success);
+}
+
+.visit-state--missed {
+  background: var(--color-error-tint);
+  color: var(--color-error);
+}
+
+/* ------------------------------------------------------------------ */
+/* Records: a table whose rows become two lines on a phone             */
+/* ------------------------------------------------------------------ */
+
+/* The last cell, the row's action, stands at the right. */
+.table--records tbody td:last-child:not(:only-child) {
+  text-align: end;
+}
+
+/* Below 48rem the name shares the first line with the action, and the other
+   cells have the whole width of the second: a state, a date and an amount do
+   not fit beside an action at 320px. The markup spells out the ARIA table
+   roles, because an element that changes display can lose its own. */
+@media (max-width: 47.99rem) {
+  .table--records,
+  .table--records tbody {
+    display: block;
+  }
+
+  .table--records thead {
+    position: absolute;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table--records tbody tr {
+    padding-block: var(--density-cell-block);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--space-2);
+    border-bottom: var(--line-1) solid var(--color-line);
+  }
+
+  /* The end of the first line. */
+  .table--records tbody tr::before {
+    content: "";
+    order: 2;
+    flex-basis: 100%;
+  }
+
+  .table--records tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+
+  .table--records tbody th {
+    flex: 1 1 0;
+    overflow-wrap: anywhere;
+  }
+
+  .table--records tbody td {
+    order: 3;
+    color: var(--color-ink-soft);
+    font-size: var(--text-meta);
+  }
+
+  .table--records tbody .num {
+    margin-inline-start: auto;
+  }
+
+  .table--records tbody td:last-child {
+    order: 1;
+  }
+
+  .table--records tbody .button {
+    padding: 0 var(--space-3);
+    font-size: var(--text-small);
+  }
+}
+
+/* On a small phone a label of two words takes two lines, inside the same 44px,
+   so that the name keeps one. */
+@media (max-width: 23.99rem) {
+  .table--records tbody .button {
+    width: min-content;
+    overflow-wrap: normal;
+    white-space: normal;
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Command palette                                                     */
 /* ------------------------------------------------------------------ */
 

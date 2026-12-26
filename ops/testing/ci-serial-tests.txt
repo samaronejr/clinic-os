@@ -102,6 +102,9 @@ server-state tests/scheduling/test_appointment_expiry_audit.py
 server-state tests/scheduling/test_agenda_lifecycle_controls.py
 server-state tests/scheduling/test_lifecycle_http.py
 server-state tests/scheduling/test_arrivals_queue.py
+server-state tests/scheduling/test_late_visits.py::test_every_staff_read_model_finds_the_same_late_visit
+server-state tests/scheduling/test_late_visits.py::test_the_api_keeps_the_stored_state_of_a_late_visit
+server-state tests/scheduling/test_late_visits.py::test_a_patient_reads_the_stored_state
 server-state tests/scheduling/test_lifecycle_migration.py
 server-state tests/scheduling/test_lifecycle_service_bookings.py
 server-state tests/scheduling/test_series.py
