@@ -17,7 +17,7 @@
   <section class="panel" aria-labelledby="pair-title">
     <h2 id="pair-title">{{ first.display_name }} / {{ second.display_name }}</h2>
     <p>{% trans "Only a new demographics version on the survivor receives your choices. Signed documents, finalized notes, charges and consent receipts keep their original identity." %}</p>
-    <form method="post" novalidate data-auth-form>
+    <form method="post" action="{{ request.get_full_path }}" novalidate data-auth-form>
       {% csrf_token %}
       {% for field in form.hidden_fields %}{{ field }}{% endfor %}
       {% for field in form.visible_fields %}<div class="field{% if field.errors %} field--error{% endif %}">
@@ -58,7 +58,7 @@
       </ul>
     </details>
     {% if review.decision.clinic_id == clinic_id and review.decision.decision == "merge" and review.decision.patientalias.active %}
-    <form method="post" novalidate data-auth-form>
+    <form method="post" action="{{ request.get_full_path }}" novalidate data-auth-form>
       {% csrf_token %}<input type="hidden" name="merge_decision_id" value="{{ review.decision.pk }}">
       <div class="field{% if unmerge_form.reason.errors %} field--error{% endif %}">
         <label for="{{ unmerge_form.reason.id_for_label }}">{{ unmerge_form.reason.label }}</label>{{ unmerge_form.reason }}
@@ -81,7 +81,7 @@
       <tbody>{% for row in candidates %}<tr>
         <th scope="row">{{ row.enrollment_a.patient.full_name }} / {{ row.enrollment_b.patient.full_name }}</th>
         <td>{% for signal in row.signals %}{% if signal == "exact_identifier" %}{% trans "Exact document match" %}{% elif signal == "contact" %}{% trans "Contact match" %}{% else %}{% trans "Birth date and name prefix match" %}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
-        <td><span class="badge">{% trans row.get_state_display context "duplicate candidate state" %}</span><form method="post">{% csrf_token %}<input type="hidden" name="candidate_id" value="{{ row.pk }}"><button class="button--secondary" name="action" value="review" type="submit" aria-label="{{ review_pair_label }} {{ row.enrollment_a.patient.full_name }} / {{ row.enrollment_b.patient.full_name }}">{{ review_pair_label }}</button></form></td>
+        <td><span class="badge">{% trans row.get_state_display context "duplicate candidate state" %}</span><form method="post" action="{{ request.get_full_path }}">{% csrf_token %}<input type="hidden" name="candidate_id" value="{{ row.pk }}"><button class="button--secondary" name="action" value="review" type="submit" aria-label="{{ review_pair_label }} {{ row.enrollment_a.patient.full_name }} / {{ row.enrollment_b.patient.full_name }}">{{ review_pair_label }}</button></form></td>
       </tr>{% empty %}<tr><td colspan="3">{% trans "No possible duplicates are waiting for review." %}</td></tr>{% endfor %}</tbody>
     </table>
   </div>

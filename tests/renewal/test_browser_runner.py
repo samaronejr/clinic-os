@@ -567,6 +567,12 @@ NAVIGATION_EXEMPTIONS: dict[Path, dict[str, str]] = {
     BROWSER_SUITES / "test_clinical_history.py": {
         "zoom_journey": "Enter on a <summary> toggles <details>; no document",
     },
+    BROWSER_SUITES / "_error_summary.py": {
+        "assert_links_reach_fields": (
+            "Enter on a link of the error summary moves the focus to a field of"
+            " the same page; no document"
+        ),
+    },
     BROWSER_SUITES / "specialty_accessibility.py": {
         "_toggle_calculator_disclosure": (
             "Enter on the calculator summary toggles its native details; no document"

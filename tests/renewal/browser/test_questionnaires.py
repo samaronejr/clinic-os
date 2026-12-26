@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 
 from renewal.browser._fixture_secrets import new_access_code
 from renewal.browser._navigation import click_to_navigate, expect_document, goto_settled
-from renewal.browser._page_wait import evaluate_js
+from renewal.browser._page_wait import await_autofocus, evaluate_js
 from renewal.browser._protected import encrypt
 from renewal.browser.a11y_support import check_page
 from renewal.browser.engines import full_page_screenshot, new_context
@@ -354,6 +354,7 @@ def test_summary_without_javascript_names_a_hidden_answer_without_a_link(
         _press(page, "save")
 
         summary = page.locator("[data-focus-error]")
+        await_autofocus(summary)
         expect(page.locator("#id_q_number")).to_be_hidden()
         expect(summary.get_by_role("link")).to_have_count(0)
         plain = summary.locator("noscript p")

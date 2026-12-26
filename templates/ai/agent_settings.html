@@ -11,7 +11,7 @@
   {% for capability, label, form in forms %}
   <section class="settings-question" aria-labelledby="policy-{{ capability }}">
     <h2 id="policy-{{ capability }}">{{ label }}</h2>
-    <form method="post" novalidate data-agent-policy-form>
+    <form method="post" action="{{ request.get_full_path }}" novalidate data-agent-policy-form>
       {% csrf_token %}
       <input type="hidden" name="capability" value="{{ capability }}">
       {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" autofocus data-focus-error>{{ form.non_field_errors }}<p>{% trans "Review the limits below before saving." %}</p>{% include "includes/error_links.html" with form=form only %}</div>{% endif %}
