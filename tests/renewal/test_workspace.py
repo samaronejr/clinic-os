@@ -292,7 +292,7 @@ def test_revoked_role_drops_the_remembered_clinic_and_denies_its_routes(
     assert b"Todo 8 Clinic B" not in denied.content
 
 
-def test_workspace_home_opens_todays_agenda_or_explains_the_missing_clinic(
+def test_workspace_home_opens_the_reception_or_explains_the_missing_clinic(
     rbac_graph: RbacGraph,
 ) -> None:
     client, receptionist = receptionist_client(rbac_graph)
@@ -301,7 +301,7 @@ def test_workspace_home_opens_todays_agenda_or_explains_the_missing_clinic(
         opened = client.get("/workspace/")
     assert opened.status_code == FOUND
     assert opened.headers["Location"] == (
-        f"/scheduling/clinics/{rbac_graph.clinic_a}/agenda/"
+        f"/scheduling/clinics/{rbac_graph.clinic_a}/reception/"
     )
 
     # Losing the last role also loses tenant membership: the tenant boundary

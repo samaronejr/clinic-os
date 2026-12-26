@@ -83,6 +83,15 @@ WIDTHS = (1280, 375, 320)
 TELECONSULT_DAY = "2035-08-12"
 # Ticket POST and EventSource GET share this one same-origin path.
 REALTIME_PATH: Final = "/rt/stream"
+# The physician may not read the clinic-wide topic of these two pages: the agenda
+# (todo 8: appointment.read_own only) and My day, the first page (no inbox grant).
+REFUSED_ON: Final = re.compile(
+    r"/scheduling/clinics/[^/]+/agenda/.*|/clinics/[^/]+/today/"
+)
+# How Chromium and WebKit log a refusal. Firefox logs no failed request.
+REFUSED_LINE: Final = (
+    "Failed to load resource: the server responded with a status of 403 (Forbidden)"
+)
 
 
 class _RealtimeTap:
@@ -349,25 +358,38 @@ def _hinted(page: Page, started: float, before: int) -> float:
 
 
 def _watch(page: Page, errors: list[str], ticket_refusals: list[str]) -> None:
-    """Fail on any page or console error except the agenda's ticket refusal.
+    """Fail on any page or console error except the physician's ticket refusals.
 
-    The physician's agenda (appointment.read_own only) is refused a
-    clinic-wide ticket by todo 8's design; that exact refusal is recorded.
+    A refusal is the ticket endpoint's own 403, in JSON, to the POST of one of the
+    pages in ``REFUSED_ON``; each is recorded for the journey to count. Any other
+    failed answer of the live address is an error, also where no browser logs it.
     """
     page.set_default_timeout(20_000)
     watch_page_errors(page, errors)
     page.add_init_script(RT_TELECONSULT_JS)
 
+    def expected() -> bool:
+        return REFUSED_ON.fullmatch(urlparse(page.url).path) is not None
+
+    def answered(response: Response) -> None:
+        if urlparse(response.url).path != REALTIME_PATH or response.status < 400:
+            return
+        # A failed CSRF check or a lost session also ends in a 403, but in a page.
+        kind = response.headers.get("content-type", "")
+        answer = (response.request.method, response.status, kind)
+        if answer == ("POST", 403, "application/json") and expected():
+            ticket_refusals.append(urlparse(page.url).path)
+        else:
+            errors.append(f"{REALTIME_PATH} on {page.url}: {answer}")
+
     def console(message: ConsoleMessage) -> None:
         if message.type != "error":
             return
-        if message.location.get("url", "").endswith("/rt/stream") and (
-            "/agenda/" in page.url
-        ):
-            ticket_refusals.append(page.url)
-        else:
+        address = urlparse(message.location.get("url", "")).path
+        if (message.text, address) != (REFUSED_LINE, REALTIME_PATH) or not expected():
             errors.append(message.text)
 
+    page.on("response", answered)
     page.on("console", console)
 
 
@@ -454,6 +476,11 @@ def _hint_journey(
         for page in (physician, patient, admin):
             _watch(page, errors, ticket_refusals)
         _sign_in_physician(physician, base, agenda_staff)
+        # Refused its ticket, My day refetches once, as the agenda does later.
+        expect(physician.locator('[data-worklist="today"]')).to_have_attribute(
+            "data-realtime-state", "denied"
+        )
+        wait_for_js(physician, SETTLED_JS)
         sign_in_manager(admin, base, agenda_staff, seed_manager(agenda_staff))
         _publish_consent(admin, f"{base}/clinics/{agenda_staff['clinic_a']}/consent/")
         _redeem(patient, base, agenda_staff["clinic_a"], data["code"])
@@ -489,6 +516,11 @@ def _hint_journey(
         full_page_screenshot(physician, case.root / "physician-hinted.png")
         full_page_screenshot(patient, case.root / "patient-removed-hinted.png")
         assert not errors, errors
+        clinic = agenda_staff["clinic_a"]
+        assert ticket_refusals == [
+            f"/clinics/{clinic}/today/",
+            f"/scheduling/clinics/{clinic}/agenda/day/{case.day}/1/",
+        ]
         (case.root / "hints.json").write_text(
             json.dumps(
                 {
@@ -498,7 +530,7 @@ def _hint_journey(
                         "patient_removed": removed,
                     },
                     "budget_ms": HINT_BUDGET_MS,
-                    "agenda_ticket_refusals": len(ticket_refusals),
+                    "ticket_refusals": len(ticket_refusals),
                     "event_keys": ["kind", "topic_hash", "version"],
                 },
                 indent=2,

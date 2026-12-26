@@ -20,7 +20,7 @@ AUTH_FLOW_PATHS: Final = frozenset(
         "/auth/step-up",
     }
 )
-DEFAULT_AUTH_TARGET: Final = "/auth/protected/"
+DEFAULT_AUTH_TARGET: Final = "/workspace/"
 ASCII_CONTROL_LIMIT: Final = 0x20
 ASCII_DELETE: Final = 0x7F
 

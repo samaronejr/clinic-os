@@ -7,11 +7,11 @@
 {% block title %}{% trans "Confirm sensitive action · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Confirm a recent authenticator code before a sensitive Clinic OS action." %}{% endblock %}
 {% block content %}
-<section class="auth-shell" aria-labelledby="auth-title">
+<section class="auth-shell auth-shell--split" aria-labelledby="auth-title">
   <h1 id="auth-title">{% trans "Confirm this sensitive action" %}</h1>
   <p class="lede">{% trans "Enter a current code from your Clinic OS authenticator before continuing." %}</p>
   {% if intent %}
-  <section class="auth-context" id="step-up-intent" aria-labelledby="step-up-intent-title" data-step-up-intent>
+  <section class="auth-context" id="step-up-intent" aria-labelledby="step-up-intent-title" data-step-up-intent data-work-start>
     <h2 id="step-up-intent-title" class="auth-context-title">{% trans "You are confirming" %}</h2>
     <p class="auth-context-action">{{ intent.action }}</p>
     <dl class="auth-context-facts">
@@ -20,7 +20,7 @@
     <p class="hint">{% trans "These details are fixed. The code confirms your identity for exactly this action; it changes nothing else." %}</p>
   </section>
   {% endif %}
-  <div class="auth-card" id="auth-panel" aria-live="polite">
+  <div class="auth-card" id="auth-panel" aria-live="polite"{% if not form and not intent %} data-work-start{% endif %}>
     {% if form.errors %}
       <div class="feedback feedback--error" id="auth-errors" role="alert" tabindex="-1" data-focus-error autofocus>
         <h2>{% trans "Check the code" %}</h2>
@@ -39,14 +39,14 @@
         {{ form.otp_device }}
         {% include "includes/field_errors.html" with field=form.otp_device only %}
       {% else %}
-        <div class="field{% if form.otp_device.errors %} field--error{% endif %}">
+        <div class="field{% if form.otp_device.errors %} field--error{% endif %}"{% if not intent %} data-work-start{% endif %}>
           <label for="{{ form.otp_device.id_for_label }}">{{ form.otp_device.label }}</label>
           {{ form.otp_device }}
           <p class="hint" id="otp-device-help">{% trans "Choose the authenticator that will confirm this action." %}</p>
           {% include "includes/field_errors.html" with field=form.otp_device only %}
         </div>
       {% endif %}
-      <div class="field{% if form.otp_token.errors %} field--error{% endif %}">
+      <div class="field{% if form.otp_token.errors %} field--error{% endif %}"{% if form.otp_device.is_hidden and not intent %} data-work-start{% endif %}>
         <label for="{{ form.otp_token.id_for_label }}">{{ form.otp_token.label }}</label>
         {{ form.otp_token }}
         <p class="hint" id="otp-help">{% trans "Use a fresh code. A code accepted once cannot be replayed." %}</p>
@@ -60,8 +60,9 @@
     {% endif %}
     {% if passkeys_allowed %}
       {% trans "Confirm with a passkey" as passkey_label %}
-      {% include "includes/passkey.html" with id="passkey-step-up" kind="step_up" label=passkey_label next=next csrf_token=csrf_token only %}
+      {% include "includes/passkey.html" with id="passkey-step-up" kind="step_up" label=passkey_label secondary=form next=next csrf_token=csrf_token only %}
     {% endif %}
   </div>
+  <p class="auth-motto">{% trans "More time for what matters." %}</p>
 </section>
 {% endblock %}

@@ -5,12 +5,9 @@
 {% block content %}
 <section class="auth-shell" aria-labelledby="auth-title">
   <h1 id="auth-title">{% trans "Authentication complete" %}</h1>
-  <div class="auth-card">
-    <div class="feedback feedback--success" role="status">
-      <h2>{% trans "Access confirmed" %}</h2>
-      <p>{% trans "Your account meets the security requirements for this route." %}</p>
-    </div>
-    <a class="button button--secondary" href="{% url 'identity:logout' %}">{% trans "Sign out safely" %}</a>
+  <div class="actions">
+    <a class="button" href="{% url 'workspace-home' %}" data-work-start>{% trans "Open the day" %}</a>
+    <a class="button button--quiet" href="{% url 'identity:logout' %}">{% trans "Sign out safely" %}</a>
   </div>
 </section>
 {% endblock %}

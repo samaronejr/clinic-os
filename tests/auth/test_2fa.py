@@ -127,8 +127,45 @@ def test_login_sets_deterministic_active_organization(
     client = Client()
 
     with runtime_role():
-        response = login(client, user.username)
+        response = login(client, user.username, next_url="")
 
     assert response.status_code == 302
-    assert response.headers["Location"] == "/auth/protected/"
+    assert response.headers["Location"] == "/workspace/"
     assert client.session["active_org_id"] == str(rbac_graph.organization_a)
+
+
+def test_a_sign_in_without_a_target_asks_for_the_code_then_opens_the_day(
+    rbac_graph: RbacGraph,
+) -> None:
+    device = create_totp_device(rbac_graph.physician, confirmed=True)
+    username = User.objects.get(pk=rbac_graph.physician).username
+    client = Client()
+
+    with runtime_role(), fixed_otp_time():
+        sign_in_page = client.get("/auth/login/")
+        signed_in = login(
+            client, username, next_url="/workspace/", password=RBAC_RAW_CREDENTIAL
+        )
+        challenged = client.get(signed_in.headers["Location"])
+        code_page = client.get(challenged.headers["Location"])
+        verified = client.post(
+            "/auth/verify/",
+            {
+                "otp_device": device.persistent_id,
+                "otp_token": token_for(device),
+                "next": "/workspace/",
+            },
+        )
+        opened = client.get(verified.headers["Location"])
+        day = client.get(opened.headers["Location"])
+
+    # The password alone opens nothing: /workspace/ still asks for the code.
+    assert b'name="next" value="/workspace/"' in sign_in_page.content
+    assert signed_in.headers["Location"] == "/workspace/"
+    assert challenged.status_code == 302
+    assert challenged.headers["Location"] == "/auth/verify/?next=%2Fworkspace%2F"
+    assert b'name="next" value="/workspace/"' in code_page.content
+    assert verified.headers["Location"] == "/workspace/"
+    assert opened.status_code == 302
+    assert opened.headers["Location"] == f"/clinics/{rbac_graph.clinic_a}/today/"
+    assert day.status_code == 200

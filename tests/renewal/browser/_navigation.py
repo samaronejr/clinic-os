@@ -26,7 +26,7 @@ once the new document has loaded:
   is held exactly like a POST; gate review B1);
 * ``goto_refused``: a navigation the engine must refuse (``set_offline``,
   an aborted route); see below;
-* ``wait_for_signed_in``: every sign-in ends on the first signed-in page,
+* ``wait_for_signed_in``: every sign-in ends on the person's own first page,
   where the context's worker first registers, and settles there;
 * ``wait_for_document``: a document the suite did not navigate to itself,
   such as the one a popup was opened to.
@@ -82,12 +82,15 @@ is safe once the context has settled (above).
 
 from __future__ import annotations
 
+import re
 import weakref
 from contextlib import ExitStack, contextmanager, suppress
 from typing import TYPE_CHECKING, Final, Literal
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import expect
 
 from renewal.browser._page_wait import (
     EvaluateTimeoutError,
@@ -96,7 +99,6 @@ from renewal.browser._page_wait import (
 )
 
 if TYPE_CHECKING:
-    import re
     from collections.abc import Callable, Iterator
 
     from playwright._impl._sync_base import EventInfo
@@ -471,16 +473,32 @@ def go_forward_settled(page: Page, *, timeout: float | None = None) -> Response 
     return response
 
 
-def wait_for_signed_in(page: Page, url: UrlMatch = "**/auth/protected/") -> None:
-    """End a sign-in: the first signed-in page, with its new worker settled.
+# The first page of every role (apps/core/workspace.py ``_landing``), whole
+# addresses only. The old confirmation page, an authentication screen, the page
+# that explains a missing clinic and every other place end no sign-in.
+_CLINIC: Final = r"clinics/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+FIRST_PAGES: Final = re.compile(
+    rf"^https?://[^/]+/(?:scheduling/{_CLINIC}/(?:reception|agenda|settings)"
+    rf"|{_CLINIC}/(?:today|tasks|results)|billing/{_CLINIC}/finance)/$"
+)
+
+
+def wait_for_signed_in(page: Page) -> None:
+    """End a sign-in: the person's own first page, with its new worker settled.
+
+    Of the first pages only one is right for a person: the one their logo leads
+    to. tests/core/test_navigation.py holds which page that is for each role.
 
     That page is where the worker first registers in a context; after this no
     later navigation of the context can meet an installing or activating
     worker, because the worker script is content-versioned and constant for
     the run (apps/core/views.py ``shell_static_version``).
     """
-    page.wait_for_url(url)
+    page.wait_for_url(FIRST_PAGES)
     settle_service_worker(page)
+    expect(page.locator(".nav-brand")).to_have_attribute(
+        "href", urlsplit(page.url).path
+    )
 
 
 def wait_for_document(page: Page, url: UrlMatch) -> None:

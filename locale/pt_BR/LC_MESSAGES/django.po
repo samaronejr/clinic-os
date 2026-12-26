@@ -12118,3 +12118,6 @@ msgstr "Seminegrito para títulos e rótulos"
 
 msgid "Clinic time"
 msgstr "Horário da clínica"
+
+msgid "A clinic administrator requested a reset of your authenticator. The reset can be performed only after a full 24 hours following delivery of this notification. Contact your clinic administrator if you did not request this change."
+msgstr "Um administrador da clínica solicitou a redefinição do seu aplicativo autenticador. A redefinição só pode ser feita depois de 24 horas completas, contadas da entrega desta notificação. Se você não pediu esta mudança, procure o administrador da clínica."

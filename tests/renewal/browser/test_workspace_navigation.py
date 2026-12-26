@@ -870,6 +870,9 @@ def test_every_role_sees_exactly_its_destinations(
             violations = _axe(page, renewal_base_url)
             axe_results[role] = violations
             assert violations == [], (role, violations)
+            # The frame is measured on a page that is never live: this suite has no
+            # realtime service, and the warning on the agenda moves its title.
+            goto_settled(page, f"{renewal_base_url}/auth/protected/")
             for width in ROLE_WIDTHS:
                 page.set_viewport_size({"width": width, "height": 900})
                 assert _no_overflow(page), (role, width)
@@ -1782,8 +1785,10 @@ def test_unsaved_note_holds_the_patient_until_discarded(
 
         page.locator(".patient-banner-close").click()
         expect(dialog).to_have_attribute("open", "")
+        # Without a patient the physician is back on the day.
         click_to_navigate(
-            dialog.locator("[data-context-discard]"), url=re.compile(r"/agenda/")
+            dialog.locator("[data-context-discard]"),
+            url=f"{base}/clinics/{staff['clinic_a']}/today/",
         )
         expect(page.locator("[data-patient-banner]")).to_have_count(0)
         _capture(page, renewal_artifact_root, "after-discard-1280")
