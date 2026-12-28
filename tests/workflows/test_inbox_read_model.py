@@ -39,6 +39,8 @@ from apps.workflows import today as today_module
 from apps.workflows.inbox import (
     MAX_KNOWN_KEYS,
     InboxInputError,
+    InboxItem,
+    InboxObservation,
     query_inbox,
     register_inbox_feed,
     registered_kinds,
@@ -54,6 +56,7 @@ from apps.workflows.services import (
     create_task,
 )
 from apps.workflows.task_feed import task_items
+from apps.workflows.templatetags.inbox_labels import source_flags, values_to_read
 from apps.workflows.today import view_today
 from django.db import transaction
 from django.test import Client
@@ -74,13 +77,16 @@ if TYPE_CHECKING:
     from apps.orders.values import IngestReceipt
     from apps.workflows.inbox import InboxFilters, InboxPage
     from django.test.client import _MonkeyPatchedWSGIResponse
-    from pytest_django.fixtures import SettingsWrapper
+    from pytest_django.fixtures import DjangoAssertNumQueries, SettingsWrapper
 
     from rbac_fixtures import RbacGraph
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 API = "/api/ui/v1/inbox/query/"
+# What each page needed before its layout changed.
+TODAY_QUERIES = 93
+INBOX_QUERIES = 77
 EMPTY_KEYS = {
     "items",
     "counts",
@@ -715,12 +721,17 @@ def _inbox_url(graph: RbacGraph) -> str:
 
 
 def _summary(response: _MonkeyPatchedWSGIResponse, kind: str) -> str:
+    # The number inside this count's own element; a neighbour's never stands in.
     match = re.search(
-        rf'data-inbox-count="{kind}"><dt>[^<]*</dt><dd>([^<]*)</dd>',
+        rf'<(div|label)\b[^>]*data-inbox-count="{kind}"[^>]*>(.*?)</\1>',
         response.content.decode(),
+        re.DOTALL,
     )
     assert match is not None, kind
-    return match[1]
+    (number,) = re.findall(
+        r'<(?:dd|span class="worklist-count[^"]*")>([^<]*)</', match[2]
+    )
+    return str(number)
 
 
 def test_inbox_page_acknowledges_one_result_and_never_bulk_releases(
@@ -942,6 +953,13 @@ def test_inbox_refresh_keeps_the_clinic_minute_and_truthful_mode(
     assert due is not None
     with timezone.override(full.context["clinic"].timezone):
         minute = timezone.localtime(due).strftime("%d/%m/%Y %H:%M")
+    # A refresh with nothing new writes the same instant, so the board stays.
+    instants = [
+        re.findall(rb'<time datetime="([^"]+)"', response.content)
+        for response in (full, part)
+    ]
+    assert instants[0]
+    assert instants[0] == instants[1]
     for response in (full, part):
         assert f">{minute}</time>".encode() in response.content
         assert response.content.count(b"data-refreshed-at") == 1
@@ -1036,6 +1054,167 @@ def test_today_shows_own_day_next_patient_brief_and_counts(
     assert b'data-today-brief="unavailable"' in response.content
     assert f'name="appointment_id" value="{arrived.pk}"'.encode() in response.content
     assert f"/{arrived.pk}".encode() not in response.content
+
+
+def _main(response: _MonkeyPatchedWSGIResponse) -> str:
+    return response.content.decode().split("<main", 1)[1].split("</main>", 1)[0]
+
+
+def test_today_leads_with_the_next_patient_and_names_a_late_visit(
+    rbac_graph: RbacGraph,
+    monkeypatch: pytest.MonkeyPatch,
+    django_assert_max_num_queries: DjangoAssertNumQueries,
+) -> None:
+    world = ordered(rbac_graph)
+    result(rbac_graph, world, flag="critical")
+    with owner_context(rbac_graph.organization_a):
+        arrived = Encounter.objects.get().appointment
+    assert arrived is not None
+    setup = seed_appointment_setup_for_existing(rbac_graph, arrived)
+    with runtime_role(), as_actor(rbac_graph, rbac_graph.shared_user):
+        create_synthetic_appointment(
+            setup, start_local="2035-06-02T10:00", end_local="2035-06-02T11:00"
+        )
+    # Given: the second visit was booked for 35 minutes ago.
+    monkeypatch.setattr(
+        today_module, "utc_now", lambda: datetime(2035, 6, 2, 13, 35, tzinfo=UTC)
+    )
+    with (
+        physician_client(rbac_graph) as client,
+        django_assert_max_num_queries(TODAY_QUERIES),
+    ):
+        shown = client.get(f"/clinics/{rbac_graph.clinic_a}/today/")
+    body = _main(shown)
+    # Then: next patient, what cannot wait, the day and the brief, in this order.
+    order = [
+        body.index(part)
+        for part in (
+            "today-next-name",
+            'data-inbox-count="critical"',
+            'data-today-status="arrived"',
+            'data-today-status="scheduled"',
+            "data-today-brief",
+            'data-inbox-count="result"',
+        )
+    ]
+    assert order == sorted(order)
+    assert body.count("data-work-start") == 1
+    late = body[order[3] : body.index("</li>", order[3])]
+    assert "visit-state--missed" in late
+    assert "Atrasada" in late
+    assert "Atrasada" not in body[: order[3]]
+    assert _summary(shown, "critical") == "1"
+    # A zero count is there and leads nowhere.
+    assert _summary(shown, "task") == "0"
+    assert 'id="today-count-task"' not in body
+    assert 'id="today-count-critical"' in body
+
+
+def test_today_without_visits_or_inbox_still_says_what_is_known(
+    rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ordered(rbac_graph)
+    monkeypatch.setattr(
+        today_module, "utc_now", lambda: datetime(2035, 6, 4, 11, 30, tzinfo=UTC)
+    )
+
+    def refused(**_scope: object) -> None:
+        raise CurrentActorError
+
+    monkeypatch.setattr(today_module, "query_inbox", refused)
+    with physician_client(rbac_graph) as client:
+        body = _main(client.get(f"/clinics/{rbac_graph.clinic_a}/today/"))
+    assert 'data-today-next="none" data-work-start' in body
+    assert body.count(gettext("No appointments today")) == 1
+    assert "data-today-status" not in body
+    assert 'data-inbox-count="unavailable"' in body
+    assert 'data-inbox-count="critical"' not in body
+    assert gettext("Live updates are off. This page refreshes every 30 seconds.") in (
+        body
+    )
+
+
+def test_inbox_keeps_urgency_and_the_active_filter_in_view(
+    rbac_graph: RbacGraph,
+    django_assert_max_num_queries: DjangoAssertNumQueries,
+) -> None:
+    world = ordered(rbac_graph)
+    result(rbac_graph, world)
+    result(rbac_graph, world, flag="critical")
+    url = _inbox_url(rbac_graph)
+    with physician_client(rbac_graph) as client:
+        with django_assert_max_num_queries(INBOX_QUERIES):
+            everything = client.get(url)
+        drafts = client.post(url, {"action": "filter", "kind": "draft"})
+        nothing = client.post(url, {"action": "filter", "kind": "task"})
+    body = _main(everything)
+    assert body.count("data-work-start") == 1
+    first = body[body.index("data-worklist-item") :].split("</li>", 1)[0]
+    assert "data-work-start" in first
+    # The abnormal value is read without opening anything; a normal one is not.
+    assert body.count('class="worklist-reading"') == 1
+    assert "7,10" in first.split("<details", 1)[0]
+    # One filled button: the first item's.
+    filled = r'<button type="submit" id="inbox-act-[^"]*" data-worklist-primary'
+    assert len(re.findall(filled, body)) == 1
+    assert "data-worklist-primary" in first
+    # When a filter hides the critical result, its count and the filter stay.
+    filtered = _main(drafts)
+    assert 'data-inbox-kind="result"' not in filtered
+    assert _summary(drafts, "critical") == "1"
+    kinds = re.findall(
+        r'type="checkbox"[^>]*name="kind" value="(\w+)"( checked)?>', filtered
+    )
+    assert kinds[0] == ("draft", " checked")
+    assert [kind for kind, checked in kinds if checked] == ["draft"]
+    assert 'id="inbox-clear"' in filtered
+    assert 'id="inbox-clear"' not in body
+    empty = _main(nothing)
+    assert gettext("Nothing matches") in empty
+    assert gettext("Nothing is waiting for you") not in empty
+
+
+def test_a_result_names_each_source_flag_once_beside_its_values() -> None:
+    def item(*flags: str, critical: bool = False) -> InboxItem:
+        return InboxItem(
+            kind="result",
+            record_id=uuid4(),
+            revision=1,
+            title="",
+            critical=critical,
+            preview=tuple(
+                InboxObservation("cbc", "", str(place), "", "", flag)
+                for place, flag in enumerate(flags)
+            ),
+        )
+
+    mixed = item("normal", "high", "", "low", "high")
+    assert source_flags(mixed) == ("high", "low")
+    assert [row.value for row in values_to_read(mixed)] == ["1", "2", "3", "4"]
+    assert source_flags(item("critical", "low", critical=True)) == ("low",)
+    for quiet in (item("normal", "normal"), item()):
+        assert source_flags(quiet) == ()
+        assert values_to_read(quiet) == ()
+    assert source_flags(item("")) == ()
+    assert len(values_to_read(item(""))) == 1
+
+
+def test_a_result_without_values_or_flags_never_reads_as_normal(
+    rbac_graph: RbacGraph,
+) -> None:
+    world = ordered(rbac_graph)
+    silent = result(rbac_graph, world, observed=False)
+    unflagged = result(rbac_graph, world, flag="")
+    with physician_client(rbac_graph) as client:
+        body = _main(client.get(_inbox_url(rbac_graph)))
+    for receipt in (silent, unflagged):
+        start = body.index(f'data-inbox-key="result:{receipt.version_id}"')
+        row = body[start : body.index("</li>", start)]
+        reading = row.split('class="worklist-reading">', 1)[1].split("</p>", 1)[0]
+        assert gettext("Not provided") in reading
+        assert gettext("All values normal") not in row
+        assert "worklist-normal" not in row
+        assert "data-worklist-select" not in row
 
 
 def test_inbox_hint_is_published_only_after_commit(

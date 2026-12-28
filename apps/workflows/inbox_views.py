@@ -38,6 +38,7 @@ from apps.workflows.access import WorkflowAccessDeniedError
 from apps.workflows.inbox import (
     DUE_FILTERS,
     OWNER_FILTERS,
+    InboxFilters,
     InboxInputError,
     kind_label,
     query_inbox,
@@ -50,8 +51,6 @@ from apps.workflows.today import view_today
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponseBase
-
-    from apps.workflows.inbox import InboxFilters
 
 ACTIONS: Final = frozenset(
     {"filter", "refresh", "acknowledge", "bulk_preview", "bulk_confirm"}
@@ -194,7 +193,15 @@ def _authorized_inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase
             "page": page,
             "bulk_available": any(item.bulk_eligible for item in page.items),
             "filters": filters,
-            "kinds": tuple((kind, kind_label(kind)) for kind in registered_kinds()),
+            "filtering": filters != InboxFilters(),
+            "filter_applied": action == "filter",
+            # The chosen kinds stand first where the row scrolls.
+            "kinds": tuple(
+                (kind, kind_label(kind))
+                for kind in sorted(
+                    registered_kinds(), key=lambda kind: kind not in filters.kinds
+                )
+            ),
             "owner_filters": OWNER_FILTERS,
             "due_filters": DUE_FILTERS,
             "preview": preview,

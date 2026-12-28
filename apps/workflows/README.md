@@ -163,6 +163,16 @@ connected Today board refetches its own day without a clinic-wide agenda
 grant; subscribers still need the operator-issued topic lease from todo 8, and
 without it the page refreshes through the polling fallback.
 
+A refresh replaces the board and gives the reader back the focus, the selected
+row, scrolled rows and the line in view, found again by element id, so every
+control in a board needs a stable one. A board is not replaced while a form in
+it is in use, a row is checked, a review is open or a disclosure in it is open;
+when the answer lists something else, the page says that it changed. "Atalhos" is
+therefore outside the board. The inbox keeps its critical and overdue counts true
+meanwhile, pins them and that notice to the window where there is room, and says
+a higher critical count once through the page's announcer. An answer to a refresh
+that was asked before a command replaced the board is dropped and asked again.
+
 ## Schema, recovery and rollback
 
 All five domain models inherit `TenantScopedModel`. Initial DDL installs FORCE
