@@ -62,3 +62,270 @@
   margin: 0;
   cursor: pointer;
 }
+
+/* Settings: the pages of the section, one disclosure per form, and first steps.
+   They go by their own width, never the window's: a CSS zoom of 2 halves it
+   without telling a media query. */
+.settings-shell {
+  width: min(60rem, 100%);
+  min-width: 0;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+/* Beside the rail the section tabs can take two rows here, and on enterprise
+   governance. They stand closer, so that the title still starts within 112px. */
+@media (min-width: 64rem) {
+  .shell-content:has(.settings-shell, #section-nav-tab-enterprise-governance[aria-current]) .tabs-list {
+    padding-block-start: 0;
+    row-gap: 0;
+  }
+
+  .shell-content:has(.settings-shell, #section-nav-tab-enterprise-governance[aria-current]) main {
+    padding-block-start: calc(var(--space-5) - var(--space-1));
+  }
+}
+
+.settings-pages,
+.settings-rows,
+.settings-steps {
+  margin: 0 0 var(--space-5);
+  padding: 0;
+  list-style: none;
+}
+
+.settings-pages,
+.settings-steps {
+  border: var(--line-1) solid var(--color-line);
+  border-radius: var(--radius-2);
+  background: var(--color-surface-raised);
+}
+
+.settings-pages > li {
+  padding: 0 var(--density-panel-pad) var(--space-2);
+}
+
+:is(.settings-pages, .settings-rows, .settings-steps) > li + li {
+  border-block-start: var(--line-1) solid var(--color-line);
+}
+
+.settings-pages a {
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+  font-weight: var(--weight-label);
+}
+
+.settings-pages span,
+.settings-rows span:not(.visually-hidden) {
+  display: block;
+}
+
+.settings-pages span,
+.settings-rows span,
+.settings-now,
+.settings-limit {
+  color: var(--color-ink-soft);
+  font-size: var(--text-small);
+  font-weight: 400;
+}
+
+/* A step: its name, its state and the way to it, one under the other. Where a
+   name has room beside the way, that stands at the end of the row. */
+.settings-steps > li {
+  padding: var(--space-2) var(--density-panel-pad);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.settings-steps h2 {
+  margin: 0;
+  font-size: var(--text-body);
+}
+
+.settings-steps .badge,
+.settings-steps > li > .button {
+  justify-self: start;
+}
+
+.settings-providers {
+  grid-column: 1 / -1;
+}
+
+.settings-providers :is(ul, p) {
+  max-width: none;
+  margin-block-end: var(--space-3);
+  font-size: var(--text-small);
+}
+
+.settings-providers ul {
+  columns: 24rem;
+  column-gap: var(--space-5);
+}
+
+/* A form behind its name and what is set now. */
+.settings-shell .settings-form {
+  margin-block-end: var(--space-2);
+  padding-block: 0;
+}
+
+.settings-shell .settings-form[open] {
+  padding-block-end: var(--density-panel-pad);
+}
+
+.settings-shell .settings-form > summary {
+  width: 100%;
+  padding-block: var(--space-3);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 var(--space-3);
+}
+
+.settings-form > summary > :is(h2, h3) {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-body);
+}
+
+:is(.settings-now, .settings-limit) {
+  grid-column: 2;
+}
+
+.settings-limit {
+  max-width: 65ch;
+  margin-block-start: var(--space-1);
+  color: var(--color-ink);
+}
+
+.settings-form h4 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-body);
+}
+
+.settings-rows > li {
+  padding-block: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.settings-rows > li > div {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.settings-rows form {
+  flex: none;
+}
+
+/* Two fields share a row where both have room. */
+.settings-form > form,
+.settings-form .settings-question {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: var(--density-stack) var(--space-4);
+}
+
+.settings-shell .booking-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+}
+
+/* The weekdays and the template stand alone, so that the start and the end that
+   follow them share a row. */
+.settings-form > form > :is(fieldset, .feedback, .settings-check, button),
+.settings-form > form > :has(> [name$="-weekdays"], > [name$="-template_id"]) {
+  grid-column: 1 / -1;
+}
+
+.settings-form > form > button {
+  justify-self: start;
+}
+
+.settings-form form :is(.field, .settings-question, .feedback) {
+  margin-block-end: 0;
+}
+
+.settings-notes {
+  margin-block-start: var(--space-5);
+}
+
+.settings-shell > .actions {
+  align-items: flex-start;
+}
+
+/* The way back from a refusal stands on its own line: a target, not a word. */
+.settings-shell [data-focus-error] a {
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+}
+
+@container (min-width: 16rem) {
+  .settings-steps > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .settings-steps .badge {
+    grid-row: 2;
+  }
+
+  .settings-steps > li > .button {
+    grid-area: 1 / 2 / span 2;
+    justify-self: stretch;
+  }
+}
+
+@container (min-width: 40rem) {
+  .settings-pages > li {
+    padding-block-end: 0;
+    display: grid;
+    grid-template-columns: 17rem minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .settings-steps > li {
+    grid-template-columns: minmax(0, 1fr) auto minmax(4.5rem, auto);
+  }
+
+  .settings-steps .badge {
+    grid-area: 1 / 2;
+  }
+
+  .settings-steps > li > .button {
+    grid-area: 1 / 3;
+  }
+
+  .settings-shell .settings-form > summary {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .settings-now {
+    grid-column: 3;
+  }
+
+  .settings-limit {
+    grid-column: 2 / -1;
+  }
+
+  /* Level with the control beside it, which has its label above. */
+  .settings-form .settings-question > .settings-check {
+    align-self: start;
+    margin-block-start: calc(var(--text-small) * var(--leading-label) + var(--space-2));
+  }
+}
+
+/* Paper cannot be opened: it shows what each form holds. */
+@media print {
+  .settings-shell .settings-form {
+    padding-block-end: var(--density-panel-pad);
+  }
+
+  .settings-form::details-content,
+  .settings-form .disclosure::details-content {
+    height: auto;
+    content-visibility: visible;
+  }
+}

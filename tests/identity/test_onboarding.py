@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from contextlib import contextmanager
 from dataclasses import replace
@@ -22,8 +23,10 @@ from apps.identity.signup import (
 from apps.tenancy.db import tenant_context
 from django.db import DatabaseError, connection, transaction
 from django.test import Client
+from django.utils.translation import gettext, pgettext
 
 from identity.permission_support import owner_context
+from renewal.test_retention import admin, staff_client
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -268,4 +271,43 @@ def test_core_onboarding_steps_are_resumable(rbac_graph: RbacGraph) -> None:
         assert (
             OnboardingProgress.objects.filter(clinic_id=rbac_graph.clinic_b).count()
             == 5
+        )
+
+
+def test_first_steps_put_what_is_left_first_and_name_each_way(
+    rbac_graph: RbacGraph,
+) -> None:
+    actor = admin(rbac_graph)
+    base = f"/clinics/{rbac_graph.clinic_a}/settings/onboarding/"
+    with staff_client(actor.pk) as client:
+        # Reviewing the providers finishes the fourth step of five.
+        assert client.post(f"{base}providers/review/").status_code == 302
+        html = client.get(base).content.decode()
+    steps = re.findall(
+        r'<li data-onboarding-step="(\w+)" data-completed="(\w+)"(.*?)'
+        r"(?=<li data-onboarding|</ol>)",
+        html,
+        re.DOTALL,
+    )
+    left = [key for key, completed, _ in steps if completed == "false"]
+    done = [key for key, completed, _ in steps if completed == "true"]
+    assert "provider_connections" in done
+    assert [key for key, _, _ in steps] == [*left, *done]
+    order = [
+        "organization_unit",
+        "staff_invitations",
+        "recovery_enrollment",
+        "provider_connections",
+        "opening_agenda",
+    ]
+    assert left == [key for key in order if key in left]
+    assert html.count("data-work-start") == 1
+    for key, completed, body in steps:
+        assert gettext("Complete" if completed == "true" else "To do") in body
+        heading = re.findall(r"<h2>(.*?)</h2>", body)
+        ways = re.findall(r'<a [^>]*href="[^"]+">(.*?)</a>', body)
+        names = [re.sub("<[^>]+>", "", way) for way in ways]
+        word = pgettext("inbox action", "Open")
+        assert names == (
+            [] if key == "provider_connections" else [f"{word} {heading[0]}"]
         )
