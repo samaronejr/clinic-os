@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
 
@@ -1377,12 +1378,17 @@ def patient_home_view(request: HttpRequest) -> HttpResponseBase:
         )
     context: dict[str, object] = {
         "overview": overview,
-        "unified_at": patient_alias_overview(),
-        "patient_timezone": patient_timezone(),
+        "patient_timezone": patient_timezone()
+        if "booking" in overview.operations
+        else "",
     }
     if not settings.PATIENT_PORTAL_V2:
+        context["unified_at"] = patient_alias_overview()
         return render(request, "intake/patient_home_v1.html", context)
     context["home"] = portal_home(overview.operations)
+    context["first_name"] = overview.patient_name.split(maxsplit=1)[0]
+    remaining = overview.expires_at - timezone.now()
+    context["ending_soon"] = timedelta() < remaining <= timedelta(minutes=15)
     return render(request, "intake/patient_home.html", context)
 
 
