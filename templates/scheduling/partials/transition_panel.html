@@ -4,11 +4,14 @@
   <div class="feedback feedback--error" id="transition-errors" role="alert" tabindex="-1" data-focus-error autofocus>
     <h2>{% trans "We could not change that appointment" %}</h2>
     {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+    {% if form.non_field_errors and is_scheduled %}
+    <p>{% if kind == "reschedule" %}<a href="#id_start_local">{{ form.start_local.label }}</a>{% else %}<a href="#id_reason">{{ form.reason.label }}</a>{% endif %}</p>
+    {% endif %}
     {% include "includes/error_links.html" with form=form only %}
   </div>
   {% endif %}
-  <table class="table transition-summary" role="table" aria-labelledby="transition-summary-title">
-    <caption id="transition-summary-title">{% trans "The appointment as recorded" %}</caption>
+  <table class="table transition-summary" role="table" aria-labelledby="transition-summary-title" data-work-start>
+    <caption class="visually-hidden" id="transition-summary-title">{% trans "The appointment as recorded" %}</caption>
     <tbody role="rowgroup">
       <tr role="row">
         <th scope="row" role="rowheader">{% trans "Patient" %}</th>
@@ -16,7 +19,9 @@
       </tr>
       <tr role="row">
         <th scope="row" role="rowheader">{% trans "Time" %}</th>
-        <td role="cell"><time datetime="{{ appointment.start_local }}">{{ appointment.start_local|clinic_minute }}</time> – <time datetime="{{ appointment.end_local }}">{{ end_time }}</time></td>
+        <td role="cell">
+          <time datetime="{{ appointment.start_local }}"><span class="transition-day" aria-hidden="true">{{ appointment.start_local|day_words }}</span><span class="visually-hidden">{{ appointment.start_local|clinic_minute|slice:":10" }} </span>{{ appointment.start_local|slice:"11:" }}</time> – <time datetime="{{ appointment.end_local }}">{{ end_time }}</time>
+        </td>
       </tr>
       <tr role="row">
         <th scope="row" role="rowheader">{% trans "Physician" %}</th>
@@ -24,7 +29,7 @@
       </tr>
       <tr role="row">
         <th scope="row" role="rowheader">{% trans "Status" %}</th>
-        <td role="cell"><span class="badge{% if not is_scheduled %} badge--muted{% endif %}">{{ appointment.status|appointment_label }}</span>{% if appointment.cancellation_reason %} <span class="transition-reason">{{ appointment.cancellation_reason|appointment_label }}</span>{% endif %}</td>
+        <td role="cell">{% include "includes/components/visit_state.html" with status=appointment.status late=appointment.late only %}{% if appointment.cancellation_reason %} <span class="transition-reason">{{ appointment.cancellation_reason|appointment_label }}</span>{% endif %}</td>
       </tr>
     </tbody>
   </table>
@@ -33,6 +38,7 @@
         hx-target="#scheduling-transition" hx-swap="outerHTML"
         hx-indicator="#transition-progress" data-auth-form>
     {% csrf_token %}
+    <p class="hint" id="transition-lede">{% with timezone_key=timezone_key|zone_label %}{% if kind == "reschedule" %}{% blocktrans %}Choose a new start and end for the same patient with the same physician. Times use the clinic time zone ({{ timezone_key }}).{% endblocktrans %}{% else %}{% blocktrans %}Choose why this appointment will not happen. The window opens again and the record keeps its history. Times use the clinic time zone ({{ timezone_key }}).{% endblocktrans %}{% endif %}{% endwith %}</p>
     <p class="feedback feedback--error" role="alert" tabindex="-1"
        data-network-error hidden>
       {% trans "The request did not complete. Check the agenda before trying again." %}
@@ -54,7 +60,7 @@
       </div>
     </div>
     {% else %}
-    <h2 id="transition-form-title">{% trans "Reason" %}</h2>
+    <h2 class="visually-hidden" id="transition-form-title">{% trans "Reason" %}</h2>
     <div class="field{% if form.reason.errors %} field--error{% endif %}">
       <label for="{{ form.reason.id_for_label }}">{{ form.reason.label }}</label>
       {{ form.reason }}
@@ -66,7 +72,7 @@
       {% if kind == "reschedule" %}
       <button type="submit">{% trans "Save the new time" %}</button>
       {% else %}
-      <button class="button--danger" type="submit">{% trans "Cancel the appointment" %}</button>
+      <button class="button button--danger" type="submit">{% trans "Cancel the appointment" %}</button>
       {% endif %}
       <span class="htmx-indicator" id="transition-progress" role="status">{% trans "Saving…" %}</span>
       <a class="button button--quiet" href="{{ agenda_url }}">{% trans "Back to the day's agenda" %}</a>

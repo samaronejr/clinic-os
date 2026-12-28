@@ -773,6 +773,7 @@ def _select_clinic_and_open_today(
     expect(page).to_have_url(
         f"{base_url}/scheduling/clinics/{staff['clinic_a']}/reception/"
     )
+    expect(page.locator("#call-queue")).to_be_visible()
     click_to_navigate(page.locator('a[data-module="agenda"]'))
     page.wait_for_url(f"**/scheduling/clinics/{staff['clinic_a']}/agenda/")
     expect(page.locator(".nav-clinic")).to_contain_text(CLINIC_A)
@@ -815,15 +816,19 @@ def _register_find_and_book(
     page: Page, base_url: str, staff: dict[str, str], day: str, root: Path
 ) -> dict[str, object]:
     """Register, open booking from the empty state, book with the POST held."""
-    width = _width(page)
     name = _journey_name(page)
     click_to_navigate(page.locator("#agenda-empty a.button"))
     expect(page.locator("h1")).to_have_text(gettext("Patient search"))
     _register_patient(page, base_url, staff, name)
     _open_booking(page, base_url, staff, name)
+    _check_booking_layout(page, staff, day)
+    return _book_and_check_notice(page, staff, day, root)
+
+
+def _check_booking_layout(page: Page, staff: dict[str, str], day: str) -> None:
     expect(page.locator("h1")).to_have_text(gettext("Book an appointment"))
     expect(page.locator(".eyebrow")).to_have_count(0)
-    expect(page.locator(".lede")).to_have_text(
+    expect(page.locator("#booking-lede")).to_have_text(
         gettext(
             "Every time below is this clinic's local time (%(timezone_key)s). "
             "Choose any start and end inside a window the physician offers."
@@ -831,17 +836,43 @@ def _register_find_and_book(
         % {"timezone_key": gettext("Brasília time")}
     )
     expect(page.locator("main")).not_to_contain_text(CLINIC_ZONE)
-    windows = page.locator(".booking-windows tbody tr")
-    window = windows.filter(has_text=staff["physician_a"]).filter(
-        has_text=_short_date(day)
+    windows = page.locator(".booking-windows tbody").filter(
+        has_text=staff["physician_a"]
     )
+    expect(windows).to_have_count(1)
+    window = windows.get_by_role("row").filter(has_text=_short_date(day))
     expect(window).to_have_count(1)
     expect(window).to_contain_text(_range("08:00", "12:00"))
     expect(page.locator(".booking-windows time").first).to_have_attribute(
         "datetime", re.compile(r"^\d{4}-\d{2}-\d{2}$")
     )
     expect(page.locator("#booking-windows-status")).to_have_attribute("role", "status")
+    expect(page.locator("#booking-windows-caption")).to_have_text(gettext("Open times"))
+    expect(page.locator("#id_service_type_id option").first).to_have_text(
+        gettext("No set type")
+    )
+    expect(page.locator("#id_practitioner option").first).to_have_text(
+        gettext("Select a physician")
+    )
+    expect(page.locator("#id_resource_ids")).to_have_count(0)
+    assert_work_starts(page)
+    assert_reflows(page)
+    form_box = page.locator(BOOKING_FORM).bounding_box()
+    times_box = page.locator(".booking-windows").bounding_box()
+    assert form_box
+    assert times_box
+    if _width(page) >= 1280:
+        assert times_box["x"] >= form_box["x"] + form_box["width"]
+    else:
+        assert times_box["y"] >= form_box["y"] + form_box["height"]
     assert _no_overflow(page)
+
+
+def _book_and_check_notice(
+    page: Page, staff: dict[str, str], day: str, root: Path
+) -> dict[str, object]:
+    width = _width(page)
+    name = _journey_name(page)
     _capture(page, root, f"booking-{width}")
     _fill_booking(page, staff["physician_a"], f"{day}T09:00", f"{day}T09:30")
     with (
@@ -1009,6 +1040,8 @@ def _reschedule(
     expect(page.locator("h1")).to_have_text(gettext("Reschedule an appointment"))
     summary = page.locator(".transition-summary")
     expect(summary).to_contain_text(name)
+    expect(summary).to_contain_text(_day_label(day))
+    expect(summary.locator(".visit-state--neutral")).to_have_text(gettext("Scheduled"))
     expect(summary).to_contain_text(f"{_short_date(day)} {_range('09:00', '09:30')}")
     expect(summary).to_contain_text(staff["physician_a"])
     expect(summary.locator(".badge")).to_have_text(gettext("Scheduled"))
@@ -1321,6 +1354,89 @@ def _native_transitions(
 # --------------------------------------------------------------------------
 # Failure journey steps
 # --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("enhanced", [False, True], ids=["native", "htmx"])
+def test_phone_refusals_return_to_the_summary_twice(
+    agenda_browser: Browser,
+    renewal_base_url: str,
+    agenda_staff: dict[str, str],
+    *,
+    enhanced: bool,
+) -> None:
+    staff = agenda_staff
+    day = _tuesday(61 if enhanced else 60)
+    physician = staff["physician_a_id"]
+    _promise(staff, physician, (day, "08:00", "12:00"))
+    name = f"Paciente Sintético Telefone {day} {RUN_TAG}"
+    _, move = _seed_rows(
+        staff,
+        [
+            ("Paciente Sintético Ocupado", physician, day, "09:00", "09:30"),
+            (name, physician, day, "10:00", "10:30"),
+        ],
+    )
+    with agenda_browser.new_context(
+        locale="pt-BR",
+        viewport={"width": 375, "height": 812},
+        java_script_enabled=enhanced,
+    ) as context:
+        page = context.new_page()
+        errors = _watch_errors(page)
+        _sign_in_receptionist(page, renewal_base_url, staff)
+        if enhanced:
+            # The registry trims whitespace. Follow its error link and type
+            # immediately: in WebKit a fragment alone did not place a caret.
+            goto_settled(page, f"{renewal_base_url}{_patients_path(staff)}")
+            query = page.locator("#id_q")
+            query.fill("Z   ")
+            _submit_expecting_error(page, "#patient-search-form button[type=submit]")
+            page.locator('#intake-errors a[href="#id_q"]').click()
+            expect(query).to_be_focused()
+            page.keyboard.press("End")
+            page.keyboard.type("e")
+            assert query.input_value().endswith("e")
+        _open_booking(page, renewal_base_url, staff, name)
+        _fill_booking(page, staff["physician_a"], f"{day}T09:00", f"{day}T09:30")
+        _refuse_repeatedly(page, BOOKING_SUBMIT, BOOKING_ALERT, enhanced=enhanced)
+        expect(page.locator("#id_practitioner")).to_have_value(physician)
+        url = f"{renewal_base_url}/scheduling/appointments/{move}/reschedule/"
+        goto_settled(page, url)
+        page.locator("#id_start_local").fill(f"{day}T09:00")
+        page.locator("#id_end_local").fill(f"{day}T09:30")
+        _refuse_repeatedly(page, TRANSITION_SUBMIT, TRANSITION_ALERT, enhanced=enhanced)
+        assert not errors
+
+
+def _refuse_repeatedly(page: Page, submit: str, alert: str, *, enhanced: bool) -> None:
+    start = page.locator("#id_start_local")
+    end = page.locator("#id_end_local")
+    before = (start.input_value(), end.input_value())
+    for height in (812, 812, 900):
+        page.set_viewport_size({"width": 375, "height": height})
+        if enhanced and height == 900:
+            # Half of the old message in sight and the whole button, so that the
+            # click moves nothing: Firefox focuses the new message there and
+            # leaves it cut.
+            page.locator(alert).evaluate(
+                "el => { const {top, height} = el.getBoundingClientRect();"
+                " scrollBy({top: top + height / 2, behavior: 'instant'}); }"
+            )
+            assert_seen(page.locator(submit))
+        if enhanced:
+            _submit_expecting_error(page, submit)
+        else:
+            click_to_navigate(page.locator(submit))
+        summary = page.locator(alert)
+        expect(summary).to_be_focused()
+        expect(summary).to_contain_text(
+            gettext("That window is no longer free for this physician or patient.")
+        )
+        assert_seen(summary)
+        assert (start.input_value(), end.input_value()) == before
+        summary.locator('a[href="#id_start_local"]').click()
+        if enhanced:
+            expect(start).to_be_focused()
 
 
 def _double_booking(

@@ -12,7 +12,15 @@
     <h2 id="service-booking-title">{% trans "Book appointment" %}</h2>
     <form method="post" action="{{ book_url }}" novalidate data-service-booking-entry data-auth-form>
       {% csrf_token %}<input type="hidden" name="mode" value="prepare">
-      {% for field in booking_form %}{% if field.is_hidden %}{{ field }}{% else %}
+      {% for field in booking_form %}{% if field.is_hidden %}{{ field }}{% elif field.name == "resource_ids" %}
+      {% if field.field.choices %}
+      <fieldset class="field booking-resources">
+        <legend class="field-label">{% trans "Rooms and equipment" %}</legend>
+        {{ field }}
+        {% include "includes/field_errors.html" with field=field only %}
+      </fieldset>
+      {% endif %}
+      {% else %}
       <div class="field">
         <label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}
         {% if field.name == "practitioner" %}<p class="hint" id="booking-practitioner-help">{% trans "Service bookings require an eligible professional." %}</p>{% endif %}
