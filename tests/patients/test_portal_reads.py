@@ -8,21 +8,30 @@ session instead of any browser storage.
 
 from __future__ import annotations
 
-from datetime import date
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 from apps.identity.delegates import revoke, switch_delegate
 from apps.identity.models import User
-from apps.intake import services
+from apps.intake import portal, services, views
 from apps.intake.data_requests import submit_data_subject_request
 from apps.intake.models import Patient, PatientClinicEnrollment
-from apps.intake.patient_access import PATIENT_SESSION_KEY, patient_session_context
+from apps.intake.patient_access import (
+    PATIENT_SESSION_KEY,
+    patient_session_context,
+    patient_session_overview,
+)
 from apps.intake.portal import DESTINATIONS, channel_preferences, delegate_options
 from apps.intake.portal_display import PORTAL_DISPLAY_KEY
+from apps.scheduling.models import Appointment
 from apps.tenancy.db import tenant_context
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils.translation import gettext
 
@@ -265,8 +274,29 @@ def test_delegate_without_booking_sees_labelled_times_but_not_on_denial(
     client = _patient_client(world.session_id)
     notice = gettext("Times are shown in Brasília time.").encode()
     with runtime_role():
-        for path in ("/patient/", "/patient/records/", "/patient/documents/"):
-            response = client.get(path)
+        with CaptureQueriesContext(connection) as home_queries:
+            home = client.get("/patient/")
+        with CaptureQueriesContext(connection) as preference_queries:
+            preferences = client.get("/patient/preferences/")
+        assert len(home_queries) == 16
+        assert len(preference_queries) == 15
+        assert home.status_code == 200
+        assert home.context["patient_timezone"] == ""
+        assert notice not in home.content
+        end = home.context["overview"].expires_at
+        with patch.object(views, "timezone") as clock:
+            clock.now.return_value = end - timedelta(minutes=10)
+            warning = client.get("/patient/")
+        assert warning.status_code == 200
+        assert warning.context["patient_timezone"] == ""
+        assert warning.content.count(notice) == 1
+        deadline = warning.content.split("Seu acesso termina às".encode())[1]
+        assert b"<br>" + notice in deadline.split(b"</p>")[0]
+        for response in (
+            preferences,
+            client.get("/patient/records/"),
+            client.get("/patient/documents/"),
+        ):
             assert response.status_code == 200
             assert response.context["patient_timezone"] == ""
             assert response.content.count(notice) == 1
@@ -293,11 +323,126 @@ def test_home_offers_the_switcher_only_for_verified_active_grants(
             {"clinic_id": str(rbac_graph.clinic_a), "grant_id": str(grant.grant_id)},
         )
         acting = client.get("/patient/")
+        returned = client.post(
+            "/patient/delegation/switch/",
+            {"clinic_id": str(rbac_graph.clinic_a), "grant_id": ""},
+            follow=True,
+        )
     assert b"data-portal-switch" in after.content
     assert f'value="{grant.grant_id}"'.encode() in after.content
     assert switched.status_code == 302
     assert b"data-portal-delegate" in acting.content
     assert b"selected data-portal-switch-option" in acting.content
+    represented = acting.context["overview"].patient_name.split()[0]
+    assert f"Portal de {represented}</h1>".encode() in acting.content
+    assert "Olá,".encode() not in acting.content
+    assert b"data-portal-delegate" not in returned.content
+    for page in (before, after, returned):
+        assert "Olá, Ana</h1>".encode() in page.content
+
+
+@pytest.mark.parametrize(
+    ("social", "first"),
+    [("Ariel Sintética", "Ariel"), ("Sol", "Sol"), ("da Luz", "da")],
+    ids=("social", "single", "particle"),
+)
+def test_greeting_uses_only_the_displayed_name(
+    rbac_graph: RbacGraph, social: str, first: str
+) -> None:
+    with (
+        runtime_role(),
+        tenant_context(rbac_graph.shared_user, rbac_graph.organization_a),
+    ):
+        outcome = services.register_patient(
+            clinic_id=rbac_graph.clinic_a,
+            idempotency_key=uuid4(),
+            legal_name="Registro Sintético",
+            social_name=social,
+            birth_date=date(1990, 1, 1),
+        )
+    _, secret = _issue(rbac_graph, outcome.registration.enrollment.pk)
+    session = _redeem(rbac_graph.clinic_a, secret)
+    assert session is not None
+    client = _patient_client(session)
+    with runtime_role():
+        html = client.get("/patient/").content.decode()
+    assert f"Olá, {first}</h1>" in html
+    assert f'id="patient-name">{social}<' in html
+    assert "Registro Sintético" not in html
+    assert first not in html.split("<title>")[1].split("</title>")[0]
+
+
+def test_session_facts_move_and_only_the_final_quarter_hour_warns(
+    rbac_graph: RbacGraph, tmp_path: Path
+) -> None:
+    world = delegate_world(rbac_graph, tmp_path)
+    client = _patient_client(world.session_id)
+    with runtime_role(), patient_session_context(world.session_id):
+        overview = patient_session_overview()
+    assert overview is not None
+    end = datetime(2031, 5, 7, 3, 5, tzinfo=UTC)
+    log = reverse("identity:patient-access-log")
+    with runtime_role():
+        with CaptureQueriesContext(connection) as home_queries:
+            home = client.get("/patient/")
+        with CaptureQueriesContext(connection) as preference_queries:
+            preferences = client.get("/patient/preferences/")
+    assert len(home_queries) == 26
+    assert len(preference_queries) == 17
+    for fact in (
+        log,
+        gettext("Enrolled"),
+        gettext("Session ends"),
+        "portal-switch-hint",
+    ):
+        assert fact.encode() not in home.content
+        assert fact.encode() in preferences.content
+    assert preferences.context["overview"].session_id == overview.session_id
+    assert preferences.context["patient_timezone"] == "America/Sao_Paulo"
+    with (
+        runtime_role(),
+        patch.object(
+            views,
+            "patient_session_overview",
+            return_value=replace(overview, expires_at=end),
+        ),
+        patch.object(views, "timezone") as clock,
+    ):
+        for minutes, visible in ((16, False), (15, True), (10, True), (0, False)):
+            clock.now.return_value = end - timedelta(minutes=minutes)
+            html = client.get("/patient/").content.decode()
+            assert ("Seu acesso termina às 00:05" in html) is visible
+            if minutes == 10:
+                assert "07/05/2031" in html
+
+
+def test_next_visit_skips_cancelled_and_started_visits(
+    rbac_graph: RbacGraph, tmp_path: Path
+) -> None:
+    world = delegate_world(rbac_graph, tmp_path)
+    client = _patient_client(world.session_id)
+    now = datetime(2031, 5, 7, 12, tzinfo=UTC)
+    visits = [
+        Appointment(start_at=now + timedelta(hours=offset), status=status)
+        for offset, status in enumerate(
+            ("scheduled", "in_progress", "cancelled", "requested", "scheduled"), -1
+        )
+    ]
+    with (
+        runtime_role(),
+        patch.object(portal, "timezone") as clock,
+        patch.object(portal, "patient_appointments", return_value=visits),
+    ):
+        clock.now.return_value = now
+        page = client.get("/patient/")
+        visits.clear()
+        empty = client.get("/patient/")
+    assert b'datetime="2031-05-07T11:00">11:00</time>' in page.content
+    assert b'data-visit-state="requested"' in page.content
+    warning = gettext("The clinic still has to confirm this time.")
+    assert warning.encode() in page.content
+    assert b"data-portal-next" not in empty.content
+    assert gettext("Book an appointment").encode() in empty.content
 
 
 def test_staff_queue_admits_privacy_staff_and_hides_requests_from_others(

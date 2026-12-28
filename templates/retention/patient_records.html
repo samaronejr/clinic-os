@@ -22,7 +22,9 @@
         <div><dt>Avaliação</dt><dd>{{ record.assessment }}</dd></div>
         <div><dt>Plano</dt><dd>{{ record.plan }}</dd></div>
       </dl>
+      {% if portal_v2 %}<details class="disclosure"><summary>{% trans "Technical details" %}</summary>{% endif %}
       <p class="help-text">Código de integridade: <code>{{ record.content_digest }}</code></p>
+      {% if portal_v2 %}</details>{% endif %}
     </article>
     {% endfor %}
   </section>

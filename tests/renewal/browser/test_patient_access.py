@@ -361,7 +361,9 @@ def _patient_journey(  # noqa: PLR0913 - the journey needs its full context
     assert received.value.status == FOUND
     patient.wait_for_url("**/patient/")
     assert code not in patient.url
-    expect(patient.locator("h1")).to_have_text(gettext("Your enrollment"))
+    expect(patient.locator("h1")).to_have_text(
+        gettext("Hello, %(name)s") % {"name": "Marina"}
+    )
     expect(patient.locator("#patient-name")).to_have_text(PATIENT_A)
     expect(patient.locator("#patient-clinic")).to_have_text(CLINIC_A)
     body = patient.content()
