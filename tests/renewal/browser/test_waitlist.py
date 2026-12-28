@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -20,10 +21,17 @@ from renewal.browser.test_self_booking import _choose_day, _seed
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import Page, Route
+    from playwright.sync_api import Page, Request, Route
 
 __all__ = ("availability_staff",)
 PATH = "/patient/offers/"
+# Sign-in ends on reception, which opens its live stream. Leaving for the waitlist
+# cancels it while it opens or once it is open, and only Firefox logs that.
+CANCELLED_STREAM = (
+    "Firefox can\N{RIGHT SINGLE QUOTATION MARK}t establish a connection to the "
+    "server at {}.",
+    "The connection to {} was interrupted while the page was loading.",
+)
 
 
 @dataclass(frozen=True)
@@ -150,6 +158,24 @@ def test_page_controls_survive_offer_replay(
         page.close()
 
 
+def _cancelled_stream(request: Request, base: str) -> list[str]:
+    """Return what Firefox may log for a live stream the browser itself cancelled.
+
+    It words a refused or broken stream alike; that one is not cancelled, so its
+    message stays an error.
+    """
+    if (
+        not request.url.startswith(base + "/rt/stream?t=")
+        or request.failure != "NS_BINDING_ABORTED"
+    ):
+        return []
+    return [
+        f'[JavaScript Error: "{text.format(request.url)}" '
+        f'{{file: "{base}/static/js/realtime.js" '
+        for text in CANCELLED_STREAM
+    ]
+
+
 @pytest.mark.parametrize("width", [1280, 768, 375])
 def test_waitlist_journey(
     renewal_page: Page,
@@ -177,6 +203,11 @@ def test_waitlist_journey(
     patient, other, manager = [context.new_page() for context in contexts]
     errors: list[str] = []
     console_errors: list[str] = []
+    cancelled: list[str] = []
+    manager.on(
+        "requestfailed",
+        lambda request: cancelled.extend(_cancelled_stream(request, renewal_base_url)),
+    )
     for page in (patient, other, manager):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on(
@@ -215,7 +246,12 @@ def test_waitlist_journey(
         _capture(manager, renewal_artifact_root, "queue-advanced", width)
         _expire_and_deny(other, case, saved)
         _stale_and_decline((patient, other, manager), case)
-        _report(patient, case, errors, console_errors)
+        _report(
+            patient,
+            case,
+            errors,
+            [text for text in console_errors if not text.startswith(tuple(cancelled))],
+        )
     finally:
         for context in contexts:
             context.close()
@@ -238,7 +274,12 @@ def _report(
             [case.first["patient"]],
         ).fetchone() == (1,)
     assert not errors
-    assert all("403" in message or "409" in message for message in console_errors)
+    unexpected = [
+        re.sub(r"\?t=[\w-]+", "?t=...", message)
+        for message in console_errors
+        if "403" not in message and "409" not in message
+    ]
+    assert not unexpected, unexpected
     (case.root / "waitlist" / f"accessibility-console-{case.width}.json").write_text(
         json.dumps(
             {
