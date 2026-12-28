@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from queue import Queue
 from threading import Barrier, Thread
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final, cast
 from uuid import UUID, uuid4
 
@@ -21,6 +22,7 @@ from apps.identity.current_context import MANAGER_ROLES, require_permission
 from apps.identity.models import UserClinicRole
 from apps.identity.permissions import BUNDLES_V1
 from apps.identity.scope_provisioning import narrow_role
+from apps.scheduling import agenda_board, agenda_board_presenter
 from apps.scheduling.agenda_board import (
     AgendaBoard,
     AgendaFilters,
@@ -44,6 +46,8 @@ from apps.scheduling.services import (
 from apps.tenancy.db import tenant_context
 from django.db import DatabaseError, connection, connections
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from django.utils.translation import gettext
 
 from auth.stepup_test_support import create_role_actor
@@ -376,6 +380,30 @@ def test_grid_places_each_appointment_in_its_practitioner_and_room_columns() -> 
         ["booked", "free", "free"],
         ["continues", "free", "free"],
     ]
+    for choice, expected in (
+        ("people", (practitioner,)),
+        ("unknown", (practitioner,)),
+        ("rooms", (room, other)),
+        ("all", (practitioner, room, other)),
+    ):
+        shown = agenda_board_presenter.with_lanes(board, choice)
+        assert tuple(lane.lane_id for lane in shown.lanes) == expected
+        assert shown.resources == board.resources
+        assert shown.professionals == board.professionals
+        assert shown.appointments == board.appointments
+    without_professional = replace(board, lanes=board.resources)
+    for missing in (uuid4(), None):
+        unseen = replace(first, practitioner_id=cast("UUID", missing))
+        [row, *_] = grid_rows(
+            agenda_board_presenter.with_lanes(
+                replace(without_professional, appointments=(unseen,)), "people"
+            )
+        )
+        [outside] = row.cells
+        assert outside.appointments == (unseen,)
+        assert not outside.column
+        assert not outside.bookable
+        assert not outside.free
 
 
 # --------------------------------------------------------------------------
@@ -427,6 +455,7 @@ def _reload(context: BookingContext, pk: UUID) -> Appointment:
 
 def test_grid_page_shows_practitioner_and_room_columns_with_move_hooks(
     rbac_graph: RbacGraph,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, context, booked = _seeded(rbac_graph)
     with runtime_role():
@@ -442,6 +471,40 @@ def test_grid_page_shows_practitioner_and_room_columns_with_move_hooks(
     assert str(booked.pk).encode() not in response.request["PATH_INFO"].encode()
     events = audit_event_types(rbac_graph, context.actor)
     assert events.count(AGENDA_VIEWED_EVENT) == 1
+    assert b'role="columnheader"' in body
+    assert b'aria-pressed="true"' in body
+    assert b"agenda-grid-head--room" not in body
+    url = _grid(context.clinic_id)
+    with runtime_role():
+        for choice in ("rooms", "all", "people"):
+            answer = client.post(url, {"intent": "lanes", "lanes": choice})
+            assert (answer.status_code, answer["Location"]) == (303, url)
+            with CaptureQueriesContext(connection) as captured:
+                page = client.get(url)
+            assert len(captured) == 56
+            assert (b"agenda-grid-head--room" in page.content) == (choice != "people")
+            assert (b"agenda-grid-head--practitioner" in page.content) == (
+                choice != "rooms"
+            )
+            assert page.content.count(f'value="{booked.pk}"'.encode()) == 1
+        refused = client.post(url, {"intent": "lanes", "lanes": "<script>"})
+        assert refused.status_code == 404
+        assert not refused.wsgi_request.session.modified
+        assert b"agenda-grid-head--room" not in client.get(url).content
+        foreign = client.post(_grid(uuid4()), {"intent": "lanes", "lanes": "rooms"})
+        assert foreign.status_code == 404
+        assert not foreign.wsgi_request.session.modified
+        api = client.post(
+            "/api/ui/v1/agenda/board/",
+            {"clinic_id": str(context.clinic_id), "view": "day", "date": FUTURE_DATE},
+            content_type="application/json",
+        )
+        assert api.status_code == 200
+        assert "room" in {entry["kind"] for entry in api.json()["lanes"]}
+        clock = SimpleNamespace(**vars(timezone))
+        clock.now = lambda: booked.start_at + timedelta(minutes=35)
+        monkeypatch.setattr(agenda_board, "timezone", clock)
+        assert b"Atrasada" in client.get(url).content
 
 
 def test_htmx_move_answers_the_fresh_grid_and_a_worded_success(

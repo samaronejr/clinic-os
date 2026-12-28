@@ -501,39 +501,6 @@
   border-inline-start: var(--line-3) solid var(--color-warning);
 }
 
-/* Grid additions: bookable free cells, other-unit capacity, hold badge. */
-.agenda-cell--bookable {
-  cursor: pointer;
-}
-
-.agenda-cell--bookable:hover .resource-grid-free {
-  color: var(--color-primary-strong);
-  text-decoration: underline;
-}
-
-.agenda-cell--other-unit {
-  background: var(--color-surface-sunken);
-}
-
-.agenda-busy-other {
-  color: var(--color-ink-soft);
-}
-
-.agenda-slot-actions {
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-
-.agenda-hold-badge {
-  margin-top: var(--space-1);
-  align-self: flex-start;
-}
-
-.agenda-grid--week .resource-grid-row {
-  grid-auto-columns: minmax(7.5rem, 1fr);
-}
-
 /* Month: how many visits each day holds                               */
 
 /* Seven targets of 44px: the month fits a 375px phone and scrolls at 320px. */

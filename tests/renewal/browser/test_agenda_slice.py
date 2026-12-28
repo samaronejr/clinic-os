@@ -795,6 +795,15 @@ def test_keyboard_only_reschedule(variant: str, scene: Scene) -> None:
         page = context.new_page()
         _open(page, scene.base_url, _path(scene.world, variant, seeded.day), variant)
         _connected(page)
+        choice = page.get_by_role("button", name=gettext("All columns"))
+        for _ in range(80):
+            press(page, "Tab")
+            if choice.evaluate("button => button === document.activeElement"):
+                break
+        expect(choice).to_be_focused()
+        with expect_document(page):
+            press(page, "Enter")
+        _connected(page)
         for _ in range(80):
             press(page, "Tab")
             if evaluate_js(
@@ -833,6 +842,8 @@ def test_keyboard_only_reschedule(variant: str, scene: Scene) -> None:
             arg=appointment,
         )
         after = scene.world.stored(appointment)
+        expect(choice).to_have_attribute("aria-pressed", "true")
+        expect(page.locator(".agenda-grid-head--room").first).to_be_attached()
         # Before any capture: WebKit's screenshotter injects a style the CSP
         # refuses (conftest.py), which is not the page's own violation.
         csp = evaluate_js(page, "window.__slice.csp")
@@ -1058,6 +1069,14 @@ def test_js_off_grid_keeps_the_native_path(
         )
         assert response is not None
         assert response.status == 200
+        choice = page.locator(
+            '.agenda-lanes [value="all"]'
+            if room_column
+            else '.agenda-lanes [value="people"]'
+        )
+        with expect_document(page):
+            choice.click()
+        expect(choice).to_have_attribute("aria-pressed", "true")
         rendered = page.locator("[data-appointment]").count()
         button = (
             page.locator(
@@ -1087,6 +1106,7 @@ def test_js_off_grid_keeps_the_native_path(
         with page.expect_response(_is_move(variant)) as moved, expect_document(page):
             form.locator('button[type="submit"]').click()
         assert moved.value.status == 303
+        expect(choice).to_have_attribute("aria-pressed", "true")
         reached = urlsplit(page.url).path
         after = scene.world.stored(appointment)
         appointment_ids = [

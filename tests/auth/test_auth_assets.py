@@ -61,6 +61,12 @@ def test_linked_stylesheets_are_split_into_reviewable_modules() -> None:
     assert _pure_lines(_asset_text("css/clinic-os.css")) <= 1200
     for path in linked[1:-1]:
         assert _pure_lines(_asset_text(f"css/{path}")) <= 600
+    # Both agenda sheets are loaded by the board, not the offline shell.
+    board = (TEMPLATES / "scheduling" / "agenda_grid.html").read_text(encoding="utf-8")
+    for asset in ("css/clinic-os-agenda.css", "css/clinic-os-agenda-grid.css"):
+        assert f"static '{asset}'" in board
+        assert _pure_lines(_asset_text(asset)) <= 600
+        assert asset not in SHELL_STATIC_ASSETS
     # Plan item 13: the command palette, section row and patient banner are shell
     # parts, so the component library is linked for workspace pages only
     # (inside the workspace-clinic block), never for authentication screens.
