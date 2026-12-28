@@ -24,16 +24,22 @@ import pytest
 from django.utils.translation import gettext, ngettext, pgettext
 from playwright.sync_api import expect
 
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+)
 from renewal.browser._fixture_secrets import new_access_code
 from renewal.browser._navigation import (
     click_to_navigate,
+    expect_document,
     go_back_settled,
     goto_settled,
 )
 from renewal.browser._page_wait import wait_for_js
 from renewal.browser._teleconsult import register_physician
 from renewal.browser.a11y_support import AXE_URL, check_page
-from renewal.browser.engines import full_page_screenshot
+from renewal.browser.engines import full_page_screenshot, selected_engine
 from renewal.browser.evaluation_storage import (
     observe_storage,
     register_storage_observer,
@@ -178,6 +184,87 @@ def _reply(page: Page, text: str) -> None:
     ).to_be_visible()
 
 
+def _open_start(page: Page) -> None:
+    panel = page.locator("[data-start-panel]")
+    expect(panel).to_be_visible()
+    expect(panel.locator("#start-query")).to_be_hidden()
+    panel.locator("summary").click()
+    expect(panel.locator("#start-query")).to_be_visible()
+
+
+def _check_messages_layout(page: Page) -> None:
+    _settle_live_region(page)
+    expect(page.locator("tr[data-conversation][data-work-start]")).to_have_count(1)
+    row = page.locator("tr[data-conversation]").first
+    expect(row).to_contain_text(gettext("Unassigned"))
+    expect(row.locator(".badge--error svg")).to_be_visible()
+    expect(page.locator("main")).not_to_contain_text("••••")
+    assert_work_starts(page)
+    assert_reflows(page)
+    _open_thread(page)
+    expect(page.locator("[data-message][data-work-start]")).to_have_count(1)
+    expect(page.locator("#thread-region #reply-body")).to_have_count(0)
+    expect(page.locator("main")).not_to_contain_text("••••")
+    assert_work_starts(page)
+    assert_reflows(page)
+
+
+def _check_authors(page: Page) -> None:
+    original = page.viewport_size
+    assert original is not None
+    patient = page.locator(".thread__item--in").first
+    team = page.locator(".thread__item--out").first
+    expect(patient).to_contain_text(gettext("Patient"))
+    expect(team).to_contain_text(pgettext("message sender", "Team"))
+    try:
+        for width in (1280, 375, 320):
+            page.set_viewport_size({"width": width, "height": 812})
+            left = patient.bounding_box()
+            right = team.bounding_box()
+            track = page.locator(".thread").bounding_box()
+            assert left is not None
+            assert right is not None
+            assert track is not None
+            assert left["x"] == pytest.approx(track["x"], abs=1)
+            assert right["x"] + right["width"] == pytest.approx(
+                track["x"] + track["width"], abs=1
+            )
+            assert left["x"] < right["x"]
+    finally:
+        page.set_viewport_size(original)
+
+
+def test_messages_start_with_the_first_contact_and_first_message(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base, page = availability_staff, renewal_base_url, renewal_page
+    provider = seed_provider(staff)
+    assert provider.deliver(page, base, message_body(CLINICAL)).ok
+    assert provider.deliver(page, base, message_body("W" * 4000)).ok
+    _sign_in_receptionist(page, base, staff)
+    goto_settled(page, _inbox(staff, base))
+    _check_messages_layout(page)
+    expect(page.locator(".thread__body").last).to_have_text("W" * 4000)
+    expect(page.locator("#clinical-flag")).to_be_visible()
+    instruction = page.locator("#clinical-flag + p")
+    instruction.scroll_into_view_if_needed()
+    assert assert_seen(instruction) == [
+        gettext(
+            "This text seems to involve clinical advice. Do not reply with clinical "
+            "advice or use an automatic suggestion; wait for a professional."
+        )
+    ]
+    ownership = page.locator(".thread-ownership")
+    ownership.scroll_into_view_if_needed()
+    assert gettext("Unassigned") in assert_seen(ownership)[0]
+    expect(page.locator("[data-suggestion], [data-quick-replies]")).to_have_count(0)
+    _reply(page, "Encaminhamos sua pergunta para a equipe.")
+    _settle_live_region(page)
+    _check_authors(page)
+
+
 @pytest.mark.parametrize("width", [1280, 768, 375])
 def test_inbound_to_assignment_to_reply_to_delivery(
     renewal_page: Page,
@@ -279,6 +366,7 @@ def test_provider_down_shows_not_sent_and_recovery_never_duplicates(
     expect(page.locator(".thread__item--out")).to_contain_text(
         pgettext("delivery state", "Not sent")
     )
+    _check_authors(page)
     _capture(page, root, "not-sent", 1280)
     retry = page.get_by_role("button", name=gettext("Try sending again"))
     expect(retry).to_be_visible()
@@ -445,6 +533,87 @@ def test_a_new_inbound_message_appears_without_a_reload(
     _capture(page, root, "live-thread", 1280)
 
 
+def test_live_editor_keeps_its_position_but_reading_does_not_follow_new_text(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base = availability_staff, renewal_base_url
+    provider = seed_provider(staff)
+    assert provider.deliver(renewal_page, base, message_body(ADMINISTRATIVE)).ok
+    operator = _organization_admin(staff)["id"]
+    grant_messages(staff, operator, staff["receptionist_id"], renewal_artifact_root)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(viewport={"width": 375, "height": 812}) as context:
+        page = context.new_page()
+        _sign_in_receptionist(page, base, staff)
+        goto_settled(page, _inbox(staff, base))
+        _open_thread(page)
+        expect(page.locator("[data-realtime-topic]")).to_have_attribute(
+            "data-realtime-state", "connected"
+        )
+        draft = page.locator("#reply-body")
+        draft.fill("rascunho em andamento")
+        draft.evaluate("field => field.scrollIntoView({block: 'center'})")
+        assert_seen(draft)
+        top = draft.evaluate("field => field.getBoundingClientRect().top")
+        assert provider.deliver(page, base, message_body("W" * 4000)).ok
+        expect(page.locator(".thread__item--in")).to_have_count(2)
+        _settle_live_region(page)
+        expect(draft).to_be_focused()
+        expect(draft).to_have_value("rascunho em andamento")
+        assert_seen(draft)
+        assert draft.evaluate(
+            "field => field.getBoundingClientRect().top"
+        ) == pytest.approx(top, abs=1)
+        page.evaluate("scrollTo(0, 900)")
+        assert provider.deliver(page, base, message_body("Obrigado")).ok
+        expect(page.locator(".thread__item--in")).to_have_count(3)
+        _settle_live_region(page)
+        assert page.evaluate("scrollY") == 900
+        expect(draft).to_have_value("rascunho em andamento")
+
+
+def test_a_closed_page_offers_a_way_to_reply_after_another_desk_reopens_it(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base, page = availability_staff, renewal_base_url, renewal_page
+    provider = seed_provider(staff)
+    assert provider.deliver(page, base, message_body(ADMINISTRATIVE)).ok
+    operator = _organization_admin(staff)["id"]
+    grant_messages(staff, operator, staff["receptionist_id"], renewal_artifact_root)
+    _sign_in_receptionist(page, base, staff)
+    inbox = _inbox(staff, base)
+    goto_settled(page, inbox)
+    _open_thread(page)
+    click_to_navigate(page.get_by_role("button", name=gettext("Close conversation")))
+    _settle_live_region(page)
+    expect(page.locator("#reply-body")).to_have_count(0)
+    browser = page.context.browser
+    assert browser is not None
+    with browser.new_context(locale="pt-BR") as peer:
+        desk = peer.new_page()
+        _sign_in_receptionist(desk, base, staff)
+        goto_settled(desk, f"{inbox}?state=closed")
+        selected = page.locator(".messages-shell").get_attribute("data-conversation")
+        assert selected
+        _open_thread(desk, conversation=selected)
+        click_to_navigate(desk.locator('button[name="state"][value="open"]'))
+        expect(page.locator('[data-thread-state="open"]')).to_be_visible()
+        _settle_live_region(page)
+        refresh = page.locator("#refresh-reply")
+        expect(refresh).to_be_visible()
+        click_to_navigate(refresh)
+        assert page.url == inbox
+        expect(page.locator("#reply-body")).to_be_visible()
+        expect(refresh).to_be_hidden()
+
+
 def test_a_hint_that_lands_while_a_refetch_settles_is_not_lost(
     renewal_page: Page,
     renewal_base_url: str,
@@ -606,6 +775,7 @@ def test_a_clinician_starts_a_care_thread_that_reception_cannot_open(
         _sign_in_physician(clinician, base, staff)
         goto_settled(clinician, _inbox(staff, base))
         expect(clinician.locator("[data-start-panel]")).to_be_visible()
+        _open_start(clinician)
         click_to_navigate(
             clinician.get_by_role("button", name=gettext("Show my patients"))
         )
@@ -621,7 +791,7 @@ def test_a_clinician_starts_a_care_thread_that_reception_cannot_open(
         expect(
             clinician.locator("[data-conversation][data-purpose=care]")
         ).to_be_visible()
-        expect(clinician.locator(".lede")).to_contain_text(
+        expect(clinician.locator(".page-head-context")).to_contain_text(
             pgettext("conversation purpose", "Care")
         )
         # The thread renders from the POST at the plain inbox URL (SC-7), so its
@@ -678,6 +848,119 @@ def test_quick_replies_fill_the_composer_and_send_nothing(
     )
     assert count(provider, "comms_message", "direction='out'") == 0
     _capture(page, root, "quick-reply", 1280)
+
+
+def _native_thread(page: Page, inbox: str) -> None:
+    goto_settled(page, inbox)
+    click_to_navigate(page.locator("tr[data-conversation] button").first)
+    expect(page.locator("#reply-body")).to_be_visible()
+
+
+def _reload_refused_post(page: Page, request: Request) -> None:
+    response = page.reload()
+    assert response is not None
+    if response.request.method == "POST":
+        return
+    # Firefox reloads by GET. A draft-free GET can only show the list.
+    # Exercise resubmission too, using the exact POST from this private tab.
+    assert selected_engine() == "firefox"
+    expect(page.locator("#conversation-list")).to_be_visible()
+    assert request.post_data
+    with expect_document(page) as replay:
+        page.evaluate(
+            """data => {
+              const form = document.createElement('form');
+              form.method = 'post';
+              for (const [name, value] of new URLSearchParams(data)) {
+                const input = document.createElement('input');
+                Object.assign(input, {type:'hidden', name, value});
+                form.append(input);
+              }
+              document.body.append(form);
+              form.submit();
+            }""",
+            request.post_data,
+        )
+    assert replay.value.status == OK
+
+
+def test_reloading_a_refusal_cannot_send_a_reply_after_a_peer_reopens(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    staff, base, peer = availability_staff, renewal_base_url, renewal_page
+    provider = seed_provider(staff)
+    assert provider.deliver(peer, base, message_body(ADMINISTRATIVE)).ok
+    _sign_in_receptionist(peer, base, staff)
+    inbox = _inbox(staff, base)
+    goto_settled(peer, inbox)
+    _open_thread(peer)
+    browser = peer.context.browser
+    assert browser is not None
+    with browser.new_context(java_script_enabled=False, locale="pt-BR") as context:
+        page = context.new_page()
+        _sign_in_receptionist(page, base, staff)
+        _native_thread(page, inbox)
+        text = "Confirmamos o horário de atendimento."
+        draft = page.locator("#reply-body")
+        draft.fill(text)
+        click_to_navigate(peer.locator('button[name="state"][value="closed"]'))
+        _settle_live_region(peer)
+        submit = page.locator(".free-reply button")
+        refusal = click_to_navigate(submit)
+        assert refusal is not None
+        expect(page.locator("[data-focus-error]")).to_be_focused()
+        expect(draft).to_have_value(text)
+        click_to_navigate(peer.locator('button[name="state"][value="open"]'))
+        _settle_live_region(peer)
+        _reload_refused_post(page, refusal.request)
+        assert count(provider, "comms_message", "direction='out'") == 0
+        expect(draft).to_have_value(text)
+        expect(page.locator("[data-focus-error]")).to_be_focused()
+        assert page.url == inbox
+        with page.expect_request(
+            lambda req: req.url == inbox and req.method == "POST"
+        ) as deliberate:
+            click_to_navigate(submit)
+        assert count(provider, "comms_message", "direction='out'") == 1
+        assert page.request.fetch(deliberate.value).ok
+        assert count(provider, "comms_message", "direction='out'") == 1
+
+
+@pytest.mark.parametrize("scripts", [True, False])
+def test_a_stale_quick_reply_returns_the_humans_text_only(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    *,
+    scripts: bool,
+) -> None:
+    staff, base = availability_staff, renewal_base_url
+    provider = seed_provider(staff)
+    title = "Recepção" if scripts else "Atendimento"
+    seed_quick_reply(staff, title, "Atendemos das 8h às 18h.")
+    assert provider.deliver(renewal_page, base, message_body(ADMINISTRATIVE)).ok
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(java_script_enabled=scripts, locale="pt-BR") as context:
+        page = context.new_page()
+        _sign_in_receptionist(page, base, staff)
+        if scripts:
+            goto_settled(page, _inbox(staff, base))
+            _open_thread(page)
+        else:
+            _native_thread(page, _inbox(staff, base))
+        draft = "Vou consultar a equipe."
+        page.locator("#reply-body").fill(draft)
+        assert provider.deliver(page, base, message_body(CLINICAL)).ok
+        click_to_navigate(
+            page.locator("[data-quick-replies]").get_by_role(
+                "button", name=title, exact=True
+            )
+        )
+        expect(page.locator("#clinical-flag")).to_be_visible()
+        expect(page.locator("#reply-body")).to_have_value(draft)
+        expect(page.locator("[data-quick-replies]")).to_have_count(0)
+        assert count(provider, "comms_message", "direction='out'") == 0
 
 
 PORTAL_TEXT = "Olá! Sua consulta de amanhã às 9h está confirmada."
@@ -765,6 +1048,7 @@ def _start_portal_thread(
 ) -> None:
     """Reception starts a portal thread and the worker accepts its first message."""
     goto_settled(page, _inbox(staff, base))
+    _open_start(page)
     page.locator("#start-query").fill(name)
     click_to_navigate(page.get_by_role("button", name=gettext("Search patients")))
     candidate = page.locator(".candidate", has_text=name)
@@ -921,9 +1205,10 @@ def _native_assistant_handoff(
         expect(staff_page.locator("[data-conversation]")).to_have_attribute(
             "data-conversation", selector
         )
-        for thread_form in staff_page.locator(
-            'form[method="post"]:not([action])'
-        ).all():
+        thread_forms = staff_page.locator('.messages-shell form[method="post"]')
+        assert thread_forms.count() >= 5
+        for thread_form in thread_forms.all():
+            assert thread_form.get_attribute("action") == urlsplit(selected).path
             expect(thread_form.locator('[name="conversation_id"]')).to_have_value(
                 selector
             )
