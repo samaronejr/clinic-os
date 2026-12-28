@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -80,6 +81,7 @@ from renewal.browser.test_staff_intake import REGISTER, SEARCH_FORM
 from renewal.front_desk_fixture import seed_environment
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from playwright.sync_api import Page, Request, Route, StorageState
@@ -130,6 +132,29 @@ def _settle_live_region(page: Page) -> None:
         "data-realtime-state", LIVE_STATES
     )
     wait_for_js(page, SETTLED_JS)
+
+
+@contextmanager
+def _reconnects(page: Page) -> Iterator[None]:
+    """Wait out the refetches a session saved in another window causes here.
+
+    Saving any session of an account (a sign-in, a refused send) revokes its live
+    streams. The page then asks for a new ticket and swaps its region twice, on the
+    revocation and once connected. Firefox drops a native submit whose form is
+    replaced before the navigation starts, so the next press must come after both.
+    """
+    expect(page.locator("[data-realtime-topic]")).to_have_attribute(
+        "data-realtime-state", "connected"
+    )
+    with page.expect_response(
+        lambda response: (
+            response.request.method == "POST"
+            and urlsplit(response.url).path == "/rt/stream"
+        )
+    ) as ticket:
+        yield
+    assert ticket.value.ok
+    _settle_live_region(page)
 
 
 def _open_thread(
@@ -886,11 +911,16 @@ def _reload_refused_post(page: Page, request: Request) -> None:
 
 
 def test_reloading_a_refusal_cannot_send_a_reply_after_a_peer_reopens(
-    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
 ) -> None:
     staff, base, peer = availability_staff, renewal_base_url, renewal_page
     provider = seed_provider(staff)
     assert provider.deliver(peer, base, message_body(ADMINISTRATIVE)).ok
+    operator = _organization_admin(staff)["id"]
+    grant_messages(staff, operator, staff["receptionist_id"], renewal_artifact_root)
     _sign_in_receptionist(peer, base, staff)
     inbox = _inbox(staff, base)
     goto_settled(peer, inbox)
@@ -899,7 +929,8 @@ def test_reloading_a_refusal_cannot_send_a_reply_after_a_peer_reopens(
     assert browser is not None
     with browser.new_context(java_script_enabled=False, locale="pt-BR") as context:
         page = context.new_page()
-        _sign_in_receptionist(page, base, staff)
+        with _reconnects(peer):
+            _sign_in_receptionist(page, base, staff)
         _native_thread(page, inbox)
         text = "Confirmamos o horário de atendimento."
         draft = page.locator("#reply-body")
@@ -907,7 +938,8 @@ def test_reloading_a_refusal_cannot_send_a_reply_after_a_peer_reopens(
         click_to_navigate(peer.locator('button[name="state"][value="closed"]'))
         _settle_live_region(peer)
         submit = page.locator(".free-reply button")
-        refusal = click_to_navigate(submit)
+        with _reconnects(peer):
+            refusal = click_to_navigate(submit)
         assert refusal is not None
         expect(page.locator("[data-focus-error]")).to_be_focused()
         expect(draft).to_have_value(text)

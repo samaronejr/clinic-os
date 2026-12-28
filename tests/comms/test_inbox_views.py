@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -207,6 +208,20 @@ def test_the_listed_folder_and_narrowing_filter_are_current(
     assert 'href="?state=pending" aria-current="true"' in mine
     assert 'href="?state=pending&amp;mine=1" aria-current="page"' in mine
     assert mine.count("aria-current=") == 2
+
+
+def test_a_patient_search_keeps_the_listed_folder_and_filter(
+    world: InboxWorld,
+) -> None:
+    client, _ = receptionist_client(world.graph)
+    url = _inbox(world.graph)
+    page = _get(client, f"{url}?state=pending&mine=1")
+    form = page.split('value="find_patient"', 1)[1].split("</form>", 1)[0]
+    sent = dict(re.findall(r'type="hidden" name="(\w+)" value="(\w+)"', form))
+    assert sent == {"state": "pending", "mine": "1"}
+    found = _post(client, url, {"action": "find_patient", "q": "x", **sent}, status=OK)
+    assert _filters(found) == _filters(page)
+    assert f'hx-get="{url}?state=pending&amp;mine=1"' in found
 
 
 def _filters(html: str) -> str:

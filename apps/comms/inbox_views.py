@@ -166,14 +166,16 @@ def _reopened(request: HttpRequest, clinic_id: UUID) -> HttpResponse | None:
 def _list_filters(request: HttpRequest) -> tuple[str, bool, bool]:
     """Return the list filters, closed to known values (SC-7).
 
-    An unknown state falls back to the default, so only a member of STATES
-    reaches the query, the page context or any URL built from it.
+    A link names them in its query, the patient search in its body. An unknown
+    state falls back to the default, so only a member of STATES reaches the
+    query, the page context or any URL built from it.
     """
-    state = request.GET.get("state", "open")
+    chosen = request.POST if request.method == "POST" else request.GET
+    state = chosen.get("state", "open")
     return (
         state if state in STATES else "open",
-        request.GET.get("mine") == "1",
-        request.GET.get("clinician") == "1",
+        chosen.get("mine") == "1",
+        chosen.get("clinician") == "1",
     )
 
 
