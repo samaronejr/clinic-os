@@ -29,6 +29,15 @@
       <p>{% trans "Never send patient data, exam results or screenshots that show patient information." %}</p>
     </div>
     <p class="page-after">{% trans "Already use Clinic Ops?" %} <a href="{% url 'website:help' %}">{% trans "Find answers in the help center" %}</a></p>
+    <section id="accessibility" class="contact-access" aria-labelledby="accessibility-title">
+      <h2 id="accessibility-title">{% include "includes/components/icon.html" with name="accessibility" only %}{% trans "Accessibility" %}</h2>
+      <p>{% trans "Found a barrier on this site? Tell our team." %}</p>
+      {% if contact_email %}
+        <a href="mailto:{{ contact_email }}">{{ contact_email }}</a>
+      {% else %}
+        <p>{% trans "The team has not published a contact address for this site yet." %}</p>
+      {% endif %}
+    </section>
   </div>
 </div>
 {% endblock %}

@@ -1087,6 +1087,9 @@ semantic color tokens unchanged, and add no color, shadow, gradient, glass,
 motion or font file. What changes is scale and rhythm, through tokens scoped
 to `.site`:
 
+- **Introductions** (400, `--text-intro` 1.125rem): the sentence under a title
+  or a section heading, and the claim beside each picture. At 1rem it looks
+  light under a display title.
 - **Display** (600, `--text-display` 2.25rem, 3rem from 48rem, 3.5rem from
   64rem; leading 1.08; tracking -0.022em): one per page, the page's promise.
 - **Display 2** (600, `--text-display-2` 1.625rem, 2rem from 48rem): section
@@ -1094,13 +1097,29 @@ to `.site`:
 - **Section rhythm** (`--site-section`): `--space-8` vertical padding,
   growing to 4rem from 48rem; width `--site-width` 76rem; gutters 16, 24 and
   40px like the workspace.
-- **Navy band:** the navigation (the compact dark lockup, four links and a
-  bordered "Entrar") and one security band on the home page. Cyan appears
-  only there, as the current-page bar and the 3px rules over the pillars.
-- **Real vocabulary as illustration:** the hero ledger and the AI review story
-  are built from product badges, the dashed "not decided yet" border and the
-  success tint, with fictional content and a caption saying so. There are no
-  screenshots, stock photography, testimonials or metrics.
+- **Navy band:** the navigation (the compact dark lockup, the accessibility
+  symbol with the word "Acessibilidade", four links and a bordered "Entrar")
+  and one security band on the home page. Cyan appears only there, as the
+  current-page bar and the 3px rules over the pillars. The accessibility link
+  stands beside the logo on a phone, on every page, and opens the block with
+  the way to report a barrier on the contact page.
+- **The product as the picture:** the home page shows the real reception under
+  its headline, both whole in the first window at 1440x900 and 390x844, then
+  one crop each for the agenda, the arrivals and the record, beside the claim
+  it supports. Every picture is a capture of the shipped screen in the light
+  theme with synthetic data, never drawn or retouched. It carries the caption
+  "Dados fictícios", a text alternative that says what it shows, and its
+  `width` and `height`. Below 48rem the page loads a capture of the phone
+  screen, so its words stay readable. All pictures of one page weigh at most
+  300 KB. When one of these screens changes, take its captures again.
+- **Tiles:** one band of `brand/clinic-ops-tiles.svg`, in whole rows, behind the
+  head of the reception picture. It is decoration, so it stays off paper and
+  out of forced colors, and no other section repeats it.
+- **Real vocabulary as illustration:** the AI review story is built from
+  product badges, the dashed "not decided yet" border and the success tint,
+  with fictional content and a caption saying so. There is no stock
+  photography, testimonial or metric.
+- **Headings** say what the reader gets. No slogans in pairs.
 - **Read pages** (security, guides) keep the 44rem prose measure. On wide
   screens a sticky contents list or an aside sits beside them. Help steps show
   the screen's real title and the control's real label in a teal-bordered

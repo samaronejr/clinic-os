@@ -34,6 +34,11 @@ TEMPLATES: Final = ROOT / "templates" / "website"
 CATALOG: Final = ROOT / "locale" / "pt_BR" / "LC_MESSAGES" / "django.mo"
 TRANS: Final = re.compile(r'\{% trans "([^"]+)"(?: context "([^"]+)")? %\}')
 MISSING: Final = "\x00missing"
+BRAND: Final = ROOT / "static" / "brand"
+# The reception and one crop for each of the three rows below it.
+PICTURES: Final = 4
+PICTURE_BYTES: Final = {"wide": 160 * 1024, "phone": 80 * 1024}
+PAGE_IMAGE_BYTES: Final = 300 * 1024
 
 
 class _Missing(stdlib_gettext.NullTranslations):
@@ -87,13 +92,58 @@ def test_public_page_is_get_only(path: str) -> None:
     assert Client().post(path).status_code == METHOD_NOT_ALLOWED
 
 
-def test_home_leads_with_the_brand_promise_in_pt_br() -> None:
+def test_home_leads_with_what_the_product_does_beside_its_picture() -> None:
     body = Client().get("/").content.decode()
+    hero = body[body.index("<h1") : body.index("</figure>")]
 
-    title = gettext("The operating system for modern clinics.")
-    assert title in body
+    title = gettext("Scheduling, reception and records for your clinic, in one place.")
+    assert title in hero
+    assert 'href="/contact/"' in hero
+    assert "brand/product-reception-1440.webp" in hero
+    assert "brand/product-reception-780.webp" in hero
+    assert gettext("Fictional data") in hero
     assert 'href="/auth/login/"' in body
-    assert 'href="/contact/"' in body
+
+
+def test_every_product_picture_says_what_it_shows_and_holds_its_place() -> None:
+    body = Client().get("/").content.decode()
+    figures = re.findall(r'<figure class="shot">.*?</figure>', body, re.DOTALL)
+
+    assert len(figures) == PICTURES
+    for figure in figures:
+        # Both crops give their size, so nothing moves when either arrives.
+        assert len(re.findall(r' width="\d+" height="\d+"', figure)) == 2, figure
+        alt = re.search(r'<img [^>]*alt="([^"]+)"', figure)
+        assert alt is not None, figure
+        assert gettext("Fictional data") in figure
+
+
+@pytest.mark.parametrize("window", ["wide", "phone"])
+def test_the_pictures_of_the_home_page_stay_within_their_weight(window: str) -> None:
+    body = Client().get("/").content.decode()
+    found = re.findall(r"brand/(product-[a-z]+-(\d+)\.webp)", body)
+    phone = {name for name, width in found if width == "780"}
+    names = phone if window == "phone" else {name for name, _ in found} - phone
+    weights = {name: (BRAND / name).stat().st_size for name in names}
+
+    assert len(weights) == PICTURES
+    assert max(weights.values()) <= PICTURE_BYTES[window]
+    assert sum(weights.values()) <= PAGE_IMAGE_BYTES
+    # No picture is shipped that the page does not show.
+    assert {name for name, _ in found} == {p.name for p in BRAND.glob("product-*")}
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_every_page_links_to_the_accessibility_block_from_its_header(path: str) -> None:
+    body = Client().get(path).content.decode()
+    header = body[body.index("<header") : body.index("</header>")]
+    link = re.search(
+        r'<a [^>]*href="/contact/#accessibility"[^>]*>(.*?)</a>', header, re.DOTALL
+    )
+
+    assert link is not None
+    assert "<svg" in link.group(1)
+    assert gettext("Accessibility") in link.group(1)
 
 
 def test_pricing_slot_is_hidden_and_unlinked() -> None:
@@ -113,6 +163,10 @@ def test_contact_page_offers_the_configured_address() -> None:
 
     assert 'href="mailto:equipe@clinic-ops.invalid"' in body
     assert "data-contact-unpublished" not in body
+    # The accessibility block carries the address itself: the header's link
+    # opens the page there.
+    block = body[body.index('id="accessibility"') : body.index("</section>")]
+    assert 'href="mailto:equipe@clinic-ops.invalid"' in block
 
 
 @override_settings(CLINIC_WEBSITE_CONTACT_EMAIL="")
@@ -121,6 +175,11 @@ def test_contact_page_says_when_no_address_is_published() -> None:
 
     assert "mailto:" not in body
     assert "data-contact-unpublished" in body
+    block = body[body.index('id="accessibility"') : body.index("</section>")]
+    assert (
+        gettext("The team has not published a contact address for this site yet.")
+        in block
+    )
 
 
 def test_contact_address_contract_fails_closed() -> None:

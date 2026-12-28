@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 from django.utils import translation
+from django.utils.translation import gettext
 from ops.testing.website_perf import (
     LCP_BUDGET_MS,
     MOBILE_VIEWPORT,
@@ -40,7 +41,7 @@ from website.test_claims import REGISTRY, load_claims
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import BrowserContext, Page, ViewportSize
+    from playwright.sync_api import BrowserContext, Page, Route, ViewportSize
 
 OK: Final = 200
 NOT_FOUND: Final = 404
@@ -62,6 +63,44 @@ TARGETS: Final = (
     ".site-nav a, .site-foot a, .button, .learn-link, .path-link, .guide-link,"
     " .track a, .aside a, .read-toc a, .crumbs a, .band-link, .downloads a"
 )
+FIRST_VIEWPORTS: Final[list[ViewportSize]] = [
+    {"width": 1440, "height": 900},
+    {"width": 390, "height": 844},
+]
+PICTURES: Final = 4
+PAGE_IMAGE_BYTES: Final = 300 * 1024
+MIN_TEXT_PX: Final = 14
+# Shown, whole inside the window, and nothing lies over its corners or centre.
+IN_SIGHT_JS: Final = """(selector) => {
+  const element = document.querySelector(selector);
+  if (!element.checkVisibility({opacityProperty: true, visibilityProperty: true})) {
+    return 'hidden';
+  }
+  const box = element.getBoundingClientRect();
+  if (Math.min(box.top, box.left) < 0
+      || box.bottom > innerHeight || box.right > innerWidth) {
+    return `outside: ${JSON.stringify(box)}`;
+  }
+  const inset = 8;
+  const points = [
+    [box.left + inset, box.top + inset], [box.right - inset, box.top + inset],
+    [box.left + inset, box.bottom - inset], [box.right - inset, box.bottom - inset],
+    [box.left + box.width / 2, box.top + box.height / 2],
+  ];
+  const covered = points.filter(([x, y]) => {
+    const hit = document.elementFromPoint(x, y);
+    return !(hit && (element === hit || element.contains(hit)));
+  });
+  return covered.length ? `covered at ${JSON.stringify(covered)}` : 'in sight';
+}"""
+STYLED_JS: Final = """() => document.styleSheets.length === 2
+  && [...document.fonts].filter((face) => face.status === 'loaded').length >= 2"""
+PLACES_JS: Final = """() => [...document.querySelectorAll(
+  'h1, h2, .shot, .shot img, .site-foot'
+)].map((element) => {
+  const box = element.getBoundingClientRect();
+  return [element.className, Math.round(box.top + scrollY), Math.round(box.height)];
+})"""
 OVERFLOW_JS: Final = "() => document.documentElement.scrollWidth - innerWidth"
 # Buttons transition their colors; axe must sample the settled state, never a
 # frame mid-transition (Firefox can start one while a phone context loads).
@@ -215,9 +254,95 @@ def test_keyboard_starts_at_the_skip_link_and_reaches_the_navigation(
     renewal_page.keyboard.press("Tab")
     expect(renewal_page.locator(".site-brand")).to_be_focused()
     renewal_page.keyboard.press("Tab")
+    expect(renewal_page.locator(".site-access")).to_be_focused()
+    renewal_page.keyboard.press("Tab")
     product = renewal_page.locator(".site-nav-link").first
     expect(product).to_be_focused()
     assert product.evaluate("e => getComputedStyle(e).outlineStyle") != "none"
+
+
+@pytest.mark.parametrize("size", FIRST_VIEWPORTS, ids=["desktop", "phone"])
+def test_headline_and_product_picture_share_the_first_viewport(
+    size: ViewportSize, renewal_page: Page, renewal_base_url: str
+) -> None:
+    renewal_page.set_viewport_size(size)
+    goto_settled(renewal_page, renewal_base_url + "/", wait_until="load")
+
+    assert renewal_page.evaluate(IN_SIGHT_JS, "h1") == "in sight"
+    assert renewal_page.evaluate(IN_SIGHT_JS, ".hero .shot img") == "in sight"
+    assert renewal_page.evaluate("scrollY") == 0
+
+
+@pytest.mark.parametrize("size", FIRST_VIEWPORTS, ids=["desktop", "phone"])
+def test_pictures_hold_their_place_and_stay_within_their_weight(
+    size: ViewportSize, renewal_page: Page, renewal_base_url: str
+) -> None:
+    renewal_page.set_viewport_size(size)
+    held: list[Route] = []
+    released: list[Route] = []
+
+    def deliver(route: Route) -> None:
+        if released:
+            route.continue_()
+        else:
+            held.append(route)
+
+    weights: dict[str, int] = {}
+    renewal_page.route("**/brand/product-*", deliver)
+    renewal_page.goto(renewal_base_url + "/", wait_until="domcontentloaded")
+    # The styles and both weights are there: from here only pictures can move it.
+    wait_for_js(renewal_page, STYLED_JS)
+    pictures = renewal_page.locator(".shot img")
+    assert pictures.count() == PICTURES
+    empty = renewal_page.evaluate(PLACES_JS)
+
+    # Everything held is released at once; later pictures load as they come.
+    assert held
+    released.extend(held)
+    for route in released:
+        route.continue_()
+    for index in range(PICTURES):
+        pictures.nth(index).scroll_into_view_if_needed()
+        wait_for_js(
+            renewal_page,
+            f"() => {{ const image = document.querySelectorAll('.shot img')[{index}];"
+            " return image.complete && image.naturalWidth > 0; }",
+        )
+    assert renewal_page.evaluate(PLACES_JS) == empty
+
+    sources = renewal_page.evaluate(
+        "() => [...document.images].map((image) => image.currentSrc)"
+    )
+    for source in set(sources):
+        response = renewal_page.request.get(source)
+        assert response.status == OK, source
+        weights[source] = len(response.body())
+    assert sum(weights.values()) <= PAGE_IMAGE_BYTES, weights
+
+
+@pytest.mark.parametrize("width", [320, 390, 768, 1440])
+@pytest.mark.parametrize("path", list(NAMES))
+def test_every_header_leads_to_the_accessibility_block(
+    path: str, width: int, renewal_page: Page, renewal_base_url: str
+) -> None:
+    renewal_page.set_viewport_size({"width": width, "height": 800})
+    goto_settled(renewal_page, renewal_base_url + path, wait_until="load")
+    link = renewal_page.locator(".site-top .site-access")
+
+    assert renewal_page.evaluate(IN_SIGHT_JS, ".site-access") == "in sight"
+    expect(link).to_have_text(gettext("Accessibility"))
+    expect(link.locator("svg")).to_be_visible()
+    assert link.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= MIN_TEXT_PX
+    assert renewal_page.evaluate(OVERFLOW_JS) <= 0
+
+    link.focus()
+    renewal_page.keyboard.press("Enter")
+    renewal_page.wait_for_url("**/contact/#accessibility")
+    block = renewal_page.locator("#accessibility")
+    expect(block).to_be_in_viewport(ratio=1)
+    barrier = gettext("Found a barrier on this site? Tell our team.")
+    expect(block).to_contain_text(barrier)
+    expect(block.locator("a[href^='mailto:']")).to_be_visible()
 
 
 def test_pricing_slot_stays_hidden_and_unlinked(

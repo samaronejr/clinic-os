@@ -38,6 +38,12 @@ sets at deployment. When it is empty, the page says no address is published;
 a malformed value fails at startup. The renewal runner's `website` suite uses
 the reserved `equipe@clinic-ops.invalid`.
 
+The header of every page links to `/contact/#accessibility`, the block that says
+how to report a barrier. The home page shows real captures of the product
+(`static/brand/product-*.webp`, named by their width in pixels), taken with
+synthetic data and captioned as fictional; DESIGN.md ("Website") has their rules
+and `tests/website/test_pages.py` their weight.
+
 ## Claims
 
 `docs/web/claims.yaml` classifies every text in the templates under
