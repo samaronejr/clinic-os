@@ -54,6 +54,26 @@ function revealFocusInScrollRegion(event) {
   target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+function revealBlockStart(event) {
+  const target = event.target;
+  if (
+    !(target instanceof HTMLElement) ||
+    !target.matches("main [data-focus-error], main [tabindex]:focus-visible") ||
+    target.matches("input, textarea, select, [contenteditable]")
+  ) {
+    return;
+  }
+  const root = getComputedStyle(document.documentElement);
+  const top = parseFloat(root.scrollPaddingTop) || 0;
+  const bottom = window.innerHeight - (parseFloat(root.scrollPaddingBottom) || 0);
+  const box = target.getBoundingClientRect();
+  // A long summary can exceed even the whole viewport. Keep its start in
+  // the space between the patient and navigation bars, not its midpoint.
+  if (box.height > bottom - top) {
+    target.scrollIntoView({ block: "start", inline: "nearest" });
+  }
+}
+
 function revealAboveBottomBar(target) {
   const root = getComputedStyle(document.documentElement);
   const padding = parseFloat(root.scrollPaddingBottom);
@@ -127,6 +147,7 @@ function revealAboveBottomBar(target) {
   });
 
   document.addEventListener("DOMContentLoaded", () => focusAuthError(document));
+  document.addEventListener("focusin", revealBlockStart);
   document.addEventListener("focusin", revealFocusInScrollRegion);
 
   document.addEventListener("htmx:beforeRequest", (event) => {
