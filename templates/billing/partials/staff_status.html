@@ -1,39 +1,58 @@
 {% load i18n tz clinic_locale %}{% comment %}
 Staff payment state, re-read from stored facts on every refresh.
 
-The last element chains the next bounded refresh: the server decides whether
+The element with data-poll chains the next bounded refresh: the server decides whether
 another one happens, so the browser can never poll past the limit. Success is
 rendered only when the database already holds the settlement receipt.
+
+The actions of an issued charge stand here, so each refresh offers those that
+the stored state still allows. A refresh also updates what stands outside this
+region and can change. When it finds the charge paid or cancelled, that happened
+on another screen: it says so, takes away the forms that are now old and brings
+the receipt's number. Everything else stays as the person left it.
 {% endcomment %}{% timezone clinic_timezone %}
+<h2 class="visually-hidden" id="payment-status-title">Estado do pagamento</h2>
 <div class="billing-status-head">
-  <h2 id="payment-status-title">Estado do pagamento</h2>
+  <p class="billing-amount billing-total" data-amount data-work-start>{{ view.amount|brl }}</p>
   <span class="badge badge--{{ view.tone }}" data-payment-state="{{ view.state }}">{{ view.label }}</span>
 </div>
+{% if poll %}<div data-poll="{{ next_attempt }}" hx-get="{{ poll_url }}?attempt={{ next_attempt }}" hx-trigger="load delay:{{ poll_seconds }}s" hx-target="#payment-status" hx-swap="innerHTML" hx-indicator="#payment-status"></div>{% endif %}
+{% if request.resolver_match.url_name == "invoice-status" %}{% if view.paid or view.cancelled %}<p class="feedback feedback--muted" tabindex="-1" data-ended>{% if view.paid %}O pagamento simulado desta cobrança foi registrado em outra tela.{% else %}Esta cobrança foi cancelada em outra tela.{% endif %} O que estava preenchido aqui não foi enviado.</p>{% endif %}{% endif %}
 <p class="panel-progress" id="payment-progress">Atualizando o estado…</p>
-<p data-payment-detail>{{ detail }}</p>
+{% if poll_exhausted %}<p class="meta" data-poll-stopped>A atualização automática foi interrompida após várias tentativas.</p>{% endif %}
+<p class="feedback feedback--error billing-offline" role="alert" data-offline hidden>Não foi possível atualizar o estado agora. O que está na tela pode estar desatualizado; nada foi pago por causa disso.</p>
+{% if not view.paid %}<p data-payment-detail>{{ detail }}</p>{% endif %}
 {% if staff_charge.reason %}<p class="billing-reason" data-payment-reason>{{ staff_charge.reason }}</p>{% endif %}
-<dl class="billing-facts">
-  <div class="billing-fact"><dt>Valor</dt><dd class="billing-amount" data-amount>{{ view.amount|brl }}</dd></div>
-  <div class="billing-fact"><dt>Emitida em</dt><dd>{% if view.issued_at %}{{ view.issued_at|date:"d/m/Y H:i" }}{% else %}—{% endif %}</dd></div>
-  <div class="billing-fact"><dt>Visível para o paciente</dt><dd data-released="{% if staff_charge.released %}true{% else %}false{% endif %}">{% if staff_charge.released %}Sim{% else %}Não{% endif %}</dd></div>
-</dl>
+{% if view.live or staff_charge.can_release %}
+<div class="actions actions--stack" aria-live="off">
+  {% if staff_charge.can_request_code %}
+  <form method="post" action="{% url 'billing:invoice' clinic_id view.invoice_id %}">{% csrf_token %}<button class="button" id="charge-code" type="submit" name="action" value="code">Gerar código de pagamento</button></form>
+  {% endif %}
+  {% if staff_charge.can_regenerate %}
+  <form method="post" action="{% url 'billing:invoice' clinic_id view.invoice_id %}">{% csrf_token %}<button class="button" id="charge-regenerate" type="submit" name="action" value="regenerate">Gerar novo código</button></form>
+  {% endif %}
+  {% if staff_charge.can_release %}
+  <form method="post" action="{% url 'billing:invoice' clinic_id view.invoice_id %}">{% csrf_token %}<button class="button button--secondary" id="charge-release" type="submit" name="action" value="release">Liberar para o paciente</button></form>
+  {% endif %}
+  {% if view.live %}<a class="button button--quiet" id="payment-refresh" href="{{ refresh_url }}" data-refresh>Atualizar estado</a>{% endif %}
+</div>
+{% endif %}
 {% if view.paid %}
 <div class="billing-receipt" data-receipt="{{ view.receipt_reference }}" data-document-kind="receipt">
-  <div class="billing-receipt-head">
-    <h3>{% trans "Receipt (not a tax invoice)" %}</h3>
-    <span class="badge badge--muted">ensaio sintético · nenhum pagamento real</span>
-  </div>
+  <h3>{% trans "Receipt (not a tax invoice)" %}</h3>
   <p class="billing-receipt-disclosure" data-synthetic-receipt><strong>Recibo sintético, sem valor fiscal nem de comprovante.</strong> Nenhum dinheiro foi recebido: o código PIX deste ensaio não é pagável.</p>
-  <p>Emitido em {{ view.receipt_issued_at|date:"d/m/Y H:i" }} para o pagamento simulado de {{ view.amount|brl }}.</p>
-  <p class="meta">Recibo de ensaio nº <code>{{ view.receipt_reference }}</code></p>
+  <p>Recibo <strong>{{ view.receipt_reference|stringformat:"s"|slice:":8"|upper }}</strong>, emitido em {{ view.receipt_issued_at|date:"d/m/Y H:i" }} para o pagamento simulado de {{ view.amount|brl }}.</p>
 </div>
-{% elif view.instructions %}
+{% elif view.instructions and view.state != "expired" %}
   {% include "billing/partials/instructions.html" with instructions=view.instructions patient=False %}
 {% endif %}
-<p class="feedback feedback--error billing-offline" role="alert" data-offline hidden>Não foi possível atualizar o estado agora. O que está na tela pode estar desatualizado; nada foi pago por causa disso.</p>
-<div class="actions billing-refresh">
-  <a class="button button--quiet" href="{{ refresh_url }}" data-refresh>Atualizar estado</a>
-  {% if poll_exhausted %}<span class="meta" data-poll-stopped>A atualização automática foi interrompida após várias tentativas.</span>{% endif %}
-</div>
-{% if poll %}<div data-poll="{{ next_attempt }}" hx-get="{{ poll_url }}?attempt={{ next_attempt }}" hx-trigger="load delay:{{ poll_seconds }}s" hx-target="#payment-status" hx-swap="innerHTML" hx-indicator="#payment-status"></div>{% endif %}
+{% if request.resolver_match.url_name == "invoice-status" %}
+<dd id="charge-released" data-released="{{ staff_charge.released|yesno:'true,false' }}" hx-swap-oob="true">{{ staff_charge.released|yesno:"Sim,Não" }}</dd>
+{% if view.paid or view.cancelled %}
+<div id="charge-refusal" hx-swap-oob="innerHTML"></div>
+<section id="settlement" hx-swap-oob="delete"></section>
+<details id="charge-cancel" hx-swap-oob="delete"></details>
+<div class="billing-fact" id="charge-receipt-number" hx-swap-oob="true"{% if not view.paid %} hidden{% endif %}><dt>Número completo do recibo</dt><dd><code>{{ view.receipt_reference|default:"" }}</code></dd></div>
+{% endif %}
+{% endif %}
 {% endtimezone %}

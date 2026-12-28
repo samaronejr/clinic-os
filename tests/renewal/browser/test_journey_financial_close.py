@@ -27,8 +27,10 @@ import renewal.browser._j6_close as j6
 import renewal.browser.test_billing as billing
 import renewal.browser.test_billing_psp as psp
 import renewal.browser.test_reports as reports
+from renewal.browser._first_viewport import assert_reflows, assert_work_starts
 from renewal.browser._fixture_secrets import new_totp_key
 from renewal.browser._navigation import click_to_navigate, goto_settled
+from renewal.browser._page_wait import evaluate_all_js
 from renewal.browser._totp_devices import reset_totp_device
 from renewal.browser.flagship_support import (
     capture,
@@ -46,6 +48,12 @@ if TYPE_CHECKING:
 
     from renewal.browser.flagship_support import FlagshipReport, ReferenceClinic
 
+# The records that are not one line of cells, or that a sheet may cut in two.
+SPLIT_JS: Final = """(rows) => rows.filter((row) => {
+  const tops = Array.from(row.cells, (cell) => cell.getBoundingClientRect().top);
+  return Math.max(...tops) - Math.min(...tops) > 1
+    || getComputedStyle(row).breakInside !== 'avoid';
+}).map((row) => row.textContent)"""
 BLOCKED_COPY: Final = (
     "Refund and payout sending is a local rehearsal. No real money is moved. "
     "PSP and live legs remain BLOCKED-ON-EG."
@@ -385,6 +393,21 @@ def test_j6_day_close_reopen_and_balanced_export(  # noqa: PLR0915 - one close p
         _close(page, "0,00", revision)
         assert j6.drawer(page)[0] == "closed"
         capture(page, renewal_artifact_root, "journey-financial-close", "closed")
+        # Opened again, without the notice of the last action: the day's cash leads
+        # the page, and no amount leaves a phone's window.
+        j6.finance(page, base, clinic)
+        assert_work_starts(page)
+        assert_reflows(page)
+        # On paper the records stay tables, each on one line and on one sheet.
+        size = page.viewport_size
+        assert size is not None
+        page.set_viewport_size(billing.PAPER)
+        page.emulate_media(media="print")
+        rows = page.locator(".billing-ledger tbody tr:has(td.num)")
+        assert rows.count() > 3
+        assert not evaluate_all_js(rows, SPLIT_JS)
+        page.emulate_media(media="screen")
+        page.set_viewport_size(size)
         lines, accounts = j6.journal_totals(page, base, clinic)
     finally:
         context.close()

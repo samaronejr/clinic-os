@@ -5,9 +5,11 @@
 // state is ever decided here: the server owns the payment state, and a failed
 // refresh only says the screen may be out of date.
 
-const COPY_OK = "Código copiado.";
-const COPY_FAILED = "Não foi possível copiar automaticamente. Selecione o código acima e copie.";
-const OFFLINE_SELECTOR = "[data-offline]";
+// Declared with var, so that the script may run twice in one document.
+var COPY_OK = "Código copiado.";
+var COPY_FAILED = "Não foi possível copiar automaticamente. Selecione o código acima e copie.";
+var OFFLINE_SELECTOR = "[data-offline]";
+var SEND_LIMIT_MS = 60000;
 
 function statusRegion() {
   return document.getElementById("payment-status");
@@ -100,15 +102,107 @@ document.addEventListener("htmx:load", (event) => {
   }
 });
 
+// Once a person has sent a form of this page, the next page is the answer, and
+// no refresh changes this one: it would report their own payment as news. A
+// browser never tells a page that its send failed or was stopped. So refreshing
+// goes on when the page is shown again, and after a minute at the latest.
+var sending = false;
+var hasSent = false;
+var sendTimer = 0;
+
+function refreshAgain() {
+  if (!sending) {
+    return;
+  }
+  sending = false;
+  clearTimeout(sendTimer);
+  const next = statusRegion()?.querySelector("[data-poll]");
+  if (next) {
+    htmx.ajax("GET", next.getAttribute("hx-get"), {
+      source: next,
+      target: "#payment-status",
+      swap: "innerHTML",
+    });
+  }
+}
+
+document.addEventListener("submit", (event) => {
+  if (!event.defaultPrevented) {
+    sending = true;
+    hasSent = true;
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(refreshAgain, SEND_LIMIT_MS);
+  }
+});
+
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    refreshAgain();
+  }
+});
+
+document.addEventListener("htmx:confirm", (event) => {
+  if (sending && isStatusRequest(event)) {
+    event.preventDefault();
+  }
+});
+
 // A refresh that never reached the server, or that the server refused, stops
 // the bounded chain: say so instead of leaving a stale screen looking live.
 for (const eventName of ["htmx:sendError", "htmx:responseError", "htmx:timeout"]) {
   document.addEventListener(eventName, (event) => {
-    if (isStatusRequest(event)) {
+    if (!sending && isStatusRequest(event)) {
       showOffline(true);
     }
   });
 }
+
+// What a refresh must not take from a person: the focus and the place on the
+// page. htmx restores the focus of an element it replaced. An element it kept
+// (hx-preserve) can lose the focus on the way, and one below the region moves
+// when the region grows or shrinks. When the focused control itself is gone,
+// because the charge ended on another screen, the state says what happened.
+var held = null;
+var heldTop = 0;
+
+document.addEventListener("htmx:beforeSwap", (event) => {
+  if (sending && isStatusRequest(event)) {
+    event.preventDefault();
+    return;
+  }
+  held = document.activeElement;
+  heldTop = held ? held.getBoundingClientRect().top : 0;
+});
+
+document.addEventListener("htmx:afterSwap", () => {
+  const region = statusRegion();
+  const element = held;
+  held = null;
+  // The answer to this page's own send may be lost. Then the state and the
+  // receipt speak for themselves: nothing here knows on which screen it was.
+  if (hasSent) {
+    region?.querySelector("[data-ended]")?.remove();
+  }
+  if (!region || !(element instanceof HTMLElement) || element === document.body) {
+    return;
+  }
+  if (!element.isConnected) {
+    if (document.activeElement === document.body) {
+      // WebKit does not scroll to what a script focuses in the middle of a swap.
+      const state = region.querySelector("[data-ended]") || region;
+      state.focus({ preventScroll: true });
+      // The patient's page has no such place: there nothing moves.
+      if (state === document.activeElement) {
+        state.scrollIntoView({ block: "center" });
+      }
+    }
+    return;
+  }
+  if (element !== document.activeElement) {
+    element.focus({ preventScroll: true });
+  }
+  window.scrollBy(0, element.getBoundingClientRect().top - heldTop);
+});
 
 // After a successful swap the requesting element is gone; the swap target is
 // the status region itself, so a completed refresh clears the stale warning.

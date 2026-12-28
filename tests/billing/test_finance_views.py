@@ -6,7 +6,7 @@ import csv
 from datetime import UTC, date, datetime, time, timedelta
 from importlib import import_module
 from io import StringIO
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -30,8 +30,10 @@ from django.utils.translation import gettext, pgettext
 
 from billing.journal_support import (
     FinanceSetup,
+    allocated,
     finance_scope,
     finance_setup,
+    invoice_terms,
 )
 from patient_service_support import runtime_role
 from renewal.test_billing_views import staff_client
@@ -49,6 +51,11 @@ fromstring = cast(
 
 pytestmark = pytest.mark.django_db(transaction=True)
 __all__ = ("finance_setup",)
+
+LIMITS: Final = (
+    "Refund and payout sending is a local rehearsal. No real money is moved. "
+    "PSP and live legs remain BLOCKED-ON-EG."
+)
 
 
 def test_finance_lists_percentage_and_fixed_rules_with_their_policy(
@@ -139,6 +146,77 @@ def test_finance_suspense_rows_name_the_owner_in_its_finance_context(
     assert f"- {owner} {finance_setup.graph.clinic_admin}" in html
     assert "- Owner " not in html
     assert f"- {pgettext('account owner', 'Owner')} " not in html
+
+
+def test_finance_opens_on_the_cash_and_ends_its_head_with_the_limits(
+    finance_setup: FinanceSetup,
+) -> None:
+    with finance_scope(finance_setup):
+        open_cash(
+            clinic_id=finance_setup.clinic_id, counted_minor=0, command_id=uuid4()
+        )
+    with staff_client(finance_setup.graph.clinic_admin) as client:
+        response = client.get(
+            reverse("billing:finance", kwargs={"clinic_id": finance_setup.clinic_id})
+        )
+    html = response.content.decode()
+    limits = gettext(LIMITS)
+    # Then: the day's cash, what is owed and what came in lead, in this order.
+    order = [
+        html.index(marker)
+        for marker in (
+            limits,
+            "data-work-start",
+            'id="receivables-caption"',
+            'id="collections-caption"',
+            'id="exceptions-title"',
+            'id="accounts-caption"',
+            'id="fiscal-title"',
+            'id="financial-actions-title"',
+        )
+    ]
+    assert order == sorted(order)
+    # And: the limits are said once, and the page has one first piece of work.
+    assert html.count(limits) == 1
+    assert html.count("data-work-start") == 1
+    head = html[html.index('id="finance-title"') :]
+    assert limits in head[: head.index("</header>")]
+    # And: the counted amount names its column, for a phone without a heading row.
+    label = gettext("Counted")
+    assert f'data-label="{label}" class="num">R$ 0,00</td>' in html
+
+
+def test_finance_shows_what_is_owed_apart_from_what_was_agreed(
+    finance_setup: FinanceSetup,
+) -> None:
+    # Given: a completed service of R$ 100,00, of which R$ 30,00 came in.
+    terms = invoice_terms(finance_setup)
+    with finance_scope(finance_setup):
+        allocated(finance_setup, terms, 3000)
+    with staff_client(finance_setup.graph.clinic_admin) as client:
+        html = client.get(
+            reverse("billing:finance", kwargs={"clinic_id": finance_setup.clinic_id})
+        ).content.decode()
+    # Then: each amount stands under its own name, and the open one stands out.
+    table = html[html.index('id="receivables-caption"') :]
+    row = table[table.index('scope="row"') : table.index("</tbody>")]
+    agreed, owed = gettext("Net terms"), gettext("Outstanding")
+    assert f'data-label="{agreed}" class="num">R$ 100,00</td>' in row
+    assert f'data-label="{owed}" class="num billing-due">R$ 70,00</td>' in row
+
+
+def test_finance_links_a_refused_command_to_its_fields(
+    finance_setup: FinanceSetup,
+) -> None:
+    url = reverse("billing:finance", kwargs={"clinic_id": finance_setup.clinic_id})
+    with staff_client(finance_setup.graph.clinic_admin) as client:
+        response = client.post(
+            url, {"action": "open_cash", "counted": "-1,00", "command_id": uuid4()}
+        )
+    html = response.content.decode()
+    summary = html[html.index("data-focus-error") :]
+    assert response.status_code == 400
+    assert 'href="#id_open_cash_counted"' in summary[: summary.index("</div>")]
 
 
 def test_every_native_action_has_exactly_one_command_handler() -> None:
