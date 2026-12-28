@@ -3,7 +3,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from apps.core.views import SHELL_STATIC_ASSETS
 from django.contrib.staticfiles import finders
+
+TEMPLATES = Path(__file__).resolve().parents[2] / "templates"
 
 
 def _asset_text(path: str) -> str:
