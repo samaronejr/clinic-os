@@ -23,6 +23,39 @@
   var bookCell = null;
   var swapOrigin = null;
   var previousSignature = null;
+  var scrollBefore = null;
+  var refreshAfterDrag = false;
+  var headerObserver = null;
+
+  // The lane widths answer to the shell, which cannot see the scrollbar inside
+  // the grid. Say how much room it takes: none where it floats over the page.
+  // The shell is never swapped, so a refreshed grid is laid out right at once.
+  function measureScrollbar() {
+    var scroller = document.getElementById("agenda-grid-scroll");
+    if (!scroller) return;
+    var width = scroller.offsetWidth - scroller.clientWidth - 2 * scroller.clientLeft;
+    document.getElementById("agenda-shell").style.setProperty(
+      "--agenda-scrollbar", Math.max(0, width) + "px");
+  }
+  document.addEventListener("DOMContentLoaded", measureScrollbar);
+  window.addEventListener("resize", measureScrollbar);
+
+  function measureHeader() {
+    if (headerObserver) headerObserver.disconnect();
+    var scroller = document.getElementById("agenda-grid-scroll");
+    if (!scroller) return;
+    var head = scroller.querySelector(".resource-grid-head");
+    function setPadding() {
+      // offsetHeight is in local CSS pixels, including when the page is zoomed.
+      scroller.style.setProperty("--agenda-header-height", head.offsetHeight + "px");
+    }
+    // WebKit adjusts the snap offset when padding changes. Set it before
+    // restoring scroll, not on the observer's first delivery after the swap.
+    setPadding();
+    headerObserver = new ResizeObserver(setPadding);
+    headerObserver.observe(head);
+  }
+  document.addEventListener("DOMContentLoaded", measureHeader);
 
   function dialog() {
     return document.querySelector("[data-move-dialog]");
@@ -34,6 +67,32 @@
 
   function cellOf(node) {
     return node && node.closest ? node.closest("[data-grid-cell]") : null;
+  }
+
+  function revealCell(cell) {
+    cell.scrollIntoView({ block: "nearest", inline: "nearest" });
+    var banner = document.querySelector("[data-patient-banner]");
+    if (banner && getComputedStyle(banner).position === "sticky") {
+      // A pinned identity strip can wrap when CSS zoom narrows the main
+      // column. Its painted edge, not the nominal shell padding, is the limit.
+      var gap = cell.getBoundingClientRect().top - banner.getBoundingClientRect().bottom;
+      if (gap < 0) window.scrollBy(0, gap - 2);
+    }
+  }
+
+  // The time a person is looking at: the focused cell if it shows, else the
+  // first line that does. offsetTop is in the grid's own pixels, like scrollTop.
+  function placeInView(scroller) {
+    var top = scroller.scrollTop + scroller.querySelector(".resource-grid-head").offsetHeight;
+    var bottom = scroller.scrollTop + scroller.clientHeight;
+    function shows(cell) {
+      var middle = cell.offsetTop + cell.offsetHeight / 2;
+      return middle > top && middle < bottom;
+    }
+    var focused = cellOf(document.activeElement);
+    var cell = focused && shows(focused) ? focused :
+      Array.prototype.find.call(scroller.querySelectorAll("[data-grid-cell]"), shows);
+    return cell ? { id: cell.id, top: cell.offsetTop } : null;
   }
 
   function column(link) {
@@ -142,6 +201,7 @@
     }
     box.querySelector("[data-move-confirm]").disabled = false;
     box.querySelector("[data-move-conflict]").hidden = true;
+    box.querySelector("[data-move-progress]").hidden = true;
     box.querySelector("#agenda-move-title").textContent = box.getAttribute(
       movable ? "data-text-move-title" : "data-text-actions-title") || "";
     editing = appointmentOf(link);
@@ -206,6 +266,7 @@
       return;
     }
     box.querySelectorAll("[data-move-progress], [data-book-progress]").forEach(function (node) {
+      if (on && node.dataset.progressText) node.textContent = node.dataset.progressText;
       node.hidden = !on;
     });
     box.querySelectorAll("button[type=submit]").forEach(function (button) {
@@ -229,6 +290,12 @@
       clearTargets();
     }
     drag = null;
+    if (refreshAfterDrag) {
+      refreshAfterDrag = false;
+      queueMicrotask(function () {
+        if (!moveInFlight) document.body.dispatchEvent(new CustomEvent("rt:poll"));
+      });
+    }
   }
 
   function dropCell(event) {
@@ -267,6 +334,12 @@
 
   document.addEventListener("keydown", function (event) {
     var cell = cellOf(event.target);
+    if (cell && /^(ArrowRight|ArrowLeft|ArrowDown|ArrowUp|Home|End)$/.test(event.key)) {
+      // The roving grid has already handled the key. Even a repeated Home on
+      // the same cell must reveal it after text size or the window changes.
+      var reached = cellOf(document.activeElement);
+      if (reached) revealCell(reached);
+    }
     if ((event.key === "Enter" || event.key === " ") && cell && event.target === cell &&
         cell.hasAttribute("data-book") && !cell.querySelector("a, button")) {
       event.preventDefault();
@@ -280,11 +353,31 @@
       return;
     }
     var link = cell && cell.querySelector("[data-move]");
+    if (event.target.matches("[data-move]")) link = event.target;
     if (link && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       openFor(link);
     }
   });
+
+  // A half-hour may contain several short visits. Enter still opens the first;
+  // Tab can enter the others rather than silently leaving their controls behind.
+  document.addEventListener("keydown", function (event) {
+    var cell = cellOf(event.target);
+    if (!cell) return;
+    var controls = cell.querySelectorAll(".resource-slot:is(a, button)");
+    if (controls.length < 2) return;
+    if (event.target !== cell && (event.key === "Enter" || event.key === " ")) {
+      event.stopPropagation();
+    } else if (event.key === "Tab") {
+      var index = Array.prototype.indexOf.call(controls, event.target);
+      var next = event.shiftKey ? index - 1 : index + 1;
+      if (next >= 0 && next < controls.length) {
+        event.preventDefault();
+        controls[next].focus();
+      }
+    }
+  }, true);
 
   document.addEventListener("pointerdown", function (event) {
     // A new gesture: the click that ended the previous drag (if any) is gone.
@@ -344,6 +437,8 @@
   });
 
   document.addEventListener("pointercancel", endDrag);
+  document.addEventListener("wheel", endDrag, { passive: true });
+  document.addEventListener("touchstart", endDrag, { passive: true });
 
   // A link is natively draggable; that drag would cancel the pointer stream.
   document.addEventListener("dragstart", function (event) {
@@ -414,6 +509,11 @@
   // Cancel, Escape or an abandoned offline retry: nothing moved, so focus goes
   // back to the invoking appointment. A move in flight places focus itself.
   document.addEventListener("close", function (event) {
+    if (event.target.matches && event.target.matches("[data-book-dialog]") &&
+        !event.target.open && bookCell && !bookCell.isConnected && !moveInFlight) {
+      var replacement = document.getElementById(bookCell.id);
+      if (replacement) replacement.focus();
+    }
     if (!event.target.matches || !event.target.matches("[data-move-dialog]") ||
         event.target.open || moveInFlight) {
       return;
@@ -426,9 +526,23 @@
     if (!event.detail.target || event.detail.target.id !== "agenda-grid-results") {
       return;
     }
-    endDrag();
     var elt = event.detail.requestConfig && event.detail.requestConfig.elt;
     swapOrigin = elt && elt.matches && elt.matches("[data-agenda-grid]") ? "refetch" : "own";
+    if (swapOrigin === "refetch" && drag) {
+      // Keep the original revision and pointer targets until the gesture ends.
+      event.detail.shouldSwap = false;
+      refreshAfterDrag = true;
+      return;
+    }
+    var scroller = document.getElementById("agenda-grid-scroll");
+    scrollBefore = swapOrigin === "refetch" && scroller ? {
+      left: scroller.scrollLeft, top: scroller.scrollTop,
+      x: window.scrollX, y: window.scrollY,
+      gridTop: scroller.getBoundingClientRect().top,
+      place: placeInView(scroller),
+      control: document.activeElement.closest(".resource-slot") &&
+        document.activeElement.id
+    } : null;
     previousSignature = event.detail.target.getAttribute("data-signature");
     // Close the modal first: focus cannot reach the new grid behind it.
     var box = dialogOf(elt);
@@ -446,10 +560,13 @@
       var link = cell.querySelector("[data-appointment], [data-actions-for]");
       var row = cell.parentNode;
       pendingPlace = {
+        id: cell.id,
         slot: cell.getAttribute("data-slot"),
         index: Array.prototype.indexOf.call(row.children, cell)
       };
-      if (!pendingFocus && link) {
+      // Follow a visit we moved. If another desk moved it, keep this desk
+      // on the time and professional it was inspecting, not an offscreen visit.
+      if (swapOrigin !== "refetch" && !pendingFocus && link) {
         pendingFocus = appointmentOf(link);
       }
     }
@@ -475,8 +592,16 @@
     } else {
       // Nothing reached the server: keep the dialog and say so.
       var progress = box.querySelector("[data-move-progress], [data-book-progress]");
+      if (!progress.dataset.progressText) progress.dataset.progressText = progress.textContent;
       progress.hidden = false;
       progress.textContent = box.getAttribute("data-text-offline") || "";
+      if (!box.open && editing) {
+        var opener = slotFor(document, editing);
+        if (opener) {
+          opener.setAttribute("data-dialog-open", box.id);
+          window.ClinicDialog.open(opener);
+        }
+      }
     }
   });
 
@@ -529,6 +654,34 @@
       showRemoteChange();
       flagConflict(event.target);
     }
+    measureScrollbar();
+    measureHeader();
+    var savedScroll = scrollBefore;
+    scrollBefore = null;
+    if (savedScroll) {
+      var scroller = document.getElementById("agenda-grid-scroll");
+      if (scroller) {
+        // A visit that arrives in an empty row makes it taller, and one that
+        // leaves makes it shorter. Scroll by what the rows above gained or lost.
+        var place = savedScroll.place && document.getElementById(savedScroll.place.id);
+        var top = savedScroll.top + (place ? place.offsetTop - savedScroll.place.top : 0);
+        var shortfall = top + scroller.clientHeight - scroller.scrollHeight;
+        if (shortfall > 0 && place) {
+          // The last occupied row can shrink while its time cell remains.
+          // Keep just enough trailing space to avoid shifting it; no dummy slots.
+          scroller.querySelector("[role=grid]").style.paddingBlockEnd = shortfall + "px";
+        }
+        scroller.scrollTo(savedScroll.left, top);
+      }
+      // A new or expired hold changes the height above the grid. Restore
+      // the grid's painted position, allowing for browser scroll anchoring.
+      var pageTop = savedScroll.y;
+      if (scroller && (pendingPlace || savedScroll.gridTop < window.innerHeight &&
+          savedScroll.gridTop + scroller.offsetHeight > 0)) {
+        pageTop = window.scrollY + scroller.getBoundingClientRect().top - savedScroll.gridTop;
+      }
+      window.scrollTo(savedScroll.x, pageTop);
+    }
     swapOrigin = null;
     if (!pendingFocus && !pendingPlace) {
       return;
@@ -544,7 +697,7 @@
     }
     var link = pendingFocus &&
       slotFor(event.target, pendingFocus);
-    var cell = cellOf(link);
+    var cell = cellOf(link) || (pendingPlace && pendingPlace.id && document.getElementById(pendingPlace.id));
     if (!cell && pendingPlace) {
       var slot = event.target.querySelector("[data-grid-cell][data-slot=\"" + pendingPlace.slot + "\"]");
       cell = slot ? slot.parentNode.children[pendingPlace.index] : null;
@@ -557,6 +710,7 @@
     event.target.querySelectorAll("[role=gridcell]").forEach(function (item) {
       item.tabIndex = item === cell ? 0 : -1;
     });
-    cell.focus();
+    var control = savedScroll && savedScroll.control && document.getElementById(savedScroll.control);
+    (control && cell.contains(control) ? control : cell).focus({ preventScroll: !!savedScroll });
   });
 })();

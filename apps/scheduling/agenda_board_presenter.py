@@ -9,7 +9,7 @@ the clinic catalog identifiers and closed slugs ``identity.saved_views`` admits.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
@@ -52,6 +52,7 @@ LANE_KIND_LABELS: Final = {
     "equipment": gettext_noop("Equipment"),
 }
 _FILTER_KEYS: Final = ("professional", "resource", "service", "status")
+LANE_CHOICES: Final = ("people", "rooms", "all")
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +62,7 @@ class BoardCell:
     kind: str
     day: str
     slot: str
-    lane: BoardLane
+    lane: BoardLane | None
     column: str
     appointments: tuple[BoardAppointment, ...]
     free: bool
@@ -124,6 +125,19 @@ class SavedBoardView:
 def session_key(clinic_id: UUID) -> str:
     """Return the session key holding one clinic's board filters."""
     return f"{SESSION_PREFIX}{clinic_id}"
+
+
+def with_lanes(board: AgendaBoard, choice: object) -> AgendaBoard:
+    """Project only the day columns; retain all appointment and capacity facts."""
+    if board.view != "day" or choice == "all":
+        return board
+    rooms = choice == "rooms" and bool(board.resources)
+    return replace(
+        board,
+        lanes=tuple(
+            lane for lane in board.lanes if (lane.kind != "practitioner") == rooms
+        ),
+    )
 
 
 def board_url(clinic_id: UUID, view: str, day: date) -> str:
@@ -237,27 +251,32 @@ def _indexes(
 ) -> tuple[
     dict[tuple[UUID, str, str], tuple[BoardAppointment, ...]],
     dict[UUID, tuple[Occupancy, ...]],
+    dict[str, list[BoardAppointment]],
 ]:
     starting: dict[tuple[UUID, str, str], list[BoardAppointment]] = {}
+    outside: dict[str, list[BoardAppointment]] = {}
     for item in board.appointments:
         minute = minute_of(item.start_time)
         slot = minute - minute % SLOT_MINUTES
         key_slot = f"{slot // 60:02d}:{slot % 60:02d}"
-        for lane in board.lanes:
-            if item.in_lane(lane):
-                starting.setdefault((lane.lane_id, item.day, key_slot), []).append(item)
+        lanes = [lane for lane in board.lanes if item.in_lane(lane)]
+        for lane in lanes:
+            starting.setdefault((lane.lane_id, item.day, key_slot), []).append(item)
+        if board.view == "day" and not lanes:
+            outside.setdefault(key_slot, []).append(item)
     occupied: dict[UUID, list[Occupancy]] = {}
     for busy in board.occupancy:
         occupied.setdefault(busy.lane_id, []).append(busy)
     return (
         {key: tuple(value) for key, value in starting.items()},
         {key: tuple(value) for key, value in occupied.items()},
+        outside,
     )
 
 
 def grid_rows(board: AgendaBoard) -> list[GridRow]:
     """Day view: lanes as columns; week view: the subject's days as columns."""
-    starting, occupied = _indexes(board)
+    starting, occupied, outside = _indexes(board)
     rows: list[GridRow] = []
     for slot in board.slots:
         if board.view == "day":
@@ -274,6 +293,21 @@ def grid_rows(board: AgendaBoard) -> list[GridRow]:
                 )
                 for lane in board.lanes
             ]
+            if outside:
+                # A display-only column: it is never a booking or drag target.
+                items = tuple(outside.get(slot, ()))
+                cells.append(
+                    BoardCell(
+                        "booked" if items else "outside",
+                        day,
+                        slot,
+                        None,
+                        "",
+                        items,
+                        free=False,
+                        bookable=False,
+                    )
+                )
         elif board.subject is not None:
             subject = board.subject
             cells = [
@@ -460,6 +494,7 @@ def saved_views(
 __all__ = (
     "BOOKING_DURATIONS",
     "DEFAULT_DURATION",
+    "LANE_CHOICES",
     "LANE_KIND_LABELS",
     "ActionRow",
     "BoardCell",
@@ -482,4 +517,5 @@ __all__ = (
     "saved_views",
     "session_key",
     "signature",
+    "with_lanes",
 )
