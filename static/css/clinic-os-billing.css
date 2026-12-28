@@ -1,13 +1,17 @@
-/* Payments: the clinic charge ledger, one charge screen and the patient's
-   payment/receipt screen. Panels, badges, tables, fields, notices and buttons
-   come from clinic-os.css; this sheet only arranges them and adds the three
-   surfaces payments need: the money fact grid, the payment instruction block
-   and the receipt block. Every value is a token. */
+/* Payments: the clinic charge ledger, one charge screen, Finance and the
+   patient's payment/receipt screen. Panels, badges, tables, fields, notices and
+   buttons come from clinic-os.css; this sheet only arranges them and adds the
+   surfaces payments need: the amount that leads a charge, the fact list, the
+   payment instruction block and the receipt block. Every value is a token. */
 
 .billing-shell {
   width: min(var(--measure-wide), 100%);
   min-width: 0;
   margin-inline: auto;
+}
+
+.billing-shell:has(> .billing-charge) {
+  container: billing / inline-size;
 }
 
 .billing-shell--patient {
@@ -21,12 +25,13 @@
   margin-bottom: var(--space-3);
 }
 
-/* The ledger keeps the shared scroll region at phone widths. Positioning it
-   makes it the containing block of the row actions' visually hidden names,
-   which are absolutely positioned: otherwise they escape the region's
-   clipping and widen the page itself at 375px. */
-.billing-shell .table-scroll {
-  position: relative;
+.page-head-tools > .billing-back {
+  margin-bottom: 0;
+}
+
+/* A patient's name of one long word breaks; the page never scrolls sideways. */
+.billing-shell h1 {
+  overflow-wrap: anywhere;
 }
 
 /* Money reads as data: tabular numerals so columns and totals line up. */
@@ -39,6 +44,120 @@
   font-size: var(--text-lede);
   font-weight: var(--weight-heading);
   line-height: var(--leading-heading);
+}
+
+/* The amount a charge page opens on: display size from a 390px phone on, and
+   on a narrower one as large as the longest amount allows without breaking
+   inside its digits. */
+.billing-status .billing-total {
+  margin: 0;
+  font-size: clamp(var(--text-title), 9.2vw - 0.2rem, var(--text-display));
+  line-height: var(--leading-title);
+}
+
+/* ------------------------------------------------------------------ */
+/* Ledger: who, since when, in which state, how much                   */
+/* ------------------------------------------------------------------ */
+
+/* A name of one long word breaks, so that the amount keeps its column. */
+.billing-table tbody th {
+  overflow-wrap: anywhere;
+}
+
+.billing-table tbody th a {
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+}
+
+/* What can still be paid stands out; what is settled, cancelled or not yet
+   issued is lighter. The state beside it says the same in a word. */
+.billing-table
+  :is(
+    [data-state="issued"],
+    [data-state="pending"],
+    [data-state="expired"],
+    [data-state="flagged"]
+  )
+  .billing-amount {
+  font-weight: var(--weight-heading);
+}
+
+/* So does what a patient still owes in Finance. */
+.table .billing-due {
+  font-weight: var(--weight-heading);
+}
+
+/* Record numbers identify; they are not what a person reads first. */
+.table .billing-id {
+  color: var(--color-ink-soft);
+  font-weight: 400;
+}
+
+/* The limits of Finance: one line of their own at the end of the page head. */
+.page-head > .billing-limits {
+  flex-basis: 100%;
+  max-width: none;
+}
+
+.billing-shell > :is(section:not(.panel), .hint) {
+  margin-bottom: var(--density-stack);
+}
+
+.billing-shell .hint + .table-scroll {
+  margin-top: var(--density-stack);
+}
+
+.billing-shell .hint + .actions {
+  margin-top: var(--space-4);
+}
+
+/* The heading of an amount may take two lines, so that the amount fits. */
+.billing-shell thead .num {
+  white-space: normal;
+}
+
+/* "Nova cobrança" leads to the form, which takes the focus without a ring of
+   its own: the next Tab reaches the first field. */
+.billing-new {
+  scroll-margin-top: var(--space-4);
+}
+
+.billing-new:focus {
+  outline: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* Charge: the amount and what to do about it, its facts beside it     */
+/* ------------------------------------------------------------------ */
+
+.billing-charge > * {
+  min-width: 0;
+}
+
+.billing-charge > .billing-controls:not(.panel) {
+  margin-bottom: var(--space-4);
+}
+
+.billing-charge .billing-facts:last-child {
+  margin-bottom: 0;
+}
+
+/* It takes the focus when the control that had it is gone. */
+.billing-status:focus {
+  outline: none;
+}
+
+/* A clinic and a patient with the longest names leave the amount near the top. */
+@media (max-width: 47.99rem) {
+  .billing-shell:has(> .billing-charge) > .page-head {
+    margin-bottom: var(--space-1);
+    row-gap: 0;
+  }
+
+  .billing-charge > .panel:first-child {
+    padding-block-start: var(--space-2);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -66,10 +185,6 @@
 .billing-fact dd {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.billing-fact--wide {
-  grid-column: 1 / -1;
 }
 
 .billing-fact code {
@@ -112,6 +227,11 @@
   display: none;
 }
 
+.billing-status > :last-child {
+  margin-bottom: 0;
+}
+
+/* The patient's page keeps the refresh in a row of its own at the end. */
 .billing-refresh {
   margin-top: var(--space-4);
 }
@@ -150,10 +270,12 @@
   border-inline-start-color: var(--color-error);
 }
 
+/* The code stands beside its image where both have room, below it where not. */
 .billing-instructions-body {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-4);
-  align-items: start;
+  align-items: flex-start;
   margin-top: var(--space-4);
 }
 
@@ -173,12 +295,11 @@
   line-height: var(--leading-body);
 }
 
-/* The stored PNG is far wider than its slot; a definite width keeps the
-   image out of intrinsic track sizing, so the copy text keeps its column. */
+/* The stored PNG is far wider than its slot, so its width is a definite one. */
 .billing-qr {
   display: block;
-  width: 100%;
-  max-width: 15rem;
+  width: 15rem;
+  max-width: 100%;
   height: auto;
   padding: var(--space-3);
   border: var(--line-1) solid var(--color-line);
@@ -187,6 +308,7 @@
 }
 
 .billing-copy {
+  flex: 1 1 15rem;
   min-width: 0;
 }
 
@@ -247,22 +369,16 @@
 /* Receipt: the only success surface, rendered from a stored receipt   */
 /* ------------------------------------------------------------------ */
 
+/* A document under a rule, without a box or a fill, so that the amount above it
+   leads. */
 .billing-receipt {
   min-width: 0;
   margin: 0 0 var(--space-4);
-  padding: var(--space-4);
-  border: var(--line-1) solid var(--color-success);
-  border-radius: var(--radius-1);
-  background: var(--color-success-tint);
+  padding-top: var(--space-4);
+  border-top: var(--line-1) solid var(--color-line);
 }
 
-.billing-receipt h3 {
-  margin-bottom: var(--space-2);
-  color: var(--color-success);
-}
-
-/* Every receipt is a rehearsal record: the synthetic label sits beside the
-   heading and the disclosure reads in body ink, not success green. */
+/* On the patient's page the synthetic label sits beside the heading. */
 .billing-receipt-head {
   display: flex;
   flex-wrap: wrap;
@@ -317,89 +433,129 @@
   margin-bottom: var(--space-2);
 }
 
-/* Below 48rem each charge becomes one block: the patient, then the labelled
-   money facts and the full-width action, so the row's next step never sits
-   off screen on a phone. The ARIA table roles in the markup keep the table
-   semantics while the display changes. Only a region holding that reflowing
-   table gives up horizontal scrolling; every other table in the billing shell
-   keeps its scrollable, focusable region (DESIGN.md, Layout). */
-@media (max-width: 47.99rem) {
-  .billing-shell .table-scroll:has(.billing-table) {
-    overflow: visible;
-  }
-
-  .billing-table,
-  .billing-table caption,
-  .billing-table tbody,
-  .billing-table tbody tr,
-  .billing-table tbody th,
-  .billing-table tbody td {
-    display: block;
-  }
-
-  .billing-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
-  }
-
-  .billing-table tbody {
-    border-top: var(--line-2) solid var(--color-line);
-  }
-
-  .billing-table tbody tr {
-    padding: var(--space-3) var(--space-4);
-    border-bottom: var(--line-1) solid var(--color-line);
-  }
-
-  .billing-table tbody th,
-  .billing-table tbody td {
-    padding: 0;
-    border-bottom: 0;
-  }
-
-  .billing-table tbody th {
-    margin-bottom: var(--space-1);
-    /* No column to widen here: an unbreakable name wraps instead of
-       forcing the page sideways. */
-    overflow-wrap: anywhere;
-  }
-
-  .billing-table td[data-label] {
-    margin-bottom: var(--space-2);
-    color: var(--color-ink-soft);
-    font-size: var(--text-small);
-    line-height: var(--leading-small);
-  }
-
-  .billing-table td[data-label]::before {
-    content: attr(data-label) ": ";
-  }
-
-  .billing-table .billing-open .button {
-    width: 100%;
-    margin-top: var(--space-2);
-    white-space: normal;
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /* Responsive                                                          */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* Narrow tables: each record takes a few lines, and no amount is cut   */
+/* ------------------------------------------------------------------ */
+
+/* What counts is the room of the table itself: a phone, but also a wide window
+   that a person has enlarged. The markup spells out the ARIA table roles,
+   because an element that changes display can lose its own. Paper keeps the
+   tables, so that a record stays one line. */
+@media screen {
+  .table-scroll:has(> :is(.billing-table, .billing-ledger)) {
+    container: records / inline-size;
+  }
+
+  @container records (max-width: 44rem) {
+    :is(.billing-table, .billing-ledger),
+    :is(.billing-table, .billing-ledger) :is(caption, tbody) {
+      display: block;
+    }
+
+    :is(.billing-table, .billing-ledger) thead {
+      position: absolute;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    :is(.billing-table, .billing-ledger) tbody tr {
+      border-bottom: var(--line-1) solid var(--color-line);
+    }
+
+    :is(.billing-table, .billing-ledger) tbody :is(th, td):not(.table-empty) {
+      padding: 0;
+      border: 0;
+    }
+
+    /* A charge: the name and the amount, then the date and the state. A long
+       name or enlarged text gives the amount a line of its own. */
+    .billing-table tbody tr {
+      padding-block: var(--density-cell-block);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: var(--space-2);
+    }
+
+    .billing-table tbody tr::before {
+      content: "";
+      order: 2;
+      flex-basis: 100%;
+    }
+
+    .billing-table tbody th {
+      flex: 1 1 8rem;
+    }
+
+    .billing-table tbody td {
+      order: 3;
+      color: var(--color-ink-soft);
+      font-size: var(--text-meta);
+    }
+
+    .billing-table tbody .billing-amount {
+      min-width: 0;
+      margin-inline-start: auto;
+      order: 1;
+      overflow-wrap: anywhere;
+      color: var(--color-ink);
+      font-size: var(--text-body);
+      white-space: normal;
+    }
+
+    /* A finance record: its number, then a line for each fact with the label at
+       the left and the value at the right. */
+    .billing-ledger tbody tr {
+      padding-block: var(--space-2);
+      display: block;
+    }
+
+    .billing-ledger tbody th {
+      display: block;
+    }
+
+    .billing-ledger tbody td[data-label] {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: flex-end;
+      column-gap: var(--space-4);
+      overflow-wrap: anywhere;
+      text-align: end;
+    }
+
+    .billing-ledger tbody td[data-label]::before {
+      margin-inline-end: auto;
+      content: attr(data-label);
+      color: var(--color-ink-soft);
+      font-size: var(--text-small);
+    }
+  }
+}
+
+/* Beside each other where two dates fit, below each other where not. */
+.billing-side .billing-facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr));
+}
+
+.billing-side .billing-details .billing-facts {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.billing-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  column-gap: var(--space-4);
+}
+
 @media (min-width: 48rem) {
   .billing-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .billing-instructions-body {
-    grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
   }
 }
 
@@ -410,9 +566,68 @@
   }
 }
 
-@media (min-width: 80rem) {
-  .billing-facts {
+/* The facts move beside the amount where the page itself has room for both,
+   whatever the window and the zoom. The last row takes what is left of a long
+   list, so that the panels at the left stay together. */
+@container billing (min-width: 56rem) {
+  .billing-charge {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 20rem;
+    grid-template-rows: repeat(4, auto) 1fr;
+    column-gap: var(--space-5);
+    align-items: start;
+  }
+
+  .billing-charge > * {
+    grid-column: 1;
+  }
+
+  .billing-charge > .billing-side {
+    grid-column: 2;
+    grid-row: 1 / -1;
+  }
+
+}
+
+/* ------------------------------------------------------------------ */
+/* Paper: the charge as a document, without anything to press          */
+/* ------------------------------------------------------------------ */
+
+@media print {
+  .billing-shell :is(form, .button, .actions, .page-head-tools, .billing-offline),
+  .billing-controls,
+  .billing-new,
+  .billing-copy .hint,
+  .billing-details > summary,
+  .billing-shell .chip-disclosure .icon {
+    display: none;
+  }
+
+  /* One charge, one sheet: a smaller image, and the numbers beside each other. */
+  .billing-qr {
+    width: 11rem;
+  }
+
+  .billing-side .billing-details .billing-facts {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .billing-side,
+  .billing-instructions,
+  .billing-receipt,
+  .billing-shell .table tr {
+    break-inside: avoid;
+  }
+
+  .billing-shell :is(h2, caption, thead) {
+    break-after: avoid;
+  }
+
+  /* The full numbers of a closed "Detalhes" belong on the document. */
+  .billing-details::details-content {
+    display: block;
+    block-size: auto;
+    content-visibility: visible;
   }
 }
 

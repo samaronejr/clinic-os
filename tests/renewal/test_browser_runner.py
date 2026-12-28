@@ -563,6 +563,11 @@ NAVIGATION_EXEMPTIONS: dict[Path, dict[str, str]] = {
         "test_preferences_keyboard_and_reflow_hold_on_the_payment_screen": (
             "Enter on the copy button copies the code; no document"
         ),
+        "SEND_JS": (
+            "sends the charge's form inside the page while its answer is held,"
+            " aborted or a 204, so no document arrives for expect_document; both"
+            " callers block the app's worker, so there is none to settle"
+        ),
     },
     BROWSER_SUITES / "test_clinical_history.py": {
         "zoom_journey": "Enter on a <summary> toggles <details>; no document",
