@@ -113,6 +113,7 @@ function revealAboveBottomBar(target) {
   document.documentElement.authUIInstalled = true;
 
   let tabIsDown = false;
+  let pointerFocus = false;
   let reachedByTab = null;
   let revealFrame = 0;
 
@@ -120,10 +121,12 @@ function revealAboveBottomBar(target) {
   // held key and once more on release. Never for a click or a touch: a page that moves
   // under it loses it. Other keys, a screen reader's too, pass untouched.
   document.addEventListener("keydown", (event) => {
+    pointerFocus = false;
     tabIsDown =
       event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey;
   });
   document.addEventListener("focusin", (event) => {
+    if (!pointerFocus) revealBlockStart(event);
     const target = tabIsDown ? event.target : null;
     reachedByTab = target;
     cancelAnimationFrame(revealFrame);
@@ -141,13 +144,14 @@ function revealAboveBottomBar(target) {
     reachedByTab = null;
   });
   document.addEventListener("pointerdown", () => {
+    // Touch can focus on release. Keep the page still until the next key or swap.
+    pointerFocus = true;
     cancelAnimationFrame(revealFrame);
     tabIsDown = false;
     reachedByTab = null;
   });
 
   document.addEventListener("DOMContentLoaded", () => focusAuthError(document));
-  document.addEventListener("focusin", revealBlockStart);
   document.addEventListener("focusin", revealFocusInScrollRegion);
 
   document.addEventListener("htmx:beforeRequest", (event) => {
@@ -179,6 +183,7 @@ function revealAboveBottomBar(target) {
   }
 
   document.addEventListener("htmx:afterSwap", (event) => {
+    pointerFocus = false;
     const root = event.detail.target;
     focusAuthError(root instanceof Element ? root : document);
   });

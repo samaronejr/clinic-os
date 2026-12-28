@@ -302,9 +302,7 @@
 }
 
 @media screen and (max-width: 63.999rem) {
-  /* The bottom bar, with the home indicator under it. What floats stands on the
-     floor; a control that takes the focus stops 1em above the bar. It is em, as
-     WebKit takes a rem of the root for 16px at any text size. */
+  /* Focus stops 1em above the bar; WebKit treats root rem as 16px at any text size. */
   html[data-theme] {
     --shell-bar: calc(3.5rem + env(safe-area-inset-bottom, 0px));
     scroll-padding-block-end: calc(4.5em + env(safe-area-inset-bottom, 0px));
@@ -428,10 +426,14 @@
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Left rail                                                           */
-/* ------------------------------------------------------------------ */
+/* Leave room for the patient bar to lose a line when the font arrives. */
+@media (scripting: none) and (max-width: 63.999rem) and (max-height: 20rem) {
+  .has-rail .patient-banner ~ main [data-focus-error] {
+    scroll-margin-block-start: 2.5rem;
+  }
+}
 
+/* Left rail */
 @media screen and (min-width: 64rem) {
   .has-rail {
     --shell-rail: 14.5rem;
@@ -638,9 +640,7 @@
   }
 }
 
-/* ------------------------------------------------------------------ */
 /* Paper: the page alone, headed by the clinic (clinic-os-settings.css) */
-/* ------------------------------------------------------------------ */
 
 @media print {
   .has-rail,
