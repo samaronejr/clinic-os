@@ -704,8 +704,10 @@ def _grant_inbox(staff: dict[str, str], root: Path) -> None:
     assert result.stdout.strip() == f"clinic:{staff['clinic_a']}:inbox"
 
 
-def _seed_visit(staff: dict[str, str], name: str) -> str:
+def _seed_visit(staff: dict[str, str], name: str, *, after: int = 0) -> str:
     """Seed a scheduled visit for the next database minute; return its local day.
+
+    ``after`` puts it that many minutes later, so one physician can have several.
 
     The start is in the future for the real future-start trigger, and
     ``_today_scene`` keeps it hours before clinic-local midnight.
@@ -716,8 +718,9 @@ def _seed_visit(staff: dict[str, str], name: str) -> str:
             "SELECT set_config('app.current_tenant', %s, true)", [staff["organization"]]
         )
         window = conn.execute(
-            "SELECT date_trunc('minute', now()) + interval '1 minute', "
-            "date_trunc('minute', now()) + interval '16 minutes'"
+            "SELECT start_at, start_at + interval '15 minutes' FROM (SELECT "
+            "date_trunc('minute', now()) + make_interval(mins => %s) AS start_at) AS s",
+            [after + 1],
         ).fetchone()
         assert window is not None
         scope = [staff["organization"], staff["clinic_a"], staff["physician_a_id"]]

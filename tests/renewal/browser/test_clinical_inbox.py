@@ -10,40 +10,50 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 import psycopg
 import pytest
+from apps.identity.templatetags.clinic_locale import appointment_label
 from django.utils.translation import gettext as _
 from ops.testing.process_helpers import run_process
 from playwright.sync_api import expect
 
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+)
 from renewal.browser._fixture_secrets import lock_dsn, worker_dsn
 from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
     goto_settled,
 )
+from renewal.browser._page_wait import evaluate_js, wait_for_js
 from renewal.browser.a11y_support import check_page
 from renewal.browser.engines import element_box, full_page_screenshot
 from renewal.browser.results_support import place, seed_result_patient, upload
 from renewal.browser.support_managers import seed_ai_admin
+from renewal.browser.test_agenda import ROWS, _agenda_path
 from renewal.browser.test_availability import (
     _sign_in_physician,
     _sign_in_receptionist,
     availability_staff,
 )
-from renewal.browser.test_realtime import _today_scene
+from renewal.browser.test_realtime import _seed_visit, _today_scene
 from renewal.browser.test_retention import csrf
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import Browser, BrowserContext, Locator, Page
+    from playwright.sync_api import Browser, BrowserContext, Locator, Page, Route
 
 __all__ = ("availability_staff",)
 DAYS = {1280: "2039-07-12", 768: "2039-07-13", 375: "2039-07-14"}
@@ -220,7 +230,7 @@ def test_inbox_acknowledges_a_result_from_the_queue(
         high = items.filter(has_not=page.locator("input[data-worklist-select]"))
         expect(normal).to_have_count(1)
         expect(high).to_have_count(1)
-        expect(normal.locator(".badge--success")).to_have_text(_("All values normal"))
+        expect(normal.locator(".worklist-normal")).to_have_text(_("All values normal"))
         assert page.url == url
         themed(page, root, "queue", width)
         check_page(page, renewal_base_url, root, f"inbox-queue-{width}")
@@ -349,6 +359,14 @@ def test_inbox_native_without_javascript(
         upload_results(page, renewal_base_url, staff, data, "normal", "low")
         keys = source_keys(staff, data)
         goto_settled(page, url)
+        # The list narrows to results, and the filter that did it stays in sight.
+        page.locator("#inbox-kind-result").check()
+        assert post(page, url, page.locator("#inbox-apply")) == 200
+        expect(page.locator("#inbox-kind-result")).to_be_checked()
+        assert_seen(page.locator('label[data-inbox-count="result"]'))
+        expect(
+            page.locator('li[data-worklist-item]:not([data-inbox-kind="result"])')
+        ).to_have_count(0)
         low = results_of(page, keys).filter(
             has_not=page.locator("input[data-worklist-select]")
         )
@@ -357,7 +375,7 @@ def test_inbox_native_without_javascript(
         expect(page.locator("[data-inbox-outcome]")).to_be_visible()
         expect(results_of(page, keys)).to_have_count(1)
         revoke_care_team(staff, data)
-        refresh = page.locator("form[data-worklist-refresh] button")
+        refresh = page.locator('button[form="inbox-refresh"]')
         assert post(page, url, refresh) == 200
         expect(page.locator("[data-inbox-removed]")).to_have_attribute(
             "data-inbox-removed", "1"
@@ -427,19 +445,9 @@ def test_today_shows_next_patient_brief_and_inbox_counts(
 ) -> None:
     # An isolated clinic whose local day has at least 12 hours left.
     staff, root = _today_scene(availability_staff), renewal_artifact_root
-    with psycopg.connect(staff["dsn"]) as conn:
-        conn.execute(
-            "SELECT set_config('app.current_tenant',%s,true)", [staff["organization"]]
-        )
-        tomorrow = conn.execute(
-            "SELECT ((now() AT TIME ZONE timezone)::date + 1)::text "
-            "FROM clinic_app.identity_clinic WHERE id=%s",
-            [staff["clinic_a"]],
-        ).fetchone()
-    assert tomorrow is not None
     # The shared seed's own visit is tomorrow, a valid future start; today's
     # arrived visit for the same patient starts at the next database minute.
-    data = seed_result_patient(staff, str(tomorrow[0]))
+    data = seed_result_patient(staff, _tomorrow(staff))
     data["appointment"] = _arrived_today(staff, data["patient"])
     _sign_in_physician(renewal_page, renewal_base_url, staff)
     page = renewal_page
@@ -476,6 +484,930 @@ def test_today_shows_next_patient_brief_and_inbox_counts(
     expect(
         page.locator(".today-next").get_by_role("button", name=_("Continue encounter"))
     ).to_be_enabled()
+
+
+LONG_NAME = "Sintetico Maria Aparecida dos Santos Albuquerque Cavalcanti de Oliveira"
+# Where the reader is in the board, before and after somebody else changes it.
+PLACE_JS = """() => ({
+  focus: document.activeElement.id,
+  row: (document.querySelector('[data-worklist-item][aria-current]') || {}).id,
+  top: Math.round(document.activeElement.getBoundingClientRect().top),
+  filters: (document.querySelector('#inbox-filters') || {scrollLeft: 0}).scrollLeft,
+})"""
+
+
+def _keeps_place(page: Page, place: dict[str, object]) -> None:
+    """The same focus, row and scrolled filters; the line in hand has not moved."""
+    now = page.evaluate(PLACE_JS)
+    assert now == {**place, "top": pytest.approx(place["top"], abs=1)}
+
+
+def _hint(page: Page, url: str) -> None:
+    """Raise the hint a committed change raises and wait for the refresh it starts."""
+    with page.expect_response(
+        lambda response: (
+            response.url == url and response.request.headers.get("hx-request") == "true"
+        )
+    ) as refreshed:
+        page.evaluate("() => document.body.dispatchEvent(new CustomEvent('rt:inbox'))")
+    assert refreshed.value.status == 200
+
+
+def _count(page: Page, kind: str) -> int:
+    """The number a person sees in this count's own element, and in no other."""
+    (seen,) = assert_seen(
+        page.locator(
+            f'#inbox-board [data-inbox-count="{kind}"] :is(dd, .worklist-count)'
+        )
+    )
+    return int(seen)
+
+
+def _applied(page: Page, words: list[str]) -> None:
+    """In the window as the submit left it: the filters in words, the way back, focus.
+
+    Nothing scrolls first. The clear link and every chosen name are whole.
+    """
+    names = page.locator("#inbox-applied li")
+    expect(names).to_have_count(len(words))
+    assert assert_seen(names) == words
+    assert_seen(page.locator("#inbox-clear"))
+    title = page.locator("#inbox-items-title")
+    expect(title).to_be_focused()
+    assert_seen(title)
+    chosen = page.locator('input[name="kind"]:checked')
+    labels = page.locator('label:has(input[name="kind"]:checked)')
+    assert labels.count() == chosen.count()
+    # The first chosen control stands whole beside the clear link, count included.
+    if chosen.count():
+        assert_seen(labels.first)
+
+
+def _apply(page: Page, url: str) -> None:
+    """Apply the chosen filters; the submit has moved the focus for the last time."""
+    page.evaluate(
+        """() => { window.settled = new Promise((done) =>
+          document.addEventListener("htmx:afterSettle", done, {once: true})
+        ).then(() => true); }"""
+    )
+    assert post(page, url, page.locator("#inbox-apply")) == 200
+    assert evaluate_js(page, "() => window.settled")
+
+
+def _loaded(page: Page, url: str) -> None:
+    response = goto_settled(page, url)
+    assert response is not None
+    assert response.status == 200
+
+
+def test_an_arrival_reaches_today_and_the_reader_keeps_their_place(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    root = renewal_artifact_root
+    day = _seed_visit(staff, LONG_NAME)
+    for turn in range(1, 5):
+        _seed_visit(staff, f"Sintetico Hoje {turn}", after=20 * turn)
+    _sign_in_physician(renewal_page, base, staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = f"{base}/clinics/{staff['clinic_a']}/today/"
+    with (
+        context_for(browser, renewal_page, width=375) as own,
+        browser.new_context(locale="pt-BR") as desk,
+    ):
+        page, reception = own.new_page(), desk.new_page()
+        _loaded(page, url)
+        assert_work_starts(page)
+        assert_reflows(page)
+        # Then: at a desk the next patient and three visits need no scrolling.
+        page.set_viewport_size({"width": 1280, "height": 900})
+        assert_seen(page.locator(".today-next-name"))
+        rows = page.locator("li.today-appointment")
+        assert_seen(page.locator("li.today-appointment:nth-child(-n+3) h3"))
+        capture(page, root, "today-next", 1280)
+        page.set_viewport_size({"width": 375, "height": 640})
+
+        # Given: the hints are open and the third visit is selected.
+        page.locator(".worklist-shortcuts > summary").click()
+        for _turn in range(3):
+            page.keyboard.press("j")
+        expect(rows.nth(2)).to_be_focused()
+        place = page.evaluate(PLACE_JS)
+        assert page.evaluate("scrollY") > 0
+        assert place["row"] == place["focus"]
+
+        # When: reception registers the first patient on another screen.
+        _sign_in_receptionist(reception, base, staff)
+        goto_settled(reception, base + _agenda_path(staff, "day", day))
+        arriving = reception.locator(ROWS).filter(has_text=LONG_NAME)
+        click_to_navigate(arriving.locator('button[name="action"][value="arrive"]'))
+        expect(arriving).to_have_attribute("data-appointment-status", "arrived")
+        _hint(page, url)
+
+        # Then: the day shows it, and nothing moved under the reader.
+        expect(rows.first).to_have_attribute("data-today-status", "arrived")
+        expect(page.locator(".today-next button[type=submit]")).to_be_enabled()
+        expect(page.locator("[data-worklist-stale]")).to_be_hidden()
+        expect(page.locator(".worklist-shortcuts")).to_have_attribute("open", "")
+        expect(rows.nth(2)).to_be_focused()
+        _keeps_place(page, place)
+        capture(page, root, "today-arrival", 375)
+
+
+# Every control a keyboard reaches in the board, and whether it belongs to a form.
+CONTROLS_JS = """(board) => Array.from(board.querySelectorAll(
+  'a[href], button, input, select, summary, textarea, [tabindex]'
+)).filter((item) => !item.disabled && item.checkVisibility())
+  .map((item) => [item.id, Boolean(item.closest('form'))])"""
+
+
+def _tomorrow(staff: dict[str, str]) -> str:
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant',%s,true)", [staff["organization"]]
+        )
+        day = conn.execute(
+            "SELECT ((now() AT TIME ZONE timezone)::date + 1)::text "
+            "FROM clinic_app.identity_clinic WHERE id=%s",
+            [staff["clinic_a"]],
+        ).fetchone()
+    assert day is not None
+    return str(day[0])
+
+
+def test_every_control_on_today_keeps_the_focus_through_an_arrival(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    # Given: a patient who waits, a result to review and a visit still to arrive.
+    data = seed_result_patient(staff, _tomorrow(staff))
+    _arrived_today(staff, data["patient"])
+    day = _seed_visit(staff, LONG_NAME, after=20)
+    _sign_in_physician(renewal_page, base, staff)
+    upload_results(renewal_page, base, staff, data, "normal")
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = f"{base}/clinics/{staff['clinic_a']}/today/"
+    with (
+        context_for(browser, renewal_page, width=1280) as own,
+        browser.new_context(locale="pt-BR") as desk,
+    ):
+        first = own.new_page()
+        _loaded(first, url)
+        controls = first.locator("#today-board").evaluate(CONTROLS_JS)
+        ids = [control for control, _in_form in controls]
+        assert all(ids)
+        assert len(set(ids)) == len(ids)
+        assert {"today-next-start", "today-count-result", "today-inbox-open"} < set(ids)
+        # One open page for each control, each with the focus on its own.
+        pages = [(first, *controls[0])]
+        for control, in_form in controls[1:]:
+            page = own.new_page()
+            _loaded(page, url)
+            pages.append((page, control, in_form))
+        for page, control, _in_form in pages:
+            page.locator(f'[id="{control}"]').focus()
+
+        # When: reception registers the arrival on another screen.
+        reception = desk.new_page()
+        _sign_in_receptionist(reception, base, staff)
+        goto_settled(reception, base + _agenda_path(staff, "day", day))
+        arriving = reception.locator(ROWS).filter(has_text=LONG_NAME)
+        click_to_navigate(arriving.locator('button[name="action"][value="arrive"]'))
+        expect(arriving).to_have_attribute("data-appointment-status", "arrived")
+
+        for page, control, in_form in pages:
+            focused = page.locator(f'[id="{control}"]')
+            arrival = page.locator("li.today-appointment", has_text=LONG_NAME)
+            stale = page.locator("[data-worklist-stale]")
+            if in_form:
+                # A command in use is never replaced under the finger: the page
+                # says that the day changed and shows it once the focus moves on.
+                page.evaluate(
+                    "() => document.body.dispatchEvent(new CustomEvent('rt:inbox'))"
+                )
+                expect(stale).to_be_visible()
+                expect(arrival).to_have_attribute("data-today-status", "scheduled")
+                expect(focused).to_be_focused()
+                page.locator(".worklist-shortcuts > summary").focus()
+            _hint(page, url)
+            expect(arrival).to_have_attribute("data-today-status", "arrived")
+            expect(stale).to_be_hidden()
+            if not in_form:
+                expect(focused).to_be_focused()
+
+
+def test_the_first_item_leads_and_a_filter_stays_in_sight(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base = availability_staff, renewal_base_url
+    data = seed_result_patient(staff, "2039-07-20")
+    _sign_in_physician(renewal_page, base, staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = inbox_url(base, staff)
+    with context_for(browser, renewal_page, width=375) as own:
+        page = own.new_page()
+        upload_results(page, base, staff, data, "critical", "normal")
+        _loaded(page, url)
+        controls = page.locator("#inbox-board").evaluate(CONTROLS_JS)
+        assert all(control for control, in_form in controls if not in_form)
+        assert_work_starts(page)
+        assert_reflows(page)
+        # Then: each count is the number of rows a person can find for it.
+        rows = page.locator("li[data-worklist-item]")
+        late = rows.filter(has=page.get_by_text(_("Overdue"), exact=True))
+        assert _count(page, "overdue") == late.count()
+        assert (
+            _count(page, "critical")
+            == rows.and_(page.locator(".worklist-item--critical")).count()
+        )
+        critical = _count(page, "critical")
+        page.locator("#inbox-kind-result").check()
+        assert post(page, url, page.locator("#inbox-apply")) == 200
+        _applied(page, [_("Results to review")])
+        expect(
+            rows.and_(page.locator(':not([data-inbox-kind="result"])'))
+        ).to_have_count(0)
+        assert _count(page, "result") == rows.count()
+        assert _count(page, "critical") == critical
+        assert_work_starts(page)
+        capture(page, renewal_artifact_root, "inbox-filtered", 375)
+        # When: more is chosen, by keyboard, with an owner and a due date.
+        page.locator("#inbox-kind-draft").check()
+        page.locator("#inbox-kind-task").check()
+        page.locator("#inbox-owner").select_option("mine")
+        page.locator("#inbox-due").select_option("overdue")
+        page.locator("#inbox-apply").focus()
+        with page.expect_response(
+            lambda response: response.url == url and response.request.method == "POST"
+        ):
+            page.keyboard.press("Space")
+        several = [
+            _("Results to review"),
+            _("Notes to finalize"),
+            _("Tasks"),
+            _("Assigned to me"),
+            f"{_('Due')}: {_('Overdue')}",
+        ]
+        _applied(page, several)
+        expect(page.locator("#inbox-items-title")).to_have_accessible_description(
+            re.compile(re.escape(_("Notes to finalize")))
+        )
+        capture(page, renewal_artifact_root, "inbox-filtered-several", 375)
+        # At a desk every chosen control is whole as well.
+        page.set_viewport_size({"width": 1280, "height": 900})
+        chosen = page.locator('label:has(input[name="kind"]:checked)')
+        expect(chosen).to_have_count(3)
+        assert_seen(chosen)
+        expect(page.locator("#inbox-owner")).to_have_value("mine")
+        expect(page.locator("#inbox-due")).to_have_value("overdue")
+        click_to_navigate(page.locator("#inbox-clear"))
+        expect(page.locator("#inbox-clear, #inbox-applied")).to_have_count(0)
+        expect(page.locator('input[name="kind"]:checked')).to_have_count(0)
+
+
+def test_a_slow_refresh_never_undoes_a_filter(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    staff, base = availability_staff, renewal_base_url
+    data = seed_result_patient(staff, "2039-07-22")
+    _sign_in_physician(renewal_page, base, staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = inbox_url(base, staff)
+    with browser.new_context(
+        storage_state=renewal_page.context.storage_state(),
+        locale="pt-BR",
+        service_workers="block",
+    ) as own:
+        page = own.new_page()
+        upload_results(page, base, staff, data, "normal")
+        held: list[Route] = []
+
+        def hold(route: Route) -> None:
+            fields = parse_qs(route.request.post_data or "")
+            if fields.get("action") == ["refresh"] and not held:
+                held.append(route)
+                return
+            route.continue_()
+
+        page.route(url, hold)
+        with page.expect_request(
+            lambda request: (
+                request.url == url and "action=refresh" in (request.post_data or "")
+            )
+        ):
+            _loaded(page, url)
+            # Without a live stream the page asks for the first time after 30 seconds.
+            page.evaluate(
+                "() => { document.body.dispatchEvent(new CustomEvent('rt:poll')); }"
+            )
+        # Given: that refresh, asked before the filter, is still on its way.
+        page.locator("#inbox-kind-task").check()
+        assert post(page, url, page.locator("#inbox-apply")) == 200
+        _applied(page, [_("Tasks")])
+        # When: its answer arrives. Then: the page asks again, filter included.
+        with page.expect_response(
+            lambda response: (
+                response.url == url
+                and parse_qs(response.request.post_data or "").get("kind") == ["task"]
+            )
+        ):
+            held[0].continue_()
+        _applied(page, [_("Tasks")])
+
+
+# Every text the page's polite region is given, in order.
+SPOKEN_JS = """() => {
+  window.spoken = [];
+  const region = document.querySelector('[data-announcer="polite"]');
+  new MutationObserver(() => {
+    if (region.textContent) window.spoken.push(region.textContent);
+  }).observe(region, {childList: true, characterData: true, subtree: true});
+}"""
+
+
+def _hint_used(page: Page, url: str) -> None:
+    """The page has used the answer: the next refresh starts only after the last."""
+    _hint(page, url)
+    _hint(page, url)
+
+
+def test_a_critical_result_never_arrives_unnoticed(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    data = seed_result_patient(staff, _tomorrow(staff))
+    _sign_in_physician(renewal_page, base, staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = inbox_url(base, staff)
+    say = f"{_('Clinical Inbox')}: {_('Critical')}"
+    with (
+        context_for(browser, renewal_page, width=375) as own,
+        context_for(browser, renewal_page, width=1280) as second,
+    ):
+        page, other = own.new_page(), second.new_page()
+        upload_results(other, base, staff, data, "low", "high", "normal", "normal")
+        page.set_viewport_size({"width": 375, "height": 640})
+        _loaded(page, url)
+        assert _count(page, "critical") == 0
+        page.evaluate(SPOKEN_JS)
+        rows = page.locator("li[data-worklist-item]")
+        # Given: the reader stands at the last value, far below the counts.
+        last = page.locator(".worklist-values > summary").last
+        last.focus()
+        assert page.evaluate("scrollY") > 640
+        # When: a critical result arrives from another signed-in session.
+        upload_results(other, base, staff, data, "critical")
+        _hint(page, url)
+        # Then: its count is in the window, said once, and covers nothing in use.
+        expect(rows).to_have_count(5)
+        assert _count(page, "critical") == 1
+        expect(
+            page.locator(".worklist-summary [data-inbox-count=critical]")
+        ).to_have_class(re.compile("worklist-alert--critical"))
+        expect(last).to_be_focused()
+        assert_seen(last)
+        wait_for_js(page, "() => window.spoken.length === 1")
+        assert page.evaluate("window.spoken") == [f"{say} 1"]
+        capture(page, renewal_artifact_root, "inbox-critical-arrives", 375)
+        # Its link leads to the item, whole below the pinned line.
+        page.locator("#inbox-to-critical").click()
+        assert_seen(rows.first.locator("h3"))
+        expect(rows.first).to_have_class(re.compile("worklist-item--critical"))
+        assert page.url == f"{url}#inbox-list"
+
+
+def test_a_critical_result_shows_while_a_result_is_checked(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    data = seed_result_patient(staff, _tomorrow(staff))
+    _sign_in_physician(renewal_page, base, staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = inbox_url(base, staff)
+    say = f"{_('Clinical Inbox')}: {_('Critical')}"
+    with (
+        context_for(browser, renewal_page, width=375) as own,
+        context_for(browser, renewal_page, width=1280) as second,
+    ):
+        page, other = own.new_page(), second.new_page()
+        upload_results(other, base, staff, data, "low", "high", "normal", "normal")
+        page.set_viewport_size({"width": 375, "height": 640})
+        _loaded(page, url)
+        page.evaluate(SPOKEN_JS)
+        stale = page.locator("[data-worklist-stale]")
+        rows = page.locator("li[data-worklist-item]")
+        # Given: a result is checked. A refresh without news claims nothing.
+        select = page.locator("input[data-worklist-select]").last
+        select.check()
+        _hint_used(page, url)
+        expect(stale).to_be_hidden()
+        # When: a critical result arrives.
+        upload_results(other, base, staff, data, "critical")
+        _hint_used(page, url)
+        # Then: notice and count are in the window; the list and the check wait.
+        assert_seen(stale)
+        assert _count(page, "critical") == 1
+        expect(rows).to_have_count(4)
+        expect(select).to_be_checked()
+        assert_seen(select)
+        # The notice is a status of its own, so nothing is said twice.
+        assert page.evaluate("window.spoken") == []
+        capture(page, renewal_artifact_root, "inbox-critical-held", 375)
+        # A second one, with the notice already there, is said by its count.
+        upload_results(other, base, staff, data, "critical")
+        _hint_used(page, url)
+        assert _count(page, "critical") == 2
+        wait_for_js(page, "() => window.spoken.length === 1")
+        assert page.evaluate("window.spoken") == [f"{say} 2"]
+        # At 400% zoom the room is for the work: neither stays pinned.
+        page.set_viewport_size({"width": 320, "height": 225})
+        for part in (stale, page.locator(".worklist-summary")):
+            expect(part).to_have_css("position", "static")
+
+
+# Put a control's lower edge ``room`` px above whatever ends the window.
+LOWER_EDGE_JS = """(control, room) => {
+  const bar = document.querySelector('.has-rail .nav-list');
+  const floor = getComputedStyle(bar).position === 'fixed'
+    && bar.getBoundingClientRect().top > innerHeight / 2
+    ? bar.getBoundingClientRect().top : innerHeight;
+  scrollBy({top: control.getBoundingClientRect().bottom - floor + room,
+    behavior: 'instant'});
+}"""
+
+
+# Put a control's upper edge this far below the window's.
+TOP_JS = """(control, top) => scrollBy({
+  top: control.getBoundingClientRect().top - top, behavior: 'instant'})"""
+
+
+# A control is whole in the window with nothing over it. Works for a list too,
+# whose words are its options.
+WHOLE_JS = """(control) => {
+  const {left, top, right, bottom} = control.getBoundingClientRect();
+  const x = (left + right) / 2, y = (top + bottom) / 2;
+  const over = [[left + 2, y], [right - 2, y], [x, top + 2], [x, bottom - 2], [x, y]]
+    .filter(([a, b]) => !control.contains(document.elementFromPoint(a, b)));
+  return {inside: top >= 0 && bottom <= innerHeight, over, top, bottom};
+}"""
+
+
+# The page has not scrolled for three rendering updates in a row.
+SETTLED_JS = """() => new Promise((done) => {
+  let last = -1, same = 0;
+  const look = () => {
+    same = scrollY === last ? same + 1 : 0;
+    last = scrollY;
+    if (same === 3) done(true); else requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+})"""
+
+
+def _whole(control: Locator) -> None:
+    seen = control.evaluate(WHOLE_JS)
+    assert seen["inside"], seen
+    assert not seen["over"], seen
+
+
+@pytest.mark.parametrize("size", [(375, 812), (1280, 900)])
+def test_the_notice_moves_no_control_in_use(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    size: tuple[int, int],
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    data = seed_result_patient(staff, _tomorrow(staff))
+    _sign_in_physician(renewal_page, base, staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = inbox_url(base, staff)
+    with (
+        context_for(browser, renewal_page, width=size[0]) as own,
+        context_for(browser, renewal_page, width=1280) as second,
+    ):
+        other = second.new_page()
+        upload_results(other, base, staff, data, "low", "normal", "normal", "normal")
+        # Given: a field in use at the lower edge, one near the top of the page,
+        # a result just ticked and an open table of values, each on its own page.
+        cases = (
+            ("select[name=disposition]", 1, True),
+            ("select[name=disposition]", 0, False),
+            ("input[data-worklist-select]", 1, True),
+            (".worklist-values > summary", 2, True),
+        )
+        waiting = []
+        for selector, index, lower in cases:
+            page = own.new_page()
+            page.set_viewport_size({"width": size[0], "height": size[1]})
+            _loaded(page, url)
+            control = page.locator(selector).nth(index)
+            # One scroll for each control: Firefox may end an earlier one after a
+            # later one. Past the 16px that a browser itself keeps from the edge.
+            control.evaluate("(item) => item.focus({preventScroll: true})")
+            ticked = "data-worklist-select" in selector
+            if lower and not ticked:
+                control.evaluate(LOWER_EDGE_JS, 20)
+            else:
+                control.evaluate("(item) => item.scrollIntoView({block: 'nearest'})")
+            if selector != "select[name=disposition]":
+                page.keyboard.press("Space")
+            evaluate_js(page, SETTLED_JS)
+            _whole(control)
+            waiting.append((page, control, element_box(control)["y"]))
+        # When: a critical result arrives from another signed-in session.
+        upload_results(other, base, staff, data, "critical")
+        for page, control, before in waiting:
+            _hint_used(page, url)
+            # Then: notice and count are there; the control stands where it was, whole.
+            assert_seen(page.locator("[data-worklist-stale]"))
+            assert _count(page, "critical") == 1
+            expect(control).to_be_focused()
+            _whole(control)
+            assert abs(before - element_box(control)["y"]) <= 1
+
+
+def test_the_notice_on_today_never_covers_the_start_in_use(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    # Given: a patient who waits and a day longer than a phone's window.
+    data = seed_result_patient(staff, _tomorrow(staff))
+    _arrived_today(staff, data["patient"])
+    for turn in range(1, 6):
+        _seed_visit(staff, f"Sintetico Visita {turn}", after=20 * turn)
+    _sign_in_physician(renewal_page, base, staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = f"{base}/clinics/{staff['clinic_a']}/today/"
+    with context_for(browser, renewal_page, width=375) as own:
+        page = own.new_page()
+        page.set_viewport_size({"width": 375, "height": 812})
+        _loaded(page, url)
+        start = page.locator("#today-next-start")
+        # The starts in the rows lie between the inbox and the next patient.
+        page.locator("#today-inbox-open").focus()
+        for _stop in range(page.locator("li.today-appointment button").count() + 1):
+            page.keyboard.press("Shift+Tab")
+        expect(start).to_be_focused()
+        evaluate_js(page, SETTLED_JS)
+        # When: a refresh brings nothing new while the top edge cuts the button.
+        reached = element_box(start)["y"]
+        start.evaluate(TOP_JS, -20)
+        evaluate_js(page, SETTLED_JS)
+        cut = element_box(start)["y"]
+        assert cut < 0
+        _hint_used(page, url)
+        # Then: nothing covers it, so it stays where it was.
+        expect(page.locator("[data-worklist-stale]")).to_be_hidden()
+        assert abs(element_box(start)["y"] - cut) <= 1
+
+        # When: the day changes while the start button is where the keys put it.
+        start.evaluate(TOP_JS, reached)
+        evaluate_js(page, SETTLED_JS)
+        _seed_visit(staff, LONG_NAME, after=120)
+        _hint_used(page, url)
+        # Then: the page says so, and the button is whole with nothing over it.
+        assert_seen(page.locator("[data-worklist-stale]"))
+        expect(start).to_be_focused()
+        _whole(start)
+
+
+@pytest.mark.parametrize("size", [(375, 812), (1280, 900)])
+@pytest.mark.parametrize("matches", [True, False])
+def test_the_notice_on_a_short_page_keeps_the_control_in_sight(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    size: tuple[int, int],
+    *,
+    matches: bool,
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    data = seed_result_patient(staff, _tomorrow(staff))
+    _sign_in_physician(renewal_page, base, staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = inbox_url(base, staff)
+    with context_for(browser, renewal_page, width=size[0]) as own:
+        upload_results(renewal_page, base, staff, data, "normal")
+        page = own.new_page()
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        _loaded(page, url)
+        # Given: a page with one result, or a filter that nothing matches.
+        control = page.locator("select[name=disposition]")
+        if not matches:
+            control = page.locator("#inbox-kind-question")
+            control.check()
+            _apply(page, url)
+        expect(page.locator("li[data-worklist-item]")).to_have_count(int(matches))
+        control.focus()
+        before = element_box(control)["y"]
+        # When: a critical result arrives from another signed-in session.
+        upload_results(renewal_page, base, staff, data, "critical")
+        _hint_used(page, url)
+        # Then: the control in use is whole in the window with the notice above it.
+        notice = page.locator("[data-worklist-stale]")
+        assert_seen(notice)
+        expect(control).to_be_focused()
+        _whole(control)
+        # Only a page at its end lets it move, and by no more than the notice takes.
+        takes, left = notice.evaluate(
+            """(item) => {
+              const {marginTop, marginBottom} = getComputedStyle(item);
+              const root = document.documentElement;
+              return [item.offsetHeight + parseFloat(marginTop)
+                + parseFloat(marginBottom), root.scrollHeight - innerHeight - scrollY];
+            }"""
+        )
+        moved = element_box(control)["y"] - before
+        assert -1 <= moved <= (1 if left >= 1 else takes + 1), (moved, takes, left)
+
+
+@pytest.mark.parametrize("view", [(375, 812, "200%"), (1280, 900, "100%")])
+@pytest.mark.parametrize("pointer", [True, False])
+def test_a_ticked_box_stays_uncovered_where_it_was(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    view: tuple[int, int, str],
+    *,
+    pointer: bool,
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    width, height, text = view
+    data = seed_result_patient(staff, _tomorrow(staff))
+    _sign_in_physician(renewal_page, base, staff)
+    upload_results(renewal_page, base, staff, data, "low", "normal", "normal", "normal")
+    for index in range(3):
+        for room in (6, 80):
+            # A reload would bring back Firefox's ticks and scroll position.
+            page = renewal_page.context.new_page()
+            page.set_viewport_size({"width": width, "height": height})
+            _loaded(page, inbox_url(base, staff))
+            page.locator("html").evaluate(
+                "(root, size) => { root.style.fontSize = size; }", text
+            )
+            box = page.locator("input[data-worklist-select]").nth(index)
+            if not pointer:
+                # Firefox centres what takes the focus, sometimes after the next scroll.
+                box.evaluate("(item) => item.focus({preventScroll: true})")
+            box.evaluate(LOWER_EDGE_JS, room)
+            _whole(box)
+            before = element_box(box)
+            for ticked in (True, False):
+                # When: it is pressed, then pressed again on the same spot.
+                if pointer:
+                    page.mouse.click(
+                        before["x"] + before["width"] / 2,
+                        before["y"] + before["height"] / 2,
+                    )
+                else:
+                    page.keyboard.press("Space")
+                # Then: the press reached this box, which stands where it was.
+                expect(box).to_be_checked(checked=ticked)
+                # A refresh with nothing new moves it no more than the press did.
+                _hint_used(page, inbox_url(base, staff))
+                _whole(box)
+                assert abs(element_box(box)["y"] - before["y"]) <= 1
+            page.close()
+
+
+def test_every_control_in_the_inbox_keeps_the_focus_in_every_state(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    data = seed_result_patient(staff, _tomorrow(staff))
+    _sign_in_physician(renewal_page, base, staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = inbox_url(base, staff)
+    upload_results(renewal_page, base, staff, data, "normal")
+
+    def show(page: Page, kind: str) -> None:
+        _loaded(page, url)
+        if kind:
+            page.locator(f"#inbox-kind-{kind}").check()
+            _apply(page, url)
+
+    # One item, none that matches, a filtered list and the full one.
+    for kind, rows in (("", 1), ("question", 0), ("result", 3), ("", 4)):
+        with context_for(browser, renewal_page, width=1280) as own:
+            first = own.new_page()
+            show(first, kind)
+            expect(first.locator("li[data-worklist-item]")).to_have_count(rows)
+            controls = first.locator("#inbox-board").evaluate(CONTROLS_JS)
+            assert "" not in [control for control, _in_form in controls], controls
+            free = [control for control, in_form in controls if not in_form]
+            assert {"inbox-items-title", "inbox-list"} <= set(free)
+            pages = [first, *(own.new_page() for _control in free[1:])]
+            for page, control in zip(pages, free, strict=True):
+                if page is not first:
+                    show(page, kind)
+                page.locator(f'[id="{control}"]').focus()
+            before = _count(first, "result")
+            # When: a result arrives from another session, listed here or not.
+            upload_results(renewal_page, base, staff, data, "critical")
+            for page, control in zip(pages, free, strict=True):
+                _hint(page, url)
+                number = page.locator('[data-inbox-count="result"] .worklist-count')
+                expect(number).to_have_text(str(before + 1))
+                expect(page.locator(f'[id="{control}"]')).to_be_focused()
+
+
+@pytest.mark.parametrize("font", [True, False])
+def test_enlarged_text_never_widens_the_page(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+    *,
+    font: bool,
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    data = seed_result_patient(staff, _tomorrow(staff))
+    visit = _arrived_today(staff, data["patient"])
+    _sign_in_physician(renewal_page, base, staff)
+    upload_results(renewal_page, base, staff, data, "critical", "low")
+    today = f"{base}/clinics/{staff['clinic_a']}/today/"
+    # Given: the visit is under way, the state with the longest word.
+    with psycopg.connect(staff["dsn"]) as conn:
+        for name, value in (
+            ("app.current_tenant", staff["organization"]),
+            ("app.current_user_id", staff["physician_a_id"]),
+        ):
+            conn.execute("SELECT set_config(%s,%s,true)", [name, value])
+        conn.execute(
+            "UPDATE clinic_app.scheduling_appointment SET status='in_progress' "
+            "WHERE id=%s",
+            [visit],
+        )
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(
+        storage_state=renewal_page.context.storage_state(),
+        locale="pt-BR",
+        service_workers="block",
+        reduced_motion="reduce",
+    ) as own:
+        if not font:
+            own.route("**/*.woff2", lambda route: route.abort())
+        page = own.new_page()
+        for name, url in (("today", today), ("inbox", inbox_url(base, staff))):
+            for width in (320, 375):
+                page.set_viewport_size({"width": width, "height": 812})
+                _loaded(page, url)
+                page.evaluate(
+                    "() => { document.documentElement.style.fontSize = '200%' }"
+                )
+                takes, room = page.evaluate(
+                    """() => new Promise((done) => requestAnimationFrame(() =>
+                      requestAnimationFrame(() => done([
+                        document.documentElement.scrollWidth,
+                        document.documentElement.clientWidth]))))"""
+                )
+                assert takes <= room, (name, width, font)
+                if name == "today":
+                    state = page.locator(".today-next .visit-state")
+                    state.scroll_into_view_if_needed()
+                    (word,) = assert_seen(state)
+                    assert word == appointment_label("in_progress")
+                    assert_seen(state.locator("svg"))
+                capture(page, renewal_artifact_root, f"{name}-text-200-{font}", width)
+
+
+def test_each_result_shows_and_says_the_flag_of_its_source(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base, page = availability_staff, renewal_base_url, renewal_page
+    data = seed_result_patient(staff, "2039-07-21")
+    _sign_in_physician(page, base, staff)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    upload_results(page, base, staff, data, "high", "low", "critical", "normal", "")
+    keys = source_keys(staff, data)
+    _loaded(page, inbox_url(base, staff))
+    late, quiet = _("Overdue"), _("All values normal")
+    # Per result: the words of its badges and the class of the last one.
+    expected = (
+        ([late, _("High")], "badge--warning"),
+        ([late, _("Low")], "badge--warning"),
+        ([_("Critical"), late], "badge--warning"),
+        ([late, quiet], "worklist-normal"),
+        ([late], "badge--warning"),
+    )
+    for key, (words, last) in zip(keys, expected, strict=True):
+        item = results_of(page, [key])
+        badges = item.locator(".worklist-badges > .badge")
+        badges.first.scroll_into_view_if_needed()
+        # What is seen, each abnormal flag with its glyph.
+        assert assert_seen(badges) == words
+        expect(badges.last).to_have_class(re.compile(last))
+        flagged = words[-1] != quiet
+        expect(badges.last.locator("svg")).to_have_count(1 if flagged else 0)
+        # What is read out when the row takes the focus, and with its value.
+        expect(item).to_have_accessible_name(re.compile(re.escape(" ".join(words))))
+        value = item.locator(".worklist-reading")
+        expect(value).to_have_count(1 if flagged else 0)
+    # No flag is no word about being normal, and the row says that it has none.
+    unflagged = results_of(page, keys[-1:])
+    expect(unflagged.locator(".worklist-reading")).to_contain_text(_("Not provided"))
+    expect(unflagged).not_to_contain_text(quiet)
+    # The critical one leads, in the error tint; the quiet one has no fill.
+    critical = results_of(page, keys).first
+    expect(critical).to_have_attribute("data-inbox-key", keys[2])
+    expect(critical.locator(".badge").first).to_have_class("badge badge--error")
+    expect(page.locator(".worklist-normal").first).to_have_css(
+        "background-color", "rgba(0, 0, 0, 0)"
+    )
+    capture(page, renewal_artifact_root, "inbox-flags", 1280)
+
+
+def test_a_decision_elsewhere_keeps_focus_scroll_and_checked_results(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base = availability_staff, renewal_base_url
+    data = seed_result_patient(staff, "2039-07-19")
+    _sign_in_physician(renewal_page, base, staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = inbox_url(base, staff)
+    with (
+        context_for(browser, renewal_page, width=375) as own,
+        context_for(browser, renewal_page, width=1280) as second,
+    ):
+        page, other = own.new_page(), second.new_page()
+        upload_results(
+            other, base, staff, data, "critical", "high", "low", "normal", "normal"
+        )
+        keys = source_keys(staff, data)
+        critical, high, low, checked, _normal = keys
+        _loaded(page, url)
+        # Given: the reader stands on one result's values, the filters scrolled.
+        summary = page.locator(f'[id="inbox-values-{low}"]')
+        summary.focus()
+        page.locator("#inbox-filters").evaluate("(row) => row.scrollTo(120, 0)")
+        place = page.evaluate(PLACE_JS)
+        assert place["filters"] == 120
+        assert page.evaluate("scrollY") > 0
+
+        def decide(key: str) -> None:
+            _loaded(other, url)
+            item = results_of(other, [key])
+            item.locator('[name="disposition"]').select_option("follow_up")
+            done = post(other, url, item.get_by_role("button", name=_("Acknowledge")))
+            assert done == 200
+            expect(results_of(other, [key])).to_have_count(0)
+
+        # When: the critical result is decided on another screen.
+        decide(critical)
+        _hint(page, url)
+        expect(results_of(page, [critical])).to_have_count(0)
+        expect(summary).to_be_focused()
+        _keeps_place(page, place)
+
+        # Given: a normal result is checked. When: another one is decided.
+        select = page.locator(f'[id="inbox-select-{checked}"]')
+        select.check()
+        command = page.locator("#inbox-bulk > button")
+        decide(high)
+        page.evaluate("() => document.body.dispatchEvent(new CustomEvent('rt:inbox'))")
+        # Then: the list waits for the reader and says so; the check stays.
+        expect(page.locator("[data-worklist-stale]")).to_be_visible()
+        expect(select).to_be_checked()
+        expect(results_of(page, [high])).to_have_count(1)
+        # The review step names exactly the checked result.
+        assert post(page, url, command) == 200
+        expect(page.locator("[data-bulk-preview]")).to_have_attribute(
+            "data-bulk-preview", "1"
+        )
+        expect(page.locator("[data-preview-key]")).to_have_attribute(
+            "data-preview-key", checked
+        )
+        assert decisions(staff, data) == (["follow_up", "follow_up"], 0)
 
 
 def _brief_command(
