@@ -11,7 +11,7 @@ import pytest
 from playwright.sync_api import expect
 
 from renewal.browser._navigation import click_to_navigate, expect_document, goto_settled
-from renewal.browser._page_wait import evaluate_all_js, evaluate_js
+from renewal.browser._page_wait import evaluate_all_js, evaluate_js, wait_for_js
 from renewal.browser.engines import full_page_screenshot
 from renewal.browser.test_availability import _sign_in_receptionist, availability_staff
 from renewal.browser.test_patient_access import _redeem
@@ -20,7 +20,7 @@ from renewal.browser.test_self_booking import _choose_day, _seed
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import Page
+    from playwright.sync_api import Page, Route
 
 __all__ = ("availability_staff",)
 PATH = "/patient/offers/"
@@ -87,6 +87,67 @@ def _post(page: Page, body: dict[str, str]) -> int:
             body,
         )
     )
+
+
+def test_page_controls_survive_offer_replay(
+    renewal_page: Page, renewal_base_url: str
+) -> None:
+    """Replay replaces the document tree, but not the script's global scope."""
+    page = renewal_page.context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    script = '<script defer src="/static/js/auth-ui.js"></script>'
+
+    def offer(route: Route) -> None:
+        # The second copy in the reply also exercises duplicate inclusion
+        # without a document.open() between the two installations.
+        body = script
+        if route.request.method == "POST":
+            body += script
+            body += """
+                <style>
+                  html { scroll-padding-bottom: 100px; }
+                  main { height: 200vh; }
+                  form { position: absolute; top: calc(100vh - 40px); }
+                </style>
+                <main>
+                  <p tabindex="-1" data-focus-error>Offer expired</p>
+                  <form data-auth-form><button type="submit">Retry</button></form>
+                </main>"""
+        route.fulfill(content_type="text/html", body="<!doctype html>" + body)
+
+    try:
+        page.route(renewal_base_url + PATH, offer)
+        goto_settled(page, renewal_base_url + PATH)
+        assert _post(page, {}) == 200
+        wait_for_js(page, "document.readyState === 'complete'")
+        assert not errors
+        expect(page.locator("[data-focus-error]")).to_be_focused()
+        assert evaluate_js(
+            page,
+            """() => {
+              const form = document.querySelector('form');
+              const observer = new MutationObserver(() => {});
+              observer.observe(form, {attributeFilter: ['aria-busy']});
+              const request = name => {
+                form.dispatchEvent(new CustomEvent(name, {
+                  bubbles: true, detail: {elt: form}
+                }));
+                return [form.getAttribute('aria-busy'),
+                        form.querySelector('button').disabled,
+                        observer.takeRecords().length];
+              };
+              return [request('htmx:beforeRequest'), request('htmx:afterRequest')];
+            }""",
+        ) == [["true", True, 1], [None, False, 1]]
+        page.keyboard.press("Tab")
+        expect(page.get_by_role("button")).to_be_focused()
+        wait_for_js(
+            page,
+            "document.activeElement.getBoundingClientRect().bottom <= innerHeight - 84",
+        )
+    finally:
+        page.close()
 
 
 @pytest.mark.parametrize("width", [1280, 768, 375])

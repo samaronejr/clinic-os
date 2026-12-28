@@ -54,12 +54,6 @@ function revealFocusInScrollRegion(event) {
   target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-// The control that Tab has just reached in this page, while the key is down, and the
-// frame that brings it into view.
-let tabIsDown = false;
-let reachedByTab = null;
-let revealFrame = 0;
-
 function revealAboveBottomBar(target) {
   const root = getComputedStyle(document.documentElement);
   const padding = parseFloat(root.scrollPaddingBottom);
@@ -92,92 +86,103 @@ function revealAboveBottomBar(target) {
   }
 }
 
-// Only for a Tab that went down in this page and moved its focus, at every repeat of a
-// held key and once more on release. Never for a click or a touch: a page that moves
-// under it loses it. Other keys, a screen reader's too, pass untouched.
-document.addEventListener("keydown", (event) => {
-  tabIsDown =
-    event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey;
-});
-document.addEventListener("focusin", (event) => {
-  const target = tabIsDown ? event.target : null;
-  reachedByTab = target;
-  cancelAnimationFrame(revealFrame);
-  if (target) {
-    // The frame keeps its own target: a short press is over before it comes, and
-    // Firefox scrolls to the caret only after that.
-    revealFrame = requestAnimationFrame(() => revealAboveBottomBar(target));
-  }
-});
-document.addEventListener("keyup", (event) => {
-  if (event.key === "Tab") {
-    revealAboveBottomBar(reachedByTab);
-  }
-  tabIsDown = false;
-  reachedByTab = null;
-});
-document.addEventListener("pointerdown", () => {
-  cancelAnimationFrame(revealFrame);
-  tabIsDown = false;
-  reachedByTab = null;
-});
+(function () {
+  // document.open() clears listeners and replaces <html>, but keeps the global
+  // scope. Install once per tree, not once per window.
+  if (document.documentElement.authUIInstalled) return;
+  document.documentElement.authUIInstalled = true;
 
-document.addEventListener("DOMContentLoaded", () => focusAuthError(document));
-document.addEventListener("focusin", revealFocusInScrollRegion);
+  let tabIsDown = false;
+  let reachedByTab = null;
+  let revealFrame = 0;
 
-document.addEventListener("htmx:beforeRequest", (event) => {
-  const form = authFormFor(event.detail.elt);
-  if (form instanceof HTMLFormElement) {
-    hideAuthNetworkNotice(form);
-    setAuthBusy(form, true);
-  }
-});
+  // Only for a Tab that went down in this page and moved its focus, at every repeat of a
+  // held key and once more on release. Never for a click or a touch: a page that moves
+  // under it loses it. Other keys, a screen reader's too, pass untouched.
+  document.addEventListener("keydown", (event) => {
+    tabIsDown =
+      event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey;
+  });
+  document.addEventListener("focusin", (event) => {
+    const target = tabIsDown ? event.target : null;
+    reachedByTab = target;
+    cancelAnimationFrame(revealFrame);
+    if (target) {
+      // The frame keeps its own target: a short press is over before it comes, and
+      // Firefox scrolls to the caret only after that.
+      revealFrame = requestAnimationFrame(() => revealAboveBottomBar(target));
+    }
+  });
+  document.addEventListener("keyup", (event) => {
+    if (event.key === "Tab") {
+      revealAboveBottomBar(reachedByTab);
+    }
+    tabIsDown = false;
+    reachedByTab = null;
+  });
+  document.addEventListener("pointerdown", () => {
+    cancelAnimationFrame(revealFrame);
+    tabIsDown = false;
+    reachedByTab = null;
+  });
 
-document.addEventListener("htmx:afterRequest", (event) => {
-  const form = authFormFor(event.detail.elt);
-  if (form instanceof HTMLFormElement) {
-    setAuthBusy(form, false);
-  }
-});
+  document.addEventListener("DOMContentLoaded", () => focusAuthError(document));
+  document.addEventListener("focusin", revealFocusInScrollRegion);
 
-// A request that never completed — refused, timed out or unreachable —
-// leaves the form disabled and the screen unchanged: say so and re-enable
-// the submit so the receptionist can retry deliberately.
-for (const eventName of ["htmx:sendError", "htmx:responseError", "htmx:timeout"]) {
-  document.addEventListener(eventName, (event) => {
+  document.addEventListener("htmx:beforeRequest", (event) => {
+    const form = authFormFor(event.detail.elt);
+    if (form instanceof HTMLFormElement) {
+      hideAuthNetworkNotice(form);
+      setAuthBusy(form, true);
+    }
+  });
+
+  document.addEventListener("htmx:afterRequest", (event) => {
     const form = authFormFor(event.detail.elt);
     if (form instanceof HTMLFormElement) {
       setAuthBusy(form, false);
-      showAuthNetworkNotice(form);
     }
   });
-}
 
-document.addEventListener("htmx:afterSwap", (event) => {
-  const root = event.detail.target;
-  focusAuthError(root instanceof Element ? root : document);
-});
-
-document.addEventListener("htmx:afterSettle", (event) => {
-  const target = event.detail.target;
-  if (!(target instanceof Element) || target.id !== "evaluation-workspace") return;
-  const panel = document.getElementById("evaluation-workspace");
-  if (!panel) return;
-  const focus =
-    panel.querySelector("[data-focus-error]") ||
-    panel.querySelector("[data-evaluation-saved]") ||
-    panel.querySelector("[data-evaluation-focus]");
-  if (focus instanceof HTMLElement) focus.focus();
-});
-
-document.addEventListener("htmx:beforeSwap", (event) => {
-  const form = authFormFor(event.detail.requestConfig?.elt);
-  if (
-    form instanceof HTMLFormElement &&
-    form.hasAttribute("data-auth-errors") &&
-    [400, 403, 409].includes(event.detail.xhr.status)
-  ) {
-    event.detail.shouldSwap = true;
-    event.detail.isError = false;
+  // A request that never completed — refused, timed out or unreachable —
+  // leaves the form disabled and the screen unchanged: say so and re-enable
+  // the submit so the receptionist can retry deliberately.
+  for (const eventName of ["htmx:sendError", "htmx:responseError", "htmx:timeout"]) {
+    document.addEventListener(eventName, (event) => {
+      const form = authFormFor(event.detail.elt);
+      if (form instanceof HTMLFormElement) {
+        setAuthBusy(form, false);
+        showAuthNetworkNotice(form);
+      }
+    });
   }
-});
+
+  document.addEventListener("htmx:afterSwap", (event) => {
+    const root = event.detail.target;
+    focusAuthError(root instanceof Element ? root : document);
+  });
+
+  document.addEventListener("htmx:afterSettle", (event) => {
+    const target = event.detail.target;
+    if (!(target instanceof Element) || target.id !== "evaluation-workspace") return;
+    const panel = document.getElementById("evaluation-workspace");
+    if (!panel) return;
+    const focus =
+      panel.querySelector("[data-focus-error]") ||
+      panel.querySelector("[data-evaluation-saved]") ||
+      panel.querySelector("[data-evaluation-focus]");
+    if (focus instanceof HTMLElement) focus.focus();
+  });
+
+  document.addEventListener("htmx:beforeSwap", (event) => {
+    const form = authFormFor(event.detail.requestConfig?.elt);
+    if (
+      form instanceof HTMLFormElement &&
+      form.hasAttribute("data-auth-errors") &&
+      [400, 403, 409].includes(event.detail.xhr.status)
+    ) {
+      event.detail.shouldSwap = true;
+      event.detail.isError = false;
+    }
+  });
+}());
