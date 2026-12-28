@@ -14,17 +14,21 @@ the service choice in a POST body (``action=slots``), never in a URL.
 
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from html.parser import HTMLParser
 from threading import Barrier
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
 from apps.identity.models import User
+from apps.identity.templatetags.clinic_locale import visit_state
 from apps.intake.patient_access import patient_session_context
+from apps.scheduling import patient_views
 from apps.scheduling.models import (
     Appointment,
     AppointmentResource,
@@ -48,13 +52,20 @@ from apps.scheduling.resource_services import (
     generate_availability,
     retire_definition,
 )
-from apps.scheduling.services import AppointmentAccessDeniedError
+from apps.scheduling.services import (
+    AppointmentAccessDeniedError,
+    AppointmentLocalRange,
+    create_appointment,
+)
 from apps.tenancy.db import tenant_context
 from django.db import connection, connections
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from patient_service_support import runtime_role
 from renewal.test_self_booking import DAY, URL, _client, _session
 from scheduling.appointment_service_support import (
+    create_synthetic_appointment,
     seed_appointment_setup,
     seed_cross_clinic_appointment_setups,
 )
@@ -330,3 +341,244 @@ def test_booking_screen_takes_the_service_choice_in_the_post_body(
         assert list(
             AppointmentResource.objects.values_list("resource_id", flat=True)
         ) == [room.pk]
+
+
+class _Forms(HTMLParser):
+    """The fields of every form of the page, and what its buttons submit."""
+
+    def __init__(self, content: bytes) -> None:
+        super().__init__()
+        self.forms: list[dict[str, str]] = []
+        self.feed(content.decode())
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        fields = {key: value or "" for key, value in attrs}
+        if tag == "form":
+            self.forms.append({})
+        elif tag in {"input", "button", "select"} and self.forms:
+            name = fields.get("name", "")
+            shown = f"button:{fields.get('value')}" if tag == "button" else name
+            self.forms[-1][shown] = fields.get("value", "")
+        elif tag == "option" and "selected" in fields:
+            self.forms[-1]["selected"] = fields["value"]
+
+    def slots(self) -> list[dict[str, str]]:
+        return [form for form in self.forms if "slot" in form]
+
+
+def _choice(form: dict[str, str]) -> dict[str, str]:
+    return {key: form[key] for key in ("slot", "idempotency_key")}
+
+
+def _visit(status: str, start: datetime) -> Appointment:
+    return Appointment(
+        pk=uuid4(),
+        status=status,
+        start_at=start,
+        end_at=start + timedelta(minutes=30),
+    )
+
+
+@pytest.mark.parametrize("status", Appointment.Status.values)
+def test_every_visit_reads_its_own_state_and_only_a_booked_one_can_change(
+    status: str, rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _client(_session(seed_appointment_setup(rbac_graph)))
+    # 23:14 on the last day of the clinic's year; the next year in UTC.
+    start = datetime(2036, 1, 1, 2, 14, tzinfo=UTC)
+    clock = SimpleNamespace(**vars(timezone))
+    clock.now = lambda: start + timedelta(minutes=20)
+    monkeypatch.setattr(patient_views, "timezone", clock)
+    monkeypatch.setattr(
+        patient_views, "patient_appointments", lambda: (_visit(status, start),)
+    )
+    with runtime_role():
+        page = client.get(URL)
+    text = page.content.decode()
+    assert "Segunda, 31 de dezembro de 2035" in text
+    assert "23:14\N{EN DASH}23:44" in text
+    shown = re.findall(
+        r'data-visit-state="\w+">.*?</svg>\s*([^<]+)</span>', text, re.DOTALL
+    )
+    assert shown == [visit_state(status).word]
+    assert visit_state("scheduled", late=True).word not in text
+    buttons = {key for form in _Forms(page.content).forms for key in form}
+    assert ({"button:choose", "button:cancel"} <= buttons) is (status == "scheduled")
+    assert ("button:cancel" in buttons) is (status == "scheduled")
+    assert ("não pode ser desfeito" in text) is (status == "scheduled")
+
+
+def test_visits_to_come_lead_and_the_booked_one_comes_first(
+    rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _client(_session(seed_appointment_setup(rbac_graph)))
+    noon = timezone.now().replace(hour=15, minute=0, second=0, microsecond=0)
+    visits = tuple(
+        _visit(status, noon + timedelta(days=days))
+        for status, days in (
+            ("completed", -40),
+            ("scheduled", -8),
+            ("cancelled", 2),
+            ("scheduled", 7),
+        )
+    )
+    monkeypatch.setattr(patient_views, "patient_appointments", lambda: visits)
+    with runtime_role():
+        page = client.get(URL)
+    order = _parse(page.content, "data-appointment").values
+    assert order == [str(visits[index].pk) for index in (3, 2, 1, 0)]
+    assert page.content.count(b"data-work-start") == 1
+
+
+def test_a_visit_over_midnight_is_past_only_when_it_has_ended(
+    rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _client(_session(seed_appointment_setup(rbac_graph)))
+    # 00:05 in the clinic. In UTC the whole evening before is this same day.
+    midnight = datetime(2035, 6, 3, 3, tzinfo=UTC)
+    clock = SimpleNamespace(**vars(timezone))
+    clock.now = lambda: midnight + timedelta(minutes=5)
+    monkeypatch.setattr(patient_views, "timezone", clock)
+    evening, last, under_way = visits = tuple(
+        _visit("scheduled", midnight - timedelta(minutes=minutes))
+        for minutes in (120, 30, 10)
+    )
+    monkeypatch.setattr(patient_views, "patient_appointments", lambda: visits)
+    with runtime_role():
+        page = client.get(URL).content
+    coming, _, past = page.partition(b"Consultas anteriores")
+    assert _parse(coming, "data-appointment").values == [str(under_way.pk)]
+    assert _parse(past, "data-appointment").values == [str(last.pk), str(evening.pk)]
+
+
+def test_a_refused_move_stays_a_move_of_the_same_visit(rbac_graph: RbacGraph) -> None:
+    setup = seed_appointment_setup(rbac_graph)
+    other = independent_setup(setup, 1)
+    with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
+        own = create_appointment(
+            clinic_id=setup.clinic_id,
+            enrollment_id=setup.enrollment_id,
+            practitioner_id=setup.practitioner_id,
+            local_range=AppointmentLocalRange("2035-06-02T08:00", "2035-06-02T08:30"),
+            idempotency_key=uuid4(),
+        )
+    client = _client(_session(setup))
+    body = {"day": DAY.isoformat(), "appointment_id": str(own.pk)}
+    with runtime_role():
+        chosen = _Forms(client.post(URL, {**body, "action": "choose"}).content)
+    form = chosen.slots()[4]
+    # A day without times still says which visit moves, and that it stands.
+    with runtime_role():
+        none = client.post(URL, {**body, "action": "choose", "day": "2035-06-03"})
+    assert not _Forms(none.content).slots()
+    text = none.content.decode()
+    assert "sábado, 2 de junho de 2035, 08:00</strong>, continua marcada" in text
+    assert "Escolha outra data ou fale com a clínica." in text
+    with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
+        create_appointment(
+            clinic_id=setup.clinic_id,
+            enrollment_id=other.enrollment_id,
+            practitioner_id=setup.practitioner_id,
+            local_range=AppointmentLocalRange("2035-06-02T10:00", "2035-06-02T10:30"),
+            idempotency_key=uuid4(),
+        )
+    taken = {**body, "action": "reschedule", "slot": form["slot"]}
+    for _attempt in range(2):
+        with runtime_role():
+            refused = client.post(URL, taken)
+        assert refused.status_code == 409
+        text = refused.content.decode()
+        assert (
+            "Você tinha escolhido sábado, 2 de junho de 2035, 10:00\N{EN DASH}10:30."
+        ) in text
+        # The visit on the move can have another length than the open times.
+        assert "30 minutos" not in text
+        fresh = _Forms(refused.content).slots()
+        assert len(fresh) == len(chosen.slots()) - 1
+        assert all("button:reschedule" in slot for slot in fresh)
+        assert {slot["appointment_id"] for slot in fresh} == {str(own.pk)}
+        assert not any("button:book" in slot for slot in fresh)
+    with runtime_role():
+        moved = client.post(URL, {**taken, "slot": fresh[1]["slot"]})
+    assert moved.status_code == 303
+    with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
+        assert Appointment.objects.filter(patient_id=own.patient_id).count() == 1
+
+
+@pytest.mark.parametrize("withdrawn", [False, True])
+def test_a_refused_service_time_keeps_the_type_of_visit(
+    rbac_graph: RbacGraph, *, withdrawn: bool
+) -> None:
+    setup = seed_appointment_setup(rbac_graph)
+    with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
+        room, service = _catalog(setup)
+    client = _client(_session(setup))
+    ask = {
+        "action": "slots",
+        "day": DAY.isoformat(),
+        "service_type_id": str(service.pk),
+    }
+    with runtime_role():
+        offered = _Forms(client.post(URL, ask).content).slots()
+    assert offered
+    with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
+        retire_definition(
+            clinic_id=setup.clinic_id,
+            kind="service" if withdrawn else "resource",
+            record_id=service.pk if withdrawn else room.pk,
+        )
+    with runtime_role():
+        refused = client.post(URL, {**ask, "action": "book", **_choice(offered[0])})
+    assert refused.status_code == 409
+    page = _Forms(refused.content)
+    assert "Você tinha escolhido sábado" in refused.content.decode()
+    choices = [form["selected"] for form in page.forms if "selected" in form]
+    assert choices == ([] if withdrawn else [str(service.pk)])
+    # Only the general times are left where the service itself is gone.
+    assert bool(page.slots()) is withdrawn
+
+
+def test_the_type_and_the_day_are_one_form_that_names_a_wrong_day(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = seed_appointment_setup(rbac_graph)
+    with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
+        _catalog(setup)
+    client = _client(_session(setup))
+    with runtime_role():
+        # The general visit is still there, and its choice needs no service.
+        general = client.post(
+            URL, {"action": "slots", "day": DAY.isoformat(), "service_type_id": ""}
+        )
+        wrong = client.post(
+            URL, {"action": "slots", "day": "2035-02-30", "service_type_id": ""}
+        )
+    days = [
+        form
+        for form in _Forms(general.content).forms
+        if "day" in form and not {"slot", "appointment_id"} & form.keys()
+    ]
+    assert len(days) == 1
+    assert "service_type_id" in days[0]
+    assert len(_Forms(general.content).slots()) == 8
+    assert wrong.status_code == 409
+    assert "Confira a data e tente novamente." in wrong.content.decode()
+
+
+def test_the_page_costs_the_reads_it_had(rbac_graph: RbacGraph) -> None:
+    setup = seed_appointment_setup(rbac_graph)
+    with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
+        _, service = _catalog(setup)
+        visit = create_synthetic_appointment(setup)
+    client = _client(_session(setup))
+    day = {"day": DAY.isoformat()}
+    # Whole requests, session and tenant included, as before the page was rebuilt.
+    for expected, choice in (
+        (26, {}),
+        (29, {"action": "choose", "appointment_id": str(visit.pk)}),
+        (34, {"action": "slots", "service_type_id": str(service.pk)}),
+    ):
+        ask = client.post if choice else client.get
+        with runtime_role(), CaptureQueriesContext(connection) as queries:
+            assert ask(URL, {**day, **choice}).status_code == 200
+        assert len(queries) == expected

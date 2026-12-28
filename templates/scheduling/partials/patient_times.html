@@ -1,0 +1,56 @@
+{% load i18n patient_portal workspace clinic_locale %}{% comment %}
+Choose a day, then a time: one form for the day, then one form for each time,
+grouped by professional. Context: day, slots, services, service, moving,
+appointment_id, idempotency_key; first when it opens the page.
+{% endcomment %}{% patient_portal_v2 as portal_v2 %}<section class="panel" aria-labelledby="slots-title"{% if first %} data-work-start{% endif %}>
+  <h2 id="slots-title">{% if appointment_id %}Reagendar consulta{% else %}Agendar consulta{% endif %}</h2>
+  {% if portal_v2 and services and not appointment_id %}
+  <form class="portal-day" method="post" action="{{ request.get_full_path }}" data-service-form>
+    {% csrf_token %}
+    <input type="hidden" name="action" value="slots">
+    <div class="field">
+      <label for="booking-service">{% translate "Type of visit" %}</label>
+      <select id="booking-service" name="service_type_id" aria-describedby="booking-service-hint">
+        {% translate "General appointment" as general %}<option value="">{% blocktranslate with name=general minutes=30 %}{{ name }} · {{ minutes }} minutes{% endblocktranslate %}</option>
+        {% for item in services %}<option value="{{ item.service_type_id }}" data-service-option="{{ item.service_type_id }}"{% if service and item.service_type_id == service.service_type_id %} selected{% endif %}>{% blocktranslate with name=item.name minutes=item.duration_min %}{{ name }} · {{ minutes }} minutes{% endblocktranslate %}</option>{% endfor %}
+      </select>
+      <p class="hint" id="booking-service-hint">{% translate "Some visits need a room or equipment; the times shown already reserve them." %}</p>
+    </div>
+  {% elif appointment_id %}
+  <form class="portal-day" method="post" action="{{ request.get_full_path }}">
+    {% csrf_token %}
+    <input type="hidden" name="appointment_id" value="{{ appointment_id }}">
+    <input type="hidden" name="action" value="choose">
+  {% else %}
+  <form class="portal-day" method="get" action="{% url 'scheduling:patient-booking' %}">
+  {% endif %}
+    <div class="field">
+      <label for="booking-day">Data da consulta</label>
+      <input id="booking-day" type="date" name="day" value="{{ day }}" required>
+    </div>
+    <button class="button" type="submit">Ver horários</button>
+  </form>
+  <h3>Horários de {{ day|day_words }}</h3>
+  {% if moving %}<p>Sua consulta de <strong>{{ moving.start_at|day_words }}, {{ moving.start_at|date:"H:i" }}</strong>, continua marcada até você tocar em um novo horário.</p>{% elif slots %}<p>{% if service %}<span data-selected-service>{{ service.name }}: atendimentos de {{ service.duration_min }} minutos.</span>{% else %}Consultas de 30 minutos.{% endif %} Basta um toque no horário para agendar.</p>{% endif %}
+  {% if slots %}
+  {% regroup slots|dictsort:"practitioner" by practitioner as groups %}
+  {% for group in groups %}
+  <div role="group" aria-labelledby="times-{{ forloop.counter }}">
+    <h4 class="panel-title" id="times-{{ forloop.counter }}">{{ group.grouper|person_label }}</h4>
+    <div class="portal-times">
+      {% for slot in group.list %}
+      <form method="post" action="{{ request.get_full_path }}" data-slot{% if slot.service_type_id %} data-slot-service="{{ slot.service_type_id }}"{% endif %}>
+        {% csrf_token %}
+        <input type="hidden" name="day" value="{{ day }}">
+        <input type="hidden" name="slot" value="{{ slot.token }}">
+        <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+        {% if appointment_id %}<input type="hidden" name="appointment_id" value="{{ appointment_id }}">{% endif %}
+        <button class="button button--secondary" type="submit" name="action" value="{% if appointment_id %}reschedule{% else %}book{% endif %}"><span aria-hidden="true">{{ slot.start_at|date:"H:i" }}</span><span class="visually-hidden"><span>{{ slot.start_at|date:"H:i" }}–{{ slot.end_at|date:"H:i" }}</span> {{ slot.practitioner|person_label }}</span></button>
+      </form>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+  {% else %}<p role="status">Não há horários disponíveis nesta data. Escolha outra data ou fale com a clínica.</p>{% endif %}
+  {% if moving %}<a class="button button--secondary" href="{% url 'scheduling:patient-booking' %}">Manter o horário atual</a>{% endif %}
+</section>

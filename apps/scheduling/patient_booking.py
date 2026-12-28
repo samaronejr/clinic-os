@@ -53,6 +53,15 @@ class PatientSlot:
 
 
 @dataclass(frozen=True, slots=True)
+class PatientSlotChoice:
+    """What a slot token says was chosen, in the clinic's civil minutes."""
+
+    start_local: str
+    end_local: str
+    service_type_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
 class PatientService:
     """One active service type of the session clinic a patient may book."""
 
@@ -142,6 +151,18 @@ def patient_slots(
             )
         )
     return tuple(slots)
+
+
+def patient_slot_choice(token: str) -> PatientSlotChoice | None:
+    """Read back a choice for display after a refusal; it authorizes nothing."""
+    try:
+        value = signing.loads(token, salt=SLOT_SALT, max_age=8 * 60 * 60)
+    except signing.BadSignature:
+        return None
+    service = value.get("service")
+    return PatientSlotChoice(
+        value["start"], value["end"], UUID(service) if service else None
+    )
 
 
 def _slot(

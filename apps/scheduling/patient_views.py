@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
-from typing import TYPE_CHECKING
+from datetime import date, datetime, time
+from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -11,12 +11,14 @@ from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
+from apps.scheduling.models import Appointment
 from apps.scheduling.patient_authority import require_patient_booking_scope
 from apps.scheduling.patient_booking import (
     book_patient_slot,
     cancel_patient_appointment,
     patient_appointments,
     patient_services,
+    patient_slot_choice,
     patient_slots,
     reschedule_patient_appointment,
 )
@@ -35,6 +37,15 @@ from apps.scheduling.services import (
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
+
+CLOSED: Final = frozenset(
+    {
+        Appointment.Status.CANCELLED,
+        Appointment.Status.COMPLETED,
+        Appointment.Status.EXPIRED,
+        Appointment.Status.NO_SHOW,
+    }
+)
 
 
 @require_http_methods(["GET", "POST"])
@@ -86,17 +97,40 @@ def _submit(request: HttpRequest, key: str) -> tuple[str, UUID | None] | None:
     return None
 
 
+def _refused_choice(request: HttpRequest) -> tuple[str, UUID | None] | None:
+    """Keep the visit being moved, or the service, when a time is refused.
+
+    A refused move that came back as a plain booking would book a second visit.
+    """
+    action = request.POST.get("action")
+    if action == "reschedule":
+        try:
+            return "choose", UUID(request.POST.get("appointment_id", ""))
+        except ValueError:
+            return None
+    if action == "book":
+        choice = patient_slot_choice(request.POST.get("slot", ""))
+        return "slots", choice.service_type_id if choice else None
+    return None
+
+
 def _submission_result(
     request: HttpRequest, key: str
 ) -> tuple[tuple[str, UUID | None] | None, str]:
     try:
         return _submit(request, key), ""
     except (ValueError, AppointmentCreateInputError, AppointmentRescheduleInputError):
-        return None, "Confira o horário selecionado e tente novamente."
+        return (
+            _refused_choice(request),
+            "Confira o horário selecionado e tente novamente.",
+        )
     except SchedulingRuleError as error:
-        return None, str(error.message)
+        return _refused_choice(request), str(error.message)
     except (AppointmentAvailabilityError, AppointmentPractitionerError, SlotConflict):
-        return None, "Este horário não está mais disponível. Escolha outro horário."
+        return (
+            _refused_choice(request),
+            "Este horário não está mais disponível. Escolha outro horário.",
+        )
     except (
         AppointmentIdempotencyConflictError,
         AppointmentCancellationConflictError,
@@ -111,45 +145,63 @@ def _submission_result(
 def _screen(request: HttpRequest) -> HttpResponse:
     scope = require_patient_booking_scope()
     zone = ZoneInfo(scope.timezone)
-    error = ""
+    today = timezone.now().astimezone(zone).date()
+    error = refusal = ""
     outcome: tuple[str, UUID | None] | None = None
     key = request.POST.get("idempotency_key", str(uuid4()))
     raw_day = (
         request.POST.get("day") if request.method == "POST" else request.GET.get("day")
     )
     try:
-        day = (
-            date.fromisoformat(raw_day)
-            if raw_day
-            else timezone.now().astimezone(zone).date()
-        )
+        day = date.fromisoformat(raw_day) if raw_day else today
     except ValueError:
-        day = timezone.now().astimezone(zone).date()
+        day = today
         error = "Confira a data e tente novamente."
     if request.method == "POST":
-        outcome, error = _submission_result(request, key)
-        if not error and outcome is None:
+        outcome, refusal = _submission_result(request, key)
+        if not refusal and outcome is None:
             response = redirect("scheduling:patient-booking")
             response.status_code = 303
             return response
     appointment_id = outcome[1] if outcome and outcome[0] == "choose" else None
     service_id = outcome[1] if outcome and outcome[0] == "slots" else None
     services = patient_services()
+    service = next((row for row in services if row.service_type_id == service_id), None)
+    if refusal and service is None:
+        # The service itself may be what was withdrawn since it was offered.
+        service_id = None
+    appointments = patient_appointments()
+    # By its end: a visit that runs over midnight is still to come or under way.
+    midnight = datetime.combine(today, time.min, zone)
+    current = [row for row in appointments if row.end_at > midnight]
     return render(
         request,
         "scheduling/patient_booking.html",
         {
             "scope": scope,
             "day": day.isoformat(),
-            "error": error,
+            "error": refusal or error,
+            "refused": patient_slot_choice(request.POST.get("slot", ""))
+            if refusal and outcome
+            else None,
             "services": services,
-            "service": next(
-                (row for row in services if row.service_type_id == service_id), None
-            ),
+            "service": service,
             "slots": patient_slots(day, appointment_id, service_type_id=service_id),
-            "appointments": patient_appointments(),
+            "current": sorted(current, key=lambda row: row.status in CLOSED),
+            "past": [row for row in reversed(appointments) if row not in current],
+            "moving": next(
+                (
+                    row
+                    for row in appointments
+                    if row.pk == appointment_id
+                    and row.status == Appointment.Status.SCHEDULED
+                ),
+                None,
+            ),
+            "choosing": outcome is not None
+            or (request.method == "GET" and bool(raw_day)),
             "appointment_id": appointment_id,
             "idempotency_key": key,
         },
-        status=409 if error else 200,
+        status=409 if refusal or error else 200,
     )
