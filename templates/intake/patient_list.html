@@ -3,9 +3,15 @@
 {% block title %}{% trans "Patient search · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Search the clinic patient registry without exposing patient data in the address bar." %}{% endblock %}
 {% block content %}
-<section class="intake-shell" aria-labelledby="intake-title">
-  <h1 id="intake-title">{% trans "Patient search" %}</h1>
-  <p class="lede" id="intake-lede">{% trans "Search this clinic by name, with an optional birth date, or by an exact document number." %}</p>
+{# The search and the page links share one scope: a new request cancels the one before. #}
+<section class="intake-shell" aria-labelledby="intake-title" hx-sync="this:replace">
+  <header class="page-head">
+    <h1 id="intake-title">{% trans "Patient search" %}</h1>
+    <div class="page-head-tools">
+      <a class="button button--secondary" href="{{ create_url }}">{% trans "Register a patient" %}</a>
+      {% if can_review_duplicates %}<a class="button button--quiet" href="{% url 'intake:patient-duplicates' clinic_id=clinic_id %}">{% trans "Review possible duplicates" %}</a>{% endif %}
+    </div>
+  </header>
   {% for message in messages %}
     {% if "intake.patient.registered" in message.tags %}
       <div class="feedback feedback--success" id="intake-registered" role="status">
@@ -23,42 +29,27 @@
         hx-swap="outerHTML" hx-indicator="#intake-progress" data-auth-form>
     {% csrf_token %}
     <div class="intake-search-fields">
-      <div class="field intake-search-name{% if form.q.errors %} field--error{% endif %}">
+      <div class="field{% if form.q.errors %} field--error{% endif %}" data-work-start>
         <label for="{{ form.q.id_for_label }}">{{ form.q.label }}</label>
         {{ form.q }}
         <p class="hint" id="patient-search-help">{% trans "Enter at least two characters of the patient's name." %}</p>
         {% include "includes/field_errors.html" with field=form.q only %}
       </div>
-      <div class="field intake-search-date{% if form.birth_date.errors %} field--error{% endif %}">
+      <div class="field{% if form.birth_date.errors %} field--error{% endif %}">
         <label for="{{ form.birth_date.id_for_label }}">{{ form.birth_date.label }}</label>
         {{ form.birth_date }}
         <p class="hint" id="patient-search-birth-date-help">{% trans "Narrow same-name results using the recorded birth date." %}</p>
         {% include "includes/field_errors.html" with field=form.birth_date only %}
       </div>
-    </div>
-    <p class="hint">{% trans "Or search by exact document number." %}</p>
-    <div class="intake-search-fields">
-      <div class="field{% if form.identifier_kind.errors %} field--error{% endif %}">
-        <label for="{{ form.identifier_kind.id_for_label }}">{{ form.identifier_kind.label }}</label>
-        {{ form.identifier_kind }}
-        <p class="hint" id="patient-search-identifier-kind-help">{% trans "Choose the document type." %}</p>
-        {% include "includes/field_errors.html" with field=form.identifier_kind only %}
-      </div>
-      <div class="field{% if form.identifier_value.errors %} field--error{% endif %}">
-        <label for="{{ form.identifier_value.id_for_label }}">{{ form.identifier_value.label }}</label>
-        {{ form.identifier_value }}
-        <p class="hint" id="patient-search-identifier-value-help">{% trans "Enter the complete document number. This search uses an exact match." %}</p>
-        {% include "includes/field_errors.html" with field=form.identifier_value only %}
+      <div class="actions">
+        <button type="submit">{% trans "Search registry" %}</button>
+        <span class="htmx-indicator" id="intake-progress" role="status">{% trans "Searching…" %}</span>
       </div>
     </div>
+    {% include "intake/partials/patient_search_document.html" %}
     <input type="hidden" name="page" value="1">
-    <div class="actions">
-      <button type="submit">{% trans "Search registry" %}</button>
-      <span class="htmx-indicator" id="intake-progress" role="status">{% trans "Searching…" %}</span>
-      <a class="button button--secondary" href="{{ create_url }}">{% trans "Register a new patient" %}</a>
-      {% if can_review_duplicates %}<a class="button button--quiet" href="{% url 'intake:patient-duplicates' clinic_id=clinic_id %}">{% trans "Review possible duplicates" %}</a>{% endif %}
-    </div>
+    <p class="feedback feedback--error" data-network-error hidden role="alert" tabindex="-1">{% trans "Connection unavailable. The displayed data may be stale; reconnect and refresh deliberately." %}</p>
   </form>
-  {% include "intake/partials/patient_results.html" %}
+  {% include "intake/partials/patient_results.html" with in_page=True %}
 </section>
 {% endblock %}

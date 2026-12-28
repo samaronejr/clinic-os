@@ -322,6 +322,7 @@ def _open_access(
         assert received.value.status == OK
         wait_for_js(page, SETTLED_JS)
     row = page.locator(".intake-table tbody tr", has_text=name)
+    row.locator("summary", has_text=gettext("More actions")).click()
     click_to_navigate(row.locator("button", has_text=gettext("Access")))
     expect(page.locator("h1")).to_have_text(gettext("Patient access"))
 

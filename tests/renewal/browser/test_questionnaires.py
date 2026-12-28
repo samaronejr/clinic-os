@@ -606,6 +606,7 @@ def _staff_journey(
     row = page.locator("tr").filter(
         has=page.locator(f'input[value="{data["enrollment"]}"]')
     )
+    row.locator("summary", has_text="Mais ações").click()
     expect(row.get_by_role("button", name="Questionários")).to_be_visible()
     _capture(page, root, "reception-patient-search", width)
     click_to_navigate(row.get_by_role("button", name="Questionários"))
