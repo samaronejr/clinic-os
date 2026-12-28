@@ -989,7 +989,7 @@ def test_a_change_on_one_screen_reaches_the_other(
             # By keyboard, because a click does not focus a button in WebKit.
             desk.bring_to_front()
             desk.locator("[data-copy]").focus()
-            desk.keyboard.press("Enter")
+            desk.keyboard.press("Space")
             expect(desk.locator("[data-copy-status]")).to_have_text("Código copiado.")
             assert await_refresh(desk) == OK
             expect(desk.locator("[data-poll]")).to_have_attribute("data-poll", "2")
