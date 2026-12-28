@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 from django.urls import reverse
 from django.utils.translation import gettext, gettext_noop
 
+from apps.core.person_labels import person_label
 from apps.identity.templatetags.clinic_locale import appointment_label
 from apps.scheduling.agenda_board import (
     BOARD_VIEWS,
@@ -443,11 +444,11 @@ def saved_views(
             continue
         view, filters = spec
         parts = [gettext(VIEW_LABELS[view])]
-        parts.extend(
-            labels.get(value, gettext("Unavailable"))
-            for value in (filters.professional_id, filters.resource_id)
-            if value is not None
-        )
+        if filters.professional_id is not None:
+            login = labels.get(filters.professional_id, gettext("Unavailable"))
+            parts.append(person_label(login))
+        if filters.resource_id is not None:
+            parts.append(labels.get(filters.resource_id, gettext("Unavailable")))
         if filters.service_type_id is not None:
             parts.append(services.get(filters.service_type_id, gettext("Unavailable")))
         if filters.status is not None:

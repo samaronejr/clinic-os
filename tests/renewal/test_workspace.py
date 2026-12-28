@@ -165,7 +165,12 @@ def test_the_rail_holds_only_the_navigation_and_the_page_sits_beside_it(
         '<main id="main-content"',
         '<footer class="site-footer">',
     )
-    assert [html.count(mark) for mark in marks] == [1] * len(marks)
+    # The page has a head of its own; around it the shell closes exactly one.
+    shell, page = html.split('<main id="main-content"', 1)
+    assert shell.count("</header>") == 1
+    assert "</header>" not in page.split("</main>", 1)[1]
+    counts = {mark: html.count(mark) for mark in marks if mark != "</header>"}
+    assert set(counts.values()) == {1}, counts
     assert sorted(marks, key=html.index) == list(marks)
     footer = html.split('<footer class="site-footer">', 1)[1]
     assert "Clinic Ops" in footer

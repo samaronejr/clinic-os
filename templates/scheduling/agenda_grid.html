@@ -17,27 +17,32 @@ only in POST bodies.
 {% endcomment %}
 <section class="agenda-shell" id="agenda-shell" aria-labelledby="agenda-title" data-realtime-topic="clinic:{{ clinic_id }}:agenda" data-realtime-enabled="{{ realtime_enabled|yesno:'true,false' }}" data-realtime-polling="{{ realtime_polling|yesno:'true,false' }}">
   {% csrf_token %}
-  <h1 id="agenda-title">{% trans "Clinic agenda" %}</h1>
-  <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
+  <header class="page-head agenda-head">
+    <h1 id="agenda-title">{% trans "Clinic agenda" %}</h1>
+    <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
+    <nav class="agenda-nav" aria-label="{% trans "Agenda navigation" %}">
+      <ul class="agenda-steps">
+        <li><a class="button button--quiet agenda-step" href="{{ previous_url }}">{% include "includes/components/icon.html" with name="chevron-left" only %}<span class="visually-hidden">{% if board.view == "day" %}{% trans "Previous day" %}{% elif board.view == "month" %}{% trans "Previous month" %}{% else %}{% trans "Previous week" %}{% endif %}</span></a></li>
+        <li><a class="button button--quiet agenda-step" href="{{ next_url }}">{% include "includes/components/icon.html" with name="chevron-right" only %}<span class="visually-hidden">{% if board.view == "day" %}{% trans "Next day" %}{% elif board.view == "month" %}{% trans "Next month" %}{% else %}{% trans "Next week" %}{% endif %}</span></a></li>
+        <li><a class="button button--quiet" href="{{ today_url }}">{% trans "Today" %}</a></li>
+      </ul>
+    </nav>
+    <h2 class="page-head-context agenda-period" id="agenda-range-title">
+      <span class="agenda-period-text">{% if board.view == "day" %}<time datetime="{{ board.anchor|date:'Y-m-d' }}">{{ board.anchor|day_words }}</time>{% elif board.view == "month" %}<time datetime="{{ board.anchor|date:'Y-m' }}">{{ board.anchor|date:"F Y"|capfirst }}</time>{% else %}{% blocktrans with start=board.first_day|date:"SHORT_DATE_FORMAT" end=board.last_day|date:"SHORT_DATE_FORMAT" start_iso=board.first_day|date:"Y-m-d" end_iso=board.last_day|date:"Y-m-d" %}Week of <time datetime="{{ start_iso }}">{{ start }}</time> to <time datetime="{{ end_iso }}">{{ end }}</time>{% endblocktrans %}{% endif %}</span>
+      {% if is_today %}<span class="badge badge--success">{% trans "today" %}</span>{% endif %}
+    </h2>
+    <div class="page-head-tools">
+      {% if board.can_book %}<a class="button" href="{{ registry_url }}">{% trans "Book appointment" %}</a>{% endif %}
+      <nav aria-label="{% trans "Agenda view" %}">
+        <ul class="agenda-views segmented-options">
+          {% for link in view_links %}<li><a class="segmented-option" href="{{ link.href }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}</a></li>{% endfor %}
+        </ul>
+      </nav>
+    </div>
+  </header>
   {% for message in messages %}{% if "scheduling.appointment.moved" in message.tags %}{% include "includes/components/state.html" with state="success" message=message id="agenda-grid-moved" only %}{% elif "scheduling.board.outcome" in message.tags %}{% if message.level_tag == "warning" %}{% include "includes/components/state.html" with state="conflict" message=message only %}{% else %}{% include "includes/components/state.html" with state="success" message=message only %}{% endif %}{% endif %}{% endfor %}
   <div class="agenda-remote-change" id="agenda-remote-change" aria-live="polite" data-remote-change></div>
   <template id="agenda-remote-change-note">{% trans "Agenda updated" as remote_title %}{% trans "Someone else changed this agenda. It now shows their change." as remote_message %}{% trans "Dismiss" as remote_action %}{% include "includes/components/state.html" with state="stale" title=remote_title message=remote_message action_label=remote_action only %}</template>
-  <div class="agenda-bar">
-    <h2 class="agenda-period" id="agenda-range-title">
-      <span class="agenda-period-text">{% if board.view == "day" %}<time datetime="{{ board.anchor|date:'Y-m-d' }}">{{ board.anchor|date:"l"|capfirst }}, {{ board.anchor|date:"SHORT_DATE_FORMAT" }}</time>{% elif board.view == "month" %}<time datetime="{{ board.anchor|date:'Y-m' }}">{{ board.anchor|date:"F Y"|capfirst }}</time>{% else %}{% blocktrans with start=board.first_day|date:"SHORT_DATE_FORMAT" end=board.last_day|date:"SHORT_DATE_FORMAT" start_iso=board.first_day|date:"Y-m-d" end_iso=board.last_day|date:"Y-m-d" %}Week of <time datetime="{{ start_iso }}">{{ start }}</time> to <time datetime="{{ end_iso }}">{{ end }}</time>{% endblocktrans %}{% endif %}</span>
-      {% if is_today %}<span class="badge badge--success">{% trans "today" %}</span>{% endif %}
-    </h2>
-    <nav class="agenda-nav" aria-label="{% trans "Agenda navigation" %}">
-      <ul class="agenda-steps">
-        <li><a class="button button--secondary" href="{{ previous_url }}">{% if board.view == "day" %}{% trans "Previous day" %}{% elif board.view == "month" %}{% trans "Previous month" %}{% else %}{% trans "Previous week" %}{% endif %}</a></li>
-        <li><a class="button button--quiet" href="{{ today_url }}">{% trans "Today" %}</a></li>
-        <li><a class="button button--secondary" href="{{ next_url }}">{% if board.view == "day" %}{% trans "Next day" %}{% elif board.view == "month" %}{% trans "Next month" %}{% else %}{% trans "Next week" %}{% endif %}</a></li>
-      </ul>
-      <ul class="agenda-views" aria-label="{% trans "Agenda view" %}">
-        {% for link in view_links %}<li><a class="button button--quiet" href="{{ link.href }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}</a></li>{% endfor %}
-      </ul>
-    </nav>
-  </div>
   <div class="agenda-toolbar">
     <form class="agenda-filters" method="post" action="{{ grid_url }}" aria-labelledby="agenda-filters-title">
       {% csrf_token %}
