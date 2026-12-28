@@ -1025,7 +1025,7 @@ def _physician_view(
         expect(page.locator("h1")).to_have_text(gettext("Physician availability"))
         expect(page.locator(".nav-clinic")).to_contain_text(CLINIC_A)
         expect(page.locator("form")).to_have_count(0)
-        expect(page.locator("button")).to_have_count(0)
+        expect(page.locator("button")).to_have_class(["nav-more-button"])
         expect(page.locator(FORM)).to_have_count(0)
         assert _captions(page) == [staff["physician_a"]]
         assert staff["physician_b"] not in page.content()

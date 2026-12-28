@@ -1030,7 +1030,8 @@ def _cancel(
     expect(summary.locator(".badge")).to_have_text(gettext("Cancelled"))
     expect(summary).to_contain_text(gettext("Patient request"))
     expect(page.locator("form")).to_have_count(0)
-    expect(page.locator("button")).to_have_count(0)
+    # The one button left is the shell's own menu on a phone.
+    expect(page.locator("button")).to_have_class(["nav-more-button"])
     expect(page.locator("#transition-status")).to_have_attribute("role", "status")
     assert _no_overflow(page)
     _capture(page, root, f"cancelled-{width}")
