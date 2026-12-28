@@ -300,6 +300,52 @@ def publish_brand(page: Page, width: int) -> int:
     return version + 1
 
 
+@pytest.mark.parametrize("touch", [False, True], ids=["mouse", "touch"])
+def test_pressing_a_tall_summary_keeps_the_page_still(
+    renewal_page: Page, renewal_base_url: str, *, touch: bool
+) -> None:
+    """Tab to the last link, then press the summary itself, not a link."""
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = new_context(browser, viewport=ZOOM_400_VIEWPORT, has_touch=touch)
+    page = context.new_page()
+    url = renewal_base_url + "/summary/"
+    html = """<!doctype html>
+      <script defer src="/static/js/auth-ui.js"></script>
+      <main style="padding-block: 300px">
+        <div data-focus-error tabindex="-1" style="padding-top: 350px">
+          <a href="#limit">Review the limit</a>
+        </div>
+        <input id="limit">
+      </main>"""
+    settled = """() => new Promise(resolve => requestAnimationFrame(
+        () => requestAnimationFrame(() => resolve(scrollY))))"""
+    try:
+        page.route(
+            url, lambda route: route.fulfill(content_type="text/html", body=html)
+        )
+        goto_settled(page, url)
+        summary = page.locator("[data-focus-error]")
+        expect(summary).to_be_focused()
+        start = evaluate_js(page, settled)
+        page.keyboard.press("Tab")
+        expect(summary.get_by_role("link")).to_be_focused()
+        before = evaluate_js(page, settled)
+        assert before > start
+        assert evaluate_js(summary, "s => document.elementFromPoint(160, 60) === s")
+        if touch:
+            page.touchscreen.tap(160, 60)
+        else:
+            page.mouse.move(160, 60)
+            page.mouse.down()
+            assert evaluate_js(page, settled) == before
+            page.mouse.up()
+        expect(summary).to_be_focused()
+        assert evaluate_js(page, settled) == before
+    finally:
+        context.close()
+
+
 @pytest.mark.parametrize("width", [1280, 768, 375])
 def test_settings_native_publication_isolation_and_rejection(
     renewal_page: Page,

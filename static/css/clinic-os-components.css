@@ -1186,11 +1186,12 @@ kbd {
 /* Live announcer and toasts (never clinical content)                  */
 /* ------------------------------------------------------------------ */
 
+/* On the bottom bar of a phone, and clear of a notch (clinic-os-shell.css). */
 .toast-region {
   position: fixed;
-  z-index: 4;
-  inset-block-end: var(--space-4);
-  inset-inline-end: var(--space-4);
+  z-index: 6;
+  inset-block-end: calc(var(--shell-floor, 0rem) + var(--space-4));
+  inset-inline-end: max(var(--space-4), env(safe-area-inset-right, 0px));
   width: min(24rem, calc(100% - var(--space-6)));
   display: grid;
   gap: var(--space-2);
@@ -2032,7 +2033,7 @@ a.citation:hover,
   height: var(--icon-size);
 }
 
-/* The chord only helps a keyboard at a desk; phones keep the word. */
+/* The chord only helps a keyboard at a desk. */
 .nav-command-key {
   display: none;
   border-color: var(--color-ink-on-dark-muted);
@@ -2052,17 +2053,43 @@ a.citation:hover,
   padding-inline: var(--space-4);
 }
 
-/* The row wraps like the navigation above it (DESIGN.md Navigation: nothing
-   collapses behind a toggle), so no destination is clipped at any width. */
+/* The first word stands on the page's left edge. Under the phone's top bar the
+   places stay in one row that scrolls sideways, so the title keeps its height;
+   where the browser can, the row opens at the current place. Beside the rail
+   the row wraps. */
 .shell-subnav .tabs-list {
-  margin: 0;
-  flex-wrap: wrap;
-  overflow-x: visible;
+  margin: 0 calc(-1 * var(--space-4));
   border-bottom: 0;
 }
 
-.shell-subnav .tab {
-  white-space: normal;
+@media screen and (max-width: 63.999rem) {
+  /* Only where the row scrolls: elsewhere this would scroll the page. */
+  .shell-subnav .tab[aria-current="page"] {
+    scroll-initial-target: nearest;
+  }
+
+  /* A window too low for the patient and the bottom bar shows the patient. The bar
+     is back with the first scroll, or as soon as the keyboard is in it. */
+  .patient-banner {
+    container-type: inline-size;
+    position: relative;
+  }
+
+  .has-rail:not(:has(.nav-list :focus-visible)) .patient-banner {
+    z-index: 5;
+  }
+}
+
+@media (min-width: 64rem) {
+  .shell-subnav .tabs-list {
+    margin-inline-end: 0;
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .shell-subnav .tab {
+    white-space: normal;
+  }
 }
 
 /* Page-level action row (DESIGN.md Layout): a row of actions between page
@@ -2080,9 +2107,8 @@ a.citation:hover,
 }
 
 /* Patient banner: raised strip; identity first, actions last. Phones keep it
-   in flow at the top of every page (wrapped, it would cover a third of the
-   screen); from 48rem it is pinned, and the page scroll padding keeps a
-   focused field clear of it (WCAG 2.4.11). */
+   in flow at the top of every page; tablets and desks pin it, and the page
+   scroll padding keeps a focused field clear of it (WCAG 2.4.11). */
 .patient-banner {
   border-bottom: var(--line-1) solid var(--color-line);
   background: var(--color-surface-raised);
@@ -2112,13 +2138,15 @@ a.citation:hover,
 .patient-banner-identity {
   min-width: 0;
   margin: 0;
-  display: flex;
+  display: var(--tight-box, flex);
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--space-3);
 }
 
 .patient-banner-name {
+  order: var(--tight, 0);
+  flex-basis: var(--tight-row, auto);
   font-size: var(--text-body);
   font-weight: var(--weight-heading);
   line-height: var(--leading-label);
@@ -2126,18 +2154,36 @@ a.citation:hover,
 }
 
 .patient-banner-meta {
+  order: calc(var(--tight, 0) * 2);
   color: var(--color-ink-soft);
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
 }
 
+.patient-banner-legal {
+  order: calc(var(--tight, 0) * 3);
+}
+
 .patient-banner-flags {
   margin: 0;
   padding: 0;
-  display: flex;
+  display: var(--tight-box, flex);
   flex-wrap: wrap;
   gap: var(--space-2);
   list-style: none;
+}
+
+.patient-banner-flags li {
+  order: calc(var(--tight, 0) * 4);
+}
+
+/* The allergy, which the template puts first. Where it stands above the name it stays
+   at the top of the window until the bar has gone, so it never leaves first. */
+.patient-banner-flags li:first-child:not(:has(.badge--info)) {
+  order: 0;
+  position: var(--tight-pin, static);
+  z-index: 1;
+  top: var(--space-1);
 }
 
 .patient-banner-flags .badge {
@@ -2153,12 +2199,13 @@ a.citation:hover,
 
 .patient-banner-actions {
   margin-inline-start: auto;
-  display: flex;
+  display: var(--tight-box, flex);
   flex-wrap: wrap;
   gap: var(--space-2);
 }
 
 .patient-banner-actions form {
+  order: calc(var(--tight, 0) * 5);
   margin: 0;
 }
 
@@ -2205,11 +2252,122 @@ a.citation:hover,
   font-weight: 400;
 }
 
-@media (min-width: 48rem) {
-  .nav-command-key {
-    display: inline;
+/* Screens only: a sheet of paper is as narrow, and prints the bar of the desk. */
+@media screen and (max-width: 47.999rem) {
+  /* A phone shows the glyph; the words stay in the control as its name. */
+  .nav-command,
+  .patient-banner-close {
+    position: relative;
+    min-width: var(--control-height);
+    justify-content: center;
   }
 
+  /* Large text leaves the room to the clinic's name. */
+  .nav-command {
+    min-width: min(var(--control-height), 16%);
+  }
+
+  .nav-command > span,
+  .patient-banner-close > span {
+    position: absolute;
+    inset-inline-end: 0;
+    clip-path: inset(50%);
+  }
+
+  /* The banner takes two lines: who, then the allergy and the other indicators
+     with the cross that closes it. Both wrap rather than lose a word. A role
+     with more actions has them below, the cross still last. */
+  .patient-banner-inner {
+    padding-block-end: var(--space-1);
+    gap: var(--space-1);
+  }
+
+  .patient-banner-identity {
+    flex: 1 1 100%;
+  }
+
+  /* With nothing to indicate, the cross moves up beside the name. */
+  .patient-banner-inner:not(:has(.patient-banner-flags)) .patient-banner-identity {
+    flex: 999 1 11rem;
+  }
+
+  .patient-banner-flags {
+    flex: 999 1 11rem;
+    gap: var(--space-1);
+  }
+
+  .patient-banner-flags li {
+    display: flex;
+  }
+
+  .patient-banner-flags .badge {
+    padding-inline: calc(var(--space-1) + var(--line-2));
+    gap: var(--line-2);
+    font-size: var(--text-meta);
+    line-height: var(--leading-title);
+  }
+
+  .patient-banner-flags .icon {
+    width: var(--text-micro);
+    height: var(--text-micro);
+  }
+
+  /* The visit in progress steps back, so it shares the line with an allergy. */
+  .patient-banner-flags .badge--info {
+    font-size: var(--text-micro);
+  }
+
+  .patient-banner-actions {
+    flex: 1 1 auto;
+  }
+
+  .patient-banner-actions .button--quiet {
+    padding-inline: calc(var(--space-1) + var(--line-2));
+    font-size: var(--text-small);
+  }
+
+  .patient-banner-actions form:last-child {
+    margin-inline-start: auto;
+  }
+}
+
+/* The bar's own room is little, because the text is large or the window is low. Then
+   the eye finds the allergy first and next the name the patient goes by. The age,
+   the legal name, the other indicators and the buttons follow, and may go on below
+   the window. The markup, and with it the reading order, stays. */
+@media screen and (max-width: 47.999rem) {
+  @container (max-width: 18rem) {
+    .patient-banner-inner {
+      --tight: 1;
+      --tight-box: contents;
+      --tight-row: 100%;
+      --tight-pin: sticky;
+    }
+  }
+}
+
+@media screen and (min-width: 48rem) and (max-width: 63.999rem) {
+  @container (max-width: 40rem) {
+    .patient-banner-inner {
+      --tight: 1;
+      --tight-box: contents;
+      --tight-row: 100%;
+      --tight-pin: sticky;
+    }
+  }
+}
+
+@media screen and (max-width: 63.999rem) and (max-height: 20rem) {
+  .patient-banner-inner {
+    --tight: 1;
+    --tight-box: contents;
+    --tight-row: 100%;
+    --tight-pin: sticky;
+  }
+}
+
+/* Not on a phone that lies on its side: two pinned bars would leave no room. */
+@media (min-width: 64rem), (min-width: 48rem) and (min-height: 30rem) {
   .patient-banner:not(.patient-banner--specimen) {
     position: sticky;
     z-index: 2;
@@ -2219,6 +2377,12 @@ a.citation:hover,
 
   html:has(.patient-banner:not(.patient-banner--specimen)) {
     scroll-padding-top: calc(var(--control-height) * 2 + var(--space-5));
+  }
+}
+
+@media (min-width: 48rem) {
+  .nav-command-key {
+    display: inline;
   }
 
   .shell-subnav .tabs,

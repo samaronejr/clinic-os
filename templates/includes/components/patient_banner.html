@@ -28,7 +28,7 @@ Context (include with `only` and pass csrf_token):
     {% if state == "empty" %}{% include "includes/components/state.html" with state="empty" title=_("No patient in context") message=_("Choose a patient in the search (Ctrl+K) to pin them here.") only %}{% else %}
     <p class="patient-banner-identity">
       <strong class="patient-banner-name">{% if patient.social_name %}{{ patient.social_name }}{% else %}{{ patient.name }}{% endif %}</strong>
-      {% if patient.social_name %}<span class="patient-banner-meta">{% trans "Legal name:" %} {{ patient.name }}</span>{% endif %}
+      {% if patient.social_name %}<span class="patient-banner-meta patient-banner-legal">{% trans "Legal name:" %} {{ patient.name }}</span>{% endif %}
       <span class="patient-banner-meta">{{ patient.age_label }}</span>
       {% for identifier in patient.identifiers %}<span class="patient-banner-meta">{{ identifier.kind }} {{ identifier.masked }}</span>{% endfor %}
       {% if patient.unified_at %}<span class="patient-banner-meta">{% blocktrans with date=patient.unified_at|date:"SHORT_DATE_FORMAT" %}Unified registration since {{ date }}{% endblocktrans %}</span>{% endif %}
@@ -52,7 +52,7 @@ Context (include with `only` and pass csrf_token):
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ next }}">
         <input type="hidden" name="unsaved" value="">
-        <button class="button--quiet patient-banner-close{% if state == "hover" %} is-hover{% elif state == "focus" %} is-focus{% elif state == "active" %} is-active{% endif %}" type="submit"{% if state == "disabled" %} disabled{% endif %}>{% include "includes/components/icon.html" with name="close" only %}{% trans "Close patient" %}</button>
+        <button class="button--quiet patient-banner-close{% if state == "hover" %} is-hover{% elif state == "focus" %} is-focus{% elif state == "active" %} is-active{% endif %}" type="submit"{% if state == "disabled" %} disabled{% endif %}>{% include "includes/components/icon.html" with name="close" only %}<span>{% trans "Close patient" %}</span></button>
       </form>
     </div>
     {% if state == "loading" or state == "error" or state == "success" or state == "stale" or state == "conflict" or state == "permission-denied" or state == "offline" or state == "disabled" %}{% include "includes/components/state.html" with state=state message=message only %}{% endif %}

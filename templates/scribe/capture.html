@@ -55,7 +55,8 @@
     </div>
     <noscript><p class="feedback">{% trans "Audio capture needs JavaScript and a supported browser. Manual notes and the stop/recovery controls remain available." %}</p></noscript>
   </form>
-  <p class="scribe-persistent" data-capture-indicator hidden><a href="#scribe-capture">{% trans "Audio capture is active. Open recording controls." %}</a></p>
+  <p class="scribe-persistent" data-capture-indicator hidden><a href="#scribe-capture"><span class="scribe-mark"></span><span>{% trans "Audio capture is active. Open recording controls." %}</span></a></p>
+  <p class="scribe-persistent scribe-persistent--paused"><a href="#scribe-capture"><span class="scribe-mark"></span><span>{% trans "Recording paused. Resume explicitly when you are ready." %}</span></a></p>
   <dialog class="scribe-decision" aria-labelledby="scribe-decision-title" data-capture-dialog>
     <h2 id="scribe-decision-title">{% trans "Leave this capture?" %}</h2>
     <p>{% trans "This audio belongs to the current patient. Stop before leaving; it will never be attached to another patient." %}</p>

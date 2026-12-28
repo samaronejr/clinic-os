@@ -517,3 +517,11 @@ def click_to_navigate(
         else:
             locator.click()
     return navigation.value
+
+
+def open_module(page: Page, module: str) -> Response | None:
+    """Follow a destination of the shell, out of "Mais" where the bar keeps it there."""
+    link = page.locator(f'a[data-module="{module}"]')
+    if not link.is_visible():
+        page.locator(".nav-more-button").click()
+    return click_to_navigate(link)

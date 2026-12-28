@@ -40,10 +40,13 @@
   color: var(--color-error);
 }
 
+/* The state of a capture stays in sight on every part of the page: a mark, the words
+   that name the state, and the way to its controls. Clear of the rail and of the
+   bottom bar, whichever the shell shows. */
 .scribe-persistent {
   position: fixed;
-  inset-inline: var(--space-4);
-  inset-block-end: var(--space-3);
+  inset-inline: calc(var(--shell-rail, 0rem) + var(--space-4)) var(--space-4);
+  inset-block-end: calc(var(--shell-bar, 0rem) + var(--space-3));
   z-index: 10;
   margin: 0 auto;
   max-width: 36rem;
@@ -56,13 +59,121 @@
 .scribe-persistent a {
   display: flex;
   align-items: center;
+  gap: var(--space-2);
   min-height: var(--control-height);
   padding: var(--space-2) var(--space-4);
   font-weight: 600;
 }
 
+/* A dot while it records, two bars while it is paused. Borders, because forced
+   colors keep them. */
+.scribe-mark {
+  flex: none;
+  border: 0.375rem solid var(--color-error);
+  border-radius: 50%;
+}
+
+.scribe-persistent--paused {
+  display: none;
+}
+
+.scribe-persistent--paused .scribe-mark {
+  height: 0.75rem;
+  border: 0 solid var(--color-ink);
+  border-inline-width: 0.25rem;
+  border-radius: 0;
+  padding-inline: 0.125rem;
+}
+
+/* Other things that float stand above the indicator, and the page ends there. */
 body[data-scribe-live] {
+  --shell-floor: calc(var(--shell-bar, 0rem) + var(--space-8) + var(--space-8));
+}
+
+body[data-scribe-live] .shell-content {
   padding-block-end: calc(var(--space-8) + var(--space-8));
+}
+
+@media screen and (max-width: 63.999rem) {
+  /* The script shows the first notice only while it records. */
+  .scribe-capture:is([data-phase="paused"], [data-phase="offline"])
+    .scribe-persistent--paused {
+    display: block;
+  }
+
+  body:has([data-phase="paused"], [data-phase="offline"]) {
+    --shell-floor: calc(var(--shell-bar) + var(--space-8) + var(--space-8));
+  }
+
+  body:has([data-phase="paused"], [data-phase="offline"]) .shell-content {
+    padding-block-end: calc(var(--space-8) + var(--space-8));
+  }
+
+  /* Two lines name the state at any size of the text; the words after it end. */
+  .scribe-persistent {
+    inset-inline: min(var(--space-4), 5%);
+  }
+
+  .scribe-persistent a {
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-title);
+  }
+
+  .scribe-persistent a > :last-child {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+}
+
+/* A lower window holds the allergy, the name and the state, but no bar as well. While
+   a capture is open the bar ends the page, above the notice, and the clinic's name
+   keeps to one short line. */
+@media screen and (max-width: 63.999rem) and (max-height: 39.999rem) {
+  body:is([data-scribe-live], :has([data-phase="paused"], [data-phase="offline"])) {
+    position: relative;
+    --capture-context: 9.9rem;
+    --capture-top: 0;
+  }
+
+  body:is([data-scribe-live], :has([data-phase="paused"], [data-phase="offline"]))
+    .nav-list {
+    position: absolute;
+    inset-block-end: calc(var(--space-8) + var(--space-8));
+  }
+
+  .has-rail > .site-header > .nav {
+    min-height: var(--capture-top, 3.5rem);
+  }
+
+  .has-rail .nav-context {
+    max-width: var(--capture-context, none);
+  }
+
+  .has-rail .nav-command {
+    margin-inline-start: auto;
+  }
+
+  body:is([data-scribe-live], :has([data-phase="paused"], [data-phase="offline"]))
+    .nav-command-key {
+    display: none;
+  }
+
+  body:is([data-scribe-live], :has([data-phase="paused"], [data-phase="offline"]))
+    .nav-clinic-name {
+    -webkit-line-clamp: 1;
+  }
+
+  body:is([data-scribe-live], :has([data-phase="paused"], [data-phase="offline"]))
+    .nav-switch-summary {
+    padding-block: 0;
+  }
+
+  .scribe-persistent {
+    inset-block-end: var(--space-1);
+  }
 }
 
 body[data-scribe-live] :focus {

@@ -334,8 +334,9 @@ surfaces over a cool, light canvas. Tone and precise one-pixel rules separate
 them; only what floats over the page casts a shadow. The Clinic Ops identity
 supplies the ink: deep navy for every word, dark teal for every action, and
 cyan reserved for the one thing that is current or selected. The navigation
-is the only dark surface, a navy rail the brand mark lives on, so
-orientation is always visible without competing with the task beside it.
+is the only dark surface, a navy rail or, on a phone, two navy bars. The brand
+mark lives on it, so orientation is always visible without competing with the
+task beside it.
 
 The workspace is an Operate surface. Familiarity is the feature: every field,
 button, status, table and panel uses the same vocabulary on every screen, every
@@ -514,8 +515,9 @@ some names use a fallback font.
   titles; sentence case, never uppercase tracking.
 - **Meta** (400, 0.8125rem, 1.5): details about a record, such as its version,
   source or receipt number. Table headings take this size at weight 600.
-- **Micro** (400, 0.75rem): chart axis labels only, inside the SVG where they
-  scale with the drawing; never for prose or controls.
+- **Micro** (400, 0.75rem): chart axis labels, inside the SVG where they scale
+  with the drawing. At weight 600, the word under an icon in the phone's bottom
+  bar, and there the visit in progress in the patient banner. Never for prose.
 
 Titles and headings balance their lines. Below 48rem a field is never under
 1rem, because iOS zooms the page when a smaller one takes focus.
@@ -570,7 +572,8 @@ context, error for invalid, success for verified) and adds no layer.
 
 There is one shadow, `--shadow-overlay`. It belongs to what opens or stays
 above the work: dialogs, the command palette, docked drawers, combobox lists,
-toasts, and the patient banner while it is pinned. In light it is two soft
+toasts, the phone's bottom bar with the menu it opens, the list of clinics, and
+the patient banner while it is pinned. In light it is two soft
 layers of navy. In dark it is two layers of black, because navy does not show
 on a dark canvas. Each of these surfaces also keeps its 1px border: forced
 colors remove shadows, and the border is then the only edge.
@@ -604,10 +607,38 @@ and missing citations.
   too short for it. From top to bottom: the logo, the clinic, the search, the
   destinations, then the account name with "Sair" at the foot. They share one
   left edge, and every target is at least 44px.
-- **Below 64rem:** the same markup, in the same order, sits on top of the page
-  on navy: the logo, the clinic and the search, then the list, which wraps.
-  Items keep to words, without icons. Pages without a workspace (sign-in, the
-  patient portal, refusals before sign-in) show only the logo there.
+- **Below 64rem:** the same markup, in the same order, makes two bars of 56px.
+  The top one leaves with the page and holds the mark, the clinic and the
+  search. The parts that are no words are sized by the window too, so large text
+  leaves the clinic room beside them. The bottom one stays, in reach of the thumb: the first four
+  destinations, each a Micro word under its icon, then "Mais". Items are equally
+  wide, or as wide as their longest word; larger text scrolls inside the bar.
+  The bar reaches under a phone's home indicator (`viewport-fit=cover` and the
+  safe-area insets), and only pages with a workspace ask for that. Pages without
+  one (sign-in, the patient portal, refusals before sign-in) show only the logo,
+  on top.
+- **"Mais":** opens the remaining destinations and the account name with "Sair"
+  as rows above the bar, for every role, so "Sair" has one place. It is a native
+  `popover`: it needs no script, and Escape, a second tap or a tap outside closes
+  it. While the current place is in it, "Mais" looks current (`data-current`) and
+  says so (`aria-current="true"`).
+  It is never over what the keyboard is on: it clears away while the focus is
+  elsewhere. A link that a narrower window moves into it keeps the focus and
+  keeps the list on screen. A browser without `popover` (iOS 16) has no menu, and
+  its bar scrolls sideways through every item.
+- **The foot of the page:** whatever else is pinned to the foot stands on
+  `--shell-floor`, the height of the bar and, during a recording, of its
+  indicator. `scroll-padding-block-end` stops a focused control above the bar,
+  and the page ends above it. Browsers scroll no further than the caret's line of a
+  text area, so after Tab, held or not, a script finishes the scroll: the whole
+  field shows, or the line with the caret when it is taller than the room.
+- **State of a capture:** while the clinician records, and on a phone also while the
+  recording is paused, one short notice stays in sight: a mark (a red dot, or two
+  bars), the words that name the state, and the way to the controls. On a phone it
+  stands above the bottom bar. In a window lower than 40rem the bar ends the page
+  while a capture is open, and the clinic's name keeps to one line, so that the
+  allergy, the name and the state always show together. The words after the state
+  end with dots when two lines are full.
 - **Page beside the rail:** `.shell-content` holds the section row, the patient
   banner, `main` and the footer. The title, the first section's word, the
   patient's name and every column of the page start on one left edge, and the
@@ -621,40 +652,47 @@ and missing citations.
   the artwork).
 - **Clinic context:** a "Clínica" label in Light Ink Soft over the clinic name
   in Light Ink at Label weight. In the rail the clinic's own logo, when it has
-  published one, stands before them on a white ground. With more than one
-  clinic the context is a native `<details>` switcher: the summary adds a Small
-  "trocar" hint, and the other clinics open inline below 48rem and, above it, as
-  a floating navy panel with a Navy Hover border and the overlay shadow. In the
-  rail the panel is as wide as the items, so it never covers the page. An open
-  panel clears away while the keyboard is on anything else, so it never hides
-  the focus.
+  published one, stands before them on a white ground. On a phone the name
+  stands alone and wraps rather than lose a word; only where large text leaves few
+  words to a line does it end after two lines, because the patient below needs the
+  room, and the hint stays. With more than one clinic the
+  context is a native `<details>` switcher: the summary adds a Small "trocar"
+  hint, and the other clinics open in a floating Navy Hover panel with the
+  overlay shadow. In the rail the panel is as wide as the items, so it never
+  covers the page. An open panel clears away while the keyboard is on anything
+  else, so it never hides the focus.
 - **Destinations:** the items are the information architecture, in a fixed
   order and two groups. Care: Hoje, Agenda, Pacientes, Caixa clínica,
   Mensagens. Management: Financeiro, Operações, Automações, Relatórios,
-  Configurações. In the rail each one has its icon before the word, and a 1px
-  Navy Hover rule opens the second group when something precedes it. They come
+  Configurações. Each one has its icon, before the word in the rail and in the
+  menu, above it in the bottom bar. In the rail a 1px Navy Hover rule opens the
+  second group when something precedes it. They come
   from one registry (`apps/core/navigation.py`) and appear only when the
   feature is delivered, the user's permission bundle grants it and the route's
   own guard would open it; an undelivered destination is never a placeholder.
   A destination leads to its first place the user may open.
 - **Agenda entry:** the first delivered item, linking to today's agenda of the
   current clinic, with a `.nav-badge` carrying "hoje" and the clinic-local
-  date so the day is unambiguous across time zones.
+  date so the day is unambiguous across time zones. The bottom bar has no room
+  for a badge.
 - **Search trigger:** after the clinic context, a bordered navy item with the
-  search glyph and "Buscar"; from 48rem it adds a `Ctrl K` key hint. It is a
+  search glyph and "Buscar"; from 48rem it adds a `Ctrl K` key hint, and below
+  that only the glyph shows and the word is its name. It is a
   link to the palette page (the no-JavaScript baseline) that opens the command
   palette in place when scripts run.
 - **Section row:** when the current destination has more than one open place
   (Agenda and Disponibilidade; Pacientes and Consentimentos), a row of link
   tabs on paper sits above the page title, the current place with the Trust
-  Teal bottom rule. A single place renders no row.
+  Teal bottom rule. A single place renders no row. Beside the rail the row
+  wraps. Below 64rem it is one row that scrolls sideways, so the title keeps its
+  height; where the browser can, it opens at the current place.
 - **Footer:** Small Navy Gray text on paper above a 1px Rule; its links
   ("Preferências de exibição") keep the 44px target like every shell item.
 - **Default / hover:** Light Ink Soft text; hover fills Navy Hover.
-- **Current:** `aria-current="page"` and Light Ink text. In the rail the row is
-  filled with Navy Hover and its icon is cyan; below 64rem a 3px cyan bar runs
-  along the bottom edge. Forced colors underline it in both.
-- **Focus:** 2px cyan ring, 2px offset.
+- **Current:** `aria-current="page"`, Light Ink text on Navy Hover and a cyan
+  icon, in the rail, the bar and the menu. Forced colors underline it.
+- **Focus:** 2px cyan ring, 2px offset. In the bottom bar and its menu the ring
+  is inside the item, because the screen ends beside it.
 - **Disabled:** `role="link" aria-disabled="true"` without `href`, Light Ink
   Muted text, no pointer.
 - **Loading:** `aria-busy="true"` or the HTMX request class on the item shows
@@ -946,9 +984,21 @@ name, so a page that repeats one keeps every landmark name unique.
   the list and then the palette, and focus returns to the opener.
 - **Patient banner:** raised-paper strip under the navigation whenever a
   patient is in context, bounded below by a 1px Rule. From 48rem it is pinned
-  (sticky) and the page's scroll padding keeps focused fields clear of it;
-  below 48rem it stays in flow at the top of every page, because wrapped it
-  would cover a third of a phone screen.
+  (sticky) and the page's scroll padding keeps focused fields clear of it. A phone
+  on its side (below 64rem wide and 30rem tall) does not pin it: with the bottom bar
+  it would leave no room for the page.
+  Below 48rem it stays in flow at the top of every page and takes two lines: the
+  name and the age, then the indicators, the allergy first, with a cross at the
+  end that closes it and keeps "Fechar paciente" as its name. A long name or
+  more indicators wrap and are never cut. A role with more patient actions has
+  them on a line below, the cross still last. Without an indicator the cross
+  stands beside the name. Where the banner itself has little room, because the text
+  is large or the window is low, the eye finds the allergy first and then the name
+  the patient goes by; the age, the legal name, the other indicators and the
+  buttons follow and may go on below the window. Only the visual order changes. The
+  allergy stays at the top until the banner has gone, so it never leaves before the
+  name. In a window too low for both, the banner lies over the bottom bar, which is
+  back with the first scroll or the keyboard.
   Identity first: the social name when recorded (then "Nome de registro"),
   the name at Heading weight in body size, then age in completed years and
   masked identifiers in Small Navy Gray. Indicators are worded badges: the
@@ -962,7 +1012,8 @@ name, so a page that repeats one keeps every landmark name unique.
   Switching or closing with unsaved changes opens a danger dialog ("Manter
   este paciente" / "Descartar e trocar"); nothing is retargeted.
 - **Announcer and toast:** one polite and one assertive live region per page
-  plus a toast stack at the inline end; toasts are bordered raised paper in
+  plus a toast stack at the inline end, above the phone's bottom bar; toasts are
+  bordered raised paper in
   their tone, stay until dismissed (no timers) and never carry clinical
   content.
 - **Tabs:** Label-weight items with a 3px Trust Teal bottom rule on the
@@ -1086,6 +1137,8 @@ standalone link keeps the 44px target floor.
 - **Don't** nest a panel inside a panel or use a modal where an inline notice
   works.
 - **Don't** shrink a target below 44px in compact density.
+- **Don't** pin anything to the foot of a staff page at a fixed distance; it
+  stands on `--shell-floor`.
 - **Don't** let a toast, announcement or state note carry clinical content,
   patient names or identifiers.
 - **Don't** convey a chart series, diff change or provenance by color alone.

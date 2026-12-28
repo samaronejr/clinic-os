@@ -1,11 +1,12 @@
-"""Where a screen's work starts, and whether the screen still fits its window.
+"""Where a screen's work starts, whether it fits its window, and what a person sees.
 
 ``assert_work_starts`` holds a screen to its budget: the first visit, field,
 message or amount, marked ``data-work-start``, is in sight within the first 320
 CSS px at a desk and on a phone. ``assert_reflows`` holds the layout at every
 supported width and at 200% zoom. Call them from the screen's own suite once
 the page has loaded. The page gets its own viewport, zoom and scroll position
-back afterwards, also when a check fails.
+back afterwards, also when a check fails. ``assert_seen`` takes the page as it
+stands: a person sees every line of these elements.
 """
 
 from __future__ import annotations
@@ -13,12 +14,12 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final, TypedDict
 
-from renewal.browser._page_wait import evaluate_js
+from renewal.browser._page_wait import evaluate_all_js, evaluate_js
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from playwright.sync_api import Page, ViewportSize
+    from playwright.sync_api import Locator, Page, ViewportSize
 
 DESK: Final[ViewportSize] = {"width": 1280, "height": 900}
 PHONE: Final[ViewportSize] = {"width": 375, "height": 812}
@@ -39,6 +40,16 @@ class Marker(TypedDict):
     name: str
     top: float
     unseen: str  # why nobody can see it, empty when it is in sight
+
+
+class Seen(TypedDict):
+    """What a person sees of one element."""
+
+    text: str
+    painted: bool
+    top: float
+    outside: list[list[float]]  # the lines of its words that leave the window
+    covered: list[list[float]]  # the corners of its lines with something over them
 
 
 class NarrowLabel(TypedDict):
@@ -240,6 +251,47 @@ _FIT_JS: Final = (
   }"""
     + _SETTLED_TAIL
 )
+# Reads and changes nothing. An opacity of 0 takes clicks but shows nothing, so the
+# element around each visible piece of text has to be painted. With ``only`` it looks at
+# these words; an element without words counts as its box.
+_SEEN_JS: Final = """(elements, only) => elements.map((element) => {
+  const painted = (item) =>
+    item.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
+  const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const pieces = [];
+  while (texts.nextNode()) {
+    const {currentNode} = texts;
+    const at = only ? currentNode.data.indexOf(only) : 0;
+    if (at < 0 || !currentNode.data.trim()) continue;
+    const words = document.createRange();
+    words.setStart(currentNode, at);
+    words.setEnd(currentNode, only ? at + only.length : currentNode.data.length);
+    const lines = Array.from(words.getClientRects()).filter(({width}) => width > 1);
+    if (lines.length) pieces.push({holder: currentNode.parentElement, lines});
+  }
+  const box = element.getBoundingClientRect();
+  if (!element.textContent.trim() && box.width > 1) {
+    pieces.push({holder: element, lines: [box]});
+  }
+  const lines = pieces.flatMap((piece) => piece.lines);
+  const corners = lines.flatMap(({left, top, right, bottom, width, height}) =>
+    element.textContent.trim()
+      ? [left + 1, right - 1].flatMap(
+        (x) => [0.15, 0.85].map((part) => [x, top + height * part]))
+      : [[left + 1, top + height / 2], [right - 1, top + height / 2],
+        [left + width / 2, top + 1], [left + width / 2, bottom - 1]]);
+  const over = ([x, y]) => !element.contains(document.elementFromPoint(x, y));
+  return {
+    text: element.textContent.trim().replace(/\\s+/g, ' '),
+    painted: pieces.length > 0 && painted(element)
+      && pieces.every(({holder}) => painted(holder)),
+    top: Math.min(...lines.map(({top}) => top)),
+    outside: lines.filter(({left, top, right, bottom}) => left < -0.5 || top < -0.5
+      || right > innerWidth + 0.5 || bottom > innerHeight + 0.5)
+      .map(({left, top, right, bottom}) => [left, top, right, bottom]),
+    covered: corners.filter(over),
+  };
+})"""
 _OWN_VIEW_JS: Final = "() => [document.documentElement.style.zoom, scrollX, scrollY]"
 _VIEW_JS: Final = """([zoom, left, top]) => {
   document.documentElement.style.zoom = zoom;
@@ -308,3 +360,24 @@ def assert_reflows(page: Page) -> None:
             assert not narrow, (
                 f"{label}: a label is narrower than its longest word: {narrow}"
             )
+
+
+def read_seen(parts: Locator, only: str | None = None) -> list[Seen]:
+    """What a person sees of each part, or of these words in it, without judging."""
+    seen: list[Seen] = evaluate_all_js(parts, _SEEN_JS, only)
+    return seen
+
+
+def assert_seen(parts: Locator, only: str | None = None) -> list[str]:
+    """Each part is painted, whole, inside the window and under nothing else.
+
+    With ``only``, these words of it are; the rest may give way. Return the words of
+    the parts, so that the caller can say which ones it expects.
+    """
+    seen = read_seen(parts, only)
+    assert seen, "nothing to see"
+    for part in seen:
+        assert part["painted"], f"not painted: {part}"
+        assert not part["outside"], f"past the window: {part}"
+        assert not part["covered"], f"covered or cut: {part}"
+    return [part["text"] for part in seen]

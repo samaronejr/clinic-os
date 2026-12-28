@@ -99,7 +99,8 @@
   --color-scrim: rgb(15 45 58 / 0.55);
 
   /* The one shadow, only for what floats over the page: dialogs, docked
-     drawers, option lists, toasts and the pinned patient bar. */
+     drawers, option lists, toasts, the phone's bottom bar with its menu, the
+     list of clinics and the pinned patient bar. */
   --shadow-overlay: 0 1px 2px rgb(15 45 58 / 0.08),
     0 8px 24px rgb(15 45 58 / 0.12);
 
@@ -153,7 +154,8 @@
   --text-body: 1rem;
   --text-small: 0.875rem;
   --text-meta: 0.8125rem;
-  /* Chart axis labels only (SVG user units scale with the chart). */
+  /* Chart axis labels (SVG user units scale with the chart), the words under the
+     icons of the phone's bottom bar, and one badge above it on the page. */
   --text-micro: 0.75rem;
   --weight-title: 600;
   --weight-heading: 600;
@@ -283,7 +285,7 @@ input:is([type="date"], [type="time"], [type="datetime-local"]):focus {
 .skip-link {
   position: absolute;
   z-index: 2;
-  top: -5rem;
+  bottom: 100%;
   left: var(--space-4);
   min-height: var(--control-height);
   padding: var(--space-2) var(--space-4);
@@ -297,6 +299,7 @@ input:is([type="date"], [type="time"], [type="datetime-local"]):focus {
 
 .skip-link:focus {
   top: 0;
+  bottom: auto;
 }
 
 /* Text for assistive technology only (a row action's patient name). */
