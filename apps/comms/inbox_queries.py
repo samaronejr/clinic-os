@@ -183,7 +183,10 @@ def mask_address(channel: str, address: str) -> str:
         local, _, domain = address.partition("@")
         return f"{local[:1]}***@{domain}"
     if channel in {"whatsapp", "sms"}:
-        return "•••• " + address[-MASK_VISIBLE:]
+        return gettext("%(channel)s ending %(digits)s") % {
+            "channel": CHANNEL_LABELS[channel],
+            "digits": address[-MASK_VISIBLE:],
+        }
     return gettext("Patient portal")
 
 

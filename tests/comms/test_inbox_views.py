@@ -9,15 +9,20 @@ from uuid import uuid4
 
 import pytest
 from apps.comms import inbox_services as services
+from apps.comms.inbox_queries import mask_address
 from apps.comms.inbox_views import REOPEN_SESSION_KEY
-from apps.comms.models import Conversation, Message, QuickReply
+from apps.comms.models import Conversation, InternalNote, Message, QuickReply
 from apps.identity.models import CareTeamMembership
 from apps.intake.contacts import save_contact_destination, verify_contact
 from apps.intake.models import PatientClinicEnrollment
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django.utils.html import escape
 from django.utils.translation import gettext, pgettext
 
 from comms.support import CONTACT, InboxWorld, inbox_account, manager_of
+from comms.test_inbox import _approved_template
 from core.test_navigation import _client_for
 from core.test_navigation import _post as _nav_post
 from ehr.longitudinal_support import chart_world
@@ -160,6 +165,37 @@ def test_page_copy_comes_from_the_catalog(world: InboxWorld) -> None:
     assert pgettext("inbox filter", "Pending") in listing
 
 
+def test_contacts_show_the_channel_and_only_the_same_four_digits(
+    world: InboxWorld,
+) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Posso tomar o remédio?"))
+    client, _ = receptionist_client(graph)
+    _, thread = _thread(graph)
+    with CaptureQueriesContext(connection) as listing:
+        inbox = _get(client, thread.url)
+    with CaptureQueriesContext(connection) as selected:
+        page = _show(client, thread)
+    assert (len(listing), len(selected)) == (43, 44)
+    for html in (inbox, page):
+        assert f"WhatsApp final {CONTACT[-4:]}" in html
+        assert CONTACT not in html
+        assert "••••" not in html
+        assert gettext("Unassigned") in html
+        assert html.count("data-work-start") == 1
+    assert mask_address("sms", CONTACT) == f"SMS final {CONTACT[-4:]}"
+    assert mask_address("email", "test@example.invalid") == "t***@example.invalid"
+    assert 'class="table-row--error"' in inbox
+    assert page.index('id="clinical-flag"') < page.index('id="reply-body"')
+    warning = gettext(
+        "This text seems to involve clinical advice. Do not reply with clinical "
+        "advice or use an automatic suggestion; wait for a professional."
+    )
+    assert warning in page.split('id="clinical-flag"')[1].split("</section>")[0]
+    assert 'value="suggest"' not in page
+    assert "data-suggestion=" not in page
+
+
 def test_the_listed_folder_and_narrowing_filter_are_current(
     world: InboxWorld,
 ) -> None:
@@ -255,6 +291,16 @@ def test_the_patient_lookup_names_its_failures(world: InboxWorld) -> None:
         status=OK,
     )
     assert gettext("No patient found for that name.") in none
+    assert "Ninguem Sintetico" not in none
+    assert 'href="#patient-query"' in none
+    start = _post(
+        client,
+        thread.url,
+        {"action": "find_patient", "q": "Ninguem Sintetico"},
+        status=OK,
+    )
+    assert "Ninguem Sintetico" not in start
+    assert 'href="#start-query"' in start
 
 
 def test_a_role_without_registry_search_is_told_to_ask_reception(
@@ -478,6 +524,23 @@ def test_quick_replies_fill_the_composer_and_send_nothing(world: InboxWorld) -> 
         status=OK,
     )
     assert "Atendemos" not in foreign
+    world.receive(world.message_body(text="Posso tomar o remédio?"))
+    stale = _post(
+        client,
+        thread.url,
+        thread.body(
+            {
+                "action": "quick_reply",
+                "quick_reply_id": str(reply.pk),
+                "body": "Vou verificar.",
+            }
+        ),
+        status=OK,
+    )
+    assert 'id="clinical-flag"' in stale
+    assert "Atendemos" not in stale
+    assert "Vou verificar.</textarea>" in stale
+    assert gettext("This message does not allow an automatic suggestion.") in stale
     with owner_context(graph.organization_a):
         assert not Message.objects.filter(direction="out").exists()
 
@@ -508,4 +571,142 @@ def test_quick_replies_are_hidden_when_free_text_is_not_allowed(
         )
     _, thread = _thread(graph)
     client, _ = receptionist_client(graph)
-    assert "data-quick-replies" not in _show(client, thread)
+    page = _show(client, thread)
+    assert "data-quick-replies" not in page
+    assert 'data-window="closed"' in page
+    assert 'id="reply-title"' not in page
+
+
+@pytest.mark.parametrize(("action", "limit"), [("send", 4096), ("note", 4000)])
+def test_a_refused_text_is_only_in_its_own_field(
+    world: InboxWorld, action: str, limit: int
+) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Qual o horário?"))
+    _, thread = _thread(graph)
+    client, _ = receptionist_client(graph)
+    text = "</textarea> & " + "X" * limit
+    field = "reply-body" if action == "send" else "note-body"
+    data = thread.body({"action": action, "body": text, "command_id": str(uuid4())})
+    for _attempt in range(2):
+        page = _post(client, thread.url, data, status=OK)
+        assert page.count(escape(text)) == 1
+        assert escape(text) in page.split(f'id="{field}"')[1].split("</textarea>")[0]
+        assert f'href="#{field}"' in page
+        assert page.index("data-focus-error") < page.index('id="thread-region"')
+        assert text not in str(dict(client.session))
+        assert REOPEN_SESSION_KEY not in client.session
+    with owner_context(graph.organization_a):
+        assert not Message.objects.filter(direction="out").exists()
+        assert not InternalNote.objects.exists()
+
+
+def test_closed_while_typing_returns_unsent_text_without_a_send_action(
+    world: InboxWorld,
+) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Qual o horário?"))
+    conversation, thread = _thread(graph)
+    client, _ = receptionist_client(graph)
+    with as_actor(graph, manager_of(graph)):
+        services.set_conversation_state(
+            clinic_id=graph.clinic_a,
+            conversation_id=conversation.pk,
+            state="closed",
+            expected_revision=conversation.revision,
+        )
+    text = "Ainda não enviado."
+    data = thread.body({"action": "send", "body": text, "command_id": str(uuid4())})
+    page = _post(client, thread.url, data, status=OK)
+    assert gettext("The conversation is closed.") in page
+    assert f"{text}</textarea>" in page
+    assert 'href="#reply-body"' in page
+    assert 'value="send"' not in page
+    assert 'id="reply-title"' not in page
+    assert text not in _show(client, thread)
+    with as_actor(graph, manager_of(graph)):
+        services.set_conversation_state(
+            clinic_id=graph.clinic_a,
+            conversation_id=conversation.pk,
+            state="open",
+            expected_revision=conversation.revision + 1,
+        )
+    for _ in range(2):
+        replay = _post(client, thread.url, data, status=OK)
+        assert f"{text}</textarea>" in replay
+        assert 'href="#reply-body"' in replay
+    with owner_context(graph.organization_a):
+        assert not Message.objects.filter(direction="out").exists()
+    assert client.session["comms_refused_sends"] == [data["command_id"]]
+
+
+def test_correcting_a_refused_reply_keeps_send_idempotent(world: InboxWorld) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Qual o horário?"))
+    _, thread = _thread(graph)
+    client, _ = receptionist_client(graph)
+    data = thread.body({"action": "send", "body": "   ", "command_id": str(uuid4())})
+    refused = _post(client, thread.url, data, status=OK)
+    assert 'href="#reply-body"' in refused
+    form = refused.split('class="free-reply"')[1].split("</form>")[0]
+    key = form.split('name="command_id" value="')[1].split('"')[0]
+    assert key != data["command_id"]
+    data["command_id"] = key
+    data["body"] = "Atendemos das 8h às 18h."
+    for _attempt in range(2):
+        _post(client, thread.url, data, status=FOUND)
+    with owner_context(graph.organization_a):
+        assert Message.objects.get(direction="out").body == data["body"]
+
+
+def test_refused_send_history_is_bounded_and_contains_only_ids(
+    world: InboxWorld,
+) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Qual o horário?"))
+    _, thread = _thread(graph)
+    client, _ = receptionist_client(graph)
+    keys = [str(uuid4()) for _ in range(21)]
+    for key in keys:
+        data = thread.body({"action": "send", "body": " ", "command_id": key})
+        _post(client, thread.url, data, status=OK)
+    assert client.session["comms_refused_sends"] == keys[-20:]
+
+
+def test_refused_template_links_correctable_fields_and_returns_unavailable_values(
+    world: InboxWorld,
+) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Qual o horário?"))
+    conversation, thread = _thread(graph)
+    client, _ = receptionist_client(graph)
+    template = _approved_template(graph, category="utility", purpose="transactional")
+    text = "Ana & Bia"
+    data = thread.body(
+        {
+            "action": "send",
+            "template_version_id": str(template),
+            "command_id": str(uuid4()),
+            "p1": text,
+            "p2": "",
+        }
+    )
+    correctable = _post(client, thread.url, data, status=OK)
+    assert f'value="{escape(text)}"' in correctable
+    assert f'href="#param-{template}-2"' in correctable
+    with as_actor(graph, manager_of(graph)):
+        services.set_conversation_state(
+            clinic_id=graph.clinic_a,
+            conversation_id=conversation.pk,
+            state="closed",
+            expected_revision=conversation.revision,
+        )
+    data.update(command_id=str(uuid4()), p2="13:15")
+    closed = _post(client, thread.url, data, status=OK)
+    summary = closed.split("data-focus-error")[1].split("</div>")[0]
+    assert escape(text) in summary
+    assert "13:15" in summary
+    assert 'value="send"' not in closed
+    assert text not in str(dict(client.session))
+    with owner_context(graph.organization_a):
+        assert not Message.objects.filter(direction="out").exists()
