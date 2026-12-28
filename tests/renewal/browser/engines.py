@@ -556,6 +556,20 @@ def launch_selected(driver: Playwright, *, media: bool = False) -> Browser:
     )
 
 
+def launch_with_scrollbars(browser: Browser) -> Browser:
+    """Start a second Chromium whose scrollbars take room, as they do on Windows.
+
+    Playwright starts headless Chromium with ``--hide-scrollbars``. The switch is
+    Chromium's own, so only a Chromium run may call this.
+    """
+    assert browser.browser_type.name == "chromium"
+    return browser.browser_type.launch(
+        executable_path=os.environ["CLINIC_RENEWAL_BROWSER_EXECUTABLE"],
+        args=list(CHROMIUM_ARGS),
+        ignore_default_args=["--hide-scrollbars"],
+    )
+
+
 def _engine_of(context: BrowserContext) -> str:
     browser = context.browser
     assert browser is not None

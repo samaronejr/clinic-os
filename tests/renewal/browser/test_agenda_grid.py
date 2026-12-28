@@ -15,7 +15,6 @@ or a realtime event, never a timer.
 from __future__ import annotations
 
 import json
-import os
 import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -45,8 +44,8 @@ from renewal.browser._page_wait import evaluate_js, wait_for_js
 from renewal.browser._protected import encrypt, kek
 from renewal.browser.a11y_support import AXE_RUN_JS, AXE_URL
 from renewal.browser.engines import (
-    CHROMIUM_ARGS,
     full_page_screenshot,
+    launch_with_scrollbars,
     new_context,
     selected_engine,
 )
@@ -525,16 +524,13 @@ def test_desktop_shows_only_whole_day_columns(board: Board) -> None:
 
 
 # Chromium's normal headless launch hides scrollbars. Exercise a real gutter
-# in a separate process, keeping the runner browser for the overlay case.
+# in a separate process, keeping the runner browser for the overlay case. The
+# switch that shows them is Chromium's own, so other engines do not collect this.
 if selected_engine() == "chromium":
 
     def test_day_columns_fit_with_visible_scrollbars(board: Board) -> None:
         seeded = board.world.seed_day()
-        browser = board.browser.browser_type.launch(
-            executable_path=os.environ["CLINIC_RENEWAL_BROWSER_EXECUTABLE"],
-            args=list(CHROMIUM_ARGS),
-            ignore_default_args=["--hide-scrollbars"],
-        )
+        browser = launch_with_scrollbars(board.browser)
         try:
             page = browser.new_page(locale="pt-BR")
             _sign_in_receptionist(page, board.base_url, board.world.staff)
