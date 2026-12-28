@@ -1229,8 +1229,8 @@ class _Overlap:
         """Also what a page without the cancellation would show then."""
         (first,) = self.held
         if first.request not in self.failed:
-            with self.page.expect_event(
-                "requestfinished", lambda request: request == first.request
+            with self.page.expect_request_finished(
+                lambda request: request == first.request
             ):
                 first.continue_()
         wait_for_js(self.page, SETTLED_JS)

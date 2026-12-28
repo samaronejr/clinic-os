@@ -463,9 +463,10 @@ claims:
   - id: g-find-summary
     claim: "Search the clinic registry by name or exact document, and register the patient when there is no match."
     surface: guides
-    evidence_ref: templates/intake/patient_list.html
+    evidence_ref: tests/renewal/browser/test_staff_intake.py
     evidence_quote:
-      - "Search this clinic by name, with an optional birth date, or by an exact document number."
+      - "def test_receptionist_registers_and_finds_a_patient_across_pagination_and_reload"
+      - "A person with a social name is found by CPF and shown with both names."
   - id: g-search-private
     claim: "The search never goes into the address bar, so it does not stay in the browser history."
     surface: guides
