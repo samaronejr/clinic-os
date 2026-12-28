@@ -12115,3 +12115,6 @@ msgstr "Não compartilhe este código. Ele expira em dois dias e não pode ser u
 
 msgid "Semibold for titles and labels"
 msgstr "Seminegrito para títulos e rótulos"
+
+msgid "Clinic time"
+msgstr "Horário da clínica"

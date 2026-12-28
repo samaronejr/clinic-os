@@ -1,4 +1,4 @@
-{% load i18n ehr_ui %}
+{% load i18n ehr_ui tz %}
 <div id="patient-results" class="intake-results">
   {% if form.errors %}
     <div class="feedback feedback--error" id="intake-errors" role="alert" tabindex="-1" data-focus-error autofocus>
@@ -11,6 +11,7 @@
     <p class="intake-status" id="patient-results-status" role="status"{% if results is not None %} tabindex="-1" autofocus{% endif %}>{{ status }}</p>
   {% endif %}
   {% if results.items %}
+  {% firstof results_timezone page_timezone as registry_timezone %}
   <div class="table-scroll" role="region" aria-labelledby="patient-results-caption" tabindex="0">
     <table class="table intake-table" role="table" aria-labelledby="patient-results-caption">
       <caption id="patient-results-caption">{% trans "Registry matches in this clinic" %}</caption>
@@ -25,7 +26,7 @@
         {% for item in results.items %}
         {% with patient_name=item.display_name|default:item.full_name %}
         <tr role="row">
-          <th scope="row" role="rowheader">{{ patient_name }}{% if item.unified_at %}<p class="hint">{% blocktrans with date=item.unified_at|date:"SHORT_DATE_FORMAT" %}Unified registration since {{ date }}{% endblocktrans %}</p>{% endif %}</th>
+          <th scope="row" role="rowheader">{{ patient_name }}{% if item.unified_at %}{% timezone registry_timezone %}<p class="hint">{% blocktrans with date=item.unified_at|date:"SHORT_DATE_FORMAT" %}Unified registration since {{ date }}{% endblocktrans %}</p>{% endtimezone %}{% endif %}</th>
           <td role="cell" data-label="{% trans "Birth date" %}">{{ item.birth_date|date:"SHORT_DATE_FORMAT" }}</td>
           <td role="cell" class="intake-book">
             {% patient_workspace_allowed clinic_id item.enrollment_id as clinical_workspace %}

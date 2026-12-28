@@ -1,5 +1,6 @@
 {% load i18n tz inbox_labels %}
 <div id="inbox-board" class="worklist-board" data-inbox-total="{{ page.total }}">
+  <p class="page-head-status" data-refreshed-at>{% timezone clinic.timezone %}{% now "H:i" as time %}{% endtimezone %}{% blocktrans %}Updated at {{ time }}{% endblocktrans %}</p>
   {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ error }}</div>
   {% elif outcome %}<p class="feedback feedback--success" role="status" tabindex="-1" autofocus data-inbox-outcome>{{ outcome }}</p>{% endif %}
   {% if removed_notice %}<p class="feedback feedback--warning" role="status" data-inbox-removed="{{ page.removed|length }}">{{ removed_notice }}</p>{% endif %}

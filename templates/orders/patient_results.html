@@ -32,6 +32,7 @@
     <section class="panel"><p id="results-empty">{% trans "No result was released to you yet. When your clinician releases one, it appears here." %}</p></section>
   {% endif %}
   <p class="hint">{% trans "Questions about a result are answered by your clinician, never by this portal." %}</p>
+  {% if not patient_timezone %}<p class="hint">{% trans "Times are shown in Brasília time." %}</p>{% endif %}
   {% include "intake/partials/portal_help.html" only %}
 </section>
 {% endblock %}

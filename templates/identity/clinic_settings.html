@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n %}
+{% load i18n clinic_locale %}
 {% block title %}Configurações da clínica · Clinic Ops{% endblock %}
 {% block content %}
 <section class="shell-narrow intake-create" aria-labelledby="settings-title">
@@ -12,7 +12,7 @@
     <a class="button button--secondary" href="{% url 'identity:staff' clinic_id=clinic.pk %}">{% trans "Staff and account security" %}</a>
     <a class="button button--secondary" href="{% url 'identity:sessions' %}">{% trans "Your sessions" %}</a>
   </div>
-  <p role="note">Fuso horário: <strong>{{ clinic.timezone }}</strong>. A alteração continua exclusiva da operação controlada pelo titular, em clínica vazia. Esta tela não altera fuso, permissões, alertas ou auditoria.</p>
+  <p role="note">Fuso horário: <strong>{{ clinic.timezone|zone_label }}</strong>. A alteração continua exclusiva da operação controlada pelo titular, em clínica vazia. Esta tela não altera fuso, permissões, alertas ou auditoria.</p>
   <section class="panel" aria-labelledby="branding-title">
     <h2 id="branding-title">Contato, identidade e lembretes</h2>
     <p>Versão atual: <strong data-configuration-version>{{ configuration.version|default:0 }}</strong>. Cores aprovadas mantêm o contraste; logos são decorativos e não substituem avisos.</p>

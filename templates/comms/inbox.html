@@ -16,7 +16,7 @@
     <p class="lede">{% trans "WhatsApp, email, SMS and portal in one inbox, each conversation with a fixed purpose." %}</p>
   </header>
   <p class="feedback" data-synthetic-disclosure>{% trans "Synthetic integration: messages are simulated and never reach a real provider. Sent, delivered and read states here come from simulated acknowledgements, not from real delivery." %}</p>
-  <p class="feedback feedback--warning" data-realtime-unavailable role="status" hidden>{% trans "Realtime updates unavailable" %}</p>
+  <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
   {% if messages %}{% for message in messages %}
   <p class="feedback{% if message.tags == 'error' %} feedback--error" role="alert"{% else %} feedback--success" role="status"{% endif %}>{{ message }}</p>
   {% endfor %}{% endif %}
@@ -29,6 +29,7 @@
     {% if clinician %}<a class="button button--quiet" href="?state={{ state }}&amp;clinician=1"{% if clinician_only %} aria-current="page"{% endif %}>{% trans "Clinical questions" %}</a>{% endif %}
   </nav>
   <div id="conversation-list" class="table-scroll" role="region" aria-labelledby="messages-caption" tabindex="0" hx-get="{{ refresh_url }}" hx-trigger="rt:messages from:body, rt:poll from:body" hx-target="this" hx-select="#conversation-list &gt; *" hx-swap="innerHTML" hx-sync="this:replace">
+    <p class="page-head-status" data-refreshed-at>{% now "H:i" as time %}{% blocktrans %}Updated at {{ time }}{% endblocktrans %}</p>
     <table class="table">
       <caption id="messages-caption">{% trans "Conversations · up to the 100 most recent" %}</caption>
       <thead><tr><th scope="col">{% trans "Contact" %}</th><th scope="col">{% trans "Channel" %}</th><th scope="col">{% trans "Purpose" %}</th><th scope="col">{% trans "Status" %}</th><th scope="col">{% trans "Assignee" context "inbox" %}</th><th scope="col"><span class="visually-hidden">{% trans "Action" %}</span></th></tr></thead>

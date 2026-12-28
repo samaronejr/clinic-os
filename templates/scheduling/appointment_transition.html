@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% load i18n %}
+{% load i18n clinic_locale %}
 {% block title %}{% if kind == "reschedule" %}{% trans "Reschedule an appointment" %}{% else %}{% trans "Cancel an appointment" %}{% endif %} · Clinic Ops{% endblock %}
 {% block meta_description %}{% trans "Change one clinic appointment without exposing patient identifiers in the address bar." %}{% endblock %}
 {% block content %}
 <section class="scheduling-task transition-shell" aria-labelledby="transition-title">
   <h1 id="transition-title">{% if kind == "reschedule" %}{% trans "Reschedule an appointment" %}{% else %}{% trans "Cancel an appointment" %}{% endif %}</h1>
-  <p class="lede" id="transition-lede">{% if kind == "reschedule" %}{% blocktrans %}Choose a new start and end for the same patient with the same physician. Times use the clinic time zone ({{ timezone_key }}).{% endblocktrans %}{% else %}{% blocktrans %}Choose why this appointment will not happen. The window opens again and the record keeps its history. Times use the clinic time zone ({{ timezone_key }}).{% endblocktrans %}{% endif %}</p>
+  <p class="lede" id="transition-lede">{% with timezone_key=timezone_key|zone_label %}{% if kind == "reschedule" %}{% blocktrans %}Choose a new start and end for the same patient with the same physician. Times use the clinic time zone ({{ timezone_key }}).{% endblocktrans %}{% else %}{% blocktrans %}Choose why this appointment will not happen. The window opens again and the record keeps its history. Times use the clinic time zone ({{ timezone_key }}).{% endblocktrans %}{% endif %}{% endwith %}</p>
   {% for message in messages %}
     {% if "scheduling.appointment.rescheduled" in message.tags %}
       <div class="feedback feedback--success" id="appointment-rescheduled" role="status">

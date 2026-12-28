@@ -1,4 +1,4 @@
-{% load static i18n tz workspace %}
+{% load static i18n tz workspace clinic_locale %}
 <!doctype html>
 <html lang="pt-BR">
 <head>
@@ -63,7 +63,7 @@
           <p class="help-text">{% trans "Already verified? Return to this page to choose a time." %}</p>
         {% else %}
           <h2>{% trans "Choose your time" %}</h2>
-          <p>{% blocktrans %}Times follow the clinic timezone: {{ timezone }}.{% endblocktrans %}</p>
+    <p>{% blocktrans with timezone=timezone|zone_label %}Times follow the clinic timezone: {{ timezone }}.{% endblocktrans %}</p>
           <form method="post" action="{% url 'crm:public-booking' %}" novalidate>
             {% csrf_token %}<input type="hidden" name="action" value="slots">
             <label for="booking-day">{% trans "Date" %}</label>

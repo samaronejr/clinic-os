@@ -42,6 +42,7 @@ from apps.identity.current_context import (
 )
 from apps.identity.otp import privileged_totp_required
 from apps.intake.access import PatientAccessDeniedError
+from apps.intake.portal import patient_timezone
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
@@ -127,6 +128,7 @@ def patient_consent(request: HttpRequest) -> HttpResponse:
         status = 409
     except (PatientAccessDeniedError, ValueError):
         return _private(render(request, "consent/denied.html", status=403))
+    context["patient_timezone"] = patient_timezone()
     return _private(render(request, "consent/patient.html", context, status=status))
 
 

@@ -17,8 +17,8 @@ only in POST bodies.
 {% endcomment %}
 <section class="agenda-shell" id="agenda-shell" aria-labelledby="agenda-title" data-realtime-topic="clinic:{{ clinic_id }}:agenda" data-realtime-enabled="{{ realtime_enabled|yesno:'true,false' }}" data-realtime-polling="{{ realtime_polling|yesno:'true,false' }}">
   {% csrf_token %}
-  <p class="feedback feedback--warning" data-realtime-unavailable role="status" hidden>{% trans "Realtime updates unavailable" %}</p>
   <h1 id="agenda-title">{% trans "Clinic agenda" %}</h1>
+  <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
   {% for message in messages %}{% if "scheduling.appointment.moved" in message.tags %}{% include "includes/components/state.html" with state="success" message=message id="agenda-grid-moved" only %}{% elif "scheduling.board.outcome" in message.tags %}{% if message.level_tag == "warning" %}{% include "includes/components/state.html" with state="conflict" message=message only %}{% else %}{% include "includes/components/state.html" with state="success" message=message only %}{% endif %}{% endif %}{% endfor %}
   <div class="agenda-remote-change" id="agenda-remote-change" aria-live="polite" data-remote-change></div>
   <template id="agenda-remote-change-note">{% trans "Agenda updated" as remote_title %}{% trans "Someone else changed this agenda. It now shows their change." as remote_message %}{% trans "Dismiss" as remote_action %}{% include "includes/components/state.html" with state="stale" title=remote_title message=remote_message action_label=remote_action only %}</template>

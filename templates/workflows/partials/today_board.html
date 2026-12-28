@@ -1,6 +1,7 @@
-{% load i18n clinic_locale inbox_labels ai_chart %}
+{% load i18n clinic_locale inbox_labels ai_chart tz %}
 <div id="today-board" class="today-layout" data-today-day="{{ screen.day|date:'Y-m-d' }}">
   <div class="today-main">
+    <p class="page-head-status" data-refreshed-at>{% timezone screen.clinic.timezone %}{% now "H:i" as time %}{% endtimezone %}{% blocktrans %}Updated at {{ time }}{% endblocktrans %}</p>
     <section class="panel today-next" aria-labelledby="today-next-title" data-today-next="{% if screen.next_patient %}{{ screen.next_patient.status }}{% else %}none{% endif %}">
       <h2 id="today-next-title" class="panel-title">{% trans "Next patient" %}</h2>
       {% with next=screen.next_patient %}

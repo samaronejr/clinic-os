@@ -1,4 +1,4 @@
-{% load i18n %}{% comment %}
+{% load i18n clinic_locale %}{% comment %}
 Date and time picker in pt-BR, bound to the clinic's time zone.
 Native baseline: two text inputs (DD/MM/AAAA and HH:MM, 24 h) the server
 parses and validates in the clinic zone; the calendar is an enhancement from
@@ -33,7 +33,7 @@ Context:
       <input id="{{ id }}-time" name="{{ name }}_time" type="text" inputmode="numeric" autocomplete="off" placeholder="{% trans "HH:MM" %}"{% if time_value %} value="{{ time_value }}"{% endif %} aria-describedby="{{ id }}-zone">
     </div>
   </div>
-  <p class="datetime-zone" id="{{ id }}-zone">{% blocktrans with zone=timezone_label|default:timezone %}Clinic time: {{ zone }}. 24-hour clock.{% endblocktrans %}</p>
+  {% with label=timezone|zone_label %}<p class="datetime-zone" id="{{ id }}-zone">{% blocktrans with zone=timezone_label|default:label %}Clinic time: {{ zone }}. 24-hour clock.{% endblocktrans %}</p>{% endwith %}
   {% if message %}<p class="{% if state == "error" %}field-error{% elif state == "success" %}field-success{% else %}hint{% endif %}" id="{{ id }}-message"{% if state == "error" %} role="alert"{% endif %}>{{ message }}</p>{% endif %}
   {% if state == "loading" or state == "stale" or state == "conflict" or state == "offline" or state == "permission-denied" or state == "empty" %}{% include "includes/components/state.html" with state=state only %}{% endif %}
   <div class="datetime-calendar" id="{{ id }}-calendar" role="dialog" aria-modal="false" aria-labelledby="{{ id }}-month" hidden data-datetime-calendar>

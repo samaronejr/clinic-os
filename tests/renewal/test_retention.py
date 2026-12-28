@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from typing import TYPE_CHECKING
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from apps.audit.models import AuditEvent
@@ -64,6 +65,7 @@ from patient_service_support import runtime_role
 from rbac_fixtures import RBAC_RAW_CREDENTIAL
 from renewal.test_amendments import AMENDED, saved_draft
 from renewal.test_encounters import physician_client, seed, setup_context
+from scheduling.test_agenda_queries import _set_clinic_timezone
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -786,8 +788,18 @@ def test_retention_tables_rls_acl_and_immutability(rbac_graph: RbacGraph) -> Non
         assert not RetentionPolicy.objects.exists()
 
 
+def _manaus_notice(version: ClinicalDocumentVersion) -> str:
+    # The approved zero-day policy uses the creation instant, not finalization.
+    local = version.created_at.astimezone(ZoneInfo("America/Manaus"))
+    return (
+        f"Elegível desde {local:%d/%m/%Y %H:%M}. Nenhuma remoção automática "
+        "existe; a eliminação exige um processo aprovado."
+    )
+
+
 def test_http_workspace_actions_and_denials(rbac_graph: RbacGraph) -> None:
     graph = rbac_graph
+    _set_clinic_timezone(graph.clinic_a, graph.organization_a, "America/Manaus")
     appointment, template = seed(graph)
     manager = admin(graph)
     request = verified_request(graph.physician)
@@ -889,7 +901,7 @@ def test_http_workspace_actions_and_denials(rbac_graph: RbacGraph) -> None:
             },
         )
         assert eligible.status_code == 200
-        assert "Elegível" in eligible.content.decode()
+        assert _manaus_notice(version) in eligible.content.decode()
     # Receptionists read status but hold no write controls.
     receptionist = create_role_actor(graph, UserClinicRole.Role.RECEPTIONIST)
     with staff_client(receptionist.pk) as client:

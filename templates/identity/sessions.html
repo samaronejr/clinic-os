@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n tz clinic_locale %}
+{% load i18n clinic_locale %}
 {% block title %}{% trans "Your sessions · Clinic OS" %}{% endblock %}
 {% block content %}
 <section class="shell-narrow" aria-labelledby="sessions-title">
@@ -11,7 +11,7 @@
   {% for session in sessions %}
     <li data-session-record="{{ session.pk }}">
       <h2>{{ session.get_user_agent_family_display }}</h2>
-      <p>{{ session.ip_network }} · {% if workspace.clinic %}{% timezone workspace.clinic.timezone %}{{ session.last_seen|date:"Y-m-d\TH:i"|clinic_minute }}{% endtimezone %}{% else %}{% timezone "UTC" %}{{ session.last_seen|date:"Y-m-d\TH:i"|clinic_minute }} UTC{% endtimezone %}{% endif %}</p>
+      <p>{{ session.ip_network }} · {{ session.last_seen|date:"Y-m-d\TH:i"|clinic_minute }}{% if not workspace.clinic %} · {% trans "Brasília time" %}{% endif %}</p>
       {% if session.revoked_at %}<span class="badge">{% trans "Revoked" %}</span>
       {% else %}<form method="post">{% csrf_token %}<input type="hidden" name="session_id" value="{{ session.pk }}"><button class="button button--danger" type="submit">{% trans "Revoke session" %}</button></form>{% endif %}
     </li>

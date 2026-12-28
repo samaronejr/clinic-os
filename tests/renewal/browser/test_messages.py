@@ -1221,6 +1221,18 @@ def _open_urgent_conversation(page: Page, inbox: str, conversation: str) -> None
     expect(page.locator(".thread__item--in")).to_contain_text(URGENT_REPLY)
 
 
+def _thread_text(page: Page) -> str:
+    """The thread as read, with only its checked refresh minute made constant."""
+    shell = page.locator(".messages-shell")
+    stamp = shell.locator("[data-refreshed-at]")
+    expect(stamp).to_be_visible()
+    minute = stamp.inner_text()
+    assert re.fullmatch(r"Atualizado às (?:[01]\d|2[0-3]):[0-5]\d", minute), minute
+    text = shell.inner_text()
+    assert text.count(minute) == 1
+    return text.replace(minute, "[refresh minute]")
+
+
 def _audit_urgent_thread(page: Page, base: str, root: Path, urgent: str) -> None:
     """Audit native output without enabling scripts in its functional context."""
     if page.context._impl_obj._options.get("javaScriptEnabled") is not False:
@@ -1258,10 +1270,8 @@ def _audit_urgent_thread(page: Page, base: str, root: Path, urgent: str) -> None
         draft = page.locator("#reply-body").input_value()
         audit.locator("#reply-body").fill(draft)
         expect(audit.locator("#reply-body")).to_have_value(draft)
-        assert (
-            audit.locator(".messages-shell").inner_text()
-            == page.locator(".messages-shell").inner_text()
-        )
+        # Two server renders may fall in different minutes.
+        assert _thread_text(audit) == _thread_text(page)
         assert blocked
         assert audit.evaluate("typeof htmx") == "undefined"
         report = check_page(audit, base, root, "messages-urgent-thread-native")

@@ -28,7 +28,8 @@
   {% else %}
   <section class="panel"><p id="documents-empty">Nenhum documento foi liberado para você ainda.</p></section>
   {% endif %}
-{% if not portal_v2 %}  <p><a href="{% url 'intake:patient-home' %}">Voltar</a></p>
+  {% if not patient_timezone %}<p class="hint">{% trans "Times are shown in Brasília time." %}</p>{% endif %}
+  {% if not portal_v2 %}  <p><a href="{% url 'intake:patient-home' %}">Voltar</a></p>
 {% endif %}{% if portal_v2 %}  {% include "intake/partials/portal_help.html" only %}
 {% endif %}</section>
 {% endblock %}

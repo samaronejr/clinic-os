@@ -26,6 +26,7 @@
         <dd>{{ overview.expires_at|date:"d/m/Y H:i" }}</dd>
       </div>
     </dl>
+    {% if not patient_timezone %}<p class="hint">{% trans "Times are shown in Brasília time." %}</p>{% endif %}
     {% if unified_at %}<p class="feedback">{% blocktrans with date=unified_at|date:"SHORT_DATE_FORMAT" %}Unified registration since {{ date }}{% endblocktrans %}</p>{% endif %}
     {% if home.acting_for_patient %}
       <div class="feedback feedback--warning portal-delegate" role="status" data-portal-delegate>

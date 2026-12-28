@@ -100,7 +100,8 @@
     </ul>
   </section>
   {% endif %}
-{% if not portal_v2 %}  <div class="actions">
+  {% if not patient_timezone %}<p class="hint">{% trans "Times are shown in Brasília time." %}</p>{% endif %}
+  {% if not portal_v2 %}  <div class="actions">
     <a class="button button--quiet" href="{% url 'intake:patient-home' %}">Voltar ao portal</a>
   </div>
 {% endif %}{% if portal_v2 %}  {% include "intake/partials/portal_help.html" only %}

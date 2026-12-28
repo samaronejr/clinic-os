@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% load i18n %}
+{% load i18n clinic_locale %}
 {% block title %}{% trans "Physician availability · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Manage clinic physician availability without exposing scheduling identifiers in the address bar." %}{% endblock %}
 {% block content %}
 <section class="availability-shell" id="availability-shell" aria-labelledby="scheduling-title">
   <h1 id="scheduling-title">{% trans "Physician availability" %}</h1>
-  <p class="lede" id="scheduling-lede">{% blocktrans %}Hours follow the clinic time zone ({{ timezone_key }}). Retiring a period stops new bookings in it and never cancels an appointment.{% endblocktrans %}</p>
+  <p class="lede" id="scheduling-lede">{% blocktrans with timezone_key=timezone_key|zone_label %}Hours follow the clinic time zone ({{ timezone_key }}). Retiring a period stops new bookings in it and never cancels an appointment.{% endblocktrans %}</p>
   {% if can_manage %}
   {# A refused submit re-renders the whole section so no earlier notice survives beside the error. #}
   <form class="panel availability-create" id="scheduling-panel" method="post" action="{{ list_url }}"

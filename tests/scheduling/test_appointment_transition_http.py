@@ -9,6 +9,7 @@ from apps.identity.templatetags.clinic_locale import clinic_minute
 from apps.scheduling.appointment_forms import TERMINAL_MESSAGE
 from apps.scheduling.models import Appointment
 from django.test import Client
+from django.utils.translation import gettext
 
 from otp_test_support import OTP_RAW_CREDENTIAL, login, runtime_role
 from patient_http_support import (
@@ -72,7 +73,8 @@ def test_reschedule_get_audits_the_read_and_offers_only_a_new_window(
     assert response.status_code == 200
     assert SYNTHETIC_PATIENT.encode() in body
     assert clinic_minute(INSIDE_START).encode() in body
-    assert b"America/Sao_Paulo" in body
+    assert gettext("Brasília time").encode() in body
+    assert b"America/Sao_Paulo" not in body
     assert b'name="practitioner"' not in body
     assert b'name="enrollment_id"' not in body
     assert b"1988-04-05" not in body

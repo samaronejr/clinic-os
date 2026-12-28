@@ -721,7 +721,11 @@ def _select_clinic_and_open_today(
     expect(page.locator(".nav-clinic")).to_contain_text(CLINIC_A)
     expect(page.locator("h1")).to_have_text(gettext("Clinic agenda"))
     expect(page.locator(".eyebrow")).to_have_count(0)
-    expect(page.locator(".lede")).to_contain_text(CLINIC_ZONE)
+    expect(page.locator(".lede")).to_have_text(
+        gettext("Appointments use the clinic time zone (%(timezone_key)s).")
+        % {"timezone_key": gettext("Brasília time")}
+    )
+    expect(page.locator("main")).not_to_contain_text(CLINIC_ZONE)
     expect(page.locator(".agenda-period .badge")).to_have_text(gettext("today"))
     expect(page.locator(".agenda-views a[aria-current=page]")).to_have_text(
         gettext("Day")
@@ -764,7 +768,14 @@ def _register_find_and_book(
     _open_booking(page, base_url, staff, name)
     expect(page.locator("h1")).to_have_text(gettext("Book an appointment"))
     expect(page.locator(".eyebrow")).to_have_count(0)
-    expect(page.locator(".lede")).to_contain_text(CLINIC_ZONE)
+    expect(page.locator(".lede")).to_have_text(
+        gettext(
+            "Every time below is this clinic's local time (%(timezone_key)s). "
+            "Choose any start and end inside a window the physician offers."
+        )
+        % {"timezone_key": gettext("Brasília time")}
+    )
+    expect(page.locator("main")).not_to_contain_text(CLINIC_ZONE)
     windows = page.locator(".booking-windows tbody tr")
     window = windows.filter(has_text=staff["physician_a"]).filter(
         has_text=_short_date(day)
