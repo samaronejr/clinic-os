@@ -712,11 +712,17 @@ def _fill_booking(page: Page, physician: str, start: str, end: str) -> None:
 def _select_clinic_and_open_today(
     page: Page, base_url: str, staff: dict[str, str], root: Path
 ) -> None:
-    """From the workspace, pick clinic A in the switcher and read today's agenda."""
+    """From reception, pick clinic A in the switcher and read today's agenda."""
     width = _width(page)
     expect(page.locator(".nav-clinic")).to_contain_text(CLINIC_B)
     page.locator(".nav-switch-summary").click()
     click_to_navigate(page.locator(".nav-switch-list a").filter(has_text=CLINIC_A))
+    # Switching clinics opens the receptionist's own day. Follow the same
+    # Agenda link as the desk before starting the booking journey.
+    expect(page).to_have_url(
+        f"{base_url}/scheduling/clinics/{staff['clinic_a']}/reception/"
+    )
+    click_to_navigate(page.locator('a[data-module="agenda"]'))
     page.wait_for_url(f"**/scheduling/clinics/{staff['clinic_a']}/agenda/")
     expect(page.locator(".nav-clinic")).to_contain_text(CLINIC_A)
     expect(page.locator("h1")).to_have_text(gettext("Clinic agenda"))
@@ -733,7 +739,6 @@ def _select_clinic_and_open_today(
     assert "?" not in page.url
     assert _no_overflow(page)
     _capture(page, root, f"today-{width}")
-    del base_url
 
 
 def _open_empty_day(

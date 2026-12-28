@@ -30,6 +30,8 @@ from renewal.browser._totp_devices import seed_totp_device
 from renewal.browser.engines import (
     full_page_screenshot,
     launch_selected,
+    unexpected_errors,
+    watch_cancelled_streams,
     watch_page_errors,
 )
 from renewal.browser.test_agenda import (
@@ -475,6 +477,8 @@ def _hint_journey(
         physician, patient, admin = [context.new_page() for context in contexts]
         for page in (physician, patient, admin):
             _watch(page, errors, ticket_refusals)
+        # Leaving the agenda, where the manager's sign-in ends, cancels its stream.
+        cancelled = watch_cancelled_streams(admin, base)
         _sign_in_physician(physician, base, agenda_staff)
         # Refused its ticket, My day refetches once, as the agenda does later.
         expect(physician.locator('[data-worklist="today"]')).to_have_attribute(
@@ -515,6 +519,7 @@ def _hint_journey(
         )
         full_page_screenshot(physician, case.root / "physician-hinted.png")
         full_page_screenshot(patient, case.root / "patient-removed-hinted.png")
+        errors = unexpected_errors(errors, cancelled)
         assert not errors, errors
         clinic = agenda_staff["clinic_a"]
         assert ticket_refusals == [
