@@ -1,0 +1,20 @@
+{% load i18n %}{% comment %}
+The document part of the patient search. It is open while its fields hold a value or an
+error, so that no filter in use is out of sight.
+
+Context:
+  form   PatientSearchForm (required).
+  swap   True in an HTMX answer. It opens the part when the search used it. Any other
+         answer brings the two fields alone, without errors, and the part stays as it is.
+{% endcomment %}{% firstof form.identifier_kind.errors form.identifier_value.errors form.identifier_kind.value form.identifier_value.value as in_use %}{% if in_use or not swap %}
+<details class="disclosure intake-document" id="patient-search-document"{% if in_use %} open{% endif %}{% if swap %} hx-swap-oob="true"{% endif %}>
+  <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "Search by document" %}</summary>
+  <div class="intake-document-fields">
+{% endif %}
+    {% trans "Enter the complete document number. This search uses an exact match." as number_hint %}
+    {% include "intake/partials/patient_search_document_field.html" with field=form.identifier_kind help_id="patient-search-identifier-kind-help" hint="" %}
+    {% include "intake/partials/patient_search_document_field.html" with field=form.identifier_value help_id="patient-search-identifier-value-help" hint=number_hint %}
+{% if in_use or not swap %}
+  </div>
+</details>
+{% endif %}

@@ -3,9 +3,8 @@
 {% block title %}{% trans "Register patient · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Register a clinic patient without exposing demographics in the address bar." %}{% endblock %}
 {% block content %}
-<section class="shell-narrow intake-create" aria-labelledby="intake-title">
-  <h1 id="intake-title">{% trans "Register a patient" %}</h1>
-  <p class="lede" id="intake-lede">{% trans "Check the name and the birth date before saving. Afterwards you return to the search to book the appointment." %}</p>
+<section class="intake-registration" aria-labelledby="intake-title">
+  <header class="page-head"><h1 id="intake-title">{% trans "Register a patient" %}</h1></header>
   <div class="panel" id="patient-create-panel">
     {% if form.errors %}
       <div class="feedback feedback--error" id="intake-errors" role="alert" tabindex="-1" data-focus-error autofocus>
@@ -20,31 +19,49 @@
     {% endif %}
     <form method="post" action="{{ create_url }}"
           hx-post="{{ create_url }}" hx-target="#patient-create-panel"
-          hx-select="#patient-create-panel" hx-swap="outerHTML"
+          hx-select="#patient-create-panel" hx-swap="outerHTML show:window:top"
           hx-indicator="#intake-progress" data-auth-form>
       {% csrf_token %}
-      <div class="field{% if form.full_name.errors %} field--error{% endif %}">
-        <label for="{{ form.full_name.id_for_label }}">{{ form.full_name.label }}</label>
-        {{ form.full_name }}
-        <p class="hint" id="patient-create-name-help">{% trans "Use the patient's registered legal name." %}</p>
-        {% include "includes/field_errors.html" with field=form.full_name only %}
-      </div>
-      <div class="field{% if form.birth_date.errors %} field--error{% endif %}">
-        <label for="{{ form.birth_date.id_for_label }}">{{ form.birth_date.label }}</label>
-        {{ form.birth_date }}
-        <p class="hint" id="patient-create-birth-date-help">{% trans "The birth date cannot be later than today in this clinic." %}</p>
-        {% include "includes/field_errors.html" with field=form.birth_date only %}
-      </div>
-      {% for field in form.visible_fields %}
-        {% if field.name != "full_name" and field.name != "birth_date" %}
-        <div class="field{% if field.errors %} field--error{% endif %}">
-          <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-          {{ field }}
-          {% include "includes/field_errors.html" with field=field only %}
+      <fieldset class="intake-group">
+        <legend><h2>{% trans "Patient identity" %}</h2></legend>
+        <div class="field{% if form.full_name.errors %} field--error{% endif %}" data-work-start>
+          <label for="{{ form.full_name.id_for_label }}">{{ form.full_name.label }}</label>
+          {{ form.full_name }}
+          <p class="hint" id="patient-create-name-help">{% trans "Use the patient's registered legal name." %}</p>
+          {% include "includes/field_errors.html" with field=form.full_name only %}
         </div>
-        {% endif %}
-      {% endfor %}
+        <div class="field intake-date{% if form.birth_date.errors %} field--error{% endif %}">
+          <label for="{{ form.birth_date.id_for_label }}">{{ form.birth_date.label }}</label>
+          {{ form.birth_date }}
+          <p class="hint" id="patient-create-birth-date-help">{% trans "The birth date cannot be later than today in this clinic." %}</p>
+          {% include "includes/field_errors.html" with field=form.birth_date only %}
+        </div>
+        {% include "includes/field.html" with field=form.social_name only %}
+        <p class="hint">{% trans "Leave optional fields blank or record why they are unanswered. Corrections preserve earlier versions." %}</p>
+        <div class="intake-pair">
+          {% include "includes/field.html" with field=form.full_name_status only %}
+          {% include "includes/field.html" with field=form.birth_date_status only %}
+        </div>
+      </fieldset>
+      <fieldset class="intake-group">
+        <legend><h2>{% trans "Documents" %}</h2></legend>
+        <div class="intake-pair">
+          {% include "includes/field.html" with field=form.identifier_kind only %}
+          {% include "includes/field.html" with field=form.identifier_value only %}
+        </div>
+      </fieldset>
+      {% if form.demographic_fields %}
+      <fieldset class="intake-group">
+        <legend><h2>{% trans "Demographics" %}</h2></legend>
+        {% for field, reason in form.field_groups %}
+          {% include "includes/field.html" with field=field only %}
+          {% if reason %}{% include "includes/field.html" with field=reason only %}{% endif %}
+        {% endfor %}
+      </fieldset>
+      {% endif %}
       <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+      <p class="feedback feedback--error" data-network-error hidden role="alert" tabindex="-1">{% trans "Offline. Nothing is saved without a server confirmation. Keep this page open and try again when connected." %}</p>
+      <p class="hint">{% trans "Check the name and the birth date before saving. Afterwards you return to the search to book the appointment." %}</p>
       <div class="actions">
         <button type="submit">{% trans "Register patient" %}</button>
         <span class="htmx-indicator" id="intake-progress" role="status">{% trans "Registering…" %}</span>

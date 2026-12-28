@@ -584,6 +584,8 @@ def open_patient_row(case: Day, page: Page, button: str) -> None:
         page.locator("#patient-search-form button[type=submit]").click()
     wait_for_js(page, SETTLED_JS)
     row = page.locator(".intake-table tbody tr", has_text=case.patient_name)
+    if button != "Agendar consulta":
+        row.locator("summary", has_text="Mais ações").click()
     click_to_navigate(row.get_by_role("button", name=re.compile(f"^{button}")))
 
 
