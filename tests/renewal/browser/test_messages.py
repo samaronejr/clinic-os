@@ -35,6 +35,7 @@ from renewal.browser._navigation import (
     expect_document,
     go_back_settled,
     goto_settled,
+    reload_settled,
 )
 from renewal.browser._page_wait import wait_for_js
 from renewal.browser._teleconsult import register_physician
@@ -857,7 +858,7 @@ def _native_thread(page: Page, inbox: str) -> None:
 
 
 def _reload_refused_post(page: Page, request: Request) -> None:
-    response = page.reload()
+    response = reload_settled(page)
     assert response is not None
     if response.request.method == "POST":
         return
