@@ -789,6 +789,25 @@ def _failed_worklist_poll(page: Page, url: str) -> None:
     expect(offline).to_be_hidden()
     expect(stamp).to_be_visible()
     expect(stamp).to_have_text(match[1])
+    # A later minute with the same visits keeps the reader on their appointment.
+    visit = board.locator("li.today-appointment").first
+    page.keyboard.press("j")
+    expect(visit).to_be_focused()
+    later = "Atualizado às " + ("12:01" if match[1].endswith("12:00") else "12:00")
+
+    def next_minute(route: Route) -> None:
+        response = route.fetch()
+        body = response.text()
+        assert body.count("data-refreshed-at>") == 1
+        route.fulfill(
+            response=response,
+            body=re.sub(r"(?<=data-refreshed-at>)[^<]+", later, body),
+        )
+
+    page.route(url, next_minute, times=1)
+    page.clock.fast_forward(30000)
+    expect(stamp).to_have_text(later)
+    expect(visit).to_be_focused()
 
 
 def test_arrival_refreshes_a_connected_clinician_today(
@@ -847,7 +866,17 @@ def test_arrival_refreshes_a_connected_clinician_today(
         expect(visit).to_have_attribute("data-today-status", "arrived")
         assert physician.evaluate("window.sameDocument === true")
         _accessibility(physician, root, 1280)
-        _failed_worklist_poll(physician, f"{base}/clinics/{staff['clinic_a']}/today/")
+        # The suite shares renewal_page, so the refused stream and the fake clock
+        # must end with this scene; WebKit also hides a service worker's page
+        # from page.route (engines.py, "Request interception").
+        with browser.new_context(
+            locale="pt-BR",
+            service_workers="block",
+            storage_state=physician.context.storage_state(),
+        ) as disconnected:
+            page = disconnected.new_page()
+            page.set_default_timeout(15000)
+            _failed_worklist_poll(page, f"{base}/clinics/{staff['clinic_a']}/today/")
 
 
 def test_two_sessions_refetch_and_fail_closed_without_realtime(

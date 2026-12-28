@@ -57,8 +57,14 @@
       ).toString();
     }
 
+    function stampOf(board) {
+      return board.querySelector("[data-refreshed-at]");
+    }
+
     function comparable(board) {
       var copy = board.cloneNode(true);
+      stampOf(copy).textContent = "";
+      items(copy).forEach(function (item) { item.removeAttribute("aria-current"); });
       copy.querySelectorAll("input[name=csrfmiddlewaretoken]").forEach(function (input) {
         input.removeAttribute("value");
       });
@@ -115,7 +121,10 @@
         page = new DOMParser().parseFromString(text, "text/html");
         next = page.getElementById(current.id);
         if (!next) throw new Error("worklist unavailable");
-        if (!comparable(current).isEqualNode(comparable(next))) {
+        if (comparable(current).isEqualNode(comparable(next))) {
+          // Keep the board, and the reader's focus in it, when only the minute moved.
+          stampOf(current).textContent = stampOf(next).textContent;
+        } else {
           focused = document.activeElement && document.activeElement.closest &&
             document.activeElement.closest("[data-inbox-key]");
           key = focused ? focused.getAttribute("data-inbox-key") : "";
