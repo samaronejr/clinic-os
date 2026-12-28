@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from django.http import HttpRequest
 
 TOKEN_PATTERN: Final = re.compile(r"[A-Za-z0-9_-]{43}")
+RECENT_CALLS: Final = 3
 DEVICE_COOKIE: Final = "clinic_display_device"
 DISPLAY_PATH: Final = "/waiting-display/"
 COMMON: Final = frozenset({"csrfmiddlewaretoken", "intent", "day"})
@@ -135,11 +136,54 @@ def _render(
         }
         for practitioner_id, label in practitioners
     )
+    labels = dict(practitioners)
+    tickets = {entry.appointment_id: entry.ticket_code for entry in screen.queue}
+    arrivals = tuple(
+        (
+            row,
+            labels.get(row.appointment.practitioner_id),
+            tickets.get(row.appointment.pk),
+        )
+        for row in screen.arrivals
+    )
+    first_arrival = next(
+        (
+            row.appointment.pk
+            for row in screen.arrivals
+            if row.can_arrive and screen.locations
+        ),
+        None,
+    )
+    # A clinic counts its positions through, so they are the order of arrival at
+    # every desk. Then the calls, the latest first; the page folds the older ones.
+    waiting = sorted(
+        (entry for entry in screen.queue if entry.state == "waiting"),
+        key=lambda entry: entry.position,
+    )
+    calls = sorted(
+        (entry for entry in screen.queue if entry.state != "waiting"),
+        key=lambda entry: (entry.called_at or entry.created_at, entry.position),
+        reverse=True,
+    )
+    next_call = waiting[0].pk if waiting else None
+    locations = {location.pk for location in screen.locations}
+    locations.update(entry.location_id for entry in screen.queue)
     return render(
         request,
         template,
         {
             "screen": screen,
+            "arrivals": arrivals,
+            "visit_count": len(arrivals),
+            "waiting_count": len(waiting),
+            "queue": (*waiting, *calls),
+            "older_from": len(waiting) + RECENT_CALLS,
+            "older_calls": max(0, len(calls) - RECENT_CALLS),
+            "first_arrival": first_arrival,
+            "next_call": next_call,
+            "first_call": next_call if screen.rooms else None,
+            "several_locations": len(locations) > 1,
+            "active_delays": [row for row in delay_rows if row["minutes"]],
             "delay_rows": delay_rows,
             "can_manage_reception": can_manage_reception,
             "clinic_id": clinic_id,

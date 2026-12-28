@@ -380,9 +380,11 @@ claims:
       - "def test_home_lists_only_granted_destinations_and_never_placeholders"
   - id: reception-board
     claim: "The front desk sees the day, the arrivals and the rooms on one screen."
-    evidence_ref: templates/scheduling/reception.html
+    evidence_ref: templates/scheduling/partials/reception_board.html
     evidence_quote:
-      - "Arrivals, readiness and rooms in one place."
+      - "Reception Today"
+      - "Arrivals and readiness"
+      - "Room status"
   - id: clinician-flow
     claim: "From the next patient to the finalized note, with AI that only suggests."
     evidence_ref: PRODUCT.md
