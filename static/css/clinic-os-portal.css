@@ -223,6 +223,7 @@ main:has(.portal-switch) {
 }
 
 .portal-help .button {
+  min-height: calc(var(--control-height) + var(--space-1));
   justify-content: start;
   padding-inline: 0;
   text-align: start;
