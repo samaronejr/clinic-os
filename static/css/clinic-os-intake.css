@@ -80,10 +80,8 @@
   min-width: 0;
 }
 
-/* The focus after a search brings the first row into sight with it. */
 .intake-status {
   max-width: none;
-  scroll-margin-bottom: 10rem;
   margin: 0 0 var(--space-3);
   color: var(--color-ink-soft);
   font-size: var(--text-small);
@@ -93,6 +91,14 @@
 
 .intake-status:focus-visible {
   outline-offset: var(--space-1);
+}
+
+/* The focus after a search brings the first row into sight with it. Under the phone's
+   bars the shell takes the room below every autofocus target away, so that a tall
+   notice shows its start (clinic-os-shell.css). The id outweighs that rule: this
+   line is short, and what it announces stands under it. */
+#patient-results .intake-status {
+  scroll-margin-bottom: 10rem;
 }
 
 .intake-results > .table-scroll {
