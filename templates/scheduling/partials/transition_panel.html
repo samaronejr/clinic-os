@@ -36,7 +36,7 @@
   {% if is_scheduled %}
   <form method="post" action="{{ action_url }}" hx-post="{{ action_url }}"
         hx-target="#scheduling-transition" hx-swap="outerHTML"
-        hx-indicator="#transition-progress" data-auth-form>
+        hx-indicator="#transition-progress" data-auth-form autocomplete="off">
     {% csrf_token %}
     <p class="hint" id="transition-lede">{% with timezone_key=timezone_key|zone_label %}{% if kind == "reschedule" %}{% blocktrans %}Choose a new start and end for the same patient with the same physician. Times use the clinic time zone ({{ timezone_key }}).{% endblocktrans %}{% else %}{% blocktrans %}Choose why this appointment will not happen. The window opens again and the record keeps its history. Times use the clinic time zone ({{ timezone_key }}).{% endblocktrans %}{% endif %}{% endwith %}</p>
     <p class="feedback feedback--error" role="alert" tabindex="-1"

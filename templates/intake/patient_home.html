@@ -54,12 +54,12 @@
   {% endif %}
 
   {% if home.delegate_options and home.clinic_id %}
-    <form class="portal-switch" method="post" action="{% url 'intake:delegate-switch' %}" novalidate data-portal-switch>
+    <form class="portal-switch" method="post" action="{% url 'intake:delegate-switch' %}" novalidate data-portal-switch autocomplete="off">
       {% csrf_token %}
       <input type="hidden" name="clinic_id" value="{{ home.clinic_id }}">
       <div class="field">
         {% if "booking" in overview.operations %}<label for="portal-switch-grant">{% trans "Whose portal are you using?" %}</label>{% endif %}
-        <select id="portal-switch-grant" name="grant_id">
+        <select id="portal-switch-grant" name="grant_id" autocomplete="off">
           <option value=""{% if not home.acting_for_patient %} selected{% endif %}>{% trans "My own access" %}</option>
           {% for option in home.delegate_options %}<option value="{{ option.grant_id }}"{% if option.current %} selected{% endif %} data-portal-switch-option>{% blocktrans with name=option.patient_name %}Representing {{ name }}{% endblocktrans %}</option>{% endfor %}
         </select>

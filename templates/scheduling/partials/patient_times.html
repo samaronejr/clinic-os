@@ -5,28 +5,28 @@ appointment_id, idempotency_key; first when it opens the page.
 {% endcomment %}{% patient_portal_v2 as portal_v2 %}<section class="panel" aria-labelledby="slots-title"{% if first %} data-work-start{% endif %}>
   <h2 id="slots-title">{% if appointment_id %}Reagendar consulta{% else %}Agendar consulta{% endif %}</h2>
   {% if portal_v2 and services and not appointment_id %}
-  <form class="portal-day" method="post" action="{{ request.get_full_path }}" data-service-form>
+  <form class="portal-day" method="post" action="{{ request.get_full_path }}" data-service-form autocomplete="off">
     {% csrf_token %}
     <input type="hidden" name="action" value="slots">
     <div class="field">
       <label for="booking-service">{% translate "Type of visit" %}</label>
-      <select id="booking-service" name="service_type_id" aria-describedby="booking-service-hint">
+      <select id="booking-service" name="service_type_id" aria-describedby="booking-service-hint" autocomplete="off">
         {% translate "General appointment" as general %}<option value="">{% blocktranslate with name=general minutes=30 %}{{ name }} · {{ minutes }} minutes{% endblocktranslate %}</option>
         {% for item in services %}<option value="{{ item.service_type_id }}" data-service-option="{{ item.service_type_id }}"{% if service and item.service_type_id == service.service_type_id %} selected{% endif %}>{% blocktranslate with name=item.name minutes=item.duration_min %}{{ name }} · {{ minutes }} minutes{% endblocktranslate %}</option>{% endfor %}
       </select>
       <p class="hint" id="booking-service-hint">{% translate "Some visits need a room or equipment; the times shown already reserve them." %}</p>
     </div>
   {% elif appointment_id %}
-  <form class="portal-day" method="post" action="{{ request.get_full_path }}">
+  <form class="portal-day" method="post" action="{{ request.get_full_path }}" autocomplete="off">
     {% csrf_token %}
     <input type="hidden" name="appointment_id" value="{{ appointment_id }}">
     <input type="hidden" name="action" value="choose">
   {% else %}
-  <form class="portal-day" method="get" action="{% url 'scheduling:patient-booking' %}">
+  <form class="portal-day" method="get" action="{% url 'scheduling:patient-booking' %}" autocomplete="off">
   {% endif %}
     <div class="field">
       <label for="booking-day">Data da consulta</label>
-      <input id="booking-day" type="date" name="day" value="{{ day }}" required>
+      <input id="booking-day" type="date" name="day" value="{{ day }}" required autocomplete="off">
     </div>
     <button class="button" type="submit">Ver horários</button>
   </form>

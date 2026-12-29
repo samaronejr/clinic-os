@@ -20,7 +20,7 @@
     <form method="post" action="{{ create_url }}"
           hx-post="{{ create_url }}" hx-target="#patient-create-panel"
           hx-select="#patient-create-panel" hx-swap="outerHTML show:window:top"
-          hx-indicator="#intake-progress" data-auth-form>
+          hx-indicator="#intake-progress" data-auth-form autocomplete="off">
       {% csrf_token %}
       <fieldset class="intake-group">
         <legend><h2>{% trans "Patient identity" %}</h2></legend>

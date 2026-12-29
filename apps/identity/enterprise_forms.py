@@ -5,6 +5,7 @@ from uuid import uuid4
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
+from apps.core.forms import PatientBoundField
 from apps.identity.models import UserClinicRole
 
 
@@ -66,6 +67,8 @@ class UnitAccessForm(forms.Form):
 
 class EmergencyAccessForm(forms.Form):
     """Reason is encrypted; neither it nor the patient appears in a URL."""
+
+    bound_field_class = PatientBoundField
 
     enrollment_id = forms.UUIDField(label=_("Patient enrollment ID"))
     encounter_id = forms.UUIDField(label=_("Encounter ID"), required=False)

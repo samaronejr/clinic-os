@@ -54,7 +54,6 @@ from renewal.browser.engines import (
     history_back,
     history_reload,
     pasted_clipboard,
-    restores_forms_on_back,
     zoom_200,
 )
 from renewal.browser.test_availability import availability_staff
@@ -634,16 +633,18 @@ def test_charge_instructions_refresh_and_receipt_stay_exact(  # noqa: PLR0915 - 
         )
 
 
-def _resubmit_restored_form(
+def _resubmit_same_terms(
     page: Page, root: Path, patient_id: str, charge_url: str
 ) -> None:
-    """Submitting a Back-restored form opens nothing: it is the same charge.
-
-    The screen says so instead of claiming a second creation.
-    """
+    """Enter the same terms again after Back; the server must deduplicate."""
+    expect(page.locator("#id_patient_id")).not_to_have_value(patient_id)
+    expect(page.locator("#id_amount")).to_have_value("")
+    capture(page, root, "back-fresh-form", 1280)
+    page.select_option("#id_patient_id", value=patient_id)
+    page.locator("#id_amount").fill(AMOUNT)
     expect(page.locator("#id_patient_id")).to_have_value(patient_id)
     expect(page.locator("#id_amount")).to_have_value(AMOUNT)
-    capture(page, root, "back-restored", 1280)
+    capture(page, root, "back-reentered", 1280)
     press(page, "create")
     assert page.url == charge_url
     expect_state(page, "draft")
@@ -657,16 +658,9 @@ def test_browser_back_and_resubmit_never_opens_a_second_charge(
     renewal_artifact_root: Path,
     availability_staff: dict[str, str],
 ) -> None:
-    """Back restores the create form; resubmitting it opens no charge.
+    """Back clears the form; re-entering identical terms opens no charge.
 
-    Firefox does not restore form controls on Back under Playwright
-    (engines.restores_forms_on_back); there Back shows a fresh form, and the
-    rest of the journey is the same on every engine.
-
-    The browser, not a captured POST dictionary, decides what a restored form
-    carries: it puts back the selected patient and the typed value while the
-    server renders the page again. Both submissions must therefore name the
-    same create operation, and the deliberate repeat must stay distinct.
+    An intentional repeat is different: the server supplies those terms.
     """
     browser = renewal_page.context.browser
     assert browser is not None
@@ -674,14 +668,20 @@ def test_browser_back_and_resubmit_never_opens_a_second_charge(
     base = renewal_base_url
     root = renewal_artifact_root
     manager = seed_manager(staff)
-    name = "Paciente Sintetico Historico"
+    # Ensure the selected patient is not the server's first option.
+    seed_patient(staff, "Amostra Sintetica")
+    name = f"Paciente Sintetico Historico {uuid4().hex[:8]}"
     payer = seed_patient(staff, name)
     with browser.new_context(
         viewport={"width": 1280, "height": 900}, locale="pt-BR"
     ) as context:
+        # Keep the landing page open: navigating away while its agenda stream
+        # connects interrupts that unrelated request in Firefox.
+        landing = context.new_page()
+        landing_errors = _watch_errors(landing)
+        sign_in_manager(landing, base, staff, manager)
         page = context.new_page()
         errors = _watch_errors(page)
-        sign_in_manager(page, base, staff, manager)
         ledger = ledger_url(base, staff)
         rows = page.locator("[data-charge]").filter(has_text=name)
         charge_url = create_charge(page, ledger, payer["patient"], AMOUNT)
@@ -691,12 +691,7 @@ def test_browser_back_and_resubmit_never_opens_a_second_charge(
         history_reload(page)
         assert page.url == charge_url
         history_back(page, ledger)
-        if restores_forms_on_back(context):
-            _resubmit_restored_form(page, root, payer["patient"], charge_url)
-        else:
-            # Back renders a fresh form here: nothing restored to resubmit.
-            expect(page.locator("#id_amount")).to_have_value("")
-            capture(page, root, "back-fresh-form", 1280)
+        _resubmit_same_terms(page, root, payer["patient"], charge_url)
         goto_settled(page, ledger)
         expect(rows).to_have_count(1)
 
@@ -719,6 +714,7 @@ def test_browser_back_and_resubmit_never_opens_a_second_charge(
         goto_settled(page, ledger)
         expect(rows).to_have_count(2)
         capture(page, root, "repeat-created", 1280)
+    assert not landing_errors
     assert not errors
 
 

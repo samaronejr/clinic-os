@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from django import forms
 
+from apps.core.forms import PatientBoundField
 from apps.ehr.attachments import MAX_ATTACHMENT_BYTES
 
 if TYPE_CHECKING:
@@ -14,6 +15,8 @@ if TYPE_CHECKING:
 
 class AttachmentUploadForm(forms.Form):
     """Bind the encounter identity and the file to this tab's submitted body."""
+
+    bound_field_class = PatientBoundField
 
     encounter_id = forms.UUIDField(widget=forms.HiddenInput)
     attachment = forms.FileField(

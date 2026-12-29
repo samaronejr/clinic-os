@@ -391,7 +391,10 @@ def test_readiness_only_lists_exceptions_and_keeps_location_choices(
     assert "reception-readiness" not in clear
     assert gettext("Payment status unavailable for this role") not in clear
     assert "Ana Silva" in clear
-    assert '<select id="arrival-location-1" name="location_id">' in clear
+    assert (
+        '<select id="arrival-location-1" name="location_id" autocomplete="off">'
+        in clear
+    )
     assert "Second desk" in clear
     tasks = ArrivalReadiness(
         2, 1, payment_pending=True, identity_document_recorded=False

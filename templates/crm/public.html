@@ -74,12 +74,12 @@
           {% csrf_token %}<input type="hidden" name="action" value="slots">
           <div class="field" data-work-start>
             <label for="booking-day">{% trans "Date" %}</label>
-            <input id="booking-day" name="day" type="date" value="{{ chosen_day }}" required>
+            <input id="booking-day" name="day" type="date" value="{{ chosen_day }}" required autocomplete="off">
           </div>
           {% if services %}
           <div class="field">
             <label for="booking-service">{% trans "Service" %}</label>
-            <select id="booking-service" name="service_type_id">
+            <select id="booking-service" name="service_type_id" autocomplete="off">
               <option value="">{% trans "General appointment" %}</option>
               {% for service in services %}<option value="{{ service.service_type_id }}"{% if service.service_type_id|stringformat:"s" == request.POST.service_type_id %} selected{% endif %}>{{ service.name }} · {{ service.duration_min }} {% trans "minutes" %}</option>{% endfor %}
             </select>

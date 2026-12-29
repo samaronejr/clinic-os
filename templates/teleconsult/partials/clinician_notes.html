@@ -53,11 +53,11 @@
   </form>
   {% endif %}
   {% elif templates is not None %}
-  <form method="post" action="{{ staff_url }}" id="template-form" hx-post="{{ staff_url }}" hx-target="#notes-panel" hx-swap="outerHTML" data-auth-form>
+  <form method="post" action="{{ staff_url }}" id="template-form" hx-post="{{ staff_url }}" hx-target="#notes-panel" hx-swap="outerHTML" data-auth-form autocomplete="off">
     {% csrf_token %}<input type="hidden" name="session_id" value="{{ session.pk }}">
     <p>Escolha o modelo de especialidade para começar o registro. O modelo orienta o preenchimento sem sugerir condutas e fica vinculado ao documento.</p>
     {% if templates %}
-    <div class="field"><label for="template-id">Modelo de especialidade</label><select name="template_id" id="template-id" required><option value="">Selecione</option>{% for template in templates %}<option value="{{ template.pk }}">{{ template.title }} · versão {{ template.version }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="template-id">Modelo de especialidade</label><select name="template_id" id="template-id" required autocomplete="off"><option value="">Selecione</option>{% for template in templates %}<option value="{{ template.pk }}">{{ template.title }} · versão {{ template.version }}</option>{% endfor %}</select></div>
     <div class="actions">
       <button class="button" type="submit" name="action" value="note-template">Criar rascunho</button>
       <span class="htmx-indicator" role="status">Criando rascunho…</span>

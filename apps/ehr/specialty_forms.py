@@ -11,6 +11,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from apps.core.forms import PatientBoundField
 from apps.ehr.models import ClinicalAttachment, Encounter
 from apps.ehr.specialty_records import (
     ImmunizationInput,
@@ -30,6 +31,8 @@ if TYPE_CHECKING:
 class ImmunizationForm(forms.Form):
     """An unconfirmed historical record, never a predicted immunization schedule."""
 
+    bound_field_class = PatientBoundField
+
     vaccine = forms.CharField(label=_("Vaccine as documented"), max_length=240)
     administered_on = forms.DateField(
         label=_("Administration date"),
@@ -43,6 +46,8 @@ class ImmunizationForm(forms.Form):
 
 class ProcedureForm(forms.Form):
     """A source-linked plan does not imply execution or substitute for consent."""
+
+    bound_field_class = PatientBoundField
 
     plan = forms.CharField(
         label=_("Procedure plan"), max_length=4000, widget=forms.Textarea

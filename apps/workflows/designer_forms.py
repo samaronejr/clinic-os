@@ -6,6 +6,7 @@ from django import forms
 from django.utils.translation import gettext_lazy as _
 
 from apps.analytics.catalog import METRICS
+from apps.core.forms import PatientBoundField
 from apps.identity.models import UserClinicRole
 from apps.workflows.forms import KIND_CHOICES, REFERENCE_CHOICES
 from apps.workflows.handlers import Handler
@@ -127,6 +128,8 @@ class StepForm(forms.Form):
 
 class RunForm(forms.Form):
     """Start a pinned published version using a scoped typed reference."""
+
+    bound_field_class = PatientBoundField
 
     definition_version_id = forms.UUIDField(
         label=_("Published version"), widget=forms.Select

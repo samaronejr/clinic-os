@@ -8,6 +8,7 @@ from uuid import UUID
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
+from apps.core.forms import PatientBoundField
 from apps.intake.demographics import DEMOGRAPHICS_FIELD_VALUES
 from apps.intake.duplicates import DemographicFieldChoice
 from apps.intake.forms import (
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
 
 class DuplicateSelectionForm(forms.Form):
     """Select a candidate or decision only in an authenticated POST body."""
+
+    bound_field_class = PatientBoundField
 
     candidate_id = forms.UUIDField(widget=forms.HiddenInput(), required=False)
     merge_decision_id = forms.UUIDField(widget=forms.HiddenInput(), required=False)
@@ -45,6 +48,8 @@ class DuplicateSelectionForm(forms.Form):
 
 class DuplicateReviewForm(forms.Form):
     """Bind every chosen field to the exact source version displayed."""
+
+    bound_field_class = PatientBoundField
 
     candidate_id = forms.UUIDField(widget=forms.HiddenInput())
     survivor_patient_id = forms.ChoiceField(label=_("Surviving registration"))

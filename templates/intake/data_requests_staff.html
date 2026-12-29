@@ -40,7 +40,7 @@
             <td data-label="{% trans "Due" %}">{{ item.row.due_at|date:"d/m/Y" }}</td>
             <td data-label="{% trans "Action" %}">
               {% if item.row.state == "received" or item.row.state == "in_progress" %}
-                <form method="post" class="staff-request-actions" novalidate>
+                <form method="post" class="staff-request-actions" novalidate autocomplete="off">
                   {% csrf_token %}
                   <input type="hidden" name="request_id" value="{{ item.row.request_id }}">
                   <input type="hidden" name="expected_revision" value="{{ item.row.revision }}">
@@ -51,7 +51,7 @@
                   {% endif %}
                   <div class="field">
                     <label for="reason-{{ forloop.counter }}">{% trans "Reason to decline" %}</label>
-                    <select id="reason-{{ forloop.counter }}" name="reason">
+                    <select id="reason-{{ forloop.counter }}" name="reason" autocomplete="off">
                       {% for reason in reasons %}<option value="{{ reason.value }}">{{ reason.label }}</option>{% endfor %}
                     </select>
                   </div>

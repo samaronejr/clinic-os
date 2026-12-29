@@ -60,18 +60,18 @@
           <p class="hint">{% if several_locations %}{{ entry.location.name }}{% if entry.state != "waiting" %} · {% endif %}{% endif %}{% if entry.state == "waiting" %}{% elif entry.state == "called" %}{% trans "Called" %}{% elif entry.state == "in_room" %}{% trans "In room" %}{% else %}{% trans "Done" %}{% endif %}{% if entry.room %} · {{ entry.room.name }} · {% blocktrans with unit=entry.room_unit %}Unit {{ unit }}{% endblocktrans %}{% endif %}</p>
           {% endif %}
           {% if entry.state == "waiting" %}
-          <form class="reception-call" method="post" action="{{ action_url }}">
+          <form class="reception-call" method="post" action="{{ action_url }}" autocomplete="off">
             {% csrf_token %}
             <input type="hidden" name="intent" value="call">
             <input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}">
             <input type="hidden" name="queue_entry_id" value="{{ entry.pk }}">
             <input type="hidden" name="expected_revision" value="{{ entry.revision }}">
             <label for="queue-room-{{ forloop.counter }}">{% trans "Room" %}</label>
-            <select id="queue-room-{{ forloop.counter }}" name="room_id" required>
+            <select id="queue-room-{{ forloop.counter }}" name="room_id" required autocomplete="off">
               {% for item in screen.rooms %}{% if item.unit == 1 %}<option value="{{ item.room.pk }}">{{ item.room.name }}</option>{% endif %}{% endfor %}
             </select>
             <label for="queue-unit-{{ forloop.counter }}">{% trans "Unit" %}</label>
-            <input id="queue-unit-{{ forloop.counter }}" type="number" name="unit" min="1" max="64" value="1" required>
+            <input id="queue-unit-{{ forloop.counter }}" type="number" name="unit" min="1" max="64" value="1" required autocomplete="off">
             <button type="submit" aria-describedby="ticket-{{ forloop.counter }}"{% if first_arrival or first_call != entry.pk %} class="button--secondary"{% endif %}{% if not screen.rooms %} disabled{% endif %}>{% trans "Call to room" %}</button>
           </form>
           {% endif %}
@@ -114,7 +114,7 @@
         <div class="reception-action">
           {% if row.can_arrive %}
           {% if screen.locations %}
-          <form class="reception-inline" method="post" action="{{ action_url }}">
+          <form class="reception-inline" method="post" action="{{ action_url }}" autocomplete="off">
             {% csrf_token %}
             <input type="hidden" name="intent" value="arrive">
             <input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}">
@@ -125,7 +125,7 @@
             <input type="hidden" name="location_id" id="arrival-location-{{ forloop.counter }}" value="{{ screen.locations.0.pk }}">
             {% else %}
             <label for="arrival-location-{{ forloop.counter }}">{% trans "Arrival location" %}</label>
-            <select id="arrival-location-{{ forloop.counter }}" name="location_id">{% for location in screen.locations %}<option value="{{ location.pk }}">{{ location.name }}</option>{% endfor %}</select>
+            <select id="arrival-location-{{ forloop.counter }}" name="location_id" autocomplete="off">{% for location in screen.locations %}<option value="{{ location.pk }}">{{ location.name }}</option>{% endfor %}</select>
             {% endif %}
             <button type="submit" aria-describedby="arrival-{{ forloop.counter }}"{% if row.appointment.pk != first_arrival %} class="button--secondary"{% endif %}>{% if row.appointment.status == "arrived" %}{% trans "Add to arrival queue" %}{% else %}{% trans "Register arrival" %}{% endif %}</button>
           </form>
@@ -155,7 +155,7 @@
         {% if item.state == "occupied" %}
         <p class="badge badge--info">{% trans "Occupied" %} · {{ item.ticket }}</p>
         {% else %}
-        <form method="post" action="{{ action_url }}">
+        <form method="post" action="{{ action_url }}" autocomplete="off">
           {% csrf_token %}
           <input type="hidden" name="intent" value="room">
           <input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}">
@@ -163,7 +163,7 @@
           <input type="hidden" name="unit" value="{{ item.unit }}">
           <input type="hidden" name="expected_revision" value="{{ item.revision }}">
           <label for="room-state-{{ forloop.counter }}">{% trans "Condition" %}</label>
-          <select id="room-state-{{ forloop.counter }}" name="state">
+          <select id="room-state-{{ forloop.counter }}" name="state" autocomplete="off">
             <option value="available"{% if item.state == "available" %} selected{% endif %}>{% trans "Available" %}</option>
             <option value="cleaning"{% if item.state == "cleaning" %} selected{% endif %}>{% trans "Cleaning" %}</option>
             <option value="unavailable"{% if item.state == "unavailable" %} selected{% endif %}>{% trans "Unavailable" %}</option>
@@ -186,14 +186,14 @@
   <details class="disclosure reception-section">
     <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "Broadcast delay" %}</summary>
     {% for item in delay_rows %}
-    <form class="reception-inline" method="post" action="{{ action_url }}">
+    <form class="reception-inline" method="post" action="{{ action_url }}" autocomplete="off">
       {% csrf_token %}
       <input type="hidden" name="intent" value="delay">
       <input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}">
       <input type="hidden" name="practitioner_id" value="{{ item.id }}">
       <input type="hidden" name="expected_revision" value="{{ item.revision }}">
       <label for="delay-{{ forloop.counter }}">{% blocktrans with name=item.label|person_label %}{{ name }} — delay in minutes{% endblocktrans %}</label>
-      <input id="delay-{{ forloop.counter }}" type="number" name="minutes" value="{{ item.minutes }}" min="0" max="720" required>
+      <input id="delay-{{ forloop.counter }}" type="number" name="minutes" value="{{ item.minutes }}" min="0" max="720" required autocomplete="off">
       <button type="submit" class="button--secondary">{% trans "Broadcast delay" %}</button>
     </form>
     {% empty %}<p class="reception-empty">{% trans "No active clinician configured." %}</p>{% endfor %}

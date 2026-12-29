@@ -17,7 +17,7 @@
   {% if workflow_error %}<p class="notice notice--error" role="alert">{{ workflow_error }}</p>{% endif %}
   {% if manager and not exceptions %}
   <section aria-labelledby="start-run"><h2 id="start-run">{% trans "Start a workflow" %}</h2>
-    {% if published %}<form method="post" class="task-create-form">{% csrf_token %}
+    {% if published %}<form method="post" class="task-create-form" autocomplete="off">{% csrf_token %}
       <input type="hidden" name="action" value="start">
       {{ run_form.as_p }}<button class="button button--primary" type="submit">{% trans "Start pinned run" %}</button>
     </form>{% else %}<p>{% trans "Publish a workflow version before starting a run." %}</p>{% endif %}

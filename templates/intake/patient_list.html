@@ -26,7 +26,7 @@
   {% endfor %}
   <form class="panel intake-search" id="patient-search-form" method="post" action="{{ list_url }}"
         hx-post="{{ list_url }}" hx-target="#patient-results"
-        hx-swap="outerHTML" hx-indicator="#intake-progress" data-auth-form>
+        hx-swap="outerHTML" hx-indicator="#intake-progress" data-auth-form autocomplete="off">
     {% csrf_token %}
     <div class="intake-search-fields">
       <div class="field{% if form.q.errors %} field--error{% endif %}" data-work-start>

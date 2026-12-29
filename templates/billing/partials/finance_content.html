@@ -68,7 +68,7 @@
     {% for form in forms %}
     <details class="panel"{% if form.is_bound %} open{% endif %}>
       <summary>{{ form.action_label }}</summary>
-      <form method="post" action="{% url 'billing:finance' clinic_id %}" novalidate>
+      <form method="post" action="{% url 'billing:finance' clinic_id %}" novalidate autocomplete="off">
         {% csrf_token %}<input type="hidden" name="action" value="{{ form.action }}">
         {% if form.non_field_errors %}<div class="feedback feedback--error" role="alert">{{ form.non_field_errors }}</div>{% endif %}
         {% for field in form %}{% if field.is_hidden %}{{ field }}{% else %}{% include "includes/field.html" with field=field %}{% endif %}{% endfor %}

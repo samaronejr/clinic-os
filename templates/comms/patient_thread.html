@@ -46,7 +46,7 @@
       <p>{% trans "This conversation is closed. To talk to the clinic team again, use the options below." %}</p>
     </div>
   {% else %}
-    <form class="panel portal-reply" method="post" novalidate aria-labelledby="patient-reply-title" data-portal-reply-form>
+    <form class="panel portal-reply" method="post" novalidate aria-labelledby="patient-reply-title" data-portal-reply-form autocomplete="off">
       {% csrf_token %}
       <input type="hidden" name="action" value="reply">
       <input type="hidden" name="conversation_id" value="{{ conversation.conversation_id }}">
@@ -54,7 +54,7 @@
       <h2 id="patient-reply-title">{% trans "Your reply" %}</h2>
       <div class="field">
         <label for="reply-body">{% trans "Message to the clinic team" %}</label>
-        <textarea id="reply-body" name="body" rows="5" maxlength="{{ body_max }}" aria-describedby="reply-body-hint" required>{{ draft }}</textarea>
+        <textarea id="reply-body" name="body" rows="5" maxlength="{{ body_max }}" aria-describedby="reply-body-hint" required autocomplete="off">{{ draft }}</textarea>
         <p class="hint" id="reply-body-hint">{% blocktrans with limit=body_max %}Up to {{ limit }} characters. A person from the team reads it, so it is not the way to get help in an emergency: call 192.{% endblocktrans %}</p>
       </div>
       <button class="button" type="submit" data-portal-reply-send>{% trans "Send reply" %}</button>
