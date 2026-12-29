@@ -22,22 +22,22 @@
     </div>
     {% if can_write and version.state == "finalized" or can_write and version.state == "superseded" %}
       {% for target in drafts %}
-      <form novalidate data-auth-form method="post" class="patient-workspace-filter">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+      <form novalidate data-auth-form method="post" class="patient-workspace-filter" autocomplete="off">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
         <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="encounters">
         <input type="hidden" name="source_version_id" value="{{ version.pk }}"><input type="hidden" name="target_version_id" value="{{ target.pk }}">
         <input type="hidden" name="revision" value="{{ target.revision }}"><input type="hidden" name="command_id" value="{{ command_id }}">
-        <div class="field"><label for="copy-section-{{ forloop.parentloop.counter }}-{{ forloop.counter }}">{% trans "Section to copy into the current draft" %} ({{ target.created_at|date:"d/m/Y H:i" }})</label><select id="copy-section-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" name="section"><option value="subjective">{% trans "Subjective" %}</option><option value="objective">{% trans "Objective" %}</option><option value="assessment">{% trans "Assessment" %}</option><option value="plan">{% trans "Plan" %}</option></select></div>
+        <div class="field"><label for="copy-section-{{ forloop.parentloop.counter }}-{{ forloop.counter }}">{% trans "Section to copy into the current draft" %} ({{ target.created_at|date:"d/m/Y H:i" }})</label><select id="copy-section-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" name="section" autocomplete="off"><option value="subjective">{% trans "Subjective" %}</option><option value="objective">{% trans "Objective" %}</option><option value="assessment">{% trans "Assessment" %}</option><option value="plan">{% trans "Plan" %}</option></select></div>
         <button class="button button--secondary" type="submit" name="action" value="copy">{% trans "Copy marked block" %}</button>
       </form>
       {% endfor %}
     {% endif %}
     {% if note.owned and version.state == "draft" %}
-      {% for copy in note.copies %}<form novalidate data-auth-form method="post" class="patient-workspace-copy">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+      {% for copy in note.copies %}<form novalidate data-auth-form method="post" class="patient-workspace-copy" autocomplete="off">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
         <p>{% blocktrans with date=copy.source.finalized_at|date:"d/m/Y" %}Copied from {{ date }}{% endblocktrans %}</p>
         <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="encounters">
         <input type="hidden" name="block_id" value="{{ copy.pk }}"><input type="hidden" name="revision" value="{{ version.revision }}">
         {% if copy.reviewed_revision == version.revision %}<p class="feedback feedback--success">{% trans "Reviewed at this revision" %}</p>{% else %}
-        <label class="patient-workspace-check"><input type="checkbox" name="reviewed" value="yes" required>{% trans "I reviewed the copied block in the current draft" %}</label>
+        <label class="patient-workspace-check"><input type="checkbox" name="reviewed" value="yes" required autocomplete="off">{% trans "I reviewed the copied block in the current draft" %}</label>
         <button class="button button--secondary" type="submit" name="action" value="review_copy">{% trans "Mark block reviewed" %}</button>{% endif %}
       </form>{% endfor %}
     {% endif %}
@@ -52,9 +52,9 @@
     <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="encounters"><input type="hidden" name="encounter_id" value="{{ encounter.pk }}">
     <button class="button button--secondary" type="submit" name="action" value="open_addendum">{% trans "Open contribution" %} · {{ encounter.created_at|date:"d/m/Y H:i" }}</button>
   </form>{% endfor %}
-  {% for addendum in addenda %}<form data-auth-form method="post" class="patient-workspace-row" novalidate>{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+  {% for addendum in addenda %}<form data-auth-form method="post" class="patient-workspace-row" novalidate autocomplete="off">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
     <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="encounters"><input type="hidden" name="addendum_id" value="{{ addendum.pk }}"><input type="hidden" name="revision" value="{{ addendum.revision }}"><input type="hidden" name="command_id" value="{{ command_id }}">
-    <div class="field"><label for="addendum-{{ forloop.counter }}">{% trans "Your contribution draft" %} · {{ addendum.created_at|date:"d/m/Y H:i" }}</label><textarea id="addendum-{{ forloop.counter }}" name="text" rows="6" maxlength="20000">{{ addendum.text }}</textarea></div>
+    <div class="field"><label for="addendum-{{ forloop.counter }}">{% trans "Your contribution draft" %} · {{ addendum.created_at|date:"d/m/Y H:i" }}</label><textarea id="addendum-{{ forloop.counter }}" name="text" rows="6" maxlength="20000" autocomplete="off">{{ addendum.text }}</textarea></div>
     <button class="button button--secondary" type="submit" name="action" value="save_addendum">{% trans "Save contribution draft" %}</button>
   </form>{% endfor %}
 </section>

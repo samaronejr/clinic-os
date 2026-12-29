@@ -14,19 +14,19 @@
   <section class="panel" aria-labelledby="preferences-display-title">
     <h2 id="preferences-display-title">{% trans "Accessibility" %}</h2>
     <p class="hint">{% trans "These choices are kept by the clinic system for this session only. Nothing is saved on your device." %}</p>
-    <form method="post" action="{% url 'intake:patient-preferences' %}" novalidate data-display-form>
+    <form method="post" action="{% url 'intake:patient-preferences' %}" novalidate data-display-form autocomplete="off">
       {% csrf_token %}
       <input type="hidden" name="action" value="display">
       <fieldset class="portal-choice">
         <legend>{% trans "Text size" %}</legend>
         {% for value, label in text_sizes %}
-          <div class="portal-choice-option"><input type="radio" id="text-size-{{ value }}" name="text_size" value="{{ value }}"{% if display.text_size == value %} checked{% endif %}><label for="text-size-{{ value }}">{{ label }}</label></div>
+          <div class="portal-choice-option"><input type="radio" id="text-size-{{ value }}" name="text_size" value="{{ value }}"{% if display.text_size == value %} checked{% endif %} autocomplete="off"><label for="text-size-{{ value }}">{{ label }}</label></div>
         {% endfor %}
       </fieldset>
       <fieldset class="portal-choice">
         <legend>{% trans "Contrast" %}</legend>
         {% for value, label in contrasts %}
-          <div class="portal-choice-option"><input type="radio" id="contrast-{{ value }}" name="contrast" value="{{ value }}"{% if display.contrast == value %} checked{% endif %}><label for="contrast-{{ value }}">{{ label }}</label></div>
+          <div class="portal-choice-option"><input type="radio" id="contrast-{{ value }}" name="contrast" value="{{ value }}"{% if display.contrast == value %} checked{% endif %} autocomplete="off"><label for="contrast-{{ value }}">{{ label }}</label></div>
         {% endfor %}
       </fieldset>
       <button class="button" type="submit" data-display-save>{% trans "Save display preferences" %}</button>

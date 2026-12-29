@@ -9,7 +9,7 @@
   </header>
   {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ error }}</div>{% endif %}
   {% if notice %}<p class="feedback feedback--success" role="status">{{ notice }}</p>{% endif %}
-  <form class="reports-form" method="post" action="{% url 'analytics:reports' clinic_id %}" novalidate data-auth-form data-auth-errors hx-post="{% url 'analytics:reports' clinic_id %}" hx-target="#reports-content" hx-swap="outerHTML">
+  <form class="reports-form" method="post" action="{% url 'analytics:reports' clinic_id %}" novalidate data-auth-form data-auth-errors hx-post="{% url 'analytics:reports' clinic_id %}" hx-target="#reports-content" hx-swap="outerHTML" autocomplete="off">
     {% csrf_token %}
     {% if form.non_field_errors %}<div class="feedback feedback--error" role="alert" data-focus-error tabindex="-1">{{ form.non_field_errors }}</div>{% endif %}
     {% ai_enabled "analyst" as analyst_enabled %}

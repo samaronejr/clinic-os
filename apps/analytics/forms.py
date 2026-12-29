@@ -13,6 +13,7 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.analytics.catalog import METRICS
 from apps.analytics.contracts import AnalyticsInputError, Query, parse_descriptor
+from apps.core.forms import PatientBoundField
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
 
 class ReportForm(forms.Form):
     """The complete manual reporting path remains available when AI is disabled."""
+
+    bound_field_class = PatientBoundField
 
     metric = forms.ChoiceField(
         label=_("Metric"),

@@ -14,6 +14,7 @@ from uuid import UUID
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
+from apps.core.forms import PatientBoundField
 from apps.scheduling.appointment_values import AppointmentLocalRange
 from apps.scheduling.forms import (
     BLANK_CHOICE,
@@ -103,6 +104,8 @@ class AppointmentPrepareForm(forms.Form):
 
 class AppointmentCreateForm(forms.Form):
     """Collect one idempotent explicit clinic-local booking from the body."""
+
+    bound_field_class = PatientBoundField
 
     rule_code = ""
     has_service_types = False

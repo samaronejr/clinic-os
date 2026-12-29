@@ -12,6 +12,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
+from apps.core.forms import PatientBoundField
 from apps.core.person_labels import person_label
 from apps.identity.current_context import list_active_clinic_physicians
 from apps.identity.otp import privileged_totp_required
@@ -40,6 +41,8 @@ if TYPE_CHECKING:
 
 class OpeningForm(forms.Form):
     """Clinic catalog choices, never a caller-selected practitioner scope."""
+
+    bound_field_class = PatientBoundField
 
     practitioner = forms.ChoiceField(label="Profissional")
     start_local = forms.CharField(

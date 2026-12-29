@@ -26,7 +26,7 @@
       {% if encounter.state == "open" %}<a class="button button--secondary" href="{% url 'teleconsult:staff' clinic_id %}" data-teleconsult-link>{% trans "Teleconsultation" %}</a>{% endif %}{% endif %}
     </div>
     {% if encounter.appointment_id %}
-    {% if encounter.state == "open" %}<form method="post" action="{% url 'prescription:clinical-documents' clinic_id %}">{% csrf_token %}<input type="hidden" name="encounter_id" value="{{ encounter.pk }}"><div class="field"><label for="clinical-document-kind">{% trans "Clinical document kind" %}</label><select id="clinical-document-kind" name="kind"><option value="certificate">{% trans "Medical certificate" %}</option><option value="attestation">{% trans "Attendance attestation" %}</option><option value="referral">{% trans "Referral" %}</option><option value="exam_request">{% trans "Exam request" %}</option><option value="instruction">{% trans "Patient instructions" %}</option></select></div><div class="actions actions--stack"><button class="button button--secondary" type="submit" name="action" value="open">{% trans "Open clinical document" %}</button></div></form>{% endif %}
+    {% if encounter.state == "open" %}<form method="post" action="{% url 'prescription:clinical-documents' clinic_id %}" autocomplete="off">{% csrf_token %}<input type="hidden" name="encounter_id" value="{{ encounter.pk }}"><div class="field"><label for="clinical-document-kind">{% trans "Clinical document kind" %}</label><select id="clinical-document-kind" name="kind" autocomplete="off"><option value="certificate">{% trans "Medical certificate" %}</option><option value="attestation">{% trans "Attendance attestation" %}</option><option value="referral">{% trans "Referral" %}</option><option value="exam_request">{% trans "Exam request" %}</option><option value="instruction">{% trans "Patient instructions" %}</option></select></div><div class="actions actions--stack"><button class="button button--secondary" type="submit" name="action" value="open">{% trans "Open clinical document" %}</button></div></form>{% endif %}
     <p>Consulta de {{ encounter.appointment.start_at|date:"d/m/Y H:i" }} · Horário da clínica</p>
     {% else %}
     <p data-unscheduled-reason="{{ encounter.unscheduled_reason }}">{% trans "Encounter without an appointment" %} · {% trans encounter.get_unscheduled_reason_display %}</p>
@@ -94,10 +94,10 @@
       {% endif %}
     </section>
     {% elif encounter.state == "open" %}
-    <form method="post" class="panel">{% csrf_token %}
+    <form method="post" class="panel" autocomplete="off">{% csrf_token %}
       <h2>Escolha um modelo de especialidade</h2>
       <p>O modelo orienta o preenchimento sem sugerir condutas. Esta versão ficará vinculada ao documento.</p>
-      {% if templates %}<div class="field"><label for="template-id">Modelo de especialidade</label><select name="template_id" id="template-id" required><option value="">Selecione</option>{% for template in templates %}<option value="{{ template.pk }}">{{ template.title }} · versão {{ template.version }}</option>{% endfor %}</select></div><button class="button" type="submit" name="action" value="template">Criar rascunho</button>{% else %}<p>Nenhum modelo disponível. Solicite a configuração à administração da clínica.</p>{% endif %}
+      {% if templates %}<div class="field"><label for="template-id">Modelo de especialidade</label><select name="template_id" id="template-id" required autocomplete="off"><option value="">Selecione</option>{% for template in templates %}<option value="{{ template.pk }}">{{ template.title }} · versão {{ template.version }}</option>{% endfor %}</select></div><button class="button" type="submit" name="action" value="template">Criar rascunho</button>{% else %}<p>Nenhum modelo disponível. Solicite a configuração à administração da clínica.</p>{% endif %}
     </form>
     {% endif %}
     {% if encounter.state == "open" and not draft %}

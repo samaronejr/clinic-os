@@ -7,7 +7,7 @@
   {% for pack in specialty_packs %}
   {% if pack.key == "pediatrics" %}
   <h3>{% trans "Record immunization history" %}</h3>
-  <form method="post" action="{{ request.path }}" novalidate data-auth-form>{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+  <form method="post" action="{{ request.path }}" novalidate data-auth-form autocomplete="off">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
     <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="specialty">
     {% if forms.immunization.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>{{ forms.immunization.non_field_errors }}{% include "includes/error_links.html" with form=forms.immunization only %}</div>{% endif %}
     <div class="patient-workspace-fields">{% for field in forms.immunization %}{% include "includes/field.html" with field=field hint=field.help_text %}{% endfor %}</div>
@@ -16,7 +16,7 @@
   {% elif pack.key == "procedures" %}
   <h3>{% trans "Record a procedure plan" %}</h3>
   <p class="help-text">{% trans "Attach and scan the consent document and images in the encounter attachment workspace first." %}</p>
-  <form method="post" action="{{ request.path }}" novalidate data-auth-form>{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+  <form method="post" action="{{ request.path }}" novalidate data-auth-form autocomplete="off">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
     <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="specialty">
     {% if forms.procedure.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>{{ forms.procedure.non_field_errors }}{% include "includes/error_links.html" with form=forms.procedure only %}</div>{% endif %}
     <div class="patient-workspace-fields">{% for field in forms.procedure %}{% include "includes/field.html" with field=field %}{% endfor %}</div>

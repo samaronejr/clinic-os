@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Final
 from django import forms
 from django.core.exceptions import ValidationError
 
+from apps.core.forms import PatientBoundField
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from uuid import UUID
@@ -36,6 +38,8 @@ class ChargeForm(forms.Form):
     genuinely second charge with the same patient and the same value: it names
     the charge this one deliberately repeats.
     """
+
+    bound_field_class = PatientBoundField
 
     patient_id = forms.ChoiceField(label="Paciente", choices=[])
     amount = forms.DecimalField(
@@ -71,6 +75,8 @@ class ChargeForm(forms.Form):
 
 class SettlementForm(forms.Form):
     """Attest one settlement that was verified outside this screen."""
+
+    bound_field_class = PatientBoundField
 
     confirmation_reference = forms.UUIDField(
         label="Identificador da comprovação",

@@ -9,7 +9,12 @@ from uuid import uuid4
 import pytest
 from playwright.sync_api import expect
 
-from renewal.browser._navigation import click_to_navigate, goto_settled, reload_settled
+from renewal.browser._navigation import (
+    click_to_navigate,
+    go_back_settled,
+    goto_settled,
+    reload_settled,
+)
 from renewal.browser._page_wait import evaluate_js
 from renewal.browser.engines import full_page_screenshot
 from renewal.browser.test_attachments import cookie_csrf, csrf
@@ -18,7 +23,15 @@ from renewal.browser.test_availability import (
     _sign_in_receptionist,
     availability_staff,
 )
-from renewal.browser.test_encounter import DAYS, press, press_in_view, seed
+from renewal.browser.test_encounter import (
+    DAYS,
+    press,
+    press_in_view,
+    registered_physician,
+    seed,
+)
+from renewal.browser.test_patient_workspace import _patient
+from renewal.browser.test_retention import post_action
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -263,5 +276,70 @@ def test_prescription_draft_journey(
             )
             + "\n"
         )
+    finally:
+        context.close()
+
+
+def _open_record(
+    page: Page, base: str, staff: dict[str, str], day: str, kind: str
+) -> str:
+    """Select a different patient through the ordinary visit actions."""
+    data = _patient(staff, day)
+    clinic = staff["clinic_a"]
+    goto_settled(page, f"{base}/scheduling/clinics/{clinic}/agenda/day/{day}/1/")
+    press(page, "open")
+    if kind == "vitals":
+        url = f"{base}/ehr/clinics/{clinic}/patient-workspace/"
+        fields = {"action": "open", "enrollment_id": data["enrollment"]}
+        assert post_action(page, url, fields) == 200
+        return url
+    if kind == "document":
+        click_to_navigate(page.locator('form[action$="/clinical-documents/"] button'))
+        expect(page.locator("[data-document-kind]")).to_be_visible()
+        return page.url
+    click_to_navigate(page.locator('form[action$="/draft/"] button'))
+    press(page, "create")
+    expect(page.locator("#prescription-form")).to_be_visible()
+    # The normal redirect binds the visit. The shared continuation also works.
+    return f"{base}/prescription/clinics/{clinic}/draft/"
+
+
+@pytest.mark.parametrize("scripts", [True, False], ids=["scripted", "native"])
+@pytest.mark.parametrize("kind", ["document", "vitals", "prescription"])
+def test_back_keeps_other_patients_words_out(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    kind: str,
+    scripts: bool,
+) -> None:
+    """Back can show the last patient selected, never the previous edits."""
+    base, staff = renewal_base_url, registered_physician(availability_staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = browser.new_context(locale="pt-BR", java_script_enabled=scripts)
+    try:
+        page, other = context.new_page(), context.new_page()
+        _sign_in_physician(other, base, staff)
+        url = _open_record(other, base, staff, "2037-09-01", kind)
+        goto_settled(page, url)
+        field, marker, text = {
+            "document": ("body", "draft_id", "Documento de A"),
+            "vitals": ("vitals-heart_rate", "enrollment_id", "83"),
+            "prescription": ("items-0-dose", "patient_id", "Dose de A"),
+        }[kind]
+        selector = f'input[name="{marker}"]'
+        first = page.locator(selector).first.input_value()
+        entry = page.locator(f'[name="{field}"]')
+        entry.fill(text)
+        expect(entry).to_have_value(text)
+        goto_settled(page, f"{base}/workspace/")
+        assert _open_record(other, base, staff, "2037-09-02", kind) == url
+        goto_settled(other, url)
+        second = other.locator(selector).first.input_value()
+        assert first != second
+        go_back_settled(page)
+        expect(page.locator(selector).first).to_have_value(second)
+        expect(entry).to_have_value("")
     finally:
         context.close()

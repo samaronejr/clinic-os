@@ -76,7 +76,7 @@
       <h2 id="contacts-preferences">{% trans "Automated messages" %}</h2>
       <p class="hint">{% trans "Choose one channel per purpose, or choose not to send. Preferences apply to this clinic only and can be revoked at any time." %}</p>
       {% for row in purpose_rows %}
-      <form class="contacts-purpose" method="post" action="{{ contacts_url }}">
+      <form class="contacts-purpose" method="post" action="{{ contacts_url }}" autocomplete="off">
         {% csrf_token %}
         <input type="hidden" name="action" value="preference">
         <input type="hidden" name="enrollment_id" value="{{ enrollment_id }}">
@@ -86,12 +86,12 @@
           <div class="contacts-choices" role="group">
             {% for choice in row.channels %}
             <label class="contacts-choice">
-              <input type="radio" name="channel" value="{{ choice.value }}"{% if row.current == choice.value %} checked{% endif %}>
+              <input type="radio" name="channel" value="{{ choice.value }}"{% if row.current == choice.value %} checked{% endif %} autocomplete="off">
               <span>{{ choice.label }}</span>
             </label>
             {% endfor %}
             <label class="contacts-choice">
-              <input type="radio" name="channel" value=""{% if row.current is None %} checked{% endif %}>
+              <input type="radio" name="channel" value=""{% if row.current is None %} checked{% endif %} autocomplete="off">
               <span>{% trans "Do not send" %}</span>
             </label>
           </div>

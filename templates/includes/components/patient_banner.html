@@ -48,10 +48,10 @@ Context (include with `only` and pass csrf_token):
         <input type="hidden" name="enrollment_id" value="{{ patient.enrollment_id }}">
         <button class="button--quiet" type="submit"{% if state == "disabled" or state == "permission-denied" or state == "offline" %} disabled{% endif %}>{{ action.label }}</button>
       </form>{% endfor %}
-      <form method="post" action="{% if specimen %}#{% else %}{% url 'workspace-patient-close' %}{% endif %}" data-context-switch>
+      <form method="post" action="{% if specimen %}#{% else %}{% url 'workspace-patient-close' %}{% endif %}" data-context-switch autocomplete="off">
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ next }}">
-        <input type="hidden" name="unsaved" value="">
+        <input type="hidden" name="unsaved" value="" autocomplete="off">
         <button class="button--quiet patient-banner-close{% if state == "hover" %} is-hover{% elif state == "focus" %} is-focus{% elif state == "active" %} is-active{% endif %}" type="submit"{% if state == "disabled" %} disabled{% endif %}>{% include "includes/components/icon.html" with name="close" only %}<span>{% trans "Close patient" %}</span></button>
       </form>
     </div>

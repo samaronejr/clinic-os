@@ -19,7 +19,7 @@ Context:
   <legend>{{ legend }}</legend>
   <div class="segmented-options">
     {% for option in options %}<label class="segmented-option{% if option.value != value and forloop.counter == 2 %}{% if state == "hover" %} is-hover{% elif state == "focus" %} is-focus{% elif state == "active" %} is-active{% endif %}{% endif %}">
-      <input type="radio" name="{{ name }}" value="{{ option.value }}"{% if option.value == value %} checked{% endif %}{% if option.disabled %} disabled{% endif %}>
+      <input type="radio" name="{{ name }}" value="{{ option.value }}"{% if option.value == value %} checked{% endif %}{% if option.disabled %} disabled{% endif %} autocomplete="off">
       {% if option.icon %}{% include "includes/components/icon.html" with name=option.icon only %}{% endif %}<span>{{ option.label }}</span>
     </label>{% endfor %}
   </div>

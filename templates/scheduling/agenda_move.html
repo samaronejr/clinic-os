@@ -11,7 +11,7 @@ the board action route and comes back here with that day's free times.
   <div class="panel transition-panel">
     <p><strong>{% trans "Patient" %}:</strong> {{ appointment.patient_display_name }}</p>
     <p><strong>{% trans "Time" %}:</strong> {{ appointment.start_local|clinic_minute }} – {{ appointment.end_local|clinic_minute }}</p>
-    <form method="post" action="{{ move_url }}" data-native-move-form>
+    <form method="post" action="{{ move_url }}" data-native-move-form autocomplete="off">
       {% csrf_token %}
       <input type="hidden" name="appointment_id" value="{{ appointment_id }}">
       <input type="hidden" name="expected_revision" value="{{ expected_revision }}">
@@ -20,17 +20,17 @@ the board action route and comes back here with that day's free times.
       <input type="hidden" name="duration" value="{{ duration }}">
       {% if found %}<div class="field">
         <label for="agenda-move-start">{% blocktrans with day=found.day|date:"SHORT_DATE_FORMAT" %}New start time on {{ day }}{% endblocktrans %}</label>
-        {% if found.starts %}<select id="agenda-move-start" name="start">{% for start in found.starts %}<option value="{{ start }}">{{ start }}</option>{% endfor %}</select>{% else %}<p class="hint" id="agenda-move-start">{% trans "No free time on that day. Try another day." %}</p>{% endif %}
+        {% if found.starts %}<select id="agenda-move-start" name="start" autocomplete="off">{% for start in found.starts %}<option value="{{ start }}">{{ start }}</option>{% endfor %}</select>{% else %}<p class="hint" id="agenda-move-start">{% trans "No free time on that day. Try another day." %}</p>{% endif %}
       </div>{% else %}<div class="field">
         <label for="agenda-move-start">{% trans "New start time" %}</label>
-        <input id="agenda-move-start" name="start" type="time" value="{{ start }}" required>
+        <input id="agenda-move-start" name="start" type="time" value="{{ start }}" required autocomplete="off">
       </div>{% endif %}
       <div class="actions">
         {% if not found or found.starts %}<button type="submit">{% trans "Move" %}</button>{% endif %}
         <a class="button button--quiet" href="{{ grid_url }}">{% trans "Back to the day's agenda" %}</a>
       </div>
     </form>
-    {% if action_url %}<form class="agenda-move-find" method="post" action="{{ action_url }}">
+    {% if action_url %}<form class="agenda-move-find" method="post" action="{{ action_url }}" autocomplete="off">
       {% csrf_token %}
       <input type="hidden" name="intent" value="find">
       <input type="hidden" name="view" value="{{ view|default:'day' }}">
@@ -39,7 +39,7 @@ the board action route and comes back here with that day's free times.
       <input type="hidden" name="duration" value="{{ duration }}">
       <div class="field">
         <label for="agenda-move-find-day">{% trans "Find free times on another day" %}</label>
-        <input id="agenda-move-find-day" name="day" type="date" value="{{ day }}" required>
+        <input id="agenda-move-find-day" name="day" type="date" value="{{ day }}" required autocomplete="off">
       </div>
       <div class="actions"><button type="submit" class="button--secondary">{% trans "Find free times" %}</button></div>
     </form>{% endif %}

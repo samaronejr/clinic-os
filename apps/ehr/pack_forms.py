@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 from django import forms
 from django.utils.translation import gettext as _
 
+from apps.core.forms import PatientBoundField
+
 if TYPE_CHECKING:
     from django.http import QueryDict
 
@@ -17,7 +19,7 @@ def calculator_form(
     definition: CalculatorDefinition, data: QueryDict | None = None
 ) -> forms.Form:
     """Avoid locale coercion: ambiguous numeric text reaches the pure refusal."""
-    form = forms.Form(data, prefix=definition.key)
+    form = forms.Form(data, prefix=definition.key, bound_field_class=PatientBoundField)
     for spec in definition.inputs:
         label = _(spec.label)
         if spec.key.startswith("item_"):

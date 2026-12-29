@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
 from apps.billing.money_types import MAX_MINOR, JournalInputError, round_reais
+from apps.core.forms import PatientBoundField
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -73,6 +74,8 @@ ACTION_LABELS: Final = {
 
 class FinanceForm(forms.Form):
     """Display only the fields of one closed, exact-clinic command."""
+
+    bound_field_class = PatientBoundField
 
     command_id = forms.UUIDField(widget=forms.HiddenInput())
     invoice_id = forms.ChoiceField(label=_("Charge"))

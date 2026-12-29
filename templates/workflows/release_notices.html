@@ -16,12 +16,12 @@
   {% else %}
   <p role="status" data-notice-empty>{% trans "No notice is approved yet. Results cannot be released to patients until a clinician approves one." %}</p>
   {% endif %}
-  <form method="post" novalidate data-notice-form>
+  <form method="post" novalidate data-notice-form autocomplete="off">
     {% csrf_token %}
     <input type="hidden" name="action" value="publish">
     <div class="field">
       <label for="notice-body">{% trans "New notice text" %}</label>
-      <textarea id="notice-body" name="body" rows="3" maxlength="{{ max_chars }}" required aria-describedby="notice-hint"></textarea>
+      <textarea id="notice-body" name="body" rows="3" maxlength="{{ max_chars }}" required aria-describedby="notice-hint" autocomplete="off"></textarea>
       <p id="notice-hint" class="hint">{% trans "Up to 300 characters, without numbers or e-mail addresses. Approving it makes it the version new releases use." %}</p>
     </div>
     <div class="actions"><button class="button" type="submit">{% trans "Approve this notice" %}</button></div>

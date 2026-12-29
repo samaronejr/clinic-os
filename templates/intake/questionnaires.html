@@ -23,7 +23,7 @@
         {% if row.field.errors and not row.visible %}<noscript>{% for error in row.field.errors %}<p>{{ row.field.label }}: {{ error }}</p>{% endfor %}</noscript>{% endif %}
         {% endfor %}
       </div>{% endif %}
-      <form method="post" action="{{ request.get_full_path }}" novalidate data-branching-form>
+      <form method="post" action="{{ request.get_full_path }}" novalidate data-branching-form autocomplete="off">
         {% csrf_token %}{{ form.response_id }}{{ form.revision }}
         <input type="hidden" data-branch-definition value="{{ form.branch_definition }}">
         {% for row in form.question_rows %}
@@ -45,13 +45,13 @@
         </div>
       </form>
       {% if carry_sources %}
-      <form method="post" action="{{ request.get_full_path }}" novalidate>
+      <form method="post" action="{{ request.get_full_path }}" novalidate autocomplete="off">
         {% csrf_token %}
         <input type="hidden" name="response_id" value="{{ response.pk }}">
         <input type="hidden" name="revision" value="{{ response.revision }}">
         <div class="field">
           <label for="carry-source">{% trans "Previous submission" %}</label>
-          <select id="carry-source" name="source_response_id">
+          <select id="carry-source" name="source_response_id" autocomplete="off">
             {% for source in carry_sources %}<option value="{{ source.pk }}">{{ source.submitted_at|date:"d/m/Y H:i" }}</option>{% endfor %}
           </select>
         </div>

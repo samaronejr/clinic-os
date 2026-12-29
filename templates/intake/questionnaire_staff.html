@@ -16,8 +16,8 @@
   <section class="panel" aria-labelledby="assign-title" data-assign>
     <h2 id="assign-title">Atribuir questionário a esta consulta</h2>
     {% if templates %}
-    <form method="post">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ appointment_id }}">
-      <div class="field"><label for="template-id">Questionário publicado</label><select id="template-id" name="template_id" required>{% for template in templates %}<option value="{{ template.pk }}">{{ template.title }} · versão {{ template.version }}</option>{% endfor %}</select></div>
+    <form method="post" autocomplete="off">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ appointment_id }}">
+      <div class="field"><label for="template-id">Questionário publicado</label><select id="template-id" name="template_id" required autocomplete="off">{% for template in templates %}<option value="{{ template.pk }}">{{ template.title }} · versão {{ template.version }}</option>{% endfor %}</select></div>
       <button class="button" type="submit" name="action" value="assign">Atribuir questionário</button>
     </form>
     {% else %}<p>Nenhum questionário publicado nesta clínica. A administração publica questionários em Configurações da clínica.</p>{% endif %}
@@ -27,11 +27,11 @@
   <section class="panel" data-state="{{ response.state }}" data-template-version="{{ response.template.version }}"><h2>{{ response.template.title }}</h2><p>Versão {{ response.template.version }} · Revisão {{ response.revision }}</p>
     <dl>{% for answer in answers %}<dt>{{ answer.label }}</dt><dd data-unverified="{{ answer.unverified|yesno:'true,false' }}">{% if answer.type == 'boolean' and answer.value == True %}Sim{% elif answer.type == 'boolean' and answer.value == False %}Não{% else %}{{ answer.value|default_if_none:"—" }}{% endif %}{% if answer.unverified %}<p class="feedback" role="note">{% trans "Carried-forward answer: unverified." %}</p>{% endif %}</dd>{% endfor %}</dl>
     {% if response.state == 'submitted' %}
-    <form method="post">{% csrf_token %}<input type="hidden" name="response_id" value="{{ response.pk }}"><input type="hidden" name="revision" value="{{ response.revision }}">
-      <div class="field"><label for="reopen-reason">Motivo da reabertura</label><textarea id="reopen-reason" name="reason" maxlength="255" rows="3" required></textarea></div>
+    <form method="post" autocomplete="off">{% csrf_token %}<input type="hidden" name="response_id" value="{{ response.pk }}"><input type="hidden" name="revision" value="{{ response.revision }}">
+      <div class="field"><label for="reopen-reason">Motivo da reabertura</label><textarea id="reopen-reason" name="reason" maxlength="255" rows="3" required autocomplete="off"></textarea></div>
       <button class="button button--secondary" type="submit" name="action" value="reopen">Reabrir para o paciente</button>
     </form>{% endif %}
   </section>{% endif %}
-  <form method="post" class="panel">{% csrf_token %}<div class="field"><label for="enrollment-id">Identificador do vínculo do paciente</label><input id="enrollment-id" name="enrollment_id" required></div><button name="action" value="status" type="submit">Consultar preenchimento</button></form>
+  <form method="post" class="panel" autocomplete="off">{% csrf_token %}<div class="field"><label for="enrollment-id">Identificador do vínculo do paciente</label><input id="enrollment-id" name="enrollment_id" required autocomplete="off"></div><button name="action" value="status" type="submit">Consultar preenchimento</button></form>
 </section>
 {% endblock %}
