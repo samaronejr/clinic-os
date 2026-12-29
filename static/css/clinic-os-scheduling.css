@@ -2,39 +2,6 @@
    Fields, actions, notices, badges, tables and panels come from
    clinic-os.css; this sheet only arranges them. */
 
-.patient-booking {
-  width: min(48rem, 100%);
-  margin-inline: auto;
-  overflow-wrap: anywhere;
-}
-
-.patient-booking > .button,
-.patient-booking [data-appointment],
-.patient-booking .booking-day-form {
-  margin-bottom: var(--space-4);
-}
-
-.patient-booking [data-slot] {
-  border-top: 1px solid var(--color-line);
-  padding-block: var(--space-4);
-}
-
-.patient-booking :where([data-slot]) p {
-  margin-bottom: var(--space-3);
-}
-
-.patient-booking .booking-day-form {
-  display: grid;
-  gap: var(--space-2);
-  max-width: 24rem;
-}
-
-.patient-booking [data-appointment] form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 .scheduling-task,
 .availability-shell {
   min-width: 0;

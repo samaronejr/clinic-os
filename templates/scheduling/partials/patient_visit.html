@@ -1,0 +1,19 @@
+{% load i18n patient_portal clinic_locale %}{% comment %}
+One visit of the patient; the caller sets the clinic's time zone. Context:
+appointment, day, key (prefix of its ids), card (a panel of its own), first (it opens the page).
+{% endcomment %}{% patient_portal_v2 as portal_v2 %}<article class="portal-visit{% if card %} panel{% endif %}" aria-labelledby="{{ key }}-{{ forloop.counter }}" data-appointment="{{ appointment.pk }}" data-status="{{ appointment.status }}"{% if first and forloop.first %} data-work-start{% endif %}>
+  <h3 id="{{ key }}-{{ forloop.counter }}">{{ appointment.start_at|day_words|capfirst }} <span class="portal-visit-when"><time datetime="{{ appointment.start_at|date:'c' }}">{{ appointment.start_at|date:"H:i" }}–{{ appointment.end_at|date:"H:i" }}</time> {% include "includes/components/visit_state.html" with status=appointment.status only %}</span></h3>
+  {% if portal_v2 and appointment.service_type %}<p data-appointment-service>{{ appointment.service_type.name }}</p>{% endif %}
+  {% if appointment.status == "requested" or appointment.status == "held" %}<p>{% trans "The clinic still has to confirm this time." %}</p>{% endif %}
+  {% if appointment.status == "scheduled" %}
+  <form method="post" action="{{ request.get_full_path }}">{% csrf_token %}
+    <input type="hidden" name="appointment_id" value="{{ appointment.pk }}">
+    <input type="hidden" name="day" value="{{ day }}">
+    <button class="button button--secondary" type="submit" name="action" value="choose" aria-describedby="{{ key }}-{{ forloop.counter }}">Escolher novo horário</button>
+    <div class="portal-visit-cancel">
+      <p id="{{ key }}-{{ forloop.counter }}-cancel">Cancelar libera este horário e não pode ser desfeito.</p>
+      <button class="button button--quiet" type="submit" name="action" value="cancel" aria-describedby="{{ key }}-{{ forloop.counter }} {{ key }}-{{ forloop.counter }}-cancel">Cancelar consulta</button>
+    </div>
+  </form>
+  {% endif %}
+</article>
