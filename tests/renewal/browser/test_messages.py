@@ -88,6 +88,7 @@ if TYPE_CHECKING:
 
 __all__ = ("availability_staff",)
 OK = 200
+FOUND = 302
 FORBIDDEN = 403
 NOT_FOUND = 404
 CONFLICT = 409
@@ -954,7 +955,9 @@ def test_reloading_a_refusal_cannot_send_a_reply_after_a_peer_reopens(
         ) as deliberate:
             click_to_navigate(submit)
         assert count(provider, "comms_message", "direction='out'") == 1
-        assert page.request.fetch(deliberate.value).ok
+        # Accepted again with the first answer; a refusal would answer 200.
+        replayed = page.request.fetch(deliberate.value, max_redirects=0)
+        assert replayed.status == FOUND
         assert count(provider, "comms_message", "direction='out'") == 1
 
 

@@ -1,6 +1,7 @@
 {% load i18n %}{% comment %}
 Appointment dialog of the agenda board (variant A): opened by
-static/js/agenda-grid.js from an appointment (click, Enter or M). The move form
+static/js/agenda-grid.js from an appointment (click, Enter or M), with the focus
+on the patient and the time, never on a button that writes. The move form
 comes first (start time, Cancel, Move) and posts the revision the board
 rendered; the slot finder asks the server for the professional's free times on
 another day; the action section offers only the lifecycle actions the board
@@ -12,7 +13,7 @@ formmethod="dialog" submitter would never reach the browser.
 {% endcomment %}<dialog class="dialog agenda-move-dialog" id="agenda-move-dialog" aria-labelledby="agenda-move-title" aria-describedby="agenda-move-summary" data-dialog data-move-dialog data-text-offline="{% trans "Nothing was sent. Reconnect, then try again." %}" data-text-move-title="{% trans "Move appointment" %}" data-text-actions-title="{% trans "Appointment actions" %}" data-text-found="{% trans "__N__ free times on that day." %}" data-text-none="{% trans "No free time on that day. Try another day." %}">
   <div class="dialog-form">
     <h2 class="dialog-title" id="agenda-move-title">{% trans "Move appointment" %}</h2>
-    <p class="dialog-body" id="agenda-move-summary" data-move-summary></p>
+    <p class="dialog-body" id="agenda-move-summary" data-move-summary tabindex="-1" autofocus></p>
     <p class="agenda-move-conflict" data-move-conflict role="alert" hidden>{% trans "Someone else changed this appointment while this dialog was open. Close it and select the appointment again." %}</p>
   <form class="agenda-move-controls" method="post" action="{{ move_url }}" hx-post="{{ move_url }}" hx-target="#agenda-grid-results" hx-select="#agenda-grid-results" hx-select-oob="#agenda-grid-announce" hx-swap="outerHTML settle:0ms" data-move-form autocomplete="off">
     {% csrf_token %}

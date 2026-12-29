@@ -81,6 +81,16 @@ def test_error_links_lead_to_each_visible_control_with_an_error() -> None:
     assert html.count("<p>") == len(targets)
 
 
+def test_an_error_link_adds_no_colon_to_a_label_that_is_a_sentence() -> None:
+    form = _ContactForm(data={})
+    form.fields["full_name"].label = "I read the terms."
+
+    html = render_to_string("includes/error_links.html", {"form": form})
+
+    assert ">I read the terms. Este campo é obrigatório.</a>" in html
+    assert ">Channel: Este campo é obrigatório.</a>" in html
+
+
 def test_templates_write_their_labels_without_djangos_colon() -> None:
     templates = Path(__file__).resolve().parents[2] / "templates"
     assert [

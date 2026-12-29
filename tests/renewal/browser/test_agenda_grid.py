@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 import psycopg
@@ -51,6 +52,7 @@ from renewal.browser.engines import (
 )
 from renewal.browser.test_agenda import (
     SETTLED_JS,
+    _enrol,
     _sign_in,
     _sign_in_receptionist,
     _utc,
@@ -64,6 +66,7 @@ from renewal.browser.test_agenda_slice import (
     TARGETS_JS,
     SliceDay,
     SliceWorld,
+    open_times,
 )
 
 if TYPE_CHECKING:
@@ -75,6 +78,7 @@ if TYPE_CHECKING:
         BrowserContext,
         Locator,
         Page,
+        Request,
         Response,
         StorageState,
         ViewportSize,
@@ -188,9 +192,38 @@ class GridWorld(SliceWorld):
                 self._block(connection, day, room, room=True)
         return day
 
+    def short_visits(self) -> tuple[str, list[str]]:
+        """Two visits of a quarter of an hour in the half hour from 10:00."""
+        day = self.quiet_day()
+        visits = []
+        with self._owner() as connection:
+            for start, end in (("10:00", "10:15"), ("10:15", "10:30")):
+                enrollment = _enrol(
+                    connection, self.staff, f"Sintético Curto {start}", "clinic_a"
+                )
+                visits.append(str(uuid4()))
+                connection.execute(
+                    "INSERT INTO clinic_app.scheduling_appointment (id,"
+                    " organization_id, clinic_id, patient_id, practitioner_id,"
+                    " start_at, end_at, idempotency_key, create_fingerprint, status,"
+                    " created_at, updated_at) SELECT %s, organization_id, clinic_id,"
+                    " patient_id, %s, %s, %s, %s, %s, 'scheduled', now(), now()"
+                    " FROM clinic_app.intake_patientclinicenrollment WHERE id = %s",
+                    [
+                        visits[-1],
+                        self.physicians[0],
+                        _utc(day, start),
+                        _utc(day, end),
+                        str(uuid4()),
+                        secrets.token_bytes(32),
+                        enrollment,
+                    ],
+                )
+        return day, visits
+
     def second_receptionist(self) -> str:
         """A second reception desk login in clinic A (same synthetic password)."""
-        username = f"recepcao-b-{uuid4().hex[:4]}"
+        username = f"recepcao-b-{uuid4().hex[:8]}"
         user_id = str(uuid4())
         with self._owner() as connection:
             connection.execute(
@@ -1086,7 +1119,7 @@ def test_board_zoom_reflow_and_reduced_motion(
                             page.keyboard.press("m")
                             box = page.locator("[data-move-dialog]")
                             expect(box).to_have_attribute("open", "")
-                            expect(box.locator("[data-move-start]")).to_be_focused()
+                            expect(box.locator("[data-move-summary]")).to_be_focused()
                             assert evaluate_js(page, MOTION_JS) == [], name
                             dialog_captures = _dialog_captures(
                                 board, page, f"{name}-dialog"
@@ -1172,9 +1205,7 @@ def test_keyboard_reschedule_on_the_board(board: Board) -> None:
         appointment = evaluate_js(page, FOCUSED_APPOINTMENT_JS)
         assert appointment is not None
         before = board.world.stored(appointment)
-        press(page, "m")
-        expect(page.locator("[data-move-dialog]")).to_have_attribute("open", "")
-        assert evaluate_js(page, "document.activeElement.matches('[data-move-start]')")
+        open_times(page, press)
         press(page, "ArrowDown")
         chosen = evaluate_js(page, "document.activeElement.value")
         press(page, "Tab")
@@ -1399,6 +1430,248 @@ def test_action_only_dialog_shows_remote_conflict(
     }
 
 
+NOTE_JS: Final = "document.querySelector('[data-remote-change] .state-note')"
+
+
+def _hold(page: Page, key: str) -> None:
+    """Press a key and keep it down until it has repeated."""
+    for _ in range(4):
+        page.keyboard.down(key)
+    page.keyboard.up(key)
+
+
+def _posts(page: Page) -> list[Request]:
+    """Every command that this page sends from now on."""
+    sent: list[Request] = []
+    page.on(
+        "request",
+        lambda request: sent.append(request) if request.method == "POST" else None,
+    )
+    return sent
+
+
+def _command(page: Page, world: GridWorld, route: str, **fields: str) -> None:
+    """One change of a visit, sent from this desk."""
+    appointment = fields["appointment_id"]
+    status = evaluate_js(
+        page,
+        REMOTE_MOVE_JS,
+        [
+            f"/scheduling/clinics/{world.staff['clinic_a']}/agenda/grid/{route}/",
+            {**fields, "expected_revision": str(world.stored(appointment)[1])},
+        ],
+    )
+    assert status == OK
+
+
+def _cancel_from_the_dialog(page: Page, appointment: str, sent: list[Request]) -> None:
+    """Go to the button on purpose; what is submitted names this visit."""
+    button = page.locator('[data-lifecycle="cancel"]')
+    for _ in range(12):
+        page.keyboard.press("Tab")
+        if button.evaluate("(node) => node === document.activeElement"):
+            break
+    expect(button).to_be_focused()
+    assert sent == []
+    with page.expect_response(_is_post("/agenda/grid/action/")) as answered:
+        page.keyboard.press("Space")
+    assert answered.value.status == OK
+    (command,) = sent
+    fields = parse_qs(command.post_data or "")
+    assert fields["appointment_id"] == [appointment]
+    assert fields["intent"] == ["cancel"]
+
+
+def _only_says_so(page: Page, cell: Locator, key: str, sent: list[Request]) -> None:
+    """A key, however long it is held, repeats the page's words and does no more."""
+    wait_for_js(page, SETTLED_JS)
+    expect(cell).to_be_focused()
+    note = page.locator("[data-remote-change] .state-note")
+    expect(note).to_have_count(1)
+    evaluate_js(page, f"() => {{ window.told = {NOTE_JS}; }}")
+    _hold(page, key)
+    assert [request.post_data for request in sent] == []
+    expect(page.locator("[data-move-dialog]")).not_to_have_attribute("open", "")
+    wait_for_js(page, f"() => {NOTE_JS} && {NOTE_JS} !== window.told")
+    expect(note).to_have_count(1)
+    expect(cell).to_be_focused()
+
+
+def _opens_on(page: Page, key: str, *words: str) -> None:
+    """A key opens the dialog on the patient and the time, and no further."""
+    _hold(page, key)
+    expect(page.locator("[data-move-dialog]")).to_have_attribute("open", "")
+    summary = page.locator("[data-move-summary]")
+    expect(summary).to_be_focused()
+    assert_seen(summary)
+    for each in words:
+        expect(summary).to_contain_text(each)
+
+
+@pytest.mark.parametrize("size", [(1280, 900), (320, 200)], ids=["desk", "low"])
+@pytest.mark.parametrize(
+    ("key", "arrived", "rooms"),
+    [
+        ("Enter", True, False),
+        ("Space", True, False),
+        ("m", False, False),
+        ("Enter", False, True),
+    ],
+    ids=["enter", "space", "m", "room"],
+)
+def test_a_key_never_acts_on_a_visit_that_took_the_place(
+    board: Board, key: str, size: tuple[int, int], *, arrived: bool, rooms: bool
+) -> None:
+    world = board.world
+    seeded = world.seed_day()
+    physician = world.physicians[0]
+    first, second = seeded.by_physician[physician][3:5]
+    time = world.stored(first)[0]
+    with (
+        board.browser.new_context(
+            locale="pt-BR", viewport={"width": size[0], "height": size[1]}
+        ) as context,
+        board.browser.new_context(locale="pt-BR") as other,
+    ):
+        page, desk = context.new_page(), other.new_page()
+        for each in (page, desk):
+            login = world.second_receptionist()
+            _sign_in(each, board.base_url, login, world.staff["password"])
+            wait_for_signed_in(each)
+            _open(each, board.base_url, _url(world, "day", seeded.day))
+        if rooms:
+            with expect_document(page):
+                page.get_by_role("button", name=gettext("Rooms and equipment")).click()
+            _connected(page)
+        # Given: the focus is on the time of a visit.
+        identity = page.locator(
+            f'[data-grid-cell]:has(.resource-slot[value="{first}"])'
+        ).get_attribute("id")
+        cell = page.locator(f'[id="{identity}"]')
+        cell.focus()
+        sent = _posts(page)
+
+        # When: the other desk moves it away and puts another visit in its place.
+        moves = {"day": seeded.day, "duration": "30"}
+        late = seeded.free[physician][8]
+        _command(desk, world, "move", appointment_id=first, start=late, **moves)
+        _command(desk, world, "move", appointment_id=second, start=time, **moves)
+        if arrived:
+            _command(
+                desk,
+                world,
+                "action",
+                intent="arrive",
+                view="day",
+                day=seeded.day,
+                appointment_id=second,
+                command_id=str(uuid4()),
+            )
+        attribute = "data-actions-for" if arrived else "value"
+        taken = cell.locator(f'.resource-slot[{attribute}="{second}"]')
+        expect(taken).to_have_count(1)
+        name = taken.locator("strong").text_content()
+        assert name
+
+        # Then: the first key only says so, and the next one opens that visit.
+        _only_says_so(page, cell, key, sent)
+        if rooms:
+            with expect_document(page):
+                page.keyboard.press("Enter")
+            (command,) = sent
+            fields = parse_qs(command.post_data or "")
+            assert fields["appointment_id"] == [second]
+            expect(page.locator("main")).to_contain_text(name)
+        else:
+            _opens_on(page, key, name, time)
+            _cancel_from_the_dialog(page, second, sent)
+    assert world.status(second) == ("scheduled" if rooms else "cancelled")
+    assert world.stored(second)[0] == time
+    assert world.status(first) == "scheduled"
+
+
+def test_a_key_after_the_visit_in_hand_left_never_opens_its_neighbour(
+    board: Board,
+) -> None:
+    world = board.world
+    day, (stays, leaves) = world.short_visits()
+    with (
+        board.browser.new_context(locale="pt-BR", storage_state=board.state) as context,
+        board.browser.new_context(locale="pt-BR") as other,
+    ):
+        page, desk = context.new_page(), other.new_page()
+        colleague = world.second_receptionist()
+        _sign_in(desk, board.base_url, colleague, world.staff["password"])
+        wait_for_signed_in(desk)
+        for each in (page, desk):
+            _open(each, board.base_url, _url(world, "day", day))
+        # Given: two visits share a half hour, and the focus is on the second.
+        cell = page.locator(f'[data-grid-cell]:has([data-appointment="{stays}"])')
+        _slot(page, leaves).focus()
+        sent = _posts(page)
+        # When: the other desk cancels that one.
+        _command(
+            desk,
+            world,
+            "action",
+            intent="cancel",
+            view="day",
+            day=day,
+            appointment_id=leaves,
+            command_id=str(uuid4()),
+        )
+        expect(_slot(page, leaves)).to_have_count(0)
+        # Then: the visit that is left is announced before a key opens it.
+        _only_says_so(page, cell, "Enter", sent)
+        _opens_on(page, "Enter", "Sintético Curto 10:00", "10:15")
+        assert sent == []
+
+
+def test_a_held_key_opens_and_closes_a_dialog_once(board: Board) -> None:
+    world = board.world
+    seeded = world.seed_day()
+    visit = seeded.by_physician[world.physicians[0]][3]
+    with board.browser.new_context(
+        locale="pt-BR",
+        storage_state=board.state,
+        viewport={"width": 320, "height": 200},
+    ) as context:
+        page = context.new_page()
+        _open(page, board.base_url, _url(world, "day", seeded.day))
+        _command(
+            page,
+            world,
+            "action",
+            intent="arrive",
+            view="day",
+            day=seeded.day,
+            appointment_id=visit,
+            command_id=str(uuid4()),
+        )
+        opener = page.locator(f'[data-actions-for="{visit}"]')
+        expect(opener).to_have_count(1)
+        wait_for_js(page, SETTLED_JS)
+        sent = _posts(page)
+        dialog = page.locator("[data-move-dialog]")
+        summary = dialog.locator("[data-move-summary]")
+        for _ in range(2):
+            opener.focus()
+            _hold(page, "Enter")
+            expect(dialog).to_have_attribute("open", "")
+            expect(summary).to_be_focused()
+            assert_seen(summary)
+            dialog.locator("[data-move-close]").focus()
+            _hold(page, "Enter")
+            expect(dialog).not_to_have_attribute("open", "")
+            expect(
+                page.locator(f'[data-grid-cell]:has([data-actions-for="{visit}"])')
+            ).to_be_focused()
+        opener.focus()
+        page.keyboard.press("Space")
+        _cancel_from_the_dialog(page, visit, sent)
+    assert world.status(visit) == "cancelled"
+
+
 def test_two_receptionists_racing_the_last_room_slot_hold_it_once(
     board: Board,
 ) -> None:
@@ -1444,6 +1717,7 @@ def test_two_receptionists_racing_the_last_room_slot_hold_it_once(
                 f'[data-grid-cell][data-book][data-lane="{room}"][data-slot="{slot}"]'
             ).click()
             expect(page.locator("[data-book-dialog]")).to_have_attribute("open", "")
+            expect(page.locator("#agenda-book-patient")).to_be_focused()
             expect(
                 page.locator(f'[data-book-resource][value="{room}"]')
             ).to_be_checked()

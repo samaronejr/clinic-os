@@ -227,6 +227,14 @@ body:not(.has-rail) main:has(> .entry) {
   }
 }
 
+/* With a scroll padding, a control that Tab reaches comes into the window whole
+   (auth-ui.js). The bars of a signed-in page bring their own. */
+@media screen and (max-width: 63.999rem) {
+  html:has(body:not(.has-rail) .auth-shell--split) {
+    scroll-padding-block-end: var(--space-5);
+  }
+}
+
 /* The logo stands on solid navy over the tiles, so they start at the top of the
    page. A browser without :has() keeps the header above a strip at any width. */
 @supports selector(:has(a)) {

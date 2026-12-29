@@ -13,7 +13,7 @@ Without JavaScript the patient registry's "Book appointment" remains the path.
     <input type="hidden" name="day" value="{{ board.anchor|date:'Y-m-d' }}" autocomplete="off">
     <input type="hidden" name="idempotency_key" value="{{ booking_key }}" autocomplete="off">
     <h2 class="dialog-title" id="agenda-book-title">{% trans "Book appointment" %}</h2>
-    {% if workspace.patient %}<p class="dialog-body" id="agenda-book-patient">{% blocktrans with name=workspace.patient.name %}Patient in context: {{ name }}{% endblocktrans %}</p>{% else %}<p class="dialog-body agenda-book-missing" id="agenda-book-patient">{% trans "No patient is in context. Search for the patient with Search (Ctrl K), then choose this time again." %}</p>{% endif %}
+    {% if workspace.patient %}<p class="dialog-body" id="agenda-book-patient" tabindex="-1" autofocus>{% blocktrans with name=workspace.patient.name %}Patient in context: {{ name }}{% endblocktrans %}</p>{% else %}<p class="dialog-body agenda-book-missing" id="agenda-book-patient" tabindex="-1" autofocus>{% trans "No patient is in context. Search for the patient with Search (Ctrl K), then choose this time again." %}</p>{% endif %}
     <p class="hint" data-book-summary></p>
     <div class="field">
       <label for="agenda-book-professional">{% trans "Professional" %}</label>

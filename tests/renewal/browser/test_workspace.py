@@ -711,6 +711,26 @@ def test_sign_in_without_javascript_offers_only_what_works(
         context.close()
 
 
+def test_tab_shows_each_control_below_the_qr_code_whole_on_a_phone(
+    desktop: Page, renewal_base_url: str, workspace_staff: dict[str, str]
+) -> None:
+    """Alone, Firefox leaves a control that shows in part, WebKit one's lower edge."""
+    page = desktop
+    _sign_in(
+        page, renewal_base_url, workspace_staff["newcomer"], workspace_staff["password"]
+    )
+    page.wait_for_url("**/auth/enroll/**")
+    _submit(page, "main button[type=submit]", navigation=False)
+    expect(page.locator(".qr-image")).to_be_visible()
+    for width, height in ((375, 812), (375, 667), (320, 640)):
+        page.set_viewport_size({"width": width, "height": height})
+        page.locator(".nav-brand").focus()
+        for control in ("#id_otp_token", "main button[type=submit]"):
+            page.keyboard.press("Tab")
+            expect(page.locator(control)).to_be_focused()
+            wait_for_js(page, f"() => ({FOCUS_JS})().seen", timeout=5_000)
+
+
 @pytest.mark.parametrize("scripts", [True, False], ids=["scripts", "no-scripts"])
 def test_every_mistyped_recovery_code_leads_back_to_the_message(
     workspace_browser: Browser,
