@@ -57,7 +57,7 @@ from renewal.browser.test_agenda import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from playwright.sync_api import (
         Browser,
@@ -169,6 +169,15 @@ FOCUSED_APPOINTMENT_JS: Final = """() => {
   const link = cell && cell.querySelector('[data-appointment]');
   return link ? link.getAttribute('data-appointment') : null;
 }"""
+
+
+def open_times(page: Page, press: Callable[[Page, str], None]) -> None:
+    """M opens the dialog on the patient and the time; the times are one Tab on."""
+    press(page, "m")
+    expect(page.locator("[data-move-dialog]")).to_have_attribute("open", "")
+    expect(page.locator("[data-move-summary]")).to_be_focused()
+    press(page, "Tab")
+    expect(page.locator("[data-move-start]")).to_be_focused()
 
 
 def _variants() -> list[str]:
@@ -546,6 +555,7 @@ def _interactions(
     # a. open the move dialog, pick the next time by keyboard, confirm.
     _slot_link(page, a0).click()
     expect(page.locator("[data-move-dialog]")).to_have_attribute("open", "")
+    page.keyboard.press("Tab")
     page.keyboard.press("ArrowDown")
     with _own_move(page, variant, seeded.day):
         page.locator("[data-move-confirm]").click()
@@ -821,9 +831,7 @@ def test_keyboard_only_reschedule(variant: str, scene: Scene) -> None:
         appointment = evaluate_js(page, FOCUSED_APPOINTMENT_JS)
         assert appointment is not None
         before = scene.world.stored(appointment)
-        press(page, "m")
-        expect(page.locator("[data-move-dialog]")).to_have_attribute("open", "")
-        assert evaluate_js(page, "document.activeElement.matches('[data-move-start]')")
+        open_times(page, press)
         press(page, "ArrowDown")
         chosen = evaluate_js(page, "document.activeElement.value")
         press(page, "Tab")

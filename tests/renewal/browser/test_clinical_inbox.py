@@ -385,7 +385,7 @@ def test_inbox_native_without_javascript(
     assert decisions(staff, data) == (["urgent_review"], 0)
 
 
-def _arrived_today(staff: dict[str, str], patient: str) -> str:
+def _arrived_today(staff: dict[str, str], patient: str, *, after: int = 0) -> str:
     """Seed an arrived visit at the next database minute; return its id.
 
     The scheduled insert meets the real future-start guard, and
@@ -398,8 +398,9 @@ def _arrived_today(staff: dict[str, str], patient: str) -> str:
             "SELECT set_config('app.current_tenant',%s,true)", [staff["organization"]]
         )
         window = conn.execute(
-            "SELECT date_trunc('minute', now()) + interval '1 minute', "
-            "date_trunc('minute', now()) + interval '16 minutes'"
+            "SELECT date_trunc('minute', now()) + make_interval(mins => %s), "
+            "date_trunc('minute', now()) + make_interval(mins => %s)",
+            [after + 1, after + 16],
         ).fetchone()
         assert window is not None
         scope = [staff["organization"], staff["clinic_a"], staff["physician_a_id"]]
@@ -625,6 +626,9 @@ CONTROLS_JS = """(board) => Array.from(board.querySelectorAll(
   .map((item) => [item.id, Boolean(item.closest('form'))])"""
 
 
+NEXT_START = "[data-today-next] button[type=submit]"
+
+
 def _tomorrow(staff: dict[str, str]) -> str:
     with psycopg.connect(staff["dsn"]) as conn:
         conn.execute(
@@ -662,7 +666,8 @@ def test_every_control_on_today_keeps_the_focus_through_an_arrival(
         ids = [control for control, _in_form in controls]
         assert all(ids)
         assert len(set(ids)) == len(ids)
-        assert {"today-next-start", "today-count-result", "today-inbox-open"} < set(ids)
+        assert {"today-count-result", "today-inbox-open"} < set(ids)
+        assert first.locator(NEXT_START).get_attribute("id") in ids
         # One open page for each control, each with the focus on its own.
         pages = [(first, *controls[0])]
         for control, in_form in controls[1:]:
@@ -1063,7 +1068,7 @@ def test_the_notice_on_today_never_covers_the_start_in_use(
         page = own.new_page()
         page.set_viewport_size({"width": 375, "height": 812})
         _loaded(page, url)
-        start = page.locator("#today-next-start")
+        start = page.locator(NEXT_START)
         # The starts in the rows lie between the inbox and the next patient.
         page.locator("#today-inbox-open").focus()
         for _stop in range(page.locator("li.today-appointment button").count() + 1):
@@ -1666,6 +1671,51 @@ def chart_brief_journey(
     with expect_document(page):
         page.locator(".today-next button[type=submit]").click()
     expect(page.locator("[data-encounter]")).to_have_count(1)
+
+
+def test_a_new_next_patient_never_takes_over_the_focus(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    # Given: two patients whose charts the physician may ask about; one waits.
+    waiting = seed_result_patient(staff, _tomorrow(staff))
+    earlier = seed_result_patient(staff, "2039-07-21")
+    _arrived_today(staff, waiting["patient"], after=30)
+    administrator = seed_ai_admin(staff, "light")["id"]
+    clinic = (staff["clinic_a"], staff["organization"])
+    _brief_command(monkeypatch, staff["dsn"], "seed", administrator, *clinic)
+    _sign_in_physician(renewal_page, base, staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    url = f"{base}/clinics/{staff['clinic_a']}/today/"
+    with context_for(browser, renewal_page, width=1280) as own:
+        # One page for each control of the assistant, with the focus on it.
+        pages = []
+        for control in ("[data-drawer-toggle]", "[data-drawer-close]"):
+            page = own.new_page()
+            _loaded(page, url)
+            expect(page.locator(".today-next-name")).to_have_text(
+                waiting["source_name"]
+            )
+            page.locator(f"#chart-panel {control}").focus()
+            pages.append((page, control, page.locator(NEXT_START).get_attribute("id")))
+
+        # When: a patient with an earlier visit arrives, who is next from now on.
+        _arrived_today(staff, earlier["patient"])
+
+        for page, control, start in pages:
+            _hint(page, url)
+            expect(page.locator(".today-next-name")).to_have_text(
+                earlier["source_name"]
+            )
+            expect(page.locator(f"#chart-panel {control}")).to_be_visible()
+            # Then: no key press acts on a patient whom nobody chose.
+            assert page.locator(NEXT_START).get_attribute("id") != start
+            expect(page.locator("[data-today-next] :focus")).to_have_count(0)
+            expect(page.locator("#chart-panel :focus")).to_have_count(0)
 
 
 def test_receptionist_gets_the_empty_inbox_shape_and_refused_pages(

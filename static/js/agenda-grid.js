@@ -21,6 +21,7 @@
   var moveInFlight = false;
   var pendingPlace = null;
   var bookCell = null;
+  var known = null;
   var swapOrigin = null;
   var previousSignature = null;
   var scrollBefore = null;
@@ -139,6 +140,41 @@
       "[data-appointment=\"" + id + "\"], [data-actions-for=\"" + id + "\"]");
   }
 
+  // The visits that Enter, Space and M open from a cell. In the column of a room
+  // the button has no data attributes: it posts the visit as its value.
+  function visitsOf(cell) {
+    return [".resource-slot:is(a, button)", "[data-move]"].map(function (kind) {
+      var link = cell.querySelector(kind);
+      return link ? appointmentOf(link) || link.value : "";
+    }).join(" ");
+  }
+
+  // The cell in hand, and the visits a person found there.
+  function know(cell) {
+    known = { id: cell.id, visits: visitsOf(cell) };
+  }
+
+  document.addEventListener("focusin", function (event) {
+    var cell = cellOf(event.target);
+    if (cell && !(known && known.id === cell.id)) know(cell);
+  });
+
+  // First of all key handlers. A key that repeats opens nothing and presses
+  // nothing. On a cell whose visit was replaced meanwhile, a key only says so.
+  document.addEventListener("keydown", function (event) {
+    var cell = cellOf(event.target);
+    if (!(cell ? /^(Enter| |m|M)$/ : /^(Enter| )$/).test(event.key) ||
+        !(cell || dialogOf(event.target))) return;
+    var replaced = cell === event.target && known.visits !== visitsOf(cell);
+    if (!event.repeat && !replaced) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.repeat) return;
+    know(cell);
+    document.querySelector("[data-remote-change]").textContent = "";
+    window.requestAnimationFrame(showRemoteChange);
+  }, true);
+
   function actionsOf(link) {
     var raw = link.getAttribute("data-actions") || "";
     return raw ? raw.split(" ") : [];
@@ -216,6 +252,7 @@
     }
     pendingFocus = null;
     pendingPlace = null;
+    know(cellOf(link));
     fill(link);
     link.setAttribute("data-dialog-open", box.id);
     window.ClinicDialog.open(link);
@@ -250,6 +287,7 @@
     box.querySelector("[data-book-summary]").textContent = civil(cell.getAttribute("data-day")) + " · " + slot;
     box.querySelector("[data-book-progress]").hidden = true;
     bookCell = cell;
+    know(cell);
     cell.setAttribute("data-dialog-open", box.id);
     window.ClinicDialog.open(cell);
     return true;
@@ -707,10 +745,17 @@
     if (!cell || !cell.matches("[data-grid-cell]")) {
       return;
     }
+    var control = savedScroll && savedScroll.control && document.getElementById(savedScroll.control);
+    if (!control || !cell.contains(control)) control = null;
+    // After a refetch the cell keeps what the person knew; an own change is known.
+    // Of a visit in hand that left, nothing in the cell is known any more.
+    if (savedScroll && known) {
+      known.id = cell.id;
+      if (savedScroll.control && !control) known.visits = null;
+    } else know(cell);
     event.target.querySelectorAll("[role=gridcell]").forEach(function (item) {
       item.tabIndex = item === cell ? 0 : -1;
     });
-    var control = savedScroll && savedScroll.control && document.getElementById(savedScroll.control);
-    (control && cell.contains(control) ? control : cell).focus({ preventScroll: !!savedScroll });
+    (control || cell).focus({ preventScroll: !!savedScroll });
   });
 })();

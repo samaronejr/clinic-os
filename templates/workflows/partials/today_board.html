@@ -11,7 +11,7 @@
     </div>
     <form method="post" action="{% url 'ehr:encounter' clinic_id %}" hx-boost="false">
       {% csrf_token %}<input type="hidden" name="action" value="open"><input type="hidden" name="appointment_id" value="{{ next.appointment_id }}">
-      <button type="submit" id="today-next-start"{% if not next.can_start %} disabled aria-describedby="today-next-hint"{% endif %}>{% if next.encounter_open %}{% trans "Continue encounter" %}{% else %}{% trans "Start encounter" %}{% endif %}</button>
+      <button type="submit" id="today-next-start-{{ next.appointment_id }}"{% if not next.can_start %} disabled aria-describedby="today-next-hint"{% endif %}>{% if next.encounter_open %}{% trans "Continue encounter" %}{% else %}{% trans "Start encounter" %}{% endif %}</button>
       {% if not next.can_start %}<p class="hint" id="today-next-hint">{% trans "Available after reception registers the arrival." %}</p>{% endif %}
     </form>
     {% elif screen.appointments %}

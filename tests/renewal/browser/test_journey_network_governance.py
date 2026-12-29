@@ -102,7 +102,10 @@ def test_j7_unit_access_revocation_reaches_the_open_session(
     assert browser is not None
     clinician = reference.personas["physician_a2"]
     agenda = f"{renewal_base_url}/scheduling/clinics/{reference.unit_b}/agenda/"
-    staff = staff_context(browser, 375)
+    # Without a worker: Chromium's own /sw.js check, about 1.5 s after a load, can
+    # be the first request of the ended session. It then takes the redirect and the
+    # cookie, and the reopened agenda is refused as a visitor's (403) instead.
+    staff = staff_context(browser, 375, service_workers="block")
     admin = staff_context(browser, 1280)
     try:
         own = staff.new_page()

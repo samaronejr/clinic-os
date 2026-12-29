@@ -1799,11 +1799,20 @@ def test_unsaved_note_holds_the_patient_until_discarded(
         context.close()
 
 
+# Whether the allergy, and nothing else, lies over these corners of the name, and over
+# both ends of each line: half a name beside it could be read as another one.
+UNDER_ALLERGY_JS: Final = """(corners) => corners.length > 0 && corners.every(
+  ([x, y]) => document.elementFromPoint(x, y)
+      ?.closest('.patient-banner-flags li:first-child')
+    && corners.filter(([, other]) => other === y).length === 2)"""
+
+
 def assert_who_and_allergy_together(
     page: Page, also: Callable[[], object] | None = None
 ) -> None:
-    """Both show when the page opens, and for as long as the name stays in view.
+    """Both show when the page opens, and until the name leaves the window.
 
+    It leaves by the top edge, or under the pinned allergy and nothing else.
     ``also`` looks at what has to show with them, at every step of the scroll.
     """
     both = page.locator(
@@ -1815,7 +1824,7 @@ def assert_who_and_allergy_together(
         if also is not None:
             also()
         name = read_seen(both.first)[0]
-        if name["outside"] or name["covered"]:
+        if name["outside"] or evaluate_js(page, UNDER_ALLERGY_JS, name["covered"]):
             break
         assert len(assert_seen(both)) == 2
     evaluate_js(page, "() => scrollTo(0, 0)")

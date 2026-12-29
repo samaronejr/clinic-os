@@ -1189,8 +1189,10 @@ def test_a_request_that_never_arrives_says_so_and_keeps_what_was_typed(
         context.close()
 
 
-# Two answers of htmx to a request that it cancelled, and nothing else.
-CANCELLED_LOG = re.compile(r"htmx:(afterRequest|sendAbort), \[object HTMLDivElement\]")
+# What htmx writes for each request that it cancels.
+CANCELLED_LOG = [
+    f"htmx:{event}, [object HTMLDivElement]" for event in ("afterRequest", "sendAbort")
+]
 WRONG_NUMBER = "52998224724"
 SAME_INPUTS_JS = """
 (inputs) => inputs.every((input) => input === document.getElementById(input.id))
@@ -1265,10 +1267,13 @@ def _overlapping(
             "() => ['id_identifier_kind', 'id_identifier_value']"
             ".map((id) => document.getElementById(id))"
         )
-        yield page, _Overlap(page, patients)
+        both = _Overlap(page, patients)
+        yield page, both
         assert inputs.evaluate(SAME_INPUTS_JS)
         assert WRONG_NUMBER not in str(evaluate_js(page, MARKUP_JS))
-        assert [error for error in errors if not CANCELLED_LOG.fullmatch(error)] == []
+        # Every test here cancels one request on purpose, the first.
+        assert both.failed == [both.sent[0]]
+        assert sorted(errors) == CANCELLED_LOG
     finally:
         context.close()
 
