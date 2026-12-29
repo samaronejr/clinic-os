@@ -2,35 +2,70 @@
 {% load i18n static tz %}
 {% block title %}{% trans "Document verification · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Public verification status for a signed document." %}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-prescription.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}"><link rel="stylesheet" href="{% static 'css/clinic-os-prescription.css' %}">{% endblock %}
+{% block patient_banner %}{{ block.super }}<nav class="entry-bar" aria-label="{% trans "Accessibility" %}"><a class="entry-access" href="{% url 'website:contact' %}#accessibility">{% include "includes/components/icon.html" with name="accessibility" only %}{% trans "Accessibility" %}</a></nav>{% endblock %}
 {% block content %}
-<section class="shell-narrow" aria-labelledby="verify-title">
-  <h1 id="verify-title">{% trans "Verification result" %}</h1>
-  <p class="lede">{% trans "Public status of a document code. This page verifies the signature on the server before it reports a status." %}</p>
-  {% if result %}
-  {% if result.status == "rehearsal_complete" %}<p><span class="badge badge--muted">{% trans "synthetic rehearsal - no legal validity" %}</span></p>{% elif result.status == "issued" %}<p><span class="badge badge--success">{% trans "verified" %}</span></p>{% elif result.status == "unavailable" %}<p><span class="badge badge--muted">{% trans "unavailable" %}</span></p>{% elif result.status == "superseded" %}<p><span class="badge badge--error">{% trans "superseded" %}</span></p>{% elif result.status == "revoked" %}<p><span class="badge badge--error">{% trans "revoked" %}</span></p>{% else %}<p><span class="badge badge--error">{% trans "invalid" %}</span></p>{% endif %}
-  <p class="feedback{% if result.status == 'issued' %} feedback--success{% elif result.status == 'rehearsal_complete' or result.status == 'unavailable' %} feedback--muted{% else %} feedback--error{% endif %}" role="status" id="verify-status" data-status="{{ result.status }}">
-    {% if result.status == "issued" %}{% trans "This document was issued and its signature verifies." %}{% endif %}
-    {% if result.status == "rehearsal_complete" %}{% trans "This is a synthetic rehearsal document; its signature verifies but it is not a real issued document." %}{% endif %}
-    {% if result.status == "superseded" %}{% trans "This document was replaced by a newer verified version." %}{% endif %}
-    {% if result.status == "revoked" %}{% trans "This document was revoked by its issuer." %}{% endif %}
-    {% if result.status == "invalid" %}{% trans "This document failed integrity or signature verification." %}{% endif %}
-    {% if result.status == "unavailable" %}{% trans "No verified document is available for this code." %}{% endif %}
-  </p>
-  {% if result.document_version %}
-  <dl class="rx-facts" id="verify-details">
-    <div class="rx-fact"><dt>{% trans "Document version" %}</dt><dd data-field="version">{{ result.document_version }}</dd></div>
-      {% if result.issued_at %}<div class="rx-fact"><dt>{% trans "Issued at" %}</dt><dd>{% timezone "America/Sao_Paulo" %}{{ result.issued_at|date:"d/m/Y H:i" }}{% endtimezone %} · {% trans "Brasília time" %}</dd></div>{% endif %}
-    {% if result.issuer_label %}<div class="rx-fact"><dt>{% trans "Issuer" %}</dt><dd>{{ result.issuer_label }}</dd></div>{% endif %}
-    {% if result.clinic_label %}<div class="rx-fact"><dt>{% trans "Clinic" %}</dt><dd>{{ result.clinic_label }}</dd></div>{% endif %}
-    {% if result.content_digest %}<div class="rx-fact rx-fact--wide"><dt>{% trans "Content digest (SHA-256)" %}</dt><dd><code>{{ result.content_digest }}</code></dd></div>{% endif %}
-    {% if result.signed_digest %}<div class="rx-fact rx-fact--wide"><dt>{% trans "Signed digest (SHA-256)" %}</dt><dd><code>{{ result.signed_digest }}</code></dd></div>{% endif %}
-  </dl>
-  {% endif %}
-  {% else %}
-  <p><span class="badge badge--muted">{% trans "unavailable" %}</span></p>
-  <p class="feedback feedback--muted" role="status" id="verify-status" data-status="{{ status|default:'unavailable' }}">{% trans "No verified document is available for this code." %}</p>
-  {% endif %}
+{# One path for every code without a result: unknown, malformed, over the limit or a check that is switched off look the same. #}
+{% firstof result.status status "unavailable" as state %}
+<section class="entry" aria-labelledby="verify-title">
+  <div class="panel verify-sheet">
+    <div class="verify-result verify-result--{{ state }}" role="status" id="verify-status" data-status="{{ state }}" data-work-start>
+      {% if state == "issued" %}
+      {% include "includes/components/icon.html" with name="check" only %}
+      <div>
+        <h1 id="verify-title">{% trans "Valid document" %}</h1>
+        <p>{% trans "This document was issued and its signature verifies." %}</p>
+      </div>
+      {% elif state == "rehearsal_complete" %}
+      {% include "includes/components/icon.html" with name="flask" only %}
+      <div>
+        <h1 id="verify-title">{% trans "synthetic rehearsal - no legal validity" as rehearsal %}{{ rehearsal|capfirst }}</h1>
+        <p>{% trans "This is a synthetic rehearsal document; its signature verifies but it is not a real issued document." %}</p>
+      </div>
+      {% elif state == "superseded" %}
+      {% include "includes/components/icon.html" with name="refresh" only %}
+      <div>
+        <h1 id="verify-title">{% trans "Superseded document" %}</h1>
+        <p>{% trans "This document was replaced by a newer verified version." %}</p>
+      </div>
+      {% elif state == "revoked" %}
+      {% include "includes/components/icon.html" with name="close" only %}
+      <div>
+        <h1 id="verify-title">{% trans "Revoked document" %}</h1>
+        <p>{% trans "This document was revoked by its issuer." %}</p>
+      </div>
+      {% elif state == "invalid" %}
+      {% include "includes/components/icon.html" with name="alert" only %}
+      <div>
+        <h1 id="verify-title">{% trans "This document failed integrity or signature verification." %}</h1>
+      </div>
+      {% else %}
+      {% include "includes/components/icon.html" with name="clock" only %}
+      <div>
+        <h1 id="verify-title">{% trans "This document could not be confirmed right now." %}</h1>
+        <p>{% trans "Check the code. If it is right, try again later or ask the clinic." %}</p>
+      </div>
+      {% endif %}
+    </div>
+    {% if result.document_version %}
+    <dl class="verify-facts" id="verify-details">
+      {% if result.issuer_label %}<div><dt>{% trans "Issuer" %}</dt><dd>{{ result.issuer_label }}</dd></div>{% endif %}
+      {% if result.clinic_label %}<div><dt>{% trans "Clinic" %}</dt><dd>{{ result.clinic_label }}</dd></div>{% endif %}
+      {% if result.issued_at %}<div><dt>{% trans "Issued at" %}</dt><dd>{% timezone "America/Sao_Paulo" %}{{ result.issued_at|date:"d/m/Y H:i" }}{% endtimezone %} · {% trans "Brasília time" %}</dd></div>{% endif %}
+      <div><dt>{% trans "Document version" %}</dt><dd data-field="version">{{ result.document_version }}</dd></div>
+    </dl>
+    {% if result.content_digest or result.signed_digest %}
+    <details class="disclosure verify-codes">
+      <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "Technical details" %}</summary>
+      <dl class="verify-facts">
+        {% if result.content_digest %}<div><dt>{% trans "Content digest (SHA-256)" %}</dt><dd><code>{{ result.content_digest }}</code></dd></div>{% endif %}
+        {% if result.signed_digest %}<div><dt>{% trans "Signed digest (SHA-256)" %}</dt><dd><code>{{ result.signed_digest }}</code></dd></div>{% endif %}
+      </dl>
+    </details>
+    {% endif %}
+    {% endif %}
+  </div>
+  <p class="hint">{% trans "Public status of a document code. This page verifies the signature on the server before it reports a status." %}</p>
   <p class="hint">{% trans "This page never shows patient or clinical content and never provides a download. Only the clinic or the patient can access the document itself." %}</p>
 </section>
 {% endblock %}

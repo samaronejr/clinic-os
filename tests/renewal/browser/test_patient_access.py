@@ -32,6 +32,11 @@ from django.contrib.auth.hashers import make_password
 from django.utils.translation import gettext
 from playwright.sync_api import expect
 
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+)
 from renewal.browser._fixture_secrets import fixture_dsn, new_access_code, new_password
 from renewal.browser._navigation import (
     click_to_navigate,
@@ -631,6 +636,66 @@ def test_native_post_completes_the_journey_without_javascript(
             _capture(patient, renewal_artifact_root, "native-journey-768")
         finally:
             patient_context.close()
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("scripted", [True, False])
+def test_a_second_refused_code_returns_to_the_summary_on_a_phone(
+    access_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    access_staff: dict[str, str],
+    *,
+    scripted: bool,
+) -> None:
+    """The field is in reach, also in a wide substitute font, and so is the answer."""
+    context = access_browser.new_context(
+        locale="pt-BR",
+        viewport={"width": 390, "height": 844},
+        reduced_motion="reduce",
+        java_script_enabled=scripted,
+        service_workers="block",
+    )
+    page = context.new_page()
+    address = f"{renewal_base_url}/patient/access/{access_staff['clinic_a']}/"
+    try:
+        for font in ("fallback", "standard"):
+            if font == "fallback":
+                page.route("**/*.woff2", lambda route: route.abort())
+            else:
+                page.unroute("**/*.woff2")
+            goto_settled(page, address)
+            for width, height in ((390, 844), (375, 812)):
+                page.set_viewport_size({"width": width, "height": height})
+                box = page.locator("#id_code").bounding_box()
+                assert box is not None
+                assert box["y"] <= 316, (width, font, box)
+        link = page.get_by_role("link", name=gettext("Accessibility"))
+        assert_seen(link)
+        if scripted:
+            assert_work_starts(page, budget=316)
+            assert_reflows(page)
+        summary = page.locator("#access-errors")
+        for code in ("codigo-errado", "outro-errado", " "):
+            page.locator("#id_code").fill(code)
+            click_to_navigate(page.locator("button", has_text=gettext("Continue")))
+            expect(summary).to_be_focused()
+            assert_seen(summary.locator("p").first)
+            assert page.url == address
+        _capture(page, renewal_artifact_root, f"redeem-blank-phone-{scripted}")
+        # A blank code is the one error that leads to the field; the next refusal
+        # takes the focus from there all the same.
+        summary.get_by_role("link").click()
+        expect(page.locator("#id_code")).to_be_focused()
+        assert page.url == address + "#id_code"
+        page.locator("#id_code").fill("codigo-errado")
+        click_to_navigate(page.locator("button", has_text=gettext("Continue")))
+        expect(summary).to_be_focused()
+        expect(summary).to_contain_text(INVALID_CODE)
+        assert page.url == address
+        click_to_navigate(link)
+        assert page.url == f"{renewal_base_url}/contact/#accessibility"
     finally:
         context.close()
 

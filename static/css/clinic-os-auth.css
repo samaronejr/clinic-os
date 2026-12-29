@@ -9,6 +9,123 @@
 }
 
 /* ------------------------------------------------------------------ */
+/* Pages that need no sign-in                                          */
+/* ------------------------------------------------------------------ */
+
+/* Public booking, the access code, the document check and the refusals: one
+   narrow column at the top of the page, with one white sheet. */
+.entry {
+  width: min(var(--measure-narrow), 100%);
+  min-width: 0;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+/* The type sizes of the patient portal. Labels and hints are body size too. */
+body:not(.has-rail) .entry {
+  --text-body: 1.0625rem;
+  --text-small: var(--text-body);
+  font-size: var(--text-body);
+}
+
+body:not(.has-rail) main:has(> .entry) {
+  padding-top: var(--space-5);
+}
+
+.entry > h1,
+.entry > h1 + p {
+  margin-bottom: var(--space-3);
+}
+
+.entry .field {
+  margin-bottom: var(--space-4);
+}
+
+.entry .feedback a {
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+}
+
+@media (max-width: 47.999rem) {
+  .entry > .panel {
+    padding: var(--space-4);
+  }
+
+  .entry > .panel > .button,
+  .entry > .panel > form > button {
+    width: 100%;
+  }
+}
+
+/* The accessibility link of the public site. Where the logo leaves it room it
+   stands in the navy bar; with very large text, or beside the rail, it has a
+   line of its own under it. */
+.entry-access {
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-1);
+  color: var(--color-primary-strong);
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+  text-decoration: none;
+}
+
+.entry-access:hover {
+  color: var(--color-primary-strong);
+  text-decoration: underline;
+}
+
+.entry-bar {
+  --entry-gutter: min(var(--space-4), 5%);
+  container-type: inline-size;
+  position: relative;
+  text-align: end;
+}
+
+.entry-bar > .entry-access {
+  margin-inline: var(--entry-gutter);
+}
+
+@container (min-width: 19rem) {
+  body:not(.has-rail) .entry-bar > .entry-access {
+    --color-focus: var(--color-focus-on-dark);
+    position: absolute;
+    inset: auto 0 calc(100% + var(--space-2)) auto;
+    color: var(--color-ink-on-dark);
+  }
+}
+
+@media (min-width: 48rem) {
+  .entry-bar {
+    --entry-gutter: var(--space-5);
+  }
+}
+
+@media (min-width: 80rem) {
+  .entry-bar {
+    --entry-gutter: var(--space-7);
+  }
+}
+
+/* WebKit matches this query without forcing a color, and the bar turns Canvas. */
+@media (forced-colors: active) {
+  body:not(.has-rail) .entry-bar > .entry-access {
+    color: LinkText;
+  }
+}
+
+/* Paper drops the navy that the white logo stands on; the footer names it. */
+@media print {
+  body:not(.has-rail):has(.entry) > .site-header,
+  .entry-access {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* The way in and out                                                  */
 /* ------------------------------------------------------------------ */
 

@@ -21,6 +21,12 @@ from django.utils.translation import gettext
 from django_otp.oath import TOTP
 from playwright.sync_api import expect
 
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+    read_seen,
+)
 from renewal.browser._fixture_secrets import lock_dsn, new_access_code, worker_dsn
 from renewal.browser._navigation import click_to_navigate, goto_settled, reload_settled
 from renewal.browser._protected import decrypt, encrypt
@@ -549,6 +555,44 @@ def issue_certificate_and_reject_stale(
     )
 
 
+def _reads_as(page: Page, title: str) -> None:
+    """The verdict is the title of the page, whole and first, at a counter's phone."""
+    size = page.viewport_size
+    verdict = page.locator("#verify-status")
+    expect(page.get_by_role("heading", level=1)).to_have_text(title)
+    page.set_viewport_size({"width": 375, "height": 812})
+    assert_seen(verdict)
+    assert_work_starts(page)
+    assert_reflows(page)
+    if size is not None:
+        page.set_viewport_size(size)
+
+
+def _codes_open_and_copy(page: Page, digest: str) -> None:
+    """The integrity codes wait behind one press, and one more selects a whole code.
+
+    Paper cannot be opened: there they show anyway.
+    """
+    code = page.locator("code", has_text=digest)
+    expect(code).to_be_hidden()
+    page.emulate_media(media="print")
+    # Firefox paints it there without letting a pointer reach it, and Playwright
+    # calls whatever a closed disclosure holds hidden in WebKit.
+    [printed] = read_seen(code)
+    assert (printed["text"], printed["painted"], printed["outside"]) == (
+        digest,
+        True,
+        [],
+    )
+    page.emulate_media(media="screen")
+    expect(code).to_be_hidden()
+    page.get_by_text(gettext("Technical details")).focus()
+    page.keyboard.press("Space")
+    expect(code).to_be_visible()
+    code.click()
+    assert page.evaluate("getSelection().toString()") == digest
+
+
 def test_document_verification_journey(  # noqa: PLR0915 - one linear journey
     renewal_page: Page,
     renewal_base_url: str,
@@ -604,6 +648,8 @@ def test_document_verification_journey(  # noqa: PLR0915 - one linear journey
         )
         assert "Paciente" not in anon.locator("#verify-details").inner_text()
         assert str(row["digest"]) in anon.content()
+        _reads_as(anon, "Ensaio sintético · sem validade legal")
+        _codes_open_and_copy(anon, str(row["digest"]))
         _capture(anon, root, "public-verified")
 
         # Release + patient download through a real redeemed session.
@@ -677,6 +723,7 @@ def test_document_verification_journey(  # noqa: PLR0915 - one linear journey
         expect(anon.locator("#verify-status")).to_have_attribute(
             "data-status", "superseded"
         )
+        _reads_as(anon, gettext("Superseded document"))
         _capture(anon, root, "public-superseded")
         verified_new = goto_settled(
             anon, f"{base}/prescription/verify/{_document_row(staff, newer)['handle']}/"
@@ -695,6 +742,7 @@ def test_document_verification_journey(  # noqa: PLR0915 - one linear journey
         expect(anon.locator("#verify-status")).to_have_attribute(
             "data-status", "revoked"
         )
+        _reads_as(anon, gettext("Revoked document"))
         _capture(anon, root, "public-revoked")
         denied = patient.request.post(
             f"{base}/patient/documents/",
@@ -727,6 +775,7 @@ def test_document_verification_journey(  # noqa: PLR0915 - one linear journey
         rate = goto_settled(anon, verify_url)
         assert rate is not None
         assert rate.status == 429
+        _reads_as(anon, gettext("This document could not be confirmed right now."))
         _capture(anon, root, "rate-limited")
         (root / "clinical-documents" / "ENUMERATION.json").write_text(
             json.dumps(

@@ -5,11 +5,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import html
 import json
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from hashlib import sha256
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
 
 import pytest
@@ -59,8 +61,10 @@ from apps.prescription.verification import (
 from apps.tenancy.db import tenant_context
 from apps.tenancy.envelope import KEK_SECRET_NAME
 from django.db import DatabaseError, connection, transaction
+from django.template.loader import render_to_string
 from django.test import Client, override_settings
 from django.utils import timezone
+from django.utils.translation import gettext
 
 from auth.stepup_test_support import verified_request
 from identity.lifecycle_test_support import session_key, verified_client
@@ -76,6 +80,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+    from apps.prescription.verification import VerificationStatus
     from django.http import HttpRequest, HttpResponseBase
     from pytest_django.fixtures import SettingsWrapper
 
@@ -269,6 +274,97 @@ def test_absent_malformed_and_unissued_handles_are_indistinguishable(
         assert result.signed_digest is None
         assert result.issuer_label is None
         assert result.clinic_label is None
+
+
+def test_every_code_without_an_answer_gets_the_same_page(signed: SignedSetup) -> None:
+    """Rendered but unsigned, unknown, malformed, switched off or over the limit."""
+    signed.issue()
+    real = f"/prescription/verify/{signed.document.qr_handle}/"
+    unknown = f"/prescription/verify/{'a' * 43}/"
+    client = Client()
+    with runtime_role():
+        answered = client.get(real)
+        pages = [client.get(unknown), client.get("/prescription/verify/n%C3%A3o%20!/")]
+        with override_settings(PRESCRIPTION_SYNTHETIC_SIGNING=False):
+            pages.append(client.get(real))
+        for _ in range(VERIFY_MAX_LOOKUPS - 4):
+            client.get(unknown)
+        limited = client.get(real)
+
+    assert b'data-status="rehearsal_complete"' in answered.content
+    assert [page.status_code for page in pages] == [200, 200, 200]
+    assert limited.status_code == 429
+    pages.append(limited)
+    assert {page.content for page in pages} == {pages[0].content}
+    body = html.unescape(pages[0].content.decode())
+    assert gettext("This document could not be confirmed right now.") in body
+    assert (
+        gettext("Check the code. If it is right, try again later or ask the clinic.")
+        in body
+    )
+    # The same page covers a check that is switched off, so it never says that the
+    # document does not exist, and it shows no facts.
+    assert gettext("No verified document is available for this code.") not in body
+    assert "<dl" not in body
+
+
+VERDICTS: Final[dict[VerificationStatus, str]] = {
+    "issued": "Valid document",
+    "rehearsal_complete": "synthetic rehearsal - no legal validity",
+    "superseded": "Superseded document",
+    "revoked": "Revoked document",
+    "invalid": "This document failed integrity or signature verification.",
+}
+
+
+def _verdict(page: str) -> tuple[str, str]:
+    """The title of the result and the drawing beside it."""
+    result = page[page.index('id="verify-status"') : page.index("</h1>")]
+    drawing = result[result.index("<svg") : result.index("</svg>")]
+    title = result[result.index("<h1") :].split(">", 1)[1]
+    return html.unescape(title), drawing
+
+
+def test_each_verdict_has_its_own_words_and_glyph() -> None:
+    result = VerificationResult(
+        status="issued",
+        document_version=3,
+        issued_at=datetime(2026, 12, 28, 17, 32, tzinfo=UTC),
+        content_digest="c" * 64,
+        signed_digest="d" * 64,
+        issuer_label="Emissora Sintética",
+        clinic_label="Clínica Sintética",
+    )
+    pages = {
+        status: render_to_string(
+            "prescription/verify.html",
+            {"result": replace(result, status=status)},
+        )
+        for status in VERDICTS
+    }
+    pages["unavailable"] = render_to_string("prescription/verify.html", {})
+    seen = {status: _verdict(page) for status, page in pages.items()}
+
+    for status, msgid in VERDICTS.items():
+        assert seen[status][0].lower() == gettext(msgid).lower()
+    assert len({title for title, _ in seen.values()}) == len(pages)
+    assert len({glyph for _, glyph in seen.values()}) == len(pages)
+    # Only a real issued document is called valid.
+    valid = gettext("Valid document")
+    assert [s for s, page in pages.items() if valid in page] == ["issued"]
+    for status in VERDICTS:
+        facts, codes = pages[status].split("<details", 1)
+        for fact in ("Emissora Sintética", "Clínica Sintética", "28/12/2026 14:32"):
+            assert fact in facts
+        assert "c" * 64 not in facts
+        assert "c" * 64 in codes
+        assert "d" * 64 in codes
+    # The warning of a rehearsal is whole and needs no opening.
+    warning = gettext(
+        "This is a synthetic rehearsal document; its signature verifies but it is"
+        " not a real issued document."
+    )
+    assert warning in html.unescape(pages["rehearsal_complete"].split("<details", 1)[0])
 
 
 def test_anonymous_lookup_is_rate_limited_per_probe(signed: SignedSetup) -> None:
