@@ -70,7 +70,7 @@
     {% endfor %}
     {% if choice_notice %}<p role="alert" class="feedback feedback--error" tabindex="-1" data-focus-error autofocus><a href="#start-query">{{ choice_notice }}</a></p>{% endif %}
     <p class="hint">{% trans "Find the patient first. A conversation starts only with a patient contact that is verified for the chosen channel." %}</p>
-    <form method="post" action="{{ refresh_url }}" novalidate>{% csrf_token %}<input type="hidden" name="action" value="find_patient">
+    <form method="post" action="{{ request.path }}" novalidate>{% csrf_token %}<input type="hidden" name="action" value="find_patient"><input type="hidden" name="state" value="{{ state }}">{% if mine %}<input type="hidden" name="mine" value="1">{% endif %}{% if clinician_only %}<input type="hidden" name="clinician" value="1">{% endif %}
       <div class="field"><label for="start-query">{% if clinician %}{% trans "Filter your care-team patients by name (optional)" %}{% else %}{% trans "Patient full name" %}{% endif %}</label><input id="start-query" name="q" type="text" maxlength="100" autocomplete="off"{% if not clinician %} required{% endif %}></div>
       <button class="button--secondary" type="submit">{% if clinician %}{% trans "Show my patients" %}{% else %}{% trans "Search patients" %}{% endif %}</button>
     </form>

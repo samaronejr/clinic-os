@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
@@ -51,7 +52,7 @@ if TYPE_CHECKING:
 
     from apps.ai.pending_outputs import RenderSelection
 
-REFUSED_SENDS: Final = "comms_refused_sends"
+REFUSED_SEND_PREFIX: Final = "comms_refused_"
 REFUSED_SEND_LIMIT: Final = 20
 REFUSALS: Final = {
     "window_expired_template_required": _(
@@ -166,14 +167,16 @@ def _reopened(request: HttpRequest, clinic_id: UUID) -> HttpResponse | None:
 def _list_filters(request: HttpRequest) -> tuple[str, bool, bool]:
     """Return the list filters, closed to known values (SC-7).
 
-    An unknown state falls back to the default, so only a member of STATES
-    reaches the query, the page context or any URL built from it.
+    A link names them in its query, the patient search in its body. An unknown
+    state falls back to the default, so only a member of STATES reaches the
+    query, the page context or any URL built from it.
     """
-    state = request.GET.get("state", "open")
+    chosen = request.POST if request.method == "POST" else request.GET
+    state = chosen.get("state", "open")
     return (
         state if state in STATES else "open",
-        request.GET.get("mine") == "1",
-        request.GET.get("clinician") == "1",
+        chosen.get("mine") == "1",
+        chosen.get("clinician") == "1",
     )
 
 
@@ -289,7 +292,7 @@ def _revision(post: QueryDict) -> int:
 def _send(request: HttpRequest, clinic_id: UUID, conversation_id: UUID) -> str:
     post = request.POST
     command_id = parse_uuid(post.get("command_id"))
-    if not command_id or str(command_id) in request.session.get(REFUSED_SENDS, ()):
+    if not command_id or f"{REFUSED_SEND_PREFIX}{command_id.hex}" in request.COOKIES:
         raise InboxRefusedError(services.Reason.INVALID_BODY)
     template_id = parse_uuid(post.get("template_version_id"))
     template = (
@@ -487,18 +490,48 @@ def _quick_reply_text(
     return "" if reply is None else str(reply.body)
 
 
-def _refused_input(
-    request: HttpRequest, view: ConversationView, action: str, code: str
-) -> dict[str, object]:
-    """Spend rejected sends so reloading a POST cannot send it later."""
+def _spend_send(request: HttpRequest, response: HttpResponse) -> None:
+    """Separate cookies keep overlapping answers from replacing each other."""
+    command_id = parse_uuid(request.POST.get("command_id"))
+    if command_id is None:
+        return
+    name = f"{REFUSED_SEND_PREFIX}{command_id.hex}"
+    if name in request.COOKIES:
+        return
+    # Equal-path cookies normally arrive oldest first. Trim any excess left
+    # by simultaneous refusals as well. Never echo arbitrary cookie names.
+    previous = [
+        key
+        for key in request.COOKIES
+        if re.fullmatch(rf"{REFUSED_SEND_PREFIX}[0-9a-f]{{32}}", key)
+    ]
+    for expired in [*previous, name][:-REFUSED_SEND_LIMIT]:
+        response.delete_cookie(
+            expired, path=request.path, samesite=settings.SESSION_COOKIE_SAMESITE
+        )
+    response.set_cookie(
+        name,
+        "1",
+        max_age=settings.SESSION_COOKIE_AGE,
+        path=request.path,
+        secure=settings.SESSION_COOKIE_SECURE,
+        httponly=True,
+        samesite=settings.SESSION_COOKIE_SAMESITE,
+    )
+
+
+def _refused_page(
+    request: HttpRequest,
+    clinic_id: UUID,
+    view: ConversationView,
+    action: str,
+    code: str,
+) -> HttpResponse:
+    """Return the error and any template parameters for this response only."""
     post = request.POST
     extra: dict[str, object] = {"refusal": _refusal(code)}
     if action != "send":
-        return extra
-    key = parse_uuid(post.get("command_id"))
-    refused = request.session.get(REFUSED_SENDS, [])
-    if key and str(key) not in refused:
-        request.session[REFUSED_SENDS] = [*refused, str(key)][-REFUSED_SEND_LIMIT:]
+        return _page(request, clinic_id, view, extra)
     if template := parse_uuid(post.get("template_version_id")):
         extra["correctable"] = view.conversation.state != "closed" and any(
             choice.template.pk == template for choice in view.templates
@@ -506,7 +539,9 @@ def _refused_input(
         extra["parameters"] = {
             k[1:]: v for k, v in post.items() if k.startswith("p") and k[1:].isdecimal()
         }
-    return extra
+    response = _page(request, clinic_id, view, extra)
+    _spend_send(request, response)
+    return response
 
 
 def _conversation_post(
@@ -553,8 +588,7 @@ def _conversation_post(
         raise Http404 from error
     except (InboxRefusedError, InboxConflictError) as error:
         if visible and action in {"send", "note", "quick_reply"}:
-            extra = _refused_input(request, view, action, error.code)
-            return _page(request, clinic_id, view, extra)
+            return _refused_page(request, clinic_id, view, action, error.code)
         messages.error(request, _refusal(error.code))
     except ValueError:
         messages.error(request, str(DEFAULT_REFUSAL))
