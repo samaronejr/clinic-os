@@ -153,8 +153,8 @@ def search_patients(
     with transaction.atomic():
         authorized_manager_clinic(clinic_id)
         # Patient identity lives only in tenant envelopes; the approved
-        # search contract (normalized substring, optional exact birth date,
-        # lower(name)/birth_date/patient ordering, 25-row pages) executes
+        # search contract (word matching, optional exact birth date,
+        # prefix ranking and deterministic 25-row pages) executes
         # inside the database boundary so ciphertext never feeds predicates
         # and only the authorized page's plaintext leaves the database.
         kek = _kek()
