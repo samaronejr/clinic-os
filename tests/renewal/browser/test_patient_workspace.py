@@ -987,6 +987,77 @@ def test_more_opens_in_place_and_every_shortcut_opens_its_section(
         assert_seen(more)
 
 
+# Each control of the opened "Mais" list, and each shortcut cap in sight, that lies
+# over a word of a section name in the row of tabs: its words and the two boxes.
+OVER_THE_NAMES_JS: Final = """(nav) => {
+  const box = ({left, top, right, bottom}) =>
+    [left, top, right, bottom].map(Math.round);
+  const words = [];
+  for (const name of nav.querySelectorAll(':scope > form > button')) {
+    const texts = document.createTreeWalker(name, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const {currentNode} = texts;
+      if (!currentNode.data.trim()
+        || currentNode.parentElement.closest('.patient-workspace-key')) continue;
+      const range = document.createRange();
+      range.selectNodeContents(currentNode);
+      words.push(...Array.from(range.getClientRects()).filter(({width}) => width > 1));
+    }
+  }
+  const covers = Array.from(nav.querySelectorAll(
+    '.patient-workspace-more-tabs button, .patient-workspace-key'))
+    .filter((item) => item.checkVisibility(
+      {opacityProperty: true, visibilityProperty: true}));
+  return covers.flatMap((item) => {
+    const cover = item.getBoundingClientRect();
+    return words.filter((word) => word.left < cover.right - 0.5
+      && cover.left < word.right - 0.5 && word.top < cover.bottom - 0.5
+      && cover.top < word.bottom - 0.5)
+      .map((word) => [item.textContent.trim(), box(cover), box(word)]);
+  });
+}"""
+
+
+@pytest.mark.parametrize(
+    ("width", "day"), [(1208, "2038-06-27"), (1280, "2038-06-28")], ids=["1208", "1280"]
+)
+def test_a_named_more_stands_under_the_tabs_and_covers_none_of_their_words(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    width: int,
+    day: str,
+) -> None:
+    page = renewal_page
+    _open_chart(page, renewal_base_url, availability_staff, day, MIXED)
+    page.set_viewport_size({"width": width, "height": 900})
+    # The longest name that "Mais" takes: it is more than three times as wide.
+    _tab(page, "specialty")
+    nav = page.locator(".patient-workspace-tabs")
+    names = nav.locator(":scope > form > button")
+    more = nav.locator(".patient-workspace-more > summary")
+    inside = nav.locator(".patient-workspace-more button")
+    expect(more).to_have_attribute("aria-current", "true")
+    _tab_to(page, more)
+    page.keyboard.press("Space")
+    expect(inside).to_have_count(5)
+    expect(inside.first).to_be_visible()
+    # To the section on show, the last of the list: every cap is in sight by then.
+    for control in inside.all():
+        page.keyboard.press("Tab")
+        expect(control).to_be_focused()
+    expect(inside.last).to_have_attribute("aria-current", "page")
+    expect(nav.locator(".patient-workspace-key").first).to_be_visible()
+    assert evaluate_js(nav, OVER_THE_NAMES_JS) == []
+    # As before: no name is taller than its 44px, and the named list stands on a line
+    # of its own.
+    tabs = [element_box(name) for name in names.all()]
+    assert max(box["height"] for box in tabs) <= 44
+    under = max(box["y"] + box["height"] for box in tabs)
+    assert element_box(more)["y"] >= under
+    assert min(element_box(control)["y"] for control in inside.all()) >= under
+
+
 @pytest.mark.parametrize(
     ("width", "day"), [(1280, "2038-06-18"), (375, "2038-06-19")], ids=["desk", "phone"]
 )

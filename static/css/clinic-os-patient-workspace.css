@@ -82,15 +82,16 @@
 /* A wider font must not send "Mais" to a line of its own. Where the row holds every
    word of its names, a name gives up width first and takes two lines of its 44px;
    a name with room keeps its one line, and "Mais" still takes what is left. The
-   leading is two whole pixels tighter, which leaves a single line where it stands. */
+   leading is two whole pixels tighter, which leaves a single line where it stands.
+   Named after a section on show, "Mais" is longer and takes its line as before. */
 @container (min-width: 56rem) {
-  .patient-workspace-tabs > form {
+  .patient-workspace-tabs:not(:has(> .patient-workspace-more > [aria-current])) > form {
     flex: 9999 1 auto;
     inline-size: min-content;
     max-inline-size: max-content;
   }
 
-  .patient-workspace-tabs > form > .button {
+  .patient-workspace-tabs:not(:has(> .patient-workspace-more > [aria-current])) > form > .button {
     flex: auto;
     padding-block: 0;
     overflow-wrap: normal;

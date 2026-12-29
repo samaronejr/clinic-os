@@ -1022,9 +1022,11 @@ name, so a page that repeats one keeps every landmark name unique.
   six in the row and five behind a "Mais" disclosure at its end, which opens a
   second row in place and is named after the section on show ("Mais:
   Documentos"). The shortcut caps stand on the tabs' upper edge while the row
-  has the focus, so nothing moves. A row of 56rem or more keeps "Mais" on it in a
-  wider substitute font: a name takes two lines of its 44px before the row takes a
-  second line. Below 48rem a select replaces the row, and the
+  has the focus, so nothing moves. A row of 56rem or more keeps a plain "Mais" on
+  it in a wider substitute font: a name takes two lines of its 44px before the row
+  takes a second line. A "Mais" named after its section is longer and takes a line
+  of its own, as it always did, so what it opens never lies over a name. Below
+  48rem a select replaces the row, and the
   vitals follow it without repeating their heading, which stays for screen readers.
   There the way back to the patients yields the same way beside the title.
 - **Segmented control:** native radios in a bordered track that each option
