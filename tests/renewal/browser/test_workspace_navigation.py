@@ -25,6 +25,7 @@ from django_otp.oath import TOTP
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import expect
 
+from renewal.browser._disclosure import open_form
 from renewal.browser._first_viewport import assert_seen, read_seen
 from renewal.browser._fixture_secrets import fixture_dsn, new_password, new_totp_key
 from renewal.browser._navigation import (
@@ -1450,6 +1451,8 @@ def test_every_field_of_a_real_form_stops_above_the_bar(
         try:
             _sign_in(page, base, nav_staff, role)
             goto_settled(page, f"{base}{path}")
+            if role == "clinic_admin":
+                open_form(page.locator('[data-settings-form="specialty"]'))
             for size in SHORT_WINDOWS:
                 page.set_viewport_size(size)
                 assert set(_tab_through_the_page(page)) >= fields, (path, size)

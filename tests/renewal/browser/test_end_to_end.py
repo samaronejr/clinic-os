@@ -44,6 +44,7 @@ from django.utils.translation import gettext
 from django_otp.oath import TOTP
 from playwright.sync_api import expect, sync_playwright
 
+from renewal.browser._disclosure import open_form
 from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
@@ -543,19 +544,21 @@ def configure_clinic(case: Day, admin: Page, manager: dict[str, str]) -> None:
     """The clinic administrator publishes the day's templates and texts."""
     sign_in_manager(admin, case.base, case.staff, manager)
     open_module(admin, "settings")
-    specialty = admin.locator('[data-settings-form="specialty"]')
+    specialty = open_form(admin.locator('[data-settings-form="specialty"]'))
     specialty.locator("#id_key").fill(f"jornada-{case.tag}")
     specialty.locator("#id_title").fill(case.specialty_title)
     for name in SOAP:
         specialty.locator(f"#id_{name}").fill(f"Orientação sintética: {name}")
     press(admin, "specialty")
+    open_form(specialty)
     expect(
         admin.locator('[data-specialty-version="1"]', has_text=case.specialty_title)
     ).to_be_visible()
+    open_form(admin.locator('[data-settings-form="consent"]'))
     admin.locator("#id_purpose").select_option("teleconsultation")
     admin.locator("#id_text").fill(CONSENT_TEXT)
     press(admin, "consent")
-    questionnaire = admin.locator('[data-settings-form="questionnaire"]')
+    questionnaire = open_form(admin.locator('[data-settings-form="questionnaire"]'))
     questionnaire.locator("#questionnaire_key").fill(f"pre-{case.tag}")
     questionnaire.locator("#questionnaire_title").fill(case.questionnaire_title)
     questionnaire.locator("#questionnaire_q1_label").fill("Qual o motivo da consulta?")
@@ -568,6 +571,7 @@ def configure_clinic(case: Day, admin: Page, manager: dict[str, str]) -> None:
     questionnaire.locator("#questionnaire_q3_label").fill("Tem alergia conhecida?")
     questionnaire.locator("#questionnaire_q3_type").select_option("boolean")
     press_in_view(admin, "questionnaire")
+    open_form(questionnaire)
     expect(
         admin.locator(
             '[data-questionnaire-version="1"]', has_text=case.questionnaire_title
