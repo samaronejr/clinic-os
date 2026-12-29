@@ -4,9 +4,11 @@
 {% block meta_description %}{% trans "Book a clinic appointment inside a promised availability window without exposing patient identifiers in the address bar." %}{% endblock %}
 {% block content %}
 <section class="scheduling-task booking-shell" aria-labelledby="booking-title">
-  <h1 id="booking-title">{% trans "Book an appointment" %}</h1>
-  <p class="lede" id="booking-lede">{% blocktrans with timezone_key=timezone_key|zone_label %}Every time below is this clinic's local time ({{ timezone_key }}). Choose any start and end inside a window the physician offers.{% endblocktrans %}</p>
-  <p class="booking-patient"><span class="booking-patient-label">{% trans "Patient" %}</span> <strong id="booking-patient">{{ patient_display_name }}</strong></p>
+  <header class="page-head">
+    <h1 id="booking-title">{% trans "Book an appointment" %}</h1>
+    <p class="booking-patient page-head-context"><span class="booking-patient-label">{% trans "Patient" %}</span> <strong id="booking-patient">{{ patient_display_name }}</strong></p>
+    <p class="page-head-status">{{ timezone_key|zone_label }}</p>
+  </header>
   {% include "scheduling/partials/booking_panel.html" %}
 </section>
 {% endblock %}

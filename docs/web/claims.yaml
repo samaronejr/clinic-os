@@ -484,7 +484,7 @@ claims:
   - id: g-booking-summary
     claim: "Start from the patient, choose the physician and the exact time inside an offered window."
     surface: guides
-    evidence_ref: templates/scheduling/appointment_book.html
+    evidence_ref: templates/scheduling/partials/booking_panel.html
     evidence_quote:
       - "Choose any start and end inside a window the physician offers."
   - id: g-booking-availability
@@ -558,7 +558,7 @@ claims:
   - id: g-time-freed
     claim: "The time becomes free again and the record keeps its history."
     surface: guides
-    evidence_ref: templates/scheduling/appointment_transition.html
+    evidence_ref: templates/scheduling/partials/transition_panel.html
     evidence_quote:
       - "The window opens again and the record keeps its history."
   - id: g-ai-summary

@@ -32,6 +32,7 @@ from django.utils.translation import gettext, ngettext
 from django_otp.oath import TOTP
 from playwright.sync_api import expect
 
+from renewal.browser._first_viewport import assert_seen
 from renewal.browser._fixture_secrets import fixture_dsn, new_password, new_totp_key
 from renewal.browser._navigation import (
     click_to_navigate,
@@ -566,7 +567,7 @@ def _open_blank(page: Page, base_url: str, list_path: str, root: Path) -> None:
     expect(page.locator(".nav-clinic")).to_contain_text(CLINIC_A)
     expect(page.locator("h1")).to_have_text(gettext("Physician availability"))
     expect(page.locator(".eyebrow")).to_have_count(0)
-    expect(page.locator(".lede")).to_have_text(
+    expect(page.locator("#scheduling-lede")).to_have_text(
         gettext(
             "Hours follow the clinic time zone (%(timezone_key)s). "
             "Retiring a period stops new bookings in it and never cancels "
@@ -644,6 +645,14 @@ def _create_grouped_periods(
     ) % {"total": 3}
     assert _day_headers(page, ledger_a) == [_day_label(day), _day_label(next_day)]
     assert _ranges(page, ledger_a) == ["08:00-09:00", "09:00-12:00", "14:00-18:00"]
+    first_day = _ledger(page, ledger_a).locator(".availability-day").first
+    expect(first_day.get_by_role("button")).to_have_count(2)
+    if _width(page) == 1280:
+        positions = first_day.locator("tr").evaluate_all(
+            "rows => rows.map(row => row.getBoundingClientRect().top)"
+        )
+        assert len(positions) == 3
+        assert max(positions) - min(positions) < 1
     assert _day_headers(page, ledger_b) == [_day_label(day)]
     assert _ranges(page, ledger_b) == ["13:00-17:00"]
     # Every displayed hour is clinic-local: the browser zone is Asia/Tokyo and
@@ -885,6 +894,9 @@ def _overlapping(
     expect(page.locator(ROWS)).to_have_count(1)
     assert _no_overflow(page)
     _capture(page, root, f"overlap-{width}")
+    assert_seen(alert)
+    alert.locator('a[href="#id_start_time"]').click()
+    expect(page.locator("#id_start_time")).to_be_focused()
     page.locator("#id_start_time").fill("09:00")
     page.locator("#id_end_time").fill("10:00")
     _submit_expecting_success(page, list_path)
@@ -991,6 +1003,11 @@ def _refused_retirement(
     assert "?" not in page.url
     assert _no_overflow(page)
     _capture(page, root, f"retire-refused-{width}")
+    # The summary leads back to the period it could not close.
+    assert_seen(alert)
+    alert.get_by_role("link").click()
+    expect(marked.get_by_role("button")).to_be_focused()
+    assert_seen(marked.get_by_role("button"), only=gettext("Retire period"))
     # A repeated retirement of an already retired period is a quiet no-op.
     second_button = _row_button(page, ledger_a, 1)
     action = second_button.locator("xpath=ancestor::form").get_attribute("action")
@@ -1177,7 +1194,7 @@ def _reflow(page: Page, root: Path) -> dict[str, object]:
             page.locator(".availability-table caption").filter(has_text=LONG_NAME)
         ).to_have_count(1)
         _capture(page, root, f"list-{width}", full_page=False)
-    assert displays[1280] == displays[768] == "table-row"
+    assert displays[1280] == displays[768] == "flex"
     assert displays[640] == displays[375] == displays[320] == "flex"
     _capture(page, root, "long-320")
     report: dict[str, object] = {

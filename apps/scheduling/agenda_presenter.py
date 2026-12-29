@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from apps.scheduling.agenda_queries import AgendaItem, AgendaPage
-    from apps.scheduling.booking_queries import BookingPractitioner
 
 DAY_VIEW: Final = "day"
 WEEK_VIEW: Final = "week"
@@ -76,18 +75,6 @@ class AgendaDay:
 
     date: date
     rows: tuple[AgendaRow, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class BookingWindowRow:
-    """One promised window as the booking ledger shows it: who, which day, when."""
-
-    practitioner_label: str
-    date: date
-    start_local: str
-    end_local: str
-    start_time: str
-    end_time: str
 
 
 def agenda_screen(clinic_id: UUID) -> AgendaScreen:
@@ -231,24 +218,6 @@ def presented_days(page: AgendaPage, *, screen: AgendaScreen) -> tuple[AgendaDay
         else:
             days.append(AgendaDay(civil, (row,)))
     return tuple(days)
-
-
-def booking_window_rows(
-    practitioners: tuple[BookingPractitioner, ...],
-) -> tuple[BookingWindowRow, ...]:
-    """Flatten promised windows by physician, then clinic-local day and start."""
-    return tuple(
-        BookingWindowRow(
-            practitioner_label=practitioner.display_identifier,
-            date=date.fromisoformat(window.start_local[:LOCAL_DATE_LENGTH]),
-            start_local=window.start_local,
-            end_local=window.end_local,
-            start_time=window.start_local[LOCAL_TIME_SLICE],
-            end_time=window.end_local[LOCAL_TIME_SLICE],
-        )
-        for practitioner in practitioners
-        for window in practitioner.windows
-    )
 
 
 def _shifted(day: date, view: str, steps: int) -> str:
