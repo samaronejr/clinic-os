@@ -79,6 +79,25 @@
   gap: var(--space-2);
 }
 
+/* A wider font must not send "Mais" to a line of its own. Where the row holds every
+   word of its names, a name gives up width first and takes two lines of its 44px;
+   a name with room keeps its one line, and "Mais" still takes what is left. The
+   leading is two whole pixels tighter, which leaves a single line where it stands. */
+@container (min-width: 56rem) {
+  .patient-workspace-tabs > form {
+    flex: 9999 1 auto;
+    inline-size: min-content;
+    max-inline-size: max-content;
+  }
+
+  .patient-workspace-tabs > form > .button {
+    flex: auto;
+    padding-block: 0;
+    overflow-wrap: normal;
+    line-height: calc(var(--leading-label) * 1em - var(--line-2));
+  }
+}
+
 /* The section select is the phone form of the tabs (IA: tab select). */
 .patient-workspace-select {
   display: none;
@@ -261,11 +280,12 @@
   white-space: nowrap;
 }
 
-/* The label may take two lines; its button never leaves the row. */
+/* The label may take two lines; its button never leaves the row. The label keeps
+   the room of two lines, and of its longest word where a wider font needs more. */
 .observation-review form {
   margin: 0;
   display: grid;
-  grid-template-columns: minmax(7.5rem, 1fr) min-content;
+  grid-template-columns: minmax(min-content, 1fr) min-content;
   align-items: center;
   column-gap: var(--space-3);
 }
@@ -275,6 +295,7 @@
 }
 
 .observation-review .patient-workspace-check {
+  min-inline-size: 7.5rem;
   gap: var(--space-2);
   line-height: var(--leading-label);
 }
@@ -327,8 +348,11 @@
     }
 
     .observation-review form {
-      grid-template-columns: minmax(7.25rem, 1fr) min-content;
       column-gap: var(--space-2);
+    }
+
+    .observation-review .patient-workspace-check {
+      min-inline-size: 7.25rem;
     }
 
     .patient-workspace-observations .observation-review .button {
@@ -412,6 +436,25 @@ form.patient-workspace-row > button,
     gap: var(--space-2);
   }
 
+  /* The way back stays on the title's line in a wider font too: it gives up width
+     first and takes two lines of its 44px, the second level with the title. Its
+     leading is the tabs'. */
+  .patient-workspace > .page-head {
+    align-items: last baseline;
+  }
+
+  .patient-workspace > .page-head > .page-head-tools {
+    flex: 9999 1 auto;
+    inline-size: min-content;
+    max-inline-size: max-content;
+  }
+
+  .patient-workspace > .page-head > .page-head-tools > .button {
+    padding-block: 0;
+    overflow-wrap: normal;
+    line-height: calc(var(--leading-label) * 1em - var(--line-2));
+  }
+
   /* A notice comes under the title and its link, not between them. */
   .patient-workspace > .page-head > h1 {
     flex-grow: 1;
@@ -443,6 +486,11 @@ form.patient-workspace-row > button,
     flex: 1 1 max-content;
     /* WebKit adds native padding. Let the shared 44px minimum size the row. */
     padding-block: var(--space-1);
+  }
+
+  /* Close around its one word, so the longest name fits beside it in a wider font. */
+  .patient-workspace-select .button {
+    padding-inline: var(--space-2);
   }
 
   .patient-workspace-filter .field {
