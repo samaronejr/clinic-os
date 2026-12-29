@@ -78,7 +78,7 @@ role or database settings, databases, `ALTER SYSTEM`, migrations through
 `tenancy.0006`) belongs in that file: the parallel phase's server-state guard
 fails the run otherwise.
 
-Hosted CI divides both phases into nine deterministic, file-atomic shards per
+Hosted CI divides both phases into five deterministic, file-atomic shards per
 Python version. The 90-minute job limit is unchanged; size the matrix from
 hosted phase timings with headroom, not from test counts alone. The split is
 balanced by recorded test durations: `ops/testing/ci-pytest-durations.json`

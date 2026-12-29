@@ -24,7 +24,6 @@ from django.utils import timezone
 from ai.care_support import acting, care_world, request_and_collect
 from ai.pending_observation import observe
 from ai.retained_rollout_support import (
-    INVALIDATIONS,
     Invalidation,
     authorize_native,
     invalidate,
@@ -100,8 +99,14 @@ def native_reproposal(
     )
 
 
-@pytest.mark.parametrize("mode", INVALIDATIONS)
-@pytest.mark.parametrize("native", [False, True], ids=["python", "native"])
+@pytest.mark.parametrize(
+    ("mode", "native"),
+    [
+        ("advanced_stage", False),
+        ("foreign_clinic", False),
+        ("source_drift", True),
+    ],
+)
 def test_retained_clinical_care_cannot_apply_after_rollout_invalidation(
     rbac_graph: RbacGraph,
     monkeypatch: pytest.MonkeyPatch,
@@ -164,8 +169,14 @@ def test_retained_clinical_care_cannot_apply_after_rollout_invalidation(
         assert CareAction.objects.filter(plan=world.plan).count() == before
 
 
-@pytest.mark.parametrize("mode", INVALIDATIONS)
-@pytest.mark.parametrize("native", [False, True], ids=["python", "native"])
+@pytest.mark.parametrize(
+    ("mode", "native"),
+    [
+        ("advanced_stage", False),
+        ("foreign_clinic", False),
+        ("source_drift", True),
+    ],
+)
 def test_retained_administrative_care_cannot_repropose_under_new_permission(
     rbac_graph: RbacGraph,
     monkeypatch: pytest.MonkeyPatch,

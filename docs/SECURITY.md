@@ -520,10 +520,20 @@ database trust boundary, not as proof against a superuser.
 
 ## Dependency provenance and security readiness
 
-- `uv run pip-audit --local` runs in `make ci` and the hosted workflow. An
-  accepted vulnerability needs a documented exception with an expiry date in
-  this file; there is none today. No `frontend/` island exists, so there is
-  no npm audit yet.
+- `make ci`, hosted CI, renewal CI and F2 run the local package audit through
+  `python -m ops.testing.ci_python_workload pip_audit --local`. An accepted
+  vulnerability needs a documented exception with an expiry date in this file.
+  No `frontend/` island exists, so there is no npm audit yet.
+- The owner approved **pillow 13.0.0** only on 2026-12-26 for CVE-2026-137940
+  (GHSA-rr9w-vmjp-9cg9). The exception expires at **2027-01-09T00:00:00Z**.
+  Uploaded images are untrusted, but the application never uses the affected
+  ImageMath operations. `tests/infra/test_pillow_audit.py` checks this in
+  `test_application_never_imports_imagemath`. The finding stays visible; no
+  other finding is accepted.
+  On update to 13.1.0, refresh the lock and SBOM, delete
+  `ops/testing/pillow_audit.py` and `tests/infra/test_pillow_audit.py`, remove
+  the special import and branch in `ci_python_workload.py`, restore `pip_audit`
+  to `MODULES` and delete this exception paragraph.
 - The CycloneDX runtime SBOM
   ([docs/releases/sbom/clinic-os-runtime.cdx.json](releases/sbom/clinic-os-runtime.cdx.json))
   is generated from `uv.lock` by `python -m ops.release.sbom write`;

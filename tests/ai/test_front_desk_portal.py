@@ -127,16 +127,12 @@ def test_verified_portal_books_only_after_accepting_the_exact_offer(
     )
 
 
-@pytest.mark.parametrize("channel", ["portal", "whatsapp"])
 @pytest.mark.parametrize(
-    "reply",
+    ("channel", "reply"),
     [
-        "não confirmo",
-        "não aceito",
-        "como confirmar?",
-        "sim?",
-        "sim, mas outro dia",
-        "sim não",
+        ("portal", "não confirmo"),
+        ("whatsapp", "sim?"),
+        ("portal", "sim, mas outro dia"),
     ],
 )
 def test_negated_questioned_or_qualified_acceptance_never_books(

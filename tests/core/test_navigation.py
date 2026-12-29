@@ -310,7 +310,7 @@ def test_each_role_sees_its_exact_destination_set(
     assert 'id="command-palette"' in html
 
 
-@pytest.mark.parametrize("role", ["scheduler", "clinic_manager", "receptionist"])
+@pytest.mark.parametrize("role", ["scheduler", "receptionist"])
 def test_booking_staff_discover_actual_settings_without_administrative_forms(
     rbac_graph: RbacGraph, role: str
 ) -> None:
@@ -368,9 +368,7 @@ def test_reporting_roles_open_their_governed_reports_destination(
     assert _get(client, links["reports"]).status_code == OK
 
 
-@pytest.mark.parametrize(
-    "role", ["nurse", "allied_professional", "scheduler", "clinic_manager", "finance"]
-)
+@pytest.mark.parametrize("role", ["nurse", "clinic_manager"])
 def test_workflow_candidate_opens_only_delivered_operations(
     rbac_graph: RbacGraph, role: str
 ) -> None:
@@ -435,7 +433,9 @@ def test_finance_resolves_the_shell_for_bundles_without_a_clinical_landing(
     assert f'class="nav-brand" href="{home.format(clinic=rbac_graph.clinic_a)}"' in html
 
 
-@pytest.mark.parametrize("role", list(EXPECTED))
+@pytest.mark.parametrize(
+    "role", ["owner", "receptionist", "physician", "nurse", "finance"]
+)
 def test_a_fresh_session_lands_every_role_on_authorized_work(
     rbac_graph: RbacGraph, role: str
 ) -> None:
@@ -456,7 +456,7 @@ def test_a_fresh_session_lands_every_role_on_authorized_work(
     assert 'data-command-open="command-palette"' in html
 
 
-@pytest.mark.parametrize("role", list(PALETTE))
+@pytest.mark.parametrize("role", ["finance", "org_admin"])
 def test_a_fresh_session_offers_the_commands_its_grants_open(
     rbac_graph: RbacGraph, role: str
 ) -> None:

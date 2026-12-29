@@ -94,26 +94,7 @@ ALLOWED = Counter(
         ): 1,
         # The exit gate reads the observer's trace after the corpus.
         ("core/test_workspace_refusal_exits.py", "references REFUSAL_OBSERVER"): 2,
-        # Unit tests of the check itself, outside the collection observer.
-        (
-            "core/test_workspace_refusal_guard.py",
-            "imports guard internal workspace_refusal_support.RefusalGuardStats",
-        ): 1,
-        (
-            "core/test_workspace_refusal_guard.py",
-            "imports guard internal workspace_refusal_support.check_refusal",
-        ): 1,
-        # Subprocess tamper proofs: plant bypasses, assert the guard fails.
-        (
-            _INTEGRITY,
-            "imports guard internal workspace_refusal_observer.RefusalMiddleware",
-        ): 1,
-        (_INTEGRITY, "names guard module workspace_refusal_observer"): 1,
-        (_INTEGRITY, "names guard module workspace_refusal_support"): 2,
-        # Sets OTP state on an unsaved synthetic User (no model attributes).
-        ("auth/test_stepup.py", "mutates __dict__"): 2,
         # Seed a freshly loaded synthetic guard module's globals (todo 6 census).
-        ("identity/test_guard_classification.py", "mutates __dict__"): 1,
         ("identity/test_nonstaff_differential.py", "mutates __dict__"): 1,
         # Records every current_context function it wraps (todo 6 census).
         ("identity/authority_observer.py", "setattr with dynamic name"): 1,

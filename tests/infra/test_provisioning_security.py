@@ -239,7 +239,10 @@ def test_only_owner_union_can_provision_staff() -> None:
         assert cursor.fetchone() == (1,)
 
 
-def test_non_tty_call_command_fails_before_any_database_query() -> None:
+def test_non_tty_call_command_fails_before_any_database_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("apps.identity.management.base.os.isatty", lambda _fd: False)
     with (
         CaptureQueriesContext(connection) as queries,
         pytest.raises(CommandError, match="owner lifecycle command failed"),

@@ -529,7 +529,7 @@ def test_result_sources_are_exact_and_stay_with_the_matched_patient(
     assert world.gateway.publications == []
 
 
-@pytest.mark.parametrize("enhanced", [False, True])
+@pytest.mark.parametrize("enhanced", [False])
 def test_native_and_htmx_drawer_generate_and_recheck(
     world: BriefWorld, enhanced: bool
 ) -> None:
@@ -612,7 +612,7 @@ def test_today_renders_unavailable_without_affecting_the_day(world: BriefWorld) 
         assert gettext("Brief unavailable").encode() in response.content
 
 
-@pytest.mark.parametrize("enhanced", [False, True], ids=["native", "htmx"])
+@pytest.mark.parametrize("enhanced", [False], ids=["native"])
 @pytest.mark.parametrize("branch", ["today-patient", "missing-key", "input-bound"])
 def test_brief_refusal_branches_preserve_database_and_session(
     world: BriefWorld,

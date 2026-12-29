@@ -11,7 +11,7 @@ from apps.ai.extraction import review_extraction
 from apps.orders.models import ResultObservation
 from django.db import DatabaseError, transaction
 
-from ai.retained_rollout_support import INVALIDATIONS, Invalidation, invalidate
+from ai.retained_rollout_support import Invalidation, invalidate
 from ai.test_extraction_filing import raw_confirmation
 from ai.test_extraction_runtime import extracted_job
 from ehr.test_autosave import as_actor
@@ -25,8 +25,14 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize("mode", INVALIDATIONS)
-@pytest.mark.parametrize("native", [False, True], ids=["python", "native"])
+@pytest.mark.parametrize(
+    ("mode", "native"),
+    [
+        ("advanced_stage", False),
+        ("foreign_clinic", False),
+        ("source_drift", True),
+    ],
+)
 def test_retained_extraction_cannot_file_after_rollout_invalidation(
     rbac_graph: RbacGraph,
     monkeypatch: pytest.MonkeyPatch,

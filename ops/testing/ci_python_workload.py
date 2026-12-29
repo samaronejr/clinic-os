@@ -7,12 +7,12 @@ import sys
 from typing import Final
 
 from ops.testing.pidfd_preflight import require_pidfd_at_startup
+from ops.testing.pillow_audit import run as run_pillow_audit
 
 MODULES: Final = frozenset(
     {
         "gunicorn",
         "mypy",
-        "pip_audit",
         "playwright",
         "pytest",
         "ruff",
@@ -29,6 +29,11 @@ def main() -> None:
     sys.argv = [operation, *arguments]
     if operation == "manage.py":
         runpy.run_path(operation, run_name="__main__")
+    elif operation == "pip_audit":
+        if arguments != ["--local"]:
+            message = "pip-audit requires exactly --local"
+            raise SystemExit(message)
+        run_pillow_audit()
     elif operation in MODULES:
         runpy.run_module(operation, run_name="__main__", alter_sys=True)
     else:

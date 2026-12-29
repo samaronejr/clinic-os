@@ -418,3 +418,62 @@ def test_raw_coverage_is_unioned_before_enforcing_the_floor(
     else:
         with pytest.raises(IsolationError, match="below --cov-fail-under=90"):
             artifacts.combine_coverage(tuple(shards), destination)
+
+
+def test_validate_threat_model_coverage_folds_shards_and_fails_closed(
+    tmp_path: Path,
+) -> None:
+    doc = tmp_path / "docs" / "threat-models"
+    doc.mkdir(parents=True)
+    (doc / "sample.md").write_text(
+        "| ID | STRIDE | Threat | Mitigation | Todos | Tests |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| TM-S1 | Spoofing | Spoof | Guard | 1 | `tests/test_a.py::test_one` |\n"
+        "| TM-T1 | Tampering | Tamper | Trigger | 1 | `tests/test_b.py::test_two` |\n",
+        encoding="utf-8",
+    )
+    tdir = tmp_path / "tests"
+    tdir.mkdir()
+    (tdir / "test_a.py").write_text("def test_one(): pass\n", encoding="utf-8")
+    (tdir / "test_b.py").write_text("def test_two(): pass\n", encoding="utf-8")
+
+    def make_shard(
+        num: int, par: dict[str, str], ser: dict[str, str]
+    ) -> artifacts.ShardEvidence:
+        root = tmp_path / f"s{num}"
+        root.mkdir(exist_ok=True)
+        write_json(root / "parallel-threat-model.json", dict(par))
+        write_json(root / "serial-threat-model.json", dict(ser))
+        return artifacts.ShardEvidence(
+            root,
+            num,
+            tmp_path,
+            "a" * 40,
+            "b" * 40,
+            (),
+            frozenset(),
+            (),
+            {},
+            frozenset(),
+            (),
+        )
+
+    ok_shards = (
+        make_shard(1, {"tests/test_a.py::test_one": "passed"}, {}),
+        make_shard(2, {}, {"tests/test_b.py::test_two": "passed"}),
+    )
+    artifacts.validate_threat_model_coverage(ok_shards, root=tmp_path)
+
+    missing_shards = (
+        make_shard(3, {"tests/test_a.py::test_one": "passed"}, {}),
+        make_shard(4, {}, {}),
+    )
+    with pytest.raises(IsolationError, match="threat-model coverage incomplete"):
+        artifacts.validate_threat_model_coverage(missing_shards, root=tmp_path)
+
+    failed_shards = (
+        make_shard(5, {"tests/test_a.py::test_one": "passed"}, {}),
+        make_shard(6, {}, {"tests/test_b.py::test_two": "failed"}),
+    )
+    with pytest.raises(IsolationError, match="threat-model coverage incomplete"):
+        artifacts.validate_threat_model_coverage(failed_shards, root=tmp_path)

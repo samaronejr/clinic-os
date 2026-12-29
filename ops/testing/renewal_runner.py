@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -29,7 +30,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, Never, cast
 from urllib.parse import quote, urlsplit
@@ -495,6 +496,16 @@ _BROWSER_OPTIONS: Final = frozenset(
         "--theme",
     }
 )
+_BROWSER_SHARD_OPTIONS: Final = frozenset(
+    {
+        "--artifact-root",
+        "--density",
+        "--record",
+        "--run-root",
+        "--suites",
+        "--theme",
+    }
+)
 _CI_OPTIONS: Final = frozenset({"--artifact-root", "--run-root"})
 
 
@@ -891,6 +902,26 @@ def _provision_database(
         _remove_owned_database(owned, volume, docker)
 
 
+def _remove_owned_resource(
+    arguments: tuple[str, ...], docker: Callable[..., str]
+) -> str | None:
+    attempts = 6 if arguments[0] == "volume" else 1
+    for attempt in range(attempts):
+        try:
+            docker(*arguments)
+        except RenewalRunnerError as error:
+            message = str(error).lower()
+            if "no such" in message:
+                return None
+            if "volume is in use" in message and attempt + 1 < attempts:
+                time.sleep(0.5)
+                continue
+            return f"{' '.join(arguments)}: {error}"
+        else:
+            return None
+    return None
+
+
 def _remove_owned_database(
     container: str,
     volume: str,
@@ -914,12 +945,12 @@ def _remove_owned_database(
         if not arguments[-1]:
             continue
         try:
-            docker(*arguments)
+            failure = _remove_owned_resource(arguments, docker)
         except RenewalInterruptError as error:
             interrupted = error
-        except RenewalRunnerError as error:
-            if "no such" not in str(error).lower():
-                failures.append(f"{' '.join(arguments)}: {error}")
+        else:
+            if failure is not None:
+                failures.append(failure)
     detail = "; ".join(failures)
     if interrupted is not None or isinstance(pending, RenewalInterruptError):
         message = "renewal runner interrupted"
@@ -1303,6 +1334,10 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
     record: Path | None,
     engine: str = DEFAULT_ENGINE,
     display: DisplayRequest | None = None,
+    *,
+    shared_database: ProvisionedDatabase | None = None,
+    shared_fixture: dict[str, str] | None = None,
+    shared_secret_env: dict[str, str] | None = None,
 ) -> JsonObject:
     """Execute one registered suite against the real supervised runtime."""
     request = DisplayRequest() if display is None else display
@@ -1317,22 +1352,38 @@ def _run_browser_suite(  # noqa: PLR0913 - one suite run needs its full context
     provisioned: ProvisionedDatabase | None = None
     fixture: dict[str, str] = {"password": "", "username": ""}
     sentinel_receipt: JsonObject | None = None
+    secret_ctx = (
+        contextlib.nullcontext(shared_secret_env)
+        if shared_secret_env is not None
+        else _synthetic_secret_store(run_root)
+    )
+    database_ctx = (
+        contextlib.nullcontext(shared_database)
+        if shared_database is not None
+        else _provision_database(repository, secrets.token_hex(8))
+    )
     with (
-        _synthetic_secret_store(run_root) as secret_environment,
-        _provision_database(repository, secrets.token_hex(8)) as database,
+        secret_ctx as secret_environment,
+        database_ctx as database,
         contextlib.ExitStack() as extra_processes,
     ):
         provisioned = database
-        _migrate(
-            repository, provisioned.owner_dsn, pytest_log, lock_dsn=provisioned.lock_dsn
-        )
-        fixture = _seed(
-            repository,
-            provisioned.owner_dsn,
-            pytest_log,
-            secret_environment,
-            lock_dsn=provisioned.lock_dsn,
-        )
+        if shared_database is None or shared_fixture is None:
+            _migrate(
+                repository,
+                provisioned.owner_dsn,
+                pytest_log,
+                lock_dsn=provisioned.lock_dsn,
+            )
+            fixture = _seed(
+                repository,
+                provisioned.owner_dsn,
+                pytest_log,
+                secret_environment,
+                lock_dsn=provisioned.lock_dsn,
+            )
+        else:
+            fixture = dict(shared_fixture)
         app_dsn, lock_dsn = (
             _validate_serving_dsn(provisioned.app_dsn),
             provisioned.lock_dsn,
@@ -2025,6 +2076,171 @@ def _browser(arguments: list[str]) -> int:
     return 0
 
 
+def _psql_admin(database: ProvisionedDatabase, sql_text: str) -> None:
+    _docker(
+        "exec",
+        "-i",
+        "-e",
+        f"PGPASSWORD={database.postgres_password}",
+        database.container_name,
+        "psql",
+        "-h",
+        "127.0.0.1",
+        "-U",
+        "postgres",
+        "-d",
+        "postgres",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        sql_text,
+    )
+
+
+def _clone_suite_database(
+    template: ProvisionedDatabase, clone_name: str
+) -> ProvisionedDatabase:
+    if not re.fullmatch(r"clinic_leg_[0-9]{1,3}", clone_name):
+        _fail(f"invalid clone database name: {clone_name}")
+    if template.database != "clinic":
+        _fail(f"invalid template database name: {template.database}")
+    _psql_admin(
+        template,
+        "SELECT pg_catalog.pg_terminate_backend(pid) "
+        "FROM pg_catalog.pg_stat_activity "
+        "WHERE datname = 'clinic' AND pid <> pg_backend_pid()",
+    )
+    _psql_admin(
+        template,
+        f"CREATE DATABASE {clone_name} TEMPLATE clinic OWNER clinic_owner",
+    )
+    # Database-level privileges are not copied from a template; replay
+    # bootstrap.sql's exact REVOKE FROM PUBLIC + GRANT CONNECT grants.
+    _psql_admin(
+        template,
+        f"REVOKE ALL ON DATABASE {clone_name} FROM PUBLIC; "
+        f"GRANT CONNECT ON DATABASE {clone_name} TO "
+        "clinic_owner, clinic_app, clinic_agent, clinic_super, "
+        "clinic_lock, clinic_posture",
+    )
+    return replace(
+        template,
+        database=clone_name,
+        app_dsn=_dsn(APP_ROLE, template.app_password, template.port, clone_name),
+        lock_dsn=_dsn(LOCK_ROLE, template.lock_password, template.port, clone_name),
+        owner_dsn=_dsn(OWNER_ROLE, template.owner_password, template.port, clone_name),
+        super_dsn=_dsn(SUPER_ROLE, template.super_password, template.port, clone_name),
+    )
+
+
+def _drop_suite_database(template: ProvisionedDatabase, clone_name: str) -> None:
+    if not re.fullmatch(r"clinic_leg_[0-9]{1,3}", clone_name):
+        return
+    with contextlib.suppress(RenewalRunnerError):
+        _psql_admin(template, f"DROP DATABASE IF EXISTS {clone_name} WITH (FORCE)")
+
+
+def _secret_free_log_tail(
+    log_path: Path, database: ProvisionedDatabase, fixture: dict[str, str]
+) -> str:
+    if not log_path.is_file():
+        return "(no pytest.log)"
+    raw = log_path.read_bytes()[-MAX_LOG_TAIL_BYTES:].decode("utf-8", errors="replace")
+    for value in (
+        database.app_password,
+        database.owner_password,
+        database.lock_password,
+        database.super_password,
+        database.postgres_password,
+        fixture.get("password", ""),
+    ):
+        if value:
+            raw = raw.replace(value, "[REDACTED]")
+    return re.sub(r"://[^:/@\s]+:[^@\s]+@", "://[REDACTED]@", raw)
+
+
+def _browser_shard(arguments: list[str]) -> int:
+    options = _options(arguments, _BROWSER_SHARD_OPTIONS)
+    raw_suites = options.get("--suites", "")
+    if not raw_suites:
+        _fail("renewal browser-shard requires --suites")
+    entries: list[tuple[str, str, str]] = []
+    for item in raw_suites.split(","):
+        suite, sep, engine_part = item.partition("@")
+        if suite not in SUITES or (sep and not engine_part):
+            _fail(f"renewal browser suite is not registered: {item or '(missing)'}")
+        engine = _resolve_engine(engine_part or None)
+        label = suite if engine == DEFAULT_ENGINE else f"{suite}@{engine}"
+        entries.append((suite, engine, label))
+    display = DisplayRequest(options.get("--theme"), options.get("--density"))
+    display.environment()
+    capabilities = require_pidfd_support()
+    repository = _repository()
+    artifact_root = _artifact_root(options.get("--artifact-root"), repository)
+    run_root = _run_root(options.get("--run-root"), artifact_root)
+    record = Path(options["--record"]) if options.get("--record") else None
+    template_log = artifact_root / "template-setup.log"
+    failed = False
+    with (
+        _synthetic_secret_store(run_root) as secret_environment,
+        _provision_database(repository, secrets.token_hex(8)) as template_db,
+    ):
+        _migrate(
+            repository,
+            template_db.owner_dsn,
+            template_log,
+            lock_dsn=template_db.lock_dsn,
+        )
+        fixture = _seed(
+            repository,
+            template_db.owner_dsn,
+            template_log,
+            secret_environment,
+            lock_dsn=template_db.lock_dsn,
+        )
+        for index, (suite, engine, label) in enumerate(entries):
+            entry_artifact = artifact_root / label
+            ensure_private_directory(entry_artifact)
+            write_hosted_record(entry_artifact, label, capabilities)
+            entry_run_root = run_root / f"leg_{index}_{suite.replace('-', '_')}"
+            ensure_private_directory(entry_run_root)
+            clone_name = f"clinic_leg_{index}"
+            cloned_db = _clone_suite_database(template_db, clone_name)
+            try:
+                report = _run_browser_suite(
+                    repository,
+                    suite,
+                    entry_artifact,
+                    entry_run_root,
+                    record,
+                    engine,
+                    display,
+                    shared_database=cloned_db,
+                    shared_fixture=fixture,
+                    shared_secret_env=secret_environment,
+                )
+                write_no_replace(
+                    entry_artifact / "report.json",
+                    canonical_bytes(report),
+                    mode=MODE_PRIVATE,
+                )
+                sys.stdout.write(canonical_bytes(report).decode())
+            except RenewalInterruptError:
+                raise
+            except (IsolationError, OSError, ValueError, RuntimeError) as error:
+                failed = True
+                tail = _secret_free_log_tail(
+                    entry_artifact / "pytest.log", template_db, fixture
+                )
+                sys.stderr.write(
+                    f"renewal-runner: suite {label} failed: {error}\n"
+                    f"--- pytest.log tail ({label}) ---\n{tail}\n"
+                )
+            finally:
+                _drop_suite_database(template_db, clone_name)
+    return int(failed)
+
+
 def _ci(arguments: list[str]) -> int:
     options = _options(arguments, _CI_OPTIONS)
     require_pidfd_support()
@@ -2050,6 +2266,8 @@ def main(argv: list[str] | None = None) -> int:
         operation, rest = arguments[0], arguments[1:]
         if operation == "browser":
             return _browser(rest)
+        if operation == "browser-shard":
+            return _browser_shard(rest)
         if operation == "ci":
             return _ci(rest)
         _fail("invalid renewal-runner command grammar")

@@ -52,6 +52,27 @@ POSTURE_PG_OPTIONS: Final = (
     "--health-retries=60",
 )
 _POSTURE_TOKEN: Final = re.compile(r"posture_[0-9a-f]{32}\Z")
+_LEG_SQL: Final = (
+    re.compile(
+        r"SELECT pg_catalog\.pg_terminate_backend\(pid\) "
+        r"FROM pg_catalog\.pg_stat_activity "
+        r"WHERE datname = 'clinic' AND pid <> pg_backend_pid\(\)\Z"
+    ),
+    re.compile(
+        r"CREATE DATABASE clinic_leg_[0-9]{1,3} TEMPLATE clinic OWNER clinic_owner\Z"
+    ),
+    re.compile(
+        r"REVOKE ALL ON DATABASE (?P<leg>clinic_leg_[0-9]{1,3}) FROM PUBLIC; "
+        r"GRANT CONNECT ON DATABASE (?P=leg) TO "
+        r"clinic_owner, clinic_app, clinic_agent, clinic_super, "
+        r"clinic_lock, clinic_posture\Z"
+    ),
+    re.compile(r"DROP DATABASE IF EXISTS clinic_leg_[0-9]{1,3} WITH \(FORCE\)\Z"),
+)
+
+
+def _leg_sql(command: str) -> bool:
+    return any(pattern.fullmatch(command) is not None for pattern in _LEG_SQL)
 
 
 def _identity(container: str) -> str:
@@ -153,6 +174,12 @@ def _pg_exec(args: list[str]) -> bool:
     ]:
         prefix += ["-p", str(POSTURE_PG_PORT)]
     prefix += ["-U", "postgres", "-d"]
+    if (
+        names == {"PGPASSWORD"}
+        and rest[1:-1] == [*prefix, "postgres", "-v", "ON_ERROR_STOP=1", "-c"]
+        and _leg_sql(rest[-1])
+    ):
+        return True
     return rest[1:] == [
         *prefix,
         "clinic",

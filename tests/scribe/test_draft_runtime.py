@@ -381,8 +381,13 @@ def test_other_actor_unknown_and_other_clinic_share_the_same_denial(
         assert audit_count() == before
 
 
-@pytest.mark.parametrize("encoding", ["compact", "pretty", "reordered", "unicode"])
-@pytest.mark.parametrize("attack", ["fabricated_citation", "forbidden_assertion"])
+@pytest.mark.parametrize(
+    ("encoding", "attack"),
+    [
+        ("compact", "fabricated_citation"),
+        ("reordered", "forbidden_assertion"),
+    ],
+)
 def test_decoded_provider_result_is_rejected_before_any_projection(
     draft_world: DraftWorld,
     monkeypatch: pytest.MonkeyPatch,

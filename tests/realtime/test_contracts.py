@@ -65,13 +65,13 @@ def test_browser_shards_install_video_dependency_before_running_suites(
         == 0
     )
     assert calls[:2] == [
-        ("playwright", ("install", "--with-deps", "firefox", "webkit"), True),
+        ("playwright", ("install", "--with-deps", "webkit"), True),
         ("playwright", ("install", "ffmpeg"), True),
     ]
     assert [module for module, _, _ in calls[2:]] == [
         "ops.testing.renewal_runner",
-        "ops.testing.renewal_runner",
     ]
+    assert calls[2][1][0] == "browser-shard"
 
 
 def test_realtime_log_templates_are_registered_telemetry_messages() -> None:

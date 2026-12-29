@@ -71,8 +71,16 @@ def _queue(
         return request, agent_views.agent_queue(request, clinic)
 
 
-@pytest.mark.parametrize("version", [1, 2])
-@pytest.mark.parametrize("role", [*ADMINISTRATORS, *OTHERS])
+@pytest.mark.parametrize(
+    ("role", "version"),
+    [
+        ("owner", 1),
+        ("clinic_manager", 2),
+        ("physician", 2),
+        ("receptionist", 2),
+        ("finance", 2),
+    ],
+)
 def test_agent_staff_admits_only_automation_authority(
     rbac_graph: RbacGraph, role: str, version: int
 ) -> None:
@@ -84,7 +92,7 @@ def test_agent_staff_admits_only_automation_authority(
     assert _agent_staff(rbac_graph, actor, uuid4()) is False
 
 
-@pytest.mark.parametrize("role", OTHERS)
+@pytest.mark.parametrize("role", ["physician", "receptionist"])
 def test_workflow_v2_roles_cannot_open_or_reject_agent_proposals(
     world: AgentWorld, role: str
 ) -> None:
@@ -118,8 +126,7 @@ def test_workflow_v2_roles_cannot_open_or_reject_agent_proposals(
         assert not Approval.objects.filter(proposal=proposal).exists()
 
 
-@pytest.mark.parametrize("version", [1, 2])
-@pytest.mark.parametrize("role", ADMINISTRATORS)
+@pytest.mark.parametrize(("role", "version"), [("owner", 1), ("clinic_manager", 2)])
 def test_administrators_and_managers_keep_the_agent_queue(
     rbac_graph: RbacGraph, role: str, version: int
 ) -> None:

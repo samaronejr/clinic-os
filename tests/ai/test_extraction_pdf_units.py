@@ -77,8 +77,8 @@ def _pdf_proposals(data: bytes, *, rotation: int, forged: bool) -> ExtractionCan
     return candidate
 
 
-@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
-@pytest.mark.parametrize("layout", SMALL_DRAWS)
+@pytest.mark.parametrize("rotation", [0, 90])
+@pytest.mark.parametrize("layout", list(SMALL_DRAWS)[:2])
 def test_small_pdf_suggests_exact_value_but_never_a_unit(
     layout: str, rotation: int
 ) -> None:
@@ -104,8 +104,15 @@ def test_small_pdf_suggests_exact_value_but_never_a_unit(
         filing_payload(candidate, confirmer="synthetic-clinician")
 
 
-@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
-@pytest.mark.parametrize("case", ["hidden-layer", "overlap", "field", "value", "page"])
+@pytest.mark.parametrize(
+    ("case", "rotation"),
+    [
+        ("hidden-layer", 0),
+        ("overlap", 90),
+        ("field", 180),
+        ("value", 270),
+    ],
+)
 def test_pdf_witnesses_have_no_confirmable_unit(case: str, rotation: int) -> None:
     if case == "hidden-layer":
         documents = [

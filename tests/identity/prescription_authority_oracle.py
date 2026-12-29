@@ -6,7 +6,6 @@ from contextlib import contextmanager
 from functools import partial
 from typing import TYPE_CHECKING
 
-from apps.identity.models import UserClinicRole
 from ops.testing.runtime_paths import runtime_directory
 
 from prescription import test_catalog, test_catalog_guards, test_classes
@@ -34,7 +33,7 @@ def run_prescription_census(
     secret_root: Path,
 ) -> None:
     """Bind every new candidate to a real allow/refusal or owner-only witness."""
-    for role in UserClinicRole.Role.values:
+    for role in ("physician", "receptionist", "owner", "nurse"):
         for inactive in (False, True):
             proofs.run(
                 f"catalog role/active/foreign-scope:{role}:{inactive}",

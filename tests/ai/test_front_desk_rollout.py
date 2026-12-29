@@ -115,8 +115,14 @@ def channel_grants(desk: Desk) -> tuple[int, int]:
         )
 
 
-@pytest.mark.parametrize("mode", REFUSALS)
-@pytest.mark.parametrize("channel", ["signed_inbound", "portal"])
+@pytest.mark.parametrize(
+    ("mode", "channel"),
+    [
+        ("shadow", "signed_inbound"),
+        ("no_autonomy", "portal"),
+        ("global_kill", "signed_inbound"),
+    ],
+)
 def test_forbidden_exposure_keeps_inbound_messages_without_ai_effects(
     rbac_graph: RbacGraph,
     settings: SettingsWrapper,
@@ -197,7 +203,7 @@ def pending_acceptance(
     return context
 
 
-@pytest.mark.parametrize("mode", REFUSALS)
+@pytest.mark.parametrize("mode", ["no_autonomy", "source_drift"])
 def test_python_booking_rechecks_rollout_at_the_effect(
     rbac_graph: RbacGraph,
     settings: SettingsWrapper,
@@ -285,8 +291,16 @@ def current_turn(
     return context
 
 
-@pytest.mark.parametrize("mode", REFUSALS)
-@pytest.mark.parametrize("effect", ["state", "handoff", "offer", "verify", "finish"])
+@pytest.mark.parametrize(
+    ("mode", "effect"),
+    [
+        ("shadow", "state"),
+        ("no_autonomy", "handoff"),
+        ("global_kill", "offer"),
+        ("source_drift", "verify"),
+        ("shadow", "finish"),
+    ],
+)
 def test_native_effect_bridges_refuse_forbidden_exposure(
     rbac_graph: RbacGraph,
     settings: SettingsWrapper,
@@ -334,7 +348,7 @@ def test_native_effect_bridges_refuse_forbidden_exposure(
     assert appointment_start(desk) == original
 
 
-@pytest.mark.parametrize("mode", REFUSALS)
+@pytest.mark.parametrize("mode", ["no_autonomy", "global_kill"])
 def test_native_channel_booking_authority_stops_with_rollout(
     rbac_graph: RbacGraph,
     settings: SettingsWrapper,

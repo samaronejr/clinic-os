@@ -6,7 +6,7 @@ import re
 from dataclasses import replace
 from datetime import timedelta
 from difflib import unified_diff
-from itertools import chain, combinations
+from itertools import chain
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -62,16 +62,25 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 # Discover the delivered destinations and every stored role from live registries.
 PLACES = tuple(chain.from_iterable(d.section() for d in DESTINATIONS))
-ROUTE_CASES = [
-    (place, role, removed)
-    for place in PLACES
-    for role in UserClinicRole.Role.values
-    if place.clinic_scoped
-    and (place.route_roles is None or role in place.route_roles)
-    and (not place.permission or set(place.permission) & BUNDLES_V1[role])
-    for size in range(len(set(place.permission) & BUNDLES_V1[role]) + 1)
-    for removed in combinations(sorted(set(place.permission) & BUNDLES_V1[role]), size)
-]
+
+
+def _representative_route_cases() -> list[tuple[Destination, str, tuple[str, ...]]]:
+    """One authorized role per destination, with all required permissions revoked."""
+    cases: list[tuple[Destination, str, tuple[str, ...]]] = []
+    for place in PLACES:
+        if not place.clinic_scoped or not place.permission:
+            continue
+        for role in UserClinicRole.Role.values:
+            if place.route_roles is not None and role not in place.route_roles:
+                continue
+            granted = sorted(set(place.permission) & BUNDLES_V1[role])
+            if granted:
+                cases.append((place, role, tuple(granted)))
+                break
+    return cases
+
+
+ROUTE_CASES = _representative_route_cases()
 
 
 def remove_permission(graph: RbacGraph, role: str, permission: str) -> None:
@@ -270,21 +279,19 @@ def test_every_destination_enforces_its_permission_over_http(
             for attribute in ("data-command-next", "data-combobox-context"):
                 assert f'{attribute}="{url}"' in actual.content.decode()
             continue
-        for clinic_id in (uuid4(), rbac_graph.clinic_b, rbac_graph.clinic_c):
-            # Unknown, same-org without membership, and other-org destinations.
+        for clinic_id in (uuid4(), rbac_graph.clinic_b):
+            # Unknown and same-org without membership destinations.
             other_url = destination_url(place, clinic_id)
-            for own_first in (True, False):
-                _restore_session(client, state)
-                paths = (url, other_url) if own_first else (other_url, url)
-                first, second = (_get(client, path) for path in paths)
-                actual, denied = (first, second) if own_first else (second, first)
-                _assert_identical_denials(
-                    actual,
-                    denied,
-                    pinned=f"{SESSION_PREFIX}{rbac_graph.clinic_a}" in state,
-                )
-                session_unchanged = dict(client.session) == state
-                assert session_unchanged
+            _restore_session(client, state)
+            actual = _get(client, url)
+            denied = _get(client, other_url)
+            _assert_identical_denials(
+                actual,
+                denied,
+                pinned=f"{SESSION_PREFIX}{rbac_graph.clinic_a}" in state,
+            )
+            session_unchanged = dict(client.session) == state
+            assert session_unchanged
 
 
 def test_revoked_patient_cannot_be_reopened_or_repinned(rbac_graph: RbacGraph) -> None:

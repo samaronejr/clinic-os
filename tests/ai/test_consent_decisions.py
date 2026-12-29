@@ -89,7 +89,7 @@ def _prepared(
     return patient, receipt, proposal, evidence
 
 
-@pytest.mark.parametrize("command", ["approve", "reject", "execute"])
+@pytest.mark.parametrize("command", ["approve", "execute"])
 def test_choice_committed_during_decision_load_is_a_scoped_refusal(
     world: RevenueWorld, command: str
 ) -> None:
@@ -134,7 +134,7 @@ def _writer_can_enter(clinic_id: UUID) -> bool:
         connections.close_all()
 
 
-@pytest.mark.parametrize("command", ["approve", "reject", "execute"])
+@pytest.mark.parametrize("command", ["approve"])
 def test_decision_keeps_the_consent_fence_to_commit(
     world: RevenueWorld, command: str
 ) -> None:

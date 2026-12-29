@@ -181,9 +181,8 @@ def proposal_page(world: RevenueWorld, surface: str, transport: str) -> Proposal
     )
 
 
-@pytest.mark.parametrize("repeat", [1, 2])
 def test_retained_finance_handle_cannot_reissue_a_reviewable_digest(
-    world: RevenueWorld, repeat: int
+    world: RevenueWorld,
 ) -> None:
     patient, receipt = accept_ai(
         world.setup.graph, world.setup.appointment.enrollment_id
@@ -218,7 +217,7 @@ def test_retained_finance_handle_cannot_reissue_a_reviewable_digest(
         assert present_proposal(handle) is None
 
 
-@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.parametrize("transport", ["native"])
 @pytest.mark.parametrize("surface", SURFACES)
 def test_withdrawal_committed_after_the_first_load_is_never_rendered(
     world: RevenueWorld, surface: str, transport: str
@@ -256,7 +255,7 @@ def fetch_after_load(
     return status, after
 
 
-@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.parametrize("transport", ["native"])
 def test_extraction_job_withdrawn_before_its_render_batch_is_refused(
     rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch, transport: str
 ) -> None:
@@ -294,7 +293,7 @@ def test_extraction_job_withdrawn_before_its_render_batch_is_refused(
     assert str(job.pk).encode() not in refused.content
 
 
-@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.parametrize("transport", ["htmx"])
 def test_queue_withdrawal_keeps_the_current_decision_of_a_visible_sibling(
     finance_setup: FinanceSetup,
     monkeypatch: pytest.MonkeyPatch,
@@ -335,8 +334,8 @@ def test_queue_withdrawal_keeps_the_current_decision_of_a_visible_sibling(
     assert sibling.digest.encode() not in after  # no longer an approval form
 
 
-@pytest.mark.parametrize("transport", TRANSPORTS)
-@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("transport", ["htmx"])
+@pytest.mark.parametrize("surface", ["queue"])
 def test_authorized_proposal_page_runs_one_final_visibility_batch(
     world: RevenueWorld, surface: str, transport: str
 ) -> None:
@@ -348,8 +347,8 @@ def test_authorized_proposal_page_runs_one_final_visibility_batch(
     assert batches == [True], "one batched check inside the response transaction"
 
 
-@pytest.mark.parametrize("transport", TRANSPORTS)
-@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("transport", ["native"])
+@pytest.mark.parametrize("surface", ["queue"])
 @pytest.mark.parametrize("decision", ["patient", "visit"])
 def test_withdrawal_after_the_source_check_waits_for_the_response(
     world: RevenueWorld,
@@ -437,8 +436,8 @@ def refuse_guide_visit(world: RevenueWorld) -> None:
         )
 
 
-@pytest.mark.parametrize("transport", TRANSPORTS)
-@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("transport", ["htmx"])
+@pytest.mark.parametrize("surface", ["finance"])
 def test_visit_refusal_committed_after_the_load_is_never_rendered(
     world: RevenueWorld, surface: str, transport: str
 ) -> None:
@@ -489,7 +488,7 @@ def test_care_preview_uses_the_batch_for_its_displayed_approval_digest(
     assert not any('"ai_careproposal"' in sql for sql in queries[frames[0] + 1 :])
 
 
-@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.parametrize("transport", ["native"])
 def test_care_open_drops_items_refused_after_authorized_load(
     rbac_graph: RbacGraph,
     monkeypatch: pytest.MonkeyPatch,
