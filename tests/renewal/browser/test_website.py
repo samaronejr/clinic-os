@@ -28,7 +28,7 @@ from ops.testing.website_perf import (
 from playwright.sync_api import expect
 
 from renewal.browser import a11y_support
-from renewal.browser._navigation import goto_settled
+from renewal.browser._navigation import expect_document, goto_settled
 from renewal.browser._page_wait import wait_for_js
 from renewal.browser.engines import (
     MOBILE_PROFILES,
@@ -289,7 +289,7 @@ def test_pictures_hold_their_place_and_stay_within_their_weight(
 
     weights: dict[str, int] = {}
     renewal_page.route("**/brand/product-*", deliver)
-    renewal_page.goto(renewal_base_url + "/", wait_until="domcontentloaded")
+    goto_settled(renewal_page, renewal_base_url + "/", wait_until="domcontentloaded")
     # The styles and both weights are there: from here only pictures can move it.
     wait_for_js(renewal_page, STYLED_JS)
     pictures = renewal_page.locator(".shot img")
@@ -336,8 +336,8 @@ def test_every_header_leads_to_the_accessibility_block(
     assert renewal_page.evaluate(OVERFLOW_JS) <= 0
 
     link.focus()
-    renewal_page.keyboard.press("Enter")
-    renewal_page.wait_for_url("**/contact/#accessibility")
+    with expect_document(renewal_page, url="**/contact/#accessibility"):
+        renewal_page.keyboard.press("Enter")
     block = renewal_page.locator("#accessibility")
     expect(block).to_be_in_viewport(ratio=1)
     barrier = gettext("Found a barrier on this site? Tell our team.")
