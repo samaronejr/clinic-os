@@ -73,6 +73,7 @@ from apps.intake.models import (
 )
 from apps.intake.patient_access import (
     PATIENT_SESSION_KEY,
+    IssuedInvitation,
     end_patient_session,
     patient_session_overview,
     redeem_invitation,
@@ -1221,14 +1222,12 @@ def _access_context(
     clinic_id: UUID,
     overview: AccessOverview | None,
     *,
-    issued_code: str = "",
     error: str = "",
 ) -> dict[str, object]:
     context: dict[str, object] = {
         "access_url": patient_access_url(clinic_id),
         "clinic_id": clinic_id,
         "error": error,
-        "issued_code": issued_code,
         "list_url": patient_list_continuation(clinic_id),
         "overview": overview,
     }
@@ -1243,21 +1242,22 @@ def _render_access(
     clinic_id: UUID,
     enrollment_id: UUID,
     *,
-    issued_code: str = "",
+    issued: IssuedInvitation | None = None,
     error: str = "",
 ) -> HttpResponseBase:
     overview = access_overview(clinic_id=clinic_id, enrollment_id=enrollment_id)
     bind_patient_context(request, clinic_id=clinic_id, enrollment_id=enrollment_id)
-    return render(
-        request,
-        ACCESS_TEMPLATE,
-        _access_context(
-            clinic_id,
-            overview,
-            issued_code=issued_code,
-            error=error,
-        ),
-    )
+    context = _access_context(clinic_id, overview, error=error)
+    if issued:
+        context.update(
+            issued_code=issued.secret,
+            issued_expiry=issued.grant.expires_at,
+            issued_zone=authorized_manager_clinic(clinic_id).timezone,
+            portal_address=request.build_absolute_uri(
+                reverse("intake:patient-access-redeem", args=(clinic_id,))
+            ),
+        )
+    return render(request, ACCESS_TEMPLATE, context)
 
 
 def _access_issue(
@@ -1277,7 +1277,7 @@ def _access_issue(
         request,
         clinic_id,
         enrollment_id,
-        issued_code=issued.secret,
+        issued=issued,
     )
 
 

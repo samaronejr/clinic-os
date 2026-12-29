@@ -326,14 +326,17 @@ def test_booking_screen_takes_the_service_choice_in_the_post_body(
         assert all(selector not in target for target in page.targets)
         tokens = page.slot_tokens
         assert len(tokens) == len(page.values)
+        body = {
+            "action": "book",
+            "slot": tokens[0],
+            "idempotency_key": str(uuid4()),
+            "day": DAY.isoformat(),
+        }
+        review = client.post(URL, body)
+        assert review.status_code == 200
+        assert service.name in review.content.decode()
         booked = client.post(
-            URL,
-            {
-                "action": "book",
-                "slot": tokens[0],
-                "idempotency_key": str(uuid4()),
-                "day": DAY.isoformat(),
-            },
+            URL, {**body, "confirmation": review.context["confirmation"]}
         )
         assert booked.status_code == 303
         assert selector not in booked["Location"]
@@ -499,7 +502,11 @@ def test_a_refused_move_stays_a_move_of_the_same_visit(rbac_graph: RbacGraph) ->
         assert {slot["appointment_id"] for slot in fresh} == {str(own.pk)}
         assert not any("button:book" in slot for slot in fresh)
     with runtime_role():
-        moved = client.post(URL, {**taken, "slot": fresh[1]["slot"]})
+        body = {**taken, "slot": fresh[1]["slot"]}
+        review = client.post(URL, body)
+        moved = client.post(
+            URL, {**body, "confirmation": review.context["confirmation"]}
+        )
     assert moved.status_code == 303
     with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
         assert Appointment.objects.filter(patient_id=own.patient_id).count() == 1

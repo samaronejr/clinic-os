@@ -1,4 +1,4 @@
-{% load i18n patient_portal clinic_locale %}{% comment %}
+{% load i18n patient_portal clinic_locale workspace %}{% comment %}
 One visit of the patient; the caller sets the clinic's time zone. Context:
 appointment, day, key (prefix of its ids), card (a panel of its own), first (it opens the page).
 {% endcomment %}{% patient_portal_v2 as portal_v2 %}<article class="portal-visit{% if card %} panel{% endif %}" aria-labelledby="{{ key }}-{{ forloop.counter }}" data-appointment="{{ appointment.pk }}" data-status="{{ appointment.status }}"{% if first and forloop.first %} data-work-start{% endif %}>
@@ -8,8 +8,11 @@ appointment, day, key (prefix of its ids), card (a panel of its own), first (it 
   {% if appointment.status == "scheduled" %}
   <form method="post" action="{{ request.get_full_path }}">{% csrf_token %}
     <input type="hidden" name="appointment_id" value="{{ appointment.pk }}">
-    <input type="hidden" name="day" value="{{ day }}">
-    <button class="button button--secondary" type="submit" name="action" value="choose" aria-describedby="{{ key }}-{{ forloop.counter }}">Escolher novo horário</button>
+    <input type="hidden" name="day" value="{{ appointment.start_at|date:'Y-m-d' }}">
+    <button class="button button--secondary" type="submit" name="action" value="choose" aria-describedby="{{ key }}-{{ forloop.counter }}{% if appointment.professional %} {{ key }}-{{ forloop.counter }}-professional{% endif %}">Escolher novo horário</button>
+  {% endif %}
+  {% if appointment.professional %}<p id="{{ key }}-{{ forloop.counter }}-professional">{{ appointment.professional|person_label }}</p>{% endif %}
+  {% if appointment.status == "scheduled" %}
     <div class="portal-visit-cancel">
       <p id="{{ key }}-{{ forloop.counter }}-cancel">Cancelar libera este horário e não pode ser desfeito.</p>
       <button class="button button--quiet" type="submit" name="action" value="cancel" aria-describedby="{{ key }}-{{ forloop.counter }} {{ key }}-{{ forloop.counter }}-cancel">Cancelar consulta</button>

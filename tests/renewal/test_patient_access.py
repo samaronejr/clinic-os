@@ -500,6 +500,14 @@ def test_access_services_deny_foreign_and_unassigned_clinics(
                 )
 
 
+def _assert_message(content: str, secret: str, clinic: UUID) -> None:
+    assert content.count(secret) == 1
+    assert secret not in content.split("</title>", 1)[0]
+    assert f"http://testserver/patient/access/{clinic}/" in content
+    assert "Copiar mensagem para o paciente" in content
+    assert "Válido até" in content
+
+
 def test_http_issue_redeem_view_and_logout_flow(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -545,6 +553,7 @@ def test_http_issue_redeem_view_and_logout_flow(
     )
     assert len(grants) == 1
     assert hashlib.sha256(secret.encode()).digest() == bytes(grants[0].secret_hash)
+    _assert_message(content, secret, rbac_graph.clinic_a)
 
     # The patient redeems the code through the POST body only.
     patient = Client()

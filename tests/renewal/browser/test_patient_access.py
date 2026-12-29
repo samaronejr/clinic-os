@@ -339,6 +339,12 @@ def _issue_code(page: Page) -> str:
     )
     code = page.locator("#issued-code").inner_text()
     assert code
+    message = page.locator("#patient-message").text_content()
+    assert message is not None
+    assert code in message
+    assert "/patient/access/" in message
+    assert "Válido até" in message
+    assert code not in page.title()
     return code
 
 
@@ -407,7 +413,19 @@ def test_staff_issues_and_patient_redeems_views_and_signs_out(
     assert _no_overflow(page)
     _capture(page, root, f"access-manage-{width}")
 
+    page.add_init_script(
+        """Object.defineProperty(navigator, 'clipboard', {value: {
+          writeText: async text => {
+            window.correctCopy =
+              text === document.getElementById('patient-message').textContent;
+          }
+        }});"""
+    )
     code = _issue_code(page)
+    assert page.evaluate("window.correctCopy === undefined")
+    page.get_by_role("button", name="Copiar mensagem para o paciente").click()
+    expect(page.locator("#copy-answer")).to_have_text("Mensagem copiada.")
+    assert page.evaluate("window.correctCopy === true")
     expect(page.locator(".access-issued")).to_contain_text(gettext("Invitation code"))
     expect(page.locator(".contacts-table").first).to_contain_text(gettext("Active"))
     assert code not in page.url
@@ -618,6 +636,7 @@ def test_native_post_completes_the_journey_without_javascript(
         _sign_in(page, renewal_base_url, access_staff)
         _open_access(page, renewal_base_url, access_staff, PATIENT_A, native=True)
         code = _issue_code(page)
+        expect(page.locator("#copy-patient-message")).to_be_hidden()
 
         patient_context = access_browser.new_context(
             locale="pt-BR",

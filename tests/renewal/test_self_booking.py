@@ -254,6 +254,15 @@ def test_operation_and_revocation_fail_closed(rbac_graph: RbacGraph) -> None:
         patient_slots(DAY)
 
 
+def _answer_twice(client: Client, answer: dict[str, str], message: bytes) -> None:
+    for _attempt in range(2):
+        assert client.post(URL, answer).status_code == 303
+        page = client.get(URL).content
+        assert page.count(message) == 1
+        assert b'role="alert"' not in page
+        assert b"data-booking-result" not in client.get(URL).content
+
+
 def test_native_http_book_replay_view_and_cancel(rbac_graph: RbacGraph) -> None:
     setup = seed_appointment_setup(rbac_graph)
     session_id = _session(setup)
@@ -268,19 +277,47 @@ def test_native_http_book_replay_view_and_cancel(rbac_graph: RbacGraph) -> None:
     }
     with runtime_role():
         assert client.get(URL, {"day": DAY.isoformat()}).status_code == 200
+        review = client.post(URL, body)
+        assert review.status_code == 200
+        assert b"data-confirm" in review.content
+        assert client.post(URL, {**body, "confirmation": "bad"}).status_code == 409
+        body["confirmation"] = review.context["confirmation"]
+    with runtime_role(), patient_session_context(session_id):
+        assert not patient_appointments()
+    with runtime_role():
         assert client.post(URL, body).status_code == 303
         assert client.post(URL, body).status_code == 303
         response = client.get(URL)
         assert response.status_code == 200
+        assert response.content.count(b"Consulta marcada") == 1
+        assert b"data-booking-result" not in client.get(URL).content
     with runtime_role(), patient_session_context(session_id):
-        appointment = patient_appointments()[0]
+        (appointment,) = patient_appointments()
+        second = patient_slots(DAY, appointment.pk)[1]
+    cancel = {"action": "cancel", "appointment_id": str(appointment.pk)}
+    move = {
+        **cancel,
+        "action": "reschedule",
+        "slot": second.token,
+        "day": DAY.isoformat(),
+    }
     with runtime_role():
-        assert (
-            client.post(
-                URL, {"action": "cancel", "appointment_id": str(appointment.pk)}
-            ).status_code
-            == 303
-        )
+        stale = client.post(URL, cancel).context["confirmation"]
+        review = client.post(URL, move)
+        assert review.status_code == 200
+        move["confirmation"] = review.context["confirmation"]
+    with runtime_role(), patient_session_context(session_id):
+        assert patient_appointment(appointment.pk).start_at == appointment.start_at
+    with runtime_role():
+        _answer_twice(client, move, b"Consulta remarcada")
+        assert client.post(URL, {**cancel, "confirmation": stale}).status_code == 409
+        cancel["confirmation"] = client.post(URL, cancel).context["confirmation"]
+    with runtime_role(), patient_session_context(session_id):
+        moved = patient_appointment(appointment.pk)
+        assert moved.start_at == second.start_at
+        assert moved.revision == appointment.revision + 1
+    with runtime_role():
+        _answer_twice(client, cancel, b"Consulta cancelada")
         assert (
             client.post(
                 URL,
@@ -288,6 +325,11 @@ def test_native_http_book_replay_view_and_cancel(rbac_graph: RbacGraph) -> None:
             ).status_code
             == 409
         )
+
+    with runtime_role(), patient_session_context(session_id):
+        (cancelled,) = patient_appointments()
+        assert cancelled.status == Appointment.Status.CANCELLED
+        assert cancelled.revision == moved.revision + 1
 
 
 def test_staff_patient_race_has_exactly_one_booking(rbac_graph: RbacGraph) -> None:

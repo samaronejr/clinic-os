@@ -31,7 +31,7 @@ appointment_id, idempotency_key; first when it opens the page.
     <button class="button" type="submit">Ver horários</button>
   </form>
   <h3>Horários de {{ day|day_words }}</h3>
-  {% if moving %}<p>Sua consulta de <strong>{{ moving.start_at|day_words }}, {{ moving.start_at|date:"H:i" }}</strong>, continua marcada até você tocar em um novo horário.</p>{% elif slots %}<p>{% if service %}<span data-selected-service>{{ service.name }}: atendimentos de {{ service.duration_min }} minutos.</span>{% else %}Consultas de 30 minutos.{% endif %} Basta um toque no horário para agendar.</p>{% endif %}
+  {% if moving %}<p>Sua consulta de <strong>{{ moving.start_at|day_words }}, {{ moving.start_at|date:"H:i" }}</strong>, {% trans "stays booked until you confirm a new time." %}</p>{% elif slots %}<p>{% if service %}<span data-selected-service>{{ service.name }}: atendimentos de {{ service.duration_min }} minutos.</span>{% else %}Consultas de 30 minutos.{% endif %} {% trans "Choose a time to review before confirming." %}</p>{% endif %}
   {% if slots %}
   {% regroup slots|dictsort:"practitioner" by practitioner as groups %}
   {% for group in groups %}

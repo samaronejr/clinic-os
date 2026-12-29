@@ -7,14 +7,14 @@ from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from django.shortcuts import redirect, render
+from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
+from apps.scheduling import patient_review
 from apps.scheduling.models import Appointment
 from apps.scheduling.patient_authority import require_patient_booking_scope
 from apps.scheduling.patient_booking import (
-    book_patient_slot,
     cancel_patient_appointment,
     patient_appointments,
     patient_services,
@@ -38,6 +38,10 @@ from apps.scheduling.services import (
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
 
+    from apps.scheduling.patient_authority import PatientBookingScope
+
+type Outcome = tuple[str, UUID | None] | Appointment | dict[str, object] | None
+
 CLOSED: Final = frozenset(
     {
         Appointment.Status.CANCELLED,
@@ -59,13 +63,8 @@ def patient_booking_view(request: HttpRequest) -> HttpResponse:
         )
 
 
-def _submit(request: HttpRequest, key: str) -> tuple[str, UUID | None] | None:
-    """Reject scope fields; run one closed operation, or pick what to show.
-
-    ``slots`` takes the service choice from the body (never the URL); a
-    malformed service selector is the same denial as an unknown one.
-    """
-    if set(request.POST) - {
+FIELDS = frozenset(
+    {
         "csrfmiddlewaretoken",
         "action",
         "day",
@@ -73,7 +72,18 @@ def _submit(request: HttpRequest, key: str) -> tuple[str, UUID | None] | None:
         "idempotency_key",
         "appointment_id",
         "service_type_id",
-    }:
+        "confirmation",
+    }
+)
+
+
+def _submit(request: HttpRequest, key: str) -> Outcome:
+    """Reject scope fields; run one closed operation, or pick what to show.
+
+    ``slots`` takes the service choice from the body (never the URL); a
+    malformed service selector is the same denial as an unknown one.
+    """
+    if set(request.POST) - FIELDS:
         raise AppointmentAccessDeniedError
     action = request.POST.get("action", "")
     if action == "slots":
@@ -82,19 +92,16 @@ def _submit(request: HttpRequest, key: str) -> tuple[str, UUID | None] | None:
             return "slots", UUID(raw) if raw else None
         except ValueError as error:
             raise AppointmentAccessDeniedError from error
-    if action == "book":
-        book_patient_slot(token=request.POST.get("slot", ""), idempotency_key=UUID(key))
-        return None
-    if action not in {"cancel", "choose", "reschedule"}:
-        raise AppointmentCreateInputError
-    appointment_id = UUID(request.POST.get("appointment_id", ""))
     if action == "choose":
-        return "choose", appointment_id
+        return "choose", UUID(request.POST.get("appointment_id", ""))
+    if action not in {"book", "cancel", "reschedule"}:
+        raise AppointmentCreateInputError
+    if action == "book":
+        return patient_review.book(request, key)
+    appointment_id = UUID(request.POST.get("appointment_id", ""))
     if action == "cancel":
-        cancel_patient_appointment(appointment_id)
-    else:
-        reschedule_patient_appointment(appointment_id, request.POST.get("slot", ""))
-    return None
+        return cancel_patient_appointment(appointment_id)
+    return reschedule_patient_appointment(appointment_id, request.POST["slot"])
 
 
 def _refused_choice(request: HttpRequest) -> tuple[str, UUID | None] | None:
@@ -115,10 +122,16 @@ def _refused_choice(request: HttpRequest) -> tuple[str, UUID | None] | None:
 
 
 def _submission_result(
-    request: HttpRequest, key: str
-) -> tuple[tuple[str, UUID | None] | None, str]:
+    request: HttpRequest, scope: PatientBookingScope, day: date
+) -> tuple[Outcome, str]:
     try:
-        return _submit(request, key), ""
+        if request.POST.get("action") in {"book", "cancel", "reschedule"} and not (
+            set(request.POST) - FIELDS
+        ):
+            if "confirmation" not in request.POST:
+                return patient_review.review(request, scope, day), ""
+            patient_review.check_review(request, scope)
+        return _submit(request, request.POST.get("idempotency_key", "")), ""
     except (ValueError, AppointmentCreateInputError, AppointmentRescheduleInputError):
         return (
             _refused_choice(request),
@@ -148,7 +161,7 @@ def _screen(request: HttpRequest) -> HttpResponse:
     today = timezone.now().astimezone(zone).date()
     error = refusal = ""
     outcome: tuple[str, UUID | None] | None = None
-    key = request.POST.get("idempotency_key", str(uuid4()))
+    key = str(uuid4())
     raw_day = (
         request.POST.get("day") if request.method == "POST" else request.GET.get("day")
     )
@@ -158,11 +171,16 @@ def _screen(request: HttpRequest) -> HttpResponse:
         day = today
         error = "Confira a data e tente novamente."
     if request.method == "POST":
-        outcome, refusal = _submission_result(request, key)
-        if not refusal and outcome is None:
-            response = redirect("scheduling:patient-booking")
-            response.status_code = 303
-            return response
+        submitted, refusal = _submission_result(request, scope, day)
+        if isinstance(submitted, Appointment):
+            return patient_review.recorded(request, scope, submitted)
+        if isinstance(submitted, dict):
+            return render(
+                request,
+                "scheduling/patient_booking.html",
+                {"scope": scope, "day": day.isoformat(), **submitted},
+            )
+        outcome = submitted
     appointment_id = outcome[1] if outcome and outcome[0] == "choose" else None
     service_id = outcome[1] if outcome and outcome[0] == "slots" else None
     services = patient_services()
@@ -179,6 +197,7 @@ def _screen(request: HttpRequest) -> HttpResponse:
         "scheduling/patient_booking.html",
         {
             "scope": scope,
+            **patient_review.result(request, scope, appointments),
             "day": day.isoformat(),
             "error": refusal or error,
             "refused": patient_slot_choice(request.POST.get("slot", ""))
