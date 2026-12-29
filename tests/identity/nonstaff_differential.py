@@ -198,9 +198,11 @@ def _check_decisions(
     probe: DifferentialProbe, decisions: list[bool], states: list[StaffState]
 ) -> None:
     if len(set(decisions)) != 1:
+        keys = [state.roles for state in states]
         legacy = {
-            role: decisions[ROLE_CASES.index(() if role is None else (role,))]
+            role: decisions[keys.index(() if role is None else (role,))]
             for role in STAFF_STATES
+            if (() if role is None else (role,)) in keys
         }
         first = decisions[0]
         changed = next(i for i, value in enumerate(decisions) if value != first)
@@ -217,7 +219,11 @@ def _check_decisions(
 
 
 def _replay(
-    probes: Sequence[DifferentialProbe], *, actor: User, scope: ReplayScope
+    probes: Sequence[DifferentialProbe],
+    *,
+    actor: User,
+    scope: ReplayScope,
+    compact: bool = False,
 ) -> DifferentialReport:
     start = perf_counter()
     assert_membership_schema()
@@ -226,7 +232,7 @@ def _replay(
         assert not UserClinicRole.objects.filter(user=actor).exists()
     values: list[list[bool]] = [[] for _ in probes]
     errors: list[list[type[BaseException] | None]] = [[] for _ in probes]
-    states = list(backstop_states(scope))
+    states = list(backstop_states(scope, compact=compact))
     previous_care = None
     try:
         for state in states:
@@ -283,6 +289,7 @@ def assert_behavioral_classifications(
     *,
     actor: User,
     scope: ReplayScope,
+    compact_backstop: bool = False,
 ) -> DifferentialReport:
     start = perf_counter()
     required = {
@@ -340,7 +347,7 @@ def assert_behavioral_classifications(
                 sorted(roots),
                 sorted(touches),
             )
-    replay = _replay(backstop, actor=actor, scope=scope)
+    replay = _replay(backstop, actor=actor, scope=scope, compact=compact_backstop)
     return DifferentialReport(
         replay.decisions,
         replay.subset_count,

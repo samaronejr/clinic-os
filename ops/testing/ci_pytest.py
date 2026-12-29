@@ -85,7 +85,10 @@ from ops.testing.isolation_common import (
     load_json,
 )
 from ops.testing.isolation_stack_service import validate_loopback_port
-from ops.testing.pidfd_preflight import require_pidfd_at_startup, write_hosted_record
+from ops.testing.pidfd_preflight import (
+    require_pidfd_at_startup,
+    write_hosted_record,
+)
 from ops.testing.runtime_paths import runtime_directory
 
 if TYPE_CHECKING:
@@ -150,11 +153,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return serial_census(release_args[1:])
     arguments = _parse(sys.argv[1:] if argv is None else argv)
     _require_database_routes()
-    work_root = Path(arguments.work_root)
-    if not work_root.is_absolute():
-        _fail("--work-root must be absolute")
-    work_root.parent.mkdir(parents=True, exist_ok=True)
-    ensure_private_directory(work_root)
+    work_root = _prepare_work_root(arguments.work_root)
     try:
         durations = load_durations()
     except IsolationError as error:
@@ -170,81 +169,28 @@ def main(argv: Sequence[str] | None = None) -> int:
                 Path(arguments.artifact_root), reference, selections, durations
             )
             return 0
-        shard_options = (
-            [] if arguments.shard is None else [f"--ci-pytest-shard={arguments.shard}"]
+        parallel, serial, failures, executed = _execute_and_verify(
+            work, arguments, reference, expected_serial, durations, capabilities
         )
-        coverage_file = None if arguments.shard is None else work / "coverage.data"
-        with _worker_databases(arguments.workers) as window:
-            parallel = _run(
-                [
-                    *PLUGIN,
-                    "--ci-pytest-phase=parallel",
-                    f"--ci-pytest-record={work}",
-                    "--ci-pytest-guard",
-                    *shard_options,
-                    f"--numprocesses={arguments.workers}",
-                    "--dist=loadfile",
-                    "--reuse-db",
-                    *coverage_targets(),
-                    "--cov-report=",
-                    *arguments.pytest_args,
-                    "tests",
-                ],
-                coverage_file=coverage_file,
-            )
-            catalog_failures = window.check(work)
-        reports = (
-            ["--cov-report=term-missing"]
-            if arguments.shard is None
-            else ["--cov-report="]
-        )
-        if arguments.cov_xml is not None and arguments.shard is None:
-            reports.append(f"--cov-report=xml:{arguments.cov_xml}")
-        serial = _run(
-            [
-                *PLUGIN,
-                "--ci-pytest-phase=serial",
-                f"--ci-pytest-record={work}",
-                *shard_options,
-                "--reuse-db",
-                *coverage_targets(),
-                "--cov-append",
-                *reports,
-                *([COVERAGE_FLOOR] if arguments.shard is None else []),
-                *arguments.pytest_args,
-                *_serial_paths(
-                    expected_serial
-                    if arguments.shard is None
-                    else set(selections[arguments.shard]["serial"])
-                ),
-            ],
-            coverage_file=coverage_file,
-        )
-        write_execution_collections(work, arguments.workers)
-        failures = [
-            *verify(
-                work,
-                reference,
-                expected_serial,
-                shard=arguments.shard,
-                durations=durations,
-            ),
-            *catalog_failures,
-        ]
-        executed = {phase: len(_executed(work, phase)) for phase in PHASES}
-        if arguments.shard is not None:
-            from ops.testing.ci_pytest_artifacts import publish  # noqa: PLC0415
+    return _emit_summary(reference, executed, parallel, serial, failures)
 
-            publish(
-                work,
-                Path(arguments.artifact_root),
-                shard=arguments.shard,
-                exits={"parallel": parallel, "serial": serial},
-                failures=failures,
-            )
-            write_hosted_record(
-                Path(arguments.artifact_root), str(arguments.shard), capabilities
-            )
+
+def _prepare_work_root(raw: str) -> Path:
+    work_root = Path(raw)
+    if not work_root.is_absolute():
+        _fail("--work-root must be absolute")
+    work_root.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(work_root)
+    return work_root
+
+
+def _emit_summary(
+    reference: list[str],
+    executed: dict[str, int],
+    parallel: int,
+    serial: int,
+    failures: list[str],
+) -> int:
     for failure in failures:
         _say(f"FAIL {failure}")
     _say(
@@ -259,6 +205,124 @@ def main(argv: Sequence[str] | None = None) -> int:
     if serial != 0:
         return serial
     return 1 if failures else 0
+
+
+def _execute_and_verify(  # noqa: PLR0913 - single phase orchestration boundary
+    work: Path,
+    arguments: argparse.Namespace,
+    reference: list[str],
+    expected_serial: set[str],
+    durations: DurationTable,
+    capabilities: dict[str, bool],
+) -> tuple[int, int, list[str], dict[str, int]]:
+    selections = partition(reference, expected_serial, durations=durations)
+    shard_options = (
+        [] if arguments.shard is None else [f"--ci-pytest-shard={arguments.shard}"]
+    )
+    coverage_file = None if arguments.shard is None else work / "coverage.data"
+    with _worker_databases(arguments.workers) as window:
+        parallel = _run(
+            [
+                *PLUGIN,
+                "--ci-pytest-phase=parallel",
+                f"--ci-pytest-record={work}",
+                "--ci-pytest-guard",
+                *shard_options,
+                f"--numprocesses={arguments.workers}",
+                "--dist=loadfile",
+                "--reuse-db",
+                *coverage_targets(),
+                "--cov-report=",
+                *arguments.pytest_args,
+                "tests",
+            ],
+            coverage_file=coverage_file,
+        )
+        catalog_failures = window.check(work)
+    reports = (
+        ["--cov-report=term-missing"] if arguments.shard is None else ["--cov-report="]
+    )
+    if arguments.cov_xml is not None and arguments.shard is None:
+        reports.append(f"--cov-report=xml:{arguments.cov_xml}")
+    serial = _run(
+        [
+            *PLUGIN,
+            "--ci-pytest-phase=serial",
+            f"--ci-pytest-record={work}",
+            *shard_options,
+            "--reuse-db",
+            *coverage_targets(),
+            "--cov-append",
+            *reports,
+            *([COVERAGE_FLOOR] if arguments.shard is None else []),
+            *arguments.pytest_args,
+            *_serial_paths(
+                expected_serial
+                if arguments.shard is None
+                else set(selections[arguments.shard]["serial"])
+            ),
+        ],
+        coverage_file=coverage_file,
+    )
+    write_execution_collections(work, arguments.workers)
+    failures = [
+        *verify(
+            work,
+            reference,
+            expected_serial,
+            shard=arguments.shard,
+            durations=durations,
+        ),
+        *catalog_failures,
+    ]
+    executed = {phase: len(_executed(work, phase)) for phase in PHASES}
+    if arguments.shard is not None:
+        from ops.testing.ci_pytest_artifacts import publish  # noqa: PLC0415
+
+        publish(
+            work,
+            Path(arguments.artifact_root),
+            shard=arguments.shard,
+            exits={"parallel": parallel, "serial": serial},
+            failures=failures,
+        )
+        write_hosted_record(
+            Path(arguments.artifact_root),
+            str(arguments.shard),
+            capabilities,
+        )
+    elif parallel == 0 and serial == 0:
+        _check_unsharded_threat_model(work, failures)
+    return parallel, serial, failures, executed
+
+
+def _check_unsharded_threat_model(work: Path, failures: list[str]) -> None:
+    from ops.testing.ci_pytest_artifacts import (  # noqa: PLC0415
+        fold_threat_model_outcomes,
+    )
+    from ops.testing.threat_model_coverage import (  # noqa: PLC0415
+        coverage_report,
+        defined_tests,
+        load_mitigations,
+    )
+
+    tm_paths = [
+        work / f"{phase}-threat-model.json"
+        for phase in PHASES
+        if (work / f"{phase}-threat-model.json").is_file()
+    ]
+    tm_report = coverage_report(
+        load_mitigations(REPOSITORY),
+        defined_tests(REPOSITORY),
+        fold_threat_model_outcomes(tm_paths),
+    )
+    if tm_report["complete"] is not True:
+        failures.append(
+            "threat-model coverage incomplete: "
+            f"uncovered={tm_report['uncovered']} "
+            f"partial={tm_report['partial']} "
+            f"gaps={tm_report['gaps']}"
+        )
 
 
 def verify(

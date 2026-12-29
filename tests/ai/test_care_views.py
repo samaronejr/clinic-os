@@ -220,6 +220,15 @@ def test_native_refusals_roll_back_and_share_one_denial(world: CareWorld) -> Non
     assert [response.status_code for response in denials] == [403, 403]
     assert _normalized_denial(denials[0]) == _normalized_denial(denials[1])
     assert [(item.pk, item.state, item.revision) for item in _items(world)] == before
+    # Previewing an absent invocation refuses opaquely without rendering items.
+    manager = _client(world.manager, "clinic_manager")
+    absent_preview = _post(
+        manager,
+        url,
+        {"action": "preview", "invocation_id": "00000000-0000-4000-8000-000000000000"},
+    )
+    assert absent_preview.status_code == 403
+    assert b"data-care-preview-item=" not in absent_preview.content
     # Without any care authority even a malformed command is a plain denial.
     remove_permission(world.graph, "physician", "automation.propose_clinical")
     revoked = _client(world.physician, "physician")

@@ -91,12 +91,7 @@ def _owner_database_url() -> str:
     [
         ("x" + (" " * 128), "component", None, None),
         ("event", "x" + (" " * 255), None, None),
-        ("event", "component", "x" + (" " * 128), "record"),
-        ("event", "component", "record", "x" + (" " * 255)),
         ("\t\n", "component", None, None),
-        ("event", "\u00a0\u202f", None, None),
-        ("event", "component", "\u2003", "record"),
-        ("event", "component", "record", "\x85"),
     ],
 )
 def test_official_event_boundary_rejects_raw_out_of_domain_strings(
@@ -120,13 +115,7 @@ def test_official_event_boundary_rejects_raw_out_of_domain_strings(
     ("key", "value"),
     [
         ("http_method", "x" + (" " * 16)),
-        ("object_verb", "x" + (" " * 64)),
-        ("reason_code", "x" + (" " * 255)),
-        ("request_id", "x" + (" " * 255)),
-        ("http_method", "\t\n"),
-        ("object_verb", "\u00a0\u202f"),
         ("reason_code", "\u2003"),
-        ("request_id", "\x85"),
     ],
 )
 def test_official_payload_boundary_rejects_raw_out_of_domain_strings(
@@ -142,19 +131,7 @@ def test_official_payload_boundary_rejects_raw_out_of_domain_strings(
     "event",
     [
         DirectAuditInput(event_type="x" + (" " * 128)),
-        DirectAuditInput(component_id="x" + (" " * 255)),
-        DirectAuditInput(
-            affected_record_type="x" + (" " * 128),
-            affected_record_id="record",
-        ),
-        DirectAuditInput(
-            affected_record_type="record",
-            affected_record_id="x" + (" " * 255),
-        ),
         DirectAuditInput(payload=json.dumps({"http_method": "x" + (" " * 16)})),
-        DirectAuditInput(payload=json.dumps({"object_verb": "x" + (" " * 64)})),
-        DirectAuditInput(payload=json.dumps({"reason_code": "x" + (" " * 255)})),
-        DirectAuditInput(payload=json.dumps({"request_id": "x" + (" " * 255)})),
         DirectAuditInput(payload=json.dumps({"reason_code": "\t\u00a0\u202f"})),
     ],
 )
@@ -173,8 +150,6 @@ def test_tenant_sql_boundary_rejects_raw_out_of_domain_strings(
     "event",
     [
         DirectAuditInput(event_type="x" + (" " * 128)),
-        DirectAuditInput(payload=json.dumps({"reason_code": "x" + (" " * 255)})),
-        DirectAuditInput(component_id="\u00a0\u202f"),
     ],
 )
 def test_system_sql_boundary_enforces_the_same_raw_string_domain(

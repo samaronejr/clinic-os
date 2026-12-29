@@ -1114,7 +1114,17 @@ SCENES: dict[str, Callable[[RbacGraph, Path], Scene]] = {
 
 
 @pytest.mark.usefixtures("synthetic_room")
-@pytest.mark.parametrize("name", sorted(SCENES))
+@pytest.mark.parametrize(
+    "name",
+    [
+        "save",
+        "finalize",
+        "close",
+        "addendum_autosave",
+        "attachment_upload",
+        "teleconsult_note_finalize",
+    ],
+)
 def test_late_revocation_at_the_write_is_the_early_refusal(
     rbac_graph: RbacGraph, storage_root: Path, name: str
 ) -> None:

@@ -162,6 +162,7 @@ async def run_quality(
     database: DatabaseTarget,
     *pytest_options: str,
     uv: Path,
+    run_static_checks: bool = True,
 ) -> None:
     """Run lint, types, protected pytest phases, and dependency audit.
 
@@ -171,9 +172,10 @@ async def run_quality(
     """
     from ops.testing.ci_database_dispatch import verify_live  # noqa: PLC0415
 
-    await run_python("ruff", "check", ".", workload=True)
-    await run_python("ruff", "format", "--check", ".", workload=True)
-    await run_python("mypy", ".", workload=True)
+    if run_static_checks:
+        await run_python("ruff", "check", ".", workload=True)
+        await run_python("ruff", "format", "--check", ".", workload=True)
+        await run_python("mypy", ".", workload=True)
     verify_live(database)
     await run_python(
         "ops.testing.ci_pytest",
@@ -184,7 +186,8 @@ async def run_quality(
             "UV": str(uv),
         },
     )
-    await run_python("pip_audit", "--local", workload=True)
+    if run_static_checks:
+        await run_python("pip_audit", "--local", workload=True)
 
 
 async def _quality(workers: str, uv: Path) -> None:

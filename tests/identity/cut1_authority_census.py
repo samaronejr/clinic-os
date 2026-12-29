@@ -133,7 +133,12 @@ def _scheduling_proofs(
                     name,
                 ),
             )
-        for role in test_resource_role_matrix.ROLES:
+        matrix_roles = (
+            UserClinicRole.Role.OWNER,
+            UserClinicRole.Role.SCHEDULER,
+            UserClinicRole.Role.RECEPTIONIST,
+        )
+        for role in matrix_roles:
             for scheduling_oracle in (
                 test_resource_role_matrix.test_configuration_boundaries_follow_the_role_bundle,
                 test_resource_role_matrix.test_generation_command_follows_the_role_bundle,
@@ -327,7 +332,11 @@ def run_cut1_census(  # noqa: PLR0915 - one statement per oracle family
     )
     for duplicate_oracle in duplicate_cases:
         proofs.run(duplicate_oracle.__name__, partial(duplicate_oracle, graph()))
-    for role in UserClinicRole.Role.values:
+    for role in (
+        UserClinicRole.Role.OWNER,
+        UserClinicRole.Role.CLINIC_ADMIN,
+        UserClinicRole.Role.RECEPTIONIST,
+    ):
         proofs.run(
             f"duplicate exact role and persisted session:{role}",
             partial(

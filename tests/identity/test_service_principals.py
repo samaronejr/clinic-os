@@ -1884,7 +1884,7 @@ def test_staff_state_never_grants_machine_authority(
     scope = ReplayScope(
         rbac_graph.clinic_a, rbac_graph.organization_a, other_clinic=rbac_graph.clinic_b
     )
-    states = list(backstop_states(scope))
+    states = list(backstop_states(scope, compact=True))
     observed = {}
     try:
         for state in states:

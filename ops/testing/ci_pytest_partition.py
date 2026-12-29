@@ -25,14 +25,14 @@ from ops.testing.isolation_common import IsolationError
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-SHARDS: Final = tuple(range(1, 10))
+SHARDS: Final = tuple(range(1, 7))
 PYTHONS: Final = ("3.12", "3.13")
 PHASES: Final = ("parallel", "serial")
 ALGORITHM: Final = "file-duration-lpt-sha256-v2"
 NODE_ID_ENCODING: Final = "file+sha256"
 DURATIONS: Final = Path(__file__).with_name("ci-pytest-durations.json")
 DURATIONS_SHA256: Final = (
-    "6adf540d5150b0a7dcead98b140153fe20edb885e65d84601b9a78e59f01188a"
+    "885163673b9746662cae2d4fdf08b09325686c3f981ce5067472e2ee562d2cbf"
 )
 DURATIONS_SCHEMA: Final = 1
 DURATION_SOURCES: Final = ("local", "hosted")

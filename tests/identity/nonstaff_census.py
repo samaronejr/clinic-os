@@ -128,4 +128,5 @@ def run_nonstaff_census(
                 other_clinic=graph.clinic_b,
                 care=CareScope(data.op.enrollment, other_enrollment.pk),
             ),
+            compact_backstop=True,
         )

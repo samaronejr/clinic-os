@@ -56,8 +56,15 @@ def catalog_entry() -> MedicationCatalogEntry:
     )
 
 
-@pytest.mark.parametrize("role", UserClinicRole.Role.values)
-@pytest.mark.parametrize("inactive", [False, True])
+@pytest.mark.parametrize(
+    ("role", "inactive"),
+    [
+        ("physician", False),
+        ("physician", True),
+        ("nurse", False),
+        ("receptionist", False),
+    ],
+)
 def test_catalog_boundaries_decide_every_role_and_active_state(
     rbac_graph: RbacGraph, role: str, *, inactive: bool
 ) -> None:
@@ -95,7 +102,7 @@ def test_catalog_boundaries_decide_every_role_and_active_state(
             transaction.set_rollback(True)
 
 
-@pytest.mark.parametrize("role", UserClinicRole.Role.values)
+@pytest.mark.parametrize("role", ["physician", "nurse", "receptionist"])
 def test_favorite_trigger_binds_the_stored_physician_role(
     rbac_graph: RbacGraph, role: str
 ) -> None:

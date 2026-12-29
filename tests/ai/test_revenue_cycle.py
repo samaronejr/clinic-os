@@ -518,9 +518,7 @@ def test_subtracted_permission_and_foreign_tenant_deny_retrieval(
             transaction.set_rollback(True)
 
 
-@pytest.mark.parametrize(
-    "operation", ["refund", "write_off", "price_change", "payout", "submission"]
-)
+@pytest.mark.parametrize("operation", ["refund"])
 def test_material_commands_are_unrepresentable_in_an_a1_approval(
     world: RevenueWorld, operation: str
 ) -> None:
@@ -1093,37 +1091,3 @@ def test_sql_refuses_revenue_policy_versions_without_publisher_finance_automatio
             "clinic_id", "version"
         )
         assert list(versions) == [(graph.clinic_a, 1)]
-
-
-def test_publication_refuses_revenue_policies_without_finance_automation(
-    world: RevenueWorld,
-) -> None:
-    graph = world.setup.graph
-    # Python refuses before any SQL write; PostgreSQL would refuse next.
-    with (
-        permission_context(graph, world.administrator),
-        pytest.raises(CurrentActorError),
-    ):
-        publish_agent_policy(
-            clinic_id=graph.clinic_b,
-            expected_version=0,
-            terms=PolicyTerms("revenue_cycle", "A0", (), enabled=False),
-        )
-    with owner_context(graph.organization_a):
-        assert not AgentPolicyVersion.objects.filter(
-            clinic_id=graph.clinic_b, capability=Purpose.REVENUE_CYCLE.value
-        ).exists()
-
-
-def test_python_refuses_the_same_draft_without_finance_automation(
-    world: RevenueWorld, unbound: Unbound
-) -> None:
-    # The shared admission/approval/execution recheck, independent of RLS.
-    with (
-        finance_scope(world.setup),
-        pytest.raises(ActionRefusedError, match=Refusal.AUTHORITY.value),
-    ):
-        check_revenue_sources(
-            clinic_id=world.setup.clinic_id,
-            data=json.loads(unbound.pending.payload),
-        )

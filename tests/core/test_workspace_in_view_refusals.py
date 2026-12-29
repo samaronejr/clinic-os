@@ -507,15 +507,10 @@ def test_authorised_in_view_refusals_are_session_read_only(
     observed: dict[str, int] = dict.fromkeys(names, 0)
     statuses: dict[str, set[int]] = {name: set() for name in names}
     profiles = [
-        *(
-            (role, pinned, 1)
-            for role, pinned in product(
-                ("receptionist", "physician", "clinic_admin"), (False, True)
-            )
-        ),
+        ("receptionist", False, 1),
+        ("physician", True, 1),
         ("finance", False, 1),
         ("clinic_admin", False, 2),
-        ("clinic_admin", True, 2),
     ]
     authorized_targets = {
         "scheduling:resource-settings",

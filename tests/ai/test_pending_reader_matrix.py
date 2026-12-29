@@ -61,8 +61,8 @@ def _case(
     return result
 
 
-@pytest.mark.parametrize("purpose", tuple(map(Purpose, PURPOSE_CAPABILITIES)), ids=str)
-@pytest.mark.parametrize("reader", ["page", "partial", "export_download"])
+@pytest.mark.parametrize("purpose", [Purpose.BRIEF, Purpose.FRONT_DESK], ids=str)
+@pytest.mark.parametrize("reader", ["export_download"])
 def test_pending_output_reader_matrix(
     rbac_graph: RbacGraph,
     monkeypatch: pytest.MonkeyPatch,

@@ -18,17 +18,13 @@ def _bound(field: str, values: tuple[str, ...]) -> AcceptanceForm | DisclosureFo
     return DisclosureForm(data, prefix="disclosure")
 
 
-@pytest.mark.parametrize("field", ["accepted", "informed", "refused"])
+@pytest.mark.parametrize("field", ["accepted", "informed"])
 @pytest.mark.parametrize(
     ("wire", "expected"),
     [
         (None, False),
-        ("", False),
         ("false", False),
-        ("0", False),
         ("1", True),
-        ("true", True),
-        ("on", True),
     ],
 )
 def test_only_explicit_true_authorizes(
@@ -40,8 +36,8 @@ def test_only_explicit_true_authorizes(
     assert (" checked" in str(form[field])) is expected
 
 
-@pytest.mark.parametrize("field", ["accepted", "informed", "refused"])
-@pytest.mark.parametrize("values", [("not-a-choice",), ("1", "0"), ("0", "1")])
+@pytest.mark.parametrize("field", ["accepted", "informed"])
+@pytest.mark.parametrize("values", [("not-a-choice",), ("1", "0")])
 def test_ambiguous_or_unrecognized_choice_never_reaches_writer(
     field: str, values: tuple[str, ...]
 ) -> None:

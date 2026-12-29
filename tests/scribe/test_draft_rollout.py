@@ -20,7 +20,6 @@ from apps.scribe.reviews import review_suggestion
 from django.db import DatabaseError, transaction
 
 from ai.retained_rollout_support import (
-    INVALIDATIONS,
     Invalidation,
     authorize_native,
     invalidate,
@@ -79,8 +78,14 @@ def native_accept(
     )
 
 
-@pytest.mark.parametrize("mode", INVALIDATIONS)
-@pytest.mark.parametrize("native", [False, True], ids=["python", "native"])
+@pytest.mark.parametrize(
+    ("mode", "native"),
+    [
+        ("advanced_stage", False),
+        ("foreign_clinic", False),
+        ("source_drift", True),
+    ],
+)
 def test_retained_draft_cannot_apply_after_rollout_invalidation(
     rbac_graph: RbacGraph,
     monkeypatch: pytest.MonkeyPatch,

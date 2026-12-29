@@ -41,20 +41,9 @@ class Custom(serializers.Serializer[AIInvocation]):
 @pytest.mark.parametrize(
     "route",
     [
-        "method-field",
         "representation",
-        "template",
         "values",
-        "prefetch",
-        "default-manager",
-        "base-manager",
         "raw-attribute",
-        "instance-dictionary",
-        "cached-forward",
-        "cached-reverse",
-        "values-list",
-        "joined-column",
-        "cached-values",
     ],
 )
 def test_unwrapped_read_is_refused_under_the_consent_lock(

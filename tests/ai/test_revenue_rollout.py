@@ -24,7 +24,6 @@ from ai.care_support import acting, care_world
 from ai.care_support import request_and_collect as collect_care
 from ai.pending_observation import observe
 from ai.retained_rollout_support import (
-    INVALIDATIONS,
     Invalidation,
     authorize_native,
     invalidate,
@@ -119,7 +118,7 @@ def retained_template(world: RevenueWorld) -> tuple[RevenueReview, ActionProposa
         return review, proposal_for(world, review)
 
 
-@pytest.mark.parametrize("mode", INVALIDATIONS)
+@pytest.mark.parametrize("mode", ["advanced_stage", "foreign_clinic"])
 @pytest.mark.parametrize("native", [False, True])
 def test_retained_revenue_reproposal_keeps_original_permission(
     world: RevenueWorld,

@@ -2286,6 +2286,79 @@ def test_provisioning_docker_calls_stay_inside_the_kill_domain_lease(
     )
 
 
+def test_browser_shard_clone_and_drop_stay_inside_the_kill_domain_lease(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_docker(*arguments: str, **_options: object) -> str:
+        calls.append(arguments)
+        return ""
+
+    monkeypatch.setattr(runner, "_docker", fake_docker)
+    template = runner.ProvisionedDatabase(
+        container=ALLOCATED_ID,
+        container_name="clinic_renewal_db_shardtest01",
+        volume="clinic_renewal_db_shardtest01_data",
+        port=55442,
+        database="clinic",
+        postgres_password="pw",  # noqa: S106 - synthetic unit fixture
+        owner_password="ow",  # noqa: S106 - synthetic unit fixture
+        app_password="aw",  # noqa: S106 - synthetic unit fixture
+        super_password="sw",  # noqa: S106 - synthetic unit fixture
+        lock_password="lw",  # noqa: S106 - synthetic unit fixture
+        app_dsn="postgresql://clinic_app:aw@127.0.0.1:55442/clinic",
+        lock_dsn="postgresql://clinic_lock:lw@127.0.0.1:55442/clinic",
+        owner_dsn="postgresql://clinic_owner:ow@127.0.0.1:55442/clinic",
+        super_dsn="postgresql://clinic_super:sw@127.0.0.1:55442/clinic",
+    )
+    cloned = runner._clone_suite_database(template, "clinic_leg_0")
+    runner._drop_suite_database(template, "clinic_leg_0")
+    assert cloned.database == "clinic_leg_0"
+    assert len(calls) == 4
+    assert [call for call in calls if not permitted(["/usr/bin/docker", *call])] == []
+    sample = list(calls[-1])
+    sample[-1] = "DROP DATABASE IF EXISTS other_db WITH (FORCE)"
+    assert not permitted(["/usr/bin/docker", *sample])
+    sample[-1] = "SELECT 1"
+    assert not permitted(["/usr/bin/docker", *sample])
+    mismatched = list(calls[2])
+    mismatched[-1] = mismatched[-1].replace(
+        "GRANT CONNECT ON DATABASE clinic_leg_0",
+        "GRANT CONNECT ON DATABASE clinic_leg_1",
+    )
+    assert not permitted(["/usr/bin/docker", *mismatched])
+
+
+def test_remove_owned_database_retries_transient_volume_in_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+    calls: list[tuple[str, ...]] = []
+    volume_failures = 0
+
+    def flaky_docker(*arguments: str, **_options: object) -> str:
+        nonlocal volume_failures
+        calls.append(arguments)
+        if arguments[0] == "volume" and volume_failures < 2:
+            volume_failures += 1
+            msg = "Error response from daemon: volume is in use"
+            raise runner.RenewalRunnerError(msg)
+        return ""
+
+    runner._remove_owned_database("clinic_renewal_db_a", "vol_a", flaky_docker)
+    assert [c[0] for c in calls] == ["container", "volume", "volume", "volume"]
+
+    def stuck_docker(*arguments: str, **_options: object) -> str:
+        if arguments[0] == "volume":
+            msg = "Error response from daemon: volume is in use"
+            raise runner.RenewalRunnerError(msg)
+        return ""
+
+    with pytest.raises(runner.RenewalRunnerError, match="volume is in use"):
+        runner._remove_owned_database("clinic_renewal_db_b", "vol_b", stuck_docker)
+
+
 def test_provisioned_database_satisfies_the_dispatch_lease(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
