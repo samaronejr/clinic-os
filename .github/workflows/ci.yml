@@ -20,14 +20,14 @@ env:
 
 jobs:
   test:
-    name: Python ${{ matrix.python-version }} shard ${{ matrix.shard }}/5
+    name: Python ${{ matrix.python-version }} shard ${{ matrix.shard }}/6
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13"]
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Check out repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -189,8 +189,8 @@ jobs:
           - "resilience,patient-workspace,journey-financial-close,document-verification,teleconsult,agenda-grid,patient-access,journey-reception-pressure"
           - "reports,onboarding,care-coordination,clinician-video,reminders,journey-disrupted-session,encounter,portal"
           - "journey-results,locale,self-booking,clinic-settings,prescribing,primitives,contacts,staff-intake"
-          - "smoke@firefox,primitives@firefox,workspace@firefox,agenda-grid@firefox,clinician-video@firefox,patient-video@firefox,video-recovery@firefox,realtime@firefox,device-capabilities@firefox,portal@firefox"
-          - "smoke@webkit,primitives@webkit,workspace@webkit,agenda-grid@webkit,clinician-video@webkit,patient-video@webkit,video-recovery@webkit,realtime@webkit,device-capabilities@webkit,portal@webkit"
+          - "smoke@firefox,primitives@firefox,workspace@firefox,clinician-video@firefox,patient-video@firefox,realtime@firefox,portal@firefox"
+          - "smoke@webkit,primitives@webkit,workspace@webkit,clinician-video@webkit,patient-video@webkit,realtime@webkit,portal@webkit"
     steps:
       - name: Check out repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

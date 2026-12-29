@@ -909,6 +909,8 @@ def _remove_owned_resource(
     for attempt in range(attempts):
         try:
             docker(*arguments)
+        except RenewalInterruptError:
+            raise
         except RenewalRunnerError as error:
             message = str(error).lower()
             if "no such" in message:

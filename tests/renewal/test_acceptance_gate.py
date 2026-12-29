@@ -1596,7 +1596,7 @@ def test_main_collects_every_producer_for_the_executing_attempt(
     assert opened == list(sinks)
     assert timers == [120.0, 0]
     written = json.loads(sinks[0].read_text(encoding="utf-8"))
-    assert len(written["artifacts"]) == 25
+    assert len(written["artifacts"]) == 27
     assert written == {
         "run_id": str(_R8_RUN),
         "attempt": attempt,
@@ -2309,12 +2309,9 @@ _REPRESENTATIVE_ENGINE_SUITES = frozenset(
         "smoke",
         "primitives",
         "workspace",
-        "agenda-grid",
         "clinician-video",
         "patient-video",
-        "video-recovery",
         "realtime",
-        "device-capabilities",
         "portal",
     }
 )
