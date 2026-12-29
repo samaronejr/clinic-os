@@ -114,6 +114,10 @@ REGISTER_LINK = ".page-head a.button--secondary"
 DOCUMENT = "#patient-search-document"
 ROWS = ".intake-table tbody tr"
 ACTION = ".intake-actions > form button"
+# Under the shell's bars, the windows where a long row ran under the bottom bar while
+# a wider substitute font drew its names: a phone, and a tablet lying low.
+BAR_WINDOWS = {375: 900, 768: 667}
+FONTS_JS = "() => document.fonts.ready.then(fonts => Array.from(fonts, f => f.status))"
 DESK_ACTIONS = ("Registry", "Contacts", "Access", "Questionários", "Patient timeline")
 ROW_BOXES_JS = """
 (row) => ['th', 'td[data-label]', '.intake-actions > form button', 'summary'].map(
@@ -990,13 +994,58 @@ def _empty_and_invalid_search(page: Page, patients: str, root: Path) -> None:
     expect(page.locator(".field-error, .field--error, [aria-invalid]")).to_have_count(0)
 
 
-def _long_name(page: Page, root: Path) -> None:
-    """An 80-character name stays whole at this width; nothing scrolls sideways."""
+def _register_long_double_name(page: Page, base_url: str, patients: str) -> str:
+    """Register a person with a long name and a legal name, and return the name."""
+    mark = uuid4().hex[:4]
+    social = f"Olívia Aparecida Conceição dos Santos Ferreira {mark}"
+    goto_settled(page, f"{base_url}{patients}new/")
+    page.locator("#id_full_name").fill(f"Otávio dos Santos Sintético {mark}")
+    page.locator("#id_social_name").fill(social)
+    page.locator("#id_birth_date").fill("1984-09-02")
+    with expect_document(page):
+        page.locator(REGISTER).click()
+    page.wait_for_url(f"**{patients}")
+    return social
+
+
+def _long_name(page: Page, base_url: str, patients: str, root: Path) -> None:
+    """An 80-character name stays whole at this width; nothing scrolls sideways.
+
+    Under the shell's bars a wider substitute font gives a long name more lines. Its
+    row still ends above the bottom bar after the search, down to its last line, and
+    so does the row of a long name with a legal name where the window is low.
+    """
     _search(page, "Albuquerque")
     assert _row_names(page) == [LONG_NAME]
     expect(page.locator(".intake-table tbody th")).to_have_text(LONG_NAME)
     assert _no_overflow(page)
-    _capture(page, root, f"search-long-name-{_width(page)}")
+    width = _width(page)
+    _capture(page, root, f"search-long-name-{width}")
+    if width not in BAR_WINDOWS:
+        return
+    queries = ["Albuquerque"]
+    if width >= TABLE_FROM:
+        # Where a row is one line of the table, a second name fits the room too.
+        queries.append(_register_long_double_name(page, base_url, patients))
+    browser = page.context.browser
+    assert browser is not None
+    context = browser.new_context(
+        locale="pt-BR",
+        viewport={"width": width, "height": BAR_WINDOWS[width]},
+        service_workers="block",
+        storage_state=page.context.storage_state(),
+    )
+    try:
+        plain = context.new_page()
+        plain.set_default_timeout(20_000)
+        plain.route(re.compile(r"\.woff2"), lambda route: route.abort())
+        for query in queries:
+            goto_settled(plain, f"{base_url}{patients}")
+            assert "loaded" not in evaluate_js(plain, FONTS_JS)
+            _search(plain, query)
+            _assert_row_seen(plain.locator(ROWS))
+    finally:
+        context.close()
 
 
 def _empty_registration(page: Page, base_url: str, patients: str) -> None:
@@ -1124,7 +1173,7 @@ def test_failures_preserve_input_and_never_cross_the_clinic_scope(
     _sign_in(page, renewal_base_url, intake_staff)
     goto_settled(page, f"{renewal_base_url}{patients_a}")
     _empty_and_invalid_search(page, patients_a, root)
-    _long_name(page, root)
+    _long_name(page, renewal_base_url, patients_a, root)
     _empty_registration(page, renewal_base_url, patients_a)
     _invalid_registration(page, renewal_base_url, patients_a, root)
     _duplicate_registration(page, renewal_base_url, patients_a, root)
