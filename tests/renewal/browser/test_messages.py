@@ -138,7 +138,7 @@ def _settle_live_region(page: Page) -> None:
 def _reconnects(page: Page) -> Iterator[None]:
     """Wait out the refetches a session saved in another window causes here.
 
-    Saving any session of an account (a sign-in, a refused send) revokes its live
+    Signing in again on the same account revokes its live
     streams. The page then asks for a new ticket and swaps its region twice, on the
     revocation and once connected. Firefox drops a native submit whose form is
     replaced before the navigation starts, so the next press must come after both.
@@ -938,8 +938,7 @@ def test_reloading_a_refusal_cannot_send_a_reply_after_a_peer_reopens(
         click_to_navigate(peer.locator('button[name="state"][value="closed"]'))
         _settle_live_region(peer)
         submit = page.locator(".free-reply button")
-        with _reconnects(peer):
-            refusal = click_to_navigate(submit)
+        refusal = click_to_navigate(submit)
         assert refusal is not None
         expect(page.locator("[data-focus-error]")).to_be_focused()
         expect(draft).to_have_value(text)

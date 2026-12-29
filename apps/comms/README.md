@@ -340,8 +340,18 @@ above and the patient page `/patient/messages/` (`comms:patient-messages`,
   `action=show` and `conversation_id` in the body. Its subsequent actions keep
   that selector in their bodies, and realtime refresh uses the same POST.
   Each selected-thread request rechecks the actor's current thread authority.
-  Mutating actions redirect to the inbox so reloading cannot repeat the command
-  or put the conversation selector into a navigation URL.
+  Completed commands redirect to the inbox. Refused replies and notes return
+  their input in the response only, with a fresh command id for a correction.
+- **Refused sends.** After thread access is checked, a refused free-text or
+  template send sets `comms_refused_<command UUID in hex>=1` on this clinic's
+  inbox path. Separate cookies let two tabs remember both refusals. Each is
+  HttpOnly, uses the session cookie's Secure, SameSite and maximum age, and
+  contains no person, thread or message data. Each new refusal trims the
+  markers it sees to make room within 20, in browser-supplied order. Concurrent
+  responses can temporarily exceed that limit. Signing out need not clear
+  them: they can only block the same random command, never authorize a send
+  or recover a draft. Expiry, eviction or deletion removes that reload guard,
+  not the service's access or idempotency checks.
 - **Realtime.** Both pages declare `data-realtime-topic="clinic:<id>:messages"`
   and refetch their own region on `rt:messages` and `rt:poll` (HTMX `hx-select`).
   The element that carries the trigger stays in the page and only its children are
@@ -377,8 +387,8 @@ Each item is known and not scheduled; none is needed for the acceptance or QA pa
   have no surface, and with no owner CLI (decision 3) templates, quick replies and
   provider accounts exist only through fixtures and services.
 - **One `command_id` per page.** A thread page issues a single fresh id that its
-  send, suggestion and retry forms share. Every action redirects to a new page with
-  a new id, a same-key repeat returns the original receipt and a different payload
+  send, suggestion and retry forms share. Each new page has a new id,
+  a same-key repeat of a successful send returns the original receipt and a different payload
   under the key is refused, so a stale second tab fails closed; per-form ids would
   remove the shared key.
 - **Failed-contract rehearsal.** The rollback rehearsal for migration 0008 is not
