@@ -9,7 +9,7 @@
     <p class="page-lede">{% trans "Incidents and planned maintenance that affect Clinic Ops services." %}</p>
   </header>
   <div class="prose">
-    <p data-claim="status-manual">{% trans "Incidents on this page are posted by hand. Automated monitoring alerts are not connected yet, so a problem can appear here late." %}</p>
+    <p data-claim="status-manual">{% trans "Our team posts incidents here by hand, so a problem can take a while to appear." %}</p>
     {% if state == "unavailable" %}
     <p class="feedback feedback--error" role="alert" data-status-unavailable>{% trans "Status information is unavailable right now. This is not an all-clear." %}</p>
     {% else %}

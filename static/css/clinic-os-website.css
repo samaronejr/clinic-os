@@ -10,6 +10,7 @@
   --site-section: var(--space-8);
   --text-display: 2.25rem;
   --text-display-2: 1.625rem;
+  --text-intro: 1.125rem;
   --leading-display: 1.08;
   --tracking-display: -0.022em;
   --site-nav-height: 4rem;
@@ -62,16 +63,11 @@
   text-wrap: balance;
 }
 
-.section-head {
-  max-width: var(--measure-prose);
-  margin-bottom: var(--space-7);
-}
-
 .section-lede,
 .hero-lede,
 .page-lede {
   color: var(--color-ink-soft);
-  font-size: var(--text-lede);
+  font-size: var(--text-intro);
 }
 
 .site-actions {
@@ -81,7 +77,7 @@
 }
 
 .site-actions > .button {
-  flex: 1 1 100%;
+  flex: 1 1 auto;
 }
 
 .page-after {
@@ -90,7 +86,7 @@
 
 .button--large {
   min-height: calc(var(--control-height) + var(--space-1));
-  padding: var(--space-3) var(--space-5);
+  padding: var(--space-3);
   font-size: var(--text-lede);
 }
 
@@ -135,194 +131,177 @@
   white-space: nowrap;
 }
 
+/* A phone shows the brand and the accessibility link, then the pages. */
 .site-nav-list {
-  order: 3;
-  width: calc(100% + 2 * var(--space-2));
-  margin: 0 calc(-1 * var(--space-2));
+  margin: 0;
   padding: 0;
   display: flex;
+  flex: 100 1 auto;
   flex-wrap: wrap;
-  gap: 0;
+  justify-content: space-between;
+  gap: 0 var(--space-2);
   list-style: none;
 }
 
+.site-access,
 .site-nav-link,
 .site-nav-signin {
+  min-width: var(--control-height);
   min-height: var(--control-height);
-  padding: var(--space-2);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
   border-radius: var(--radius-1);
   color: var(--color-ink-on-dark-soft);
+  font-size: var(--text-small);
   font-weight: var(--weight-label);
   text-decoration: none;
   transition: var(--transition-state);
 }
 
+.site-access {
+  color: var(--color-ink-on-dark);
+}
+
+.site-access:hover,
 .site-nav-link:hover,
 .site-nav-signin:hover {
   background: var(--color-surface-dark-hover);
   color: var(--color-ink-on-dark);
 }
 
+/* A clear line above balances the bar, so the word stays on its line. */
 .site-nav-link[aria-current="page"] {
+  border-block: var(--line-3) solid transparent;
+  border-bottom-color: var(--color-marker);
   border-radius: var(--radius-1) var(--radius-1) 0 0;
-  border-bottom: var(--line-3) solid var(--color-marker);
   color: var(--color-ink-on-dark);
 }
 
 .site-nav-signin {
+  flex: 1 0 auto;
+  padding-inline: var(--space-2);
   border: var(--line-1) solid var(--color-ink-on-dark-muted);
   color: var(--color-ink-on-dark);
 }
 
 /* ------------------------------------------------------------------ */
-/* Home: hero and the agenda ledger preview                            */
+/* Home: the promise, and the product on the one band of tiles         */
 /* ------------------------------------------------------------------ */
 
-.hero {
-  display: grid;
-  gap: var(--space-7);
-  align-items: center;
+.site-main > section.hero {
+  width: 100%;
+  padding-inline: 0;
+  padding-bottom: 0;
 }
 
+.site .hero {
+  padding-top: var(--space-5);
+}
+
+/* Side by side where both have room, so a zoomed window stacks them too. */
 .hero-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4) var(--space-8);
+}
+
+.hero-copy .display {
+  flex: 7 1 30rem;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.hero-copy > div {
+  flex: 5 1 22rem;
   min-width: 0;
 }
 
 .hero-lede {
   max-width: 34rem;
-  margin-bottom: var(--space-6);
+  margin-bottom: var(--space-4);
 }
 
-.ledger,
-.review {
+
+.hero-stage {
+  --hero-tiles: 6rem;
+  position: relative;
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+}
+
+.hero-frame {
+  position: relative;
+}
+
+/* Whole rows of tiles, from edge to edge, behind the head of the picture. The
+   drawing stays off paper and out of forced colors. Its navy shows until it
+   arrives, or without it. */
+@media screen and (forced-colors: none) {
+  .hero-stage::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--hero-tiles);
+    background: var(--color-surface-dark) url("../brand/clinic-ops-tiles.svg") center
+      top;
+  }
+}
+
+.shot {
   min-width: 0;
   margin: 0;
+  overflow: hidden;
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-2);
   background: var(--color-surface-raised);
 }
 
-.ledger-head {
-  padding: var(--space-3) var(--space-4);
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.shot figcaption {
+  padding: var(--space-2) var(--space-4);
+  border-top: var(--line-1) solid var(--color-line);
+  color: var(--color-ink-soft);
+  font-size: var(--text-small);
+}
+
+/* ------------------------------------------------------------------ */
+/* Home: three screens and what each one does                          */
+/* ------------------------------------------------------------------ */
+
+.tour {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.tour-row {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-3);
-  border-bottom: var(--line-2) solid var(--color-line);
-}
-
-.ledger-title,
-.review-title {
-  margin: 0;
-  font-weight: var(--weight-heading);
-}
-
-.ledger-meta {
-  margin: 0;
-  color: var(--color-ink-soft);
-  font-size: var(--text-small);
-}
-
-.ledger-rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ledger-row {
-  padding: var(--space-3) var(--space-4);
-  display: grid;
-  grid-template-columns: 3.25rem minmax(0, 1fr);
-  gap: var(--space-1) var(--space-3);
   align-items: center;
-  border-top: var(--line-1) solid var(--color-line);
-  border-left: var(--line-3) solid transparent;
+  gap: var(--space-5) var(--space-8);
+  break-inside: avoid;
 }
 
-.ledger-row:first-child {
-  border-top: 0;
-}
-
-.ledger-row > :last-child {
-  grid-column: 2;
-  justify-self: start;
-}
-
-.ledger-row--current {
-  border-left-color: var(--color-primary);
-  background: var(--color-selection);
-}
-
-.ledger-time {
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--weight-label);
-}
-
-.ledger-who {
+.tour-row > div {
+  flex: 4 1 18rem;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
 }
 
-.ledger-who span {
-  color: var(--color-ink-soft);
-  font-size: var(--text-small);
+.tour-row > .shot {
+  flex: 7 1 28rem;
 }
 
-/* Dashed means "not decided yet" (DESIGN.md Shapes): an AI draft. */
-.ledger-draft {
-  padding: var(--line-2) var(--space-2);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  border: var(--line-1) dashed var(--color-warning);
-  border-radius: var(--radius-1);
-  background: var(--color-warning-tint);
-  color: var(--color-warning);
-  font-size: var(--text-small);
-  font-weight: var(--weight-label);
-}
-
-.ledger-caption {
+.tour-row p {
   margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border-top: var(--line-1) solid var(--color-line);
-  color: var(--color-ink-soft);
-  font-size: var(--text-small);
-}
-
-/* ------------------------------------------------------------------ */
-/* Home: the clinic day in four verbs                                  */
-/* ------------------------------------------------------------------ */
-
-.verbs {
-  margin: 0;
-  padding: 0;
-  display: grid;
-  list-style: none;
-}
-
-.verb {
-  padding: var(--space-5) 0 var(--space-6);
-  border-top: var(--line-3) solid var(--color-primary);
-}
-
-.verb + .verb {
-  margin-top: var(--space-5);
-}
-
-.verb-word {
-  margin-bottom: var(--space-3);
-  font-size: var(--text-display-2);
-  font-weight: var(--weight-title);
-  letter-spacing: -0.015em;
-  line-height: var(--leading-title);
-}
-
-.verb p {
-  margin: 0;
+  max-width: var(--measure-copy);
+  font-size: var(--text-intro);
 }
 
 /* ------------------------------------------------------------------ */
@@ -363,11 +342,17 @@
 }
 
 .review {
+  min-width: 0;
+  margin: 0;
   padding: var(--space-5);
+  border: var(--line-1) solid var(--color-line);
+  border-radius: var(--radius-2);
+  background: var(--color-surface-raised);
 }
 
 .review-title {
-  margin-bottom: var(--space-4);
+  margin: 0 0 var(--space-4);
+  font-weight: var(--weight-heading);
 }
 
 .review-steps {
@@ -438,6 +423,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Dashed means "not decided yet" (DESIGN.md Shapes): an AI draft. */
+.review-draft {
+  padding: var(--line-2) var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border: var(--line-1) dashed var(--color-warning);
+  border-radius: var(--radius-1);
+  background: var(--color-warning-tint);
+  color: var(--color-warning);
+}
+
 .review-confirmed {
   display: inline-flex;
   align-items: center;
@@ -449,8 +446,12 @@
   color: var(--color-success);
 }
 
-.review .ledger-caption {
+.review-caption {
   margin: var(--space-4) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--line-1) solid var(--color-line);
+  color: var(--color-ink-soft);
+  font-size: var(--text-small);
 }
 
 /* ------------------------------------------------------------------ */
@@ -469,10 +470,16 @@
   --color-focus: var(--color-focus-on-dark);
 }
 
-.band-inner {
+.band-inner,
+.hero-copy,
+.hero-frame {
   width: min(var(--site-width), 100%);
   margin-inline: auto;
   padding-inline: var(--site-gutter);
+}
+
+.band .section-lede {
+  color: var(--color-ink-on-dark-soft);
 }
 
 .pillars {
@@ -615,8 +622,8 @@
   border-top: var(--line-1) solid var(--color-line);
 }
 
-.closing .display {
-  max-width: 18ch;
+.closing .section-lede {
+  margin-bottom: var(--space-5);
 }
 
 /* ------------------------------------------------------------------ */
@@ -811,6 +818,7 @@
 
 .contact {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-7);
   align-items: start;
 }
@@ -835,6 +843,29 @@
   overflow-wrap: anywhere;
   font-size: var(--text-display-2);
   font-weight: var(--weight-title);
+}
+
+/* The address of the header's accessibility link. */
+.contact-access {
+  padding-top: var(--space-5);
+  border-top: var(--line-1) solid var(--color-line);
+}
+
+.contact-access h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.contact-access p {
+  margin: 0;
+}
+
+.contact-access a {
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+  overflow-wrap: anywhere;
 }
 
 .unpublished {
@@ -1365,38 +1396,28 @@
   }
 
   .site-nav-list {
-    order: 0;
-    width: auto;
-    margin: 0;
+    flex: 0 1 auto;
     gap: var(--space-1);
   }
 
+  .site-access,
   .site-nav-link,
   .site-nav-signin {
-    padding-inline: var(--space-3);
+    flex: none;
+    padding-inline: var(--space-2);
   }
 
   .site-actions > .button {
     flex: 0 1 auto;
   }
 
-  .verbs,
+  .button--large {
+    padding-inline: var(--space-5);
+  }
+
   .pillars {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-6);
-  }
-
-  .verb + .verb {
-    margin-top: 0;
-  }
-
-  .ledger-row {
-    grid-template-columns: 3.25rem minmax(0, 1fr) auto;
-  }
-
-  .ledger-row > :last-child {
-    grid-column: auto;
-    justify-self: end;
   }
 
   .track {
@@ -1422,13 +1443,21 @@
     --text-display: 3.5rem;
   }
 
-  .hero {
-    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-    gap: var(--space-8);
+  .site-access,
+  .site-nav-link,
+  .site-nav-signin {
+    padding-inline: var(--space-3);
+    font-size: var(--text-body);
   }
 
-  .verbs {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+  .site .hero {
+    padding-top: var(--space-7);
+  }
+
+  .hero-stage {
+    --hero-tiles: 12rem;
+    margin-top: var(--space-7);
+    padding-top: var(--space-7);
   }
 
   .ai {
@@ -1491,7 +1520,8 @@
 /* Preferences                                                         */
 /* ------------------------------------------------------------------ */
 
-@media (forced-colors: active) {
+/* Paper and forced colors drop the navy that the white lockup stands on. */
+@media print, (forced-colors: active) {
   .site-brand-logo {
     display: none;
   }
@@ -1503,7 +1533,21 @@
     overflow: visible;
     clip-path: none;
   }
+}
 
+@media print {
+  .site-nav,
+  .site-nav *,
+  .band,
+  .band *,
+  .band .pillar p,
+  .band .section-lede,
+  .site .button {
+    color: var(--color-ink);
+  }
+}
+
+@media (forced-colors: active) {
   .site-nav,
   .site-nav *,
   .band,
@@ -1523,10 +1567,10 @@
     text-decoration: underline;
   }
 
-  .ledger,
+  .shot,
   .review,
   .review-step,
-  .ledger-draft,
+  .review-draft,
   .help-control,
   .honest-list,
   .pending,

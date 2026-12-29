@@ -11,6 +11,7 @@ from apps.website import status
 from apps.website.status import StatusFileError, load_incidents
 from django.test import Client
 from django.urls import reverse
+from django.utils.translation import gettext
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -90,6 +91,26 @@ def test_open_and_resolved_incidents_render_from_the_closed_vocabulary(
     assert [incident.resolved for incident in incidents] == [False, True]
     assert ("data-state", "open") in marks
     assert marks.count(("data-status-incident", None)) == 2
+
+
+def test_page_says_that_people_post_incidents_and_claims_no_monitoring(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        status, "STATUS_FILE", _write(tmp_path / "status.json", [RESOLVED])
+    )
+    body = Client().get(reverse("website:status")).content.decode()
+    before_incidents = body[: body.index("data-status-component")]
+
+    assert 'data-claim="status-manual"' in before_incidents
+    assert (
+        gettext(
+            "Our team posts incidents here by hand, so a problem can take a while"
+            " to appear."
+        )
+        in before_incidents
+    )
+    assert "monitor" not in before_incidents.lower()
 
 
 @pytest.mark.parametrize(
