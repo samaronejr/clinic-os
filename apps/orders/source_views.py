@@ -6,7 +6,9 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import HttpResponse
+from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
@@ -16,6 +18,7 @@ from apps.orders.access import require_version
 from apps.orders.models import ResultVersion
 from apps.orders.storage import source_bytes
 from apps.orders.values import OrdersAccessDeniedError, OrdersConflictError
+from apps.tenancy.envelope import EnvelopeError
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -33,15 +36,24 @@ def download(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
             clinic_id=clinic_id, version_id=version_id, permission="result.read"
         )
         version = ResultVersion.objects.get(pk=version_id, clinic_id=clinic_id)
-        data = source_bytes(version)
+        # A damaged envelope can abort the database statement. Roll back
+        # that read before rendering the same refusal as a missing source.
+        with transaction.atomic():
+            data = source_bytes(version)
     except (
         ValueError,
         OrdersAccessDeniedError,
         OrdersConflictError,
         AttachmentStorageError,
+        EnvelopeError,
         ValidationError,
     ):
-        return HttpResponse(status=403)
+        return render(
+            request,
+            "orders/source_unavailable.html",
+            {"clinic_id": clinic_id},
+            status=403,
+        )
     return HttpResponse(
         data,
         content_type=version.content_type,

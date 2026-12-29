@@ -567,7 +567,8 @@ def test_first_steps_keep_their_names_whole_in_large_text(
             page, f"{renewal_base_url}/clinics/{staff['clinic_a']}/settings/onboarding/"
         )
         names = page.locator("[data-onboarding-step] h2")
-        expect(names).to_have_count(5)
+        expect(names).to_have_count(6)
+        expect(names).to_contain_text([gettext("Urgent message coverage")])
         for style in ("", "font-size: 200%", "zoom: 2"):
             evaluate_js(
                 page, "(s) => { document.documentElement.style.cssText = s }", style

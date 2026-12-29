@@ -34,6 +34,7 @@
     <p>{% trans "Date of birth" %}: {{ row.match.order.enrollment.patient.birth_date|date:"d/m/Y" }} · {% trans "Source version" %} {{ row.match.version.number }}</p>
     {% if row.match.version.critical %}<p class="feedback" role="status">{% trans "Critical flag from source. An urgent task is assigned to the ordering clinician." %}</p>{% endif %}
     <p>{% if row.patient_released %}{% trans "Released to patient" %}{% elif row.acknowledged %}{% trans "Acknowledged; not released to patient" %}{% else %}{% trans "Not yet acknowledged or released" %}{% endif %}</p>
+    {% if row.report_available %}
     <form method="post" action="{% url 'orders:source' clinic.id %}">
       {% csrf_token %}<input type="hidden" name="version_id" value="{{ row.match.version.id }}">
       <button class="button--secondary" type="submit">{% trans "Download original source" %}</button>
@@ -44,6 +45,10 @@
       <button class="button--secondary" type="submit">{% trans "Review extraction candidates" %}</button>
     </form>
     {% endif %}
+    {% endif %}
+    {% if not row.acknowledged and not row.reviewable %}
+    <p class="feedback">{% trans "No value or report is available. Ask reception to obtain the report or upload a corrected source in Orders and results." %}</p>
+    {% else %}
     {% if not row.acknowledged %}
     <form method="post" novalidate data-auth-form hx-post="{% url 'orders:results' clinic.id %}" autocomplete="off">
       {% csrf_token %}<input type="hidden" name="action" value="acknowledge"><input type="hidden" name="version_id" value="{{ row.match.version.id }}">
@@ -66,6 +71,7 @@
       {% else %}<p class="hint" id="notice-{{ row.match.id }}" data-release-notice-missing>{% trans "Approve a release notice before releasing results." %} <a href="{% url 'workflows:release-notices' clinic.id %}">{% trans "Result release notice" %}</a></p>{% endif %}
       <button type="submit" {% if not row.can_release or not release_notice %}disabled aria-describedby="{% if not row.can_release %}permission-{{ row.match.id }}{% else %}notice-{{ row.match.id }}{% endif %}"{% else %}aria-describedby="notice-{{ row.match.id }}"{% endif %}>{% trans "Release this version to patient" %}</button>
     </form>
+    {% endif %}
     {% endif %}
     {% if not row.can_acknowledge or not row.can_release %}<p id="permission-{{ row.match.id }}" class="hint">{% trans "Clinical acknowledgment and release require the corresponding clinician permission." %}</p>{% endif %}
     {% if correction_form %}

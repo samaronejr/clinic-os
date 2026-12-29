@@ -36,7 +36,7 @@ from django.db import connection
 from django.template.loader import render_to_string
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
-from django.urls import reverse
+from django.urls import resolve, reverse
 from django.utils import timezone
 from django.utils.translation import gettext, ngettext
 
@@ -463,11 +463,58 @@ def test_destination_links_lead_to_the_first_open_place(
         )
     }
 
-    # The registry denies physicians, so Patients opens the consent entry.
-    assert physician_links["patients"] == f"/clinics/{clinic}/consent/"
+    # The registry denies physicians; Patients starts at their own week.
+    assert physician_links["patients"] == f"/scheduling/clinics/{clinic}/my-patients/"
     assert receptionist_links["patients"] == f"/intake/clinics/{clinic}/patients/"
     assert receptionist_links["operations"] == f"/retention/clinics/{clinic}/"
     assert receptionist_links["finance"] == f"/billing/clinics/{clinic}/finance/"
+
+
+@pytest.mark.parametrize("role", list(EXPECTED))
+def test_each_menu_name_opens_the_place_it_promises(
+    rbac_graph: RbacGraph, role: str
+) -> None:
+    names = {
+        "scheduling:reception": "Today",
+        "workflows:today": "Today",
+        "scheduling:agenda": "Agenda",
+        "intake:patient-list": "Patients",
+        "scheduling:my-patients": "Patients",
+        "consent:staff": "Consent",
+        "intake:data-requests": "Data-subject requests",
+        "workflows:inbox": "Clinical Inbox",
+        "orders:results": "Orders and results",
+        "comms:inbox": "Messages",
+        "billing:finance": "Finance",
+        "billing:charges": "Charges",
+        "retention:status": "Retention",
+        "workflows:tasks": "Tasks",
+        "ai:agents": "Automations",
+        "ai:care-coordination": "Care coordination",
+        "analytics:reports": "Reports",
+        "identity:clinic-settings": "Settings",
+        "ai:settings": "AI settings",
+        "scheduling:resource-settings": "Scheduling settings",
+    }
+    client, _user = _client_for(rbac_graph, role)
+    html = _get(client, "/auth/protected/").content.decode()
+    links = {key: url for url, key in NAV_LINK.findall(html)}
+    assert list(links) == EXPECTED[role]
+    for _group, key, inner in NAV_ITEM.findall(html):
+        url = links[key]
+        route = resolve(url).view_name
+        assert inner.split("<", 1)[0].strip() == gettext(names[route])
+        assert _get(client, url).status_code == OK, (role, route)
+    if role == "physician":
+        patients = _get(client, links["patients"])
+        assert gettext("My patients") in patients.content.decode()
+        notice = gettext(
+            "Your role cannot search for patients. Open Patients to see your visits."
+        )
+        assert notice in html
+        assert gettext("Patients: type the full name.") not in html
+    elif role == "receptionist":
+        assert gettext("Patients: type the full name.") in html
 
 
 @pytest.mark.parametrize("role", ["owner", "clinic_admin", "clinic_manager"])
@@ -937,6 +984,7 @@ def test_palette_search_filters_destinations_by_permission(
         "workflows:today",
         "scheduling:agenda",
         "scheduling:availability-list",
+        "scheduling:my-patients",
         "consent:staff",
         "workflows:inbox",
         "orders:results",

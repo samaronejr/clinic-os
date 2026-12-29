@@ -133,6 +133,7 @@ def _urgent_concerns(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
     except CurrentActorError:
         return _forbidden(request)
     clinic = Clinic.objects.get(pk=clinic_id)
+    policy = current_coverage(clinic_id=clinic_id)
     return _private(
         render(
             request,
@@ -142,7 +143,8 @@ def _urgent_concerns(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
                 "rows": rows,
                 "notice": notice,
                 "error": error,
-                "coverage": coverage_text(current_coverage(clinic_id=clinic_id)),
+                "coverage": coverage_text(policy),
+                "coverage_published": policy is not None,
             },
             status=status,
         )

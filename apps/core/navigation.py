@@ -187,6 +187,14 @@ DESTINATIONS: Final[tuple[Destination, ...]] = (
         ),
         entries=(
             Destination(
+                "my-patients",
+                gettext_noop("My patients"),
+                "scheduling:my-patients",
+                ("appointment.read_own",),
+                route_roles=frozenset({_ROLE.PHYSICIAN}),
+                views=frozenset({"scheduling:my-patients"}),
+            ),
+            Destination(
                 "consent",
                 gettext_noop("Consent"),
                 "consent:staff",
@@ -619,8 +627,8 @@ def build_navigation(
     """Resolve the visible destinations, the current one and its section.
 
     A destination links to its first open place: an actor who may not open
-    the section's own page still reaches the entries they may open (a
-    physician's Patients leads to Consent). The section row lists the open
+    the section's own page sees the actual name of the place they can
+    reach, not the unavailable parent. The section row lists the open
     places only when there is more than one.
     """
     links: list[NavLink] = []
@@ -639,7 +647,11 @@ def build_navigation(
         links.append(
             NavLink(
                 key=destination.key,
-                label=destination.label,
+                label=(
+                    destination.label
+                    if open_places[0].key in {"clinician-today", "my-patients"}
+                    else open_places[0].label
+                ),
                 url=destination_url(open_places[0], clinic_id),
                 current=current,
                 badge=badge_provider(clinic_id, timezone) if badge_provider else "",

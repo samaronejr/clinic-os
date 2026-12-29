@@ -1,4 +1,4 @@
-{% load i18n tz %}{% comment %}
+{% load i18n tz ehr_ui %}{% finished_encounters clinic_id board.appointments as records %}{% comment %}
 Refetchable region of the agenda board (todo 24 on the todo 23 variant A
 grid). Realtime hints and the polling fallback refetch #agenda-grid-results
 with the server-side filters; swaps settle at 0 ms so the new region's trigger

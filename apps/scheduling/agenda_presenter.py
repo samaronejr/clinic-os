@@ -229,6 +229,7 @@ def navigation(
     page: AgendaPage,
     *,
     today: str,
+    my_patients: bool = False,
 ) -> dict[str, object]:
     """Return the neighbouring civil-date, view, today and page links."""
     day = page.date
@@ -237,14 +238,28 @@ def navigation(
     week_start = day - timedelta(days=day.weekday())
     week_end = week_start + timedelta(days=6)
     today_date = date.fromisoformat(today)
+
+    def period_url(anchor: str, number: int = 1) -> str:
+        if my_patients:
+            return reverse(
+                "scheduling:my-patients",
+                args=(clinic_id,),
+                query={"day": anchor, "page": number},
+            )
+        return agenda_url(clinic_id, current, anchor, number)
+
     links: dict[str, object] = {
-        "previous_url": agenda_url(clinic_id, current, _shifted(day, current, -1), 1),
-        "next_url": agenda_url(clinic_id, current, _shifted(day, current, 1), 1),
-        "today_url": agenda_url(clinic_id, current, today, 1),
+        "previous_url": period_url(_shifted(day, current, -1)),
+        "next_url": period_url(_shifted(day, current, 1)),
+        "today_url": period_url(today),
         "other_view": other,
         "other_view_url": agenda_url(clinic_id, other, day.isoformat(), 1),
         "day_view_url": agenda_url(clinic_id, DAY_VIEW, day.isoformat(), 1),
-        "week_view_url": agenda_url(clinic_id, WEEK_VIEW, day.isoformat(), 1),
+        "week_view_url": (
+            period_url(day.isoformat())
+            if my_patients
+            else agenda_url(clinic_id, WEEK_VIEW, day.isoformat(), 1)
+        ),
         "week_start": week_start,
         "week_end": week_end,
         "is_today": (
@@ -254,12 +269,10 @@ def navigation(
         ),
         "patient_list_url": reverse("intake:patient-list", args=(clinic_id,)),
     }
+    if my_patients:
+        links["refresh_url"] = period_url(day.isoformat(), page.page)
     if page.page > 1:
-        links["previous_page_url"] = agenda_url(
-            clinic_id, current, day.isoformat(), page.page - 1
-        )
+        links["previous_page_url"] = period_url(day.isoformat(), page.page - 1)
     if page.page < page.page_count:
-        links["next_page_url"] = agenda_url(
-            clinic_id, current, day.isoformat(), page.page + 1
-        )
+        links["next_page_url"] = period_url(day.isoformat(), page.page + 1)
     return links

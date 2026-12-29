@@ -463,9 +463,9 @@ def _membership_page_refusal(
         result = _probe_route(
             route, client, graph, patch, attempts=(("GET", {}, False),)
         )
-    # Then the ordinary in-view oracle sees a read-only 403, not an early
+    # Then the ordinary in-view oracle sees a read-only denial, not an early
     # middleware rejection; persisted session bytes and expiry also stay put.
-    assert result == (1, {403})
+    assert result == (1, {404 if route_name == "scheduling:my-patients" else 403})
     assert len(stored_states) == 1
     stored = Session.objects.get(session_key=session_key)
     assert (
@@ -553,6 +553,7 @@ def test_authorised_in_view_refusals_are_session_read_only(
             statuses[route.name].update(codes)
     for route_name, role in (
         ("identity:passkeys", "receptionist"),
+        ("scheduling:my-patients", "physician"),
         ("ai:agents", "clinic_admin"),
         ("ai:agent-settings", "clinic_admin"),
         # Task 56: Finance rechecks its action permissions inside the view.

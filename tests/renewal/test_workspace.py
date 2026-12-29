@@ -198,7 +198,7 @@ def test_physician_never_sees_the_registry_and_the_route_still_denies(
         True,
     )
     assert _modules(allowed.content)["patients"] == (
-        f"/clinics/{rbac_graph.clinic_a}/consent/",
+        f"/scheduling/clinics/{rbac_graph.clinic_a}/my-patients/",
         False,
     )
     assert (

@@ -53,7 +53,7 @@
   <form id="thread-selection" method="post" action="{{ request.path }}" hidden>{% csrf_token %}{% include "comms/_conversation_selection.html" %}<input type="hidden" name="action" value="show"></form>
   <div id="thread-region" hx-post="{{ request.path }}" hx-include="#thread-selection" hx-trigger="rt:messages from:body, rt:poll from:body" hx-target="this" hx-select="#thread-region &gt; *" hx-swap="innerHTML" hx-sync="this:replace">
     <div class="thread-status page-head-status" data-thread-state="{{ c.state }}">
-      {% if c.needs_clinician %}<span class="badge badge--error">{% include "includes/components/icon.html" with name="alert" only %}{% trans "Clinical question" %}</span>{% endif %}
+      {% if c.needs_clinician %}<span class="badge badge--error">{% include "includes/components/icon.html" with name="alert" only %}{% if c.triage_category == "urgent" %}{% trans "Urgent" %} · {% endif %}{% trans "Clinical question" %}</span>{% endif %}
       <span data-refreshed-at>{% now "H:i" as time %}{% blocktrans %}Updated at {{ time }}{% endblocktrans %}</span>
     </div>
   <section aria-labelledby="history-title">
