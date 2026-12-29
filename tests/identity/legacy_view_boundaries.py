@@ -9,10 +9,12 @@ from uuid import uuid4
 
 from apps.ehr import attachment_views, history_views
 from apps.ehr import views as ehr_views
+from apps.identity.redirects import DEFAULT_AUTH_TARGET
 from apps.prescription import document_views as clinical_document_views
 from apps.prescription import views as prescription_views
 from django.contrib.auth.models import AnonymousUser
 from django.db import connection
+from django.http import HttpResponseBase
 from django.test import RequestFactory
 
 from identity.legacy_parity_support import (
@@ -27,8 +29,6 @@ from identity.legacy_parity_support import (
 if TYPE_CHECKING:
     from collections.abc import Callable
     from uuid import UUID
-
-    from django.http import HttpResponseBase
 
     from identity.legacy_operational_boundaries import OperationalSubjects
     from identity.legacy_parity_support import LegacyWorld
@@ -153,6 +153,15 @@ def _view(
         request.method, request.POST = original_method, original_post
 
 
+def _otp_get_allowed(result: object) -> bool:
+    # Only these OTP GETs send non-privileged staff home instead of showing a form.
+    assert isinstance(result, HttpResponseBase)
+    return http_allowed(result) and not (
+        result.status_code == 302
+        and result.headers.get("Location") == DEFAULT_AUTH_TARGET
+    )
+
+
 def boundaries(
     op: OperationalSubjects, rx: PrescriptionSubjects
 ) -> tuple[Boundary, ...]:
@@ -162,7 +171,13 @@ def boundaries(
         def invoke(w: LegacyWorld, ok: bool, target: str = symbol) -> object:
             return _view(target, op, rx, w, ok)
 
-        result.append(Boundary(symbol, "http", allowed, invoke, http_allowed))
+        decision = http_allowed
+        if symbol in {
+            "apps.identity.otp_views.enroll_view",
+            "apps.identity.otp_views.verify_view",
+        }:
+            decision = _otp_get_allowed
+        result.append(Boundary(symbol, "http", allowed, invoke, decision))
     return (
         *result,
         Boundary(
