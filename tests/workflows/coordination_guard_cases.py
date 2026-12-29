@@ -17,7 +17,7 @@ from uuid import uuid4
 from apps.workflows import coordination_views, release, urgent
 
 from workflows.coordination_world import NOTICE
-from workflows.guard_cases import ALLOWED, GuardCase, GuardWorld, _remember
+from workflows.guard_cases import ALLOWED, Cell, GuardCase, GuardWorld, _remember
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -121,6 +121,23 @@ def coordination_cases() -> tuple[GuardCase, ...]:
             "apps.workflows.urgent.coverage_settings",
             "configuration.clinic",
             lambda w: urgent.coverage_settings(clinic_id=w.clinic),
+        ),
+        GuardCase(
+            "apps.workflows.urgent._coverage_published",
+            "configuration.clinic",
+            # False is a successful read before publication. A denied read
+            # must raise the actor error, not report an incomplete step.
+            lambda w: urgent._coverage_published(clinic_id=w.clinic) is False,
+            cells=tuple(
+                Cell(
+                    f"published-{role}",
+                    lambda w, _: urgent._coverage_published(clinic_id=w.clinic) is True,
+                    ALLOWED,
+                    role=role,
+                    setup=_coverage,
+                )
+                for role in ("clinic_manager", "finance")
+            ),
         ),
         GuardCase(
             "apps.workflows.urgent.set_urgent_coverage",

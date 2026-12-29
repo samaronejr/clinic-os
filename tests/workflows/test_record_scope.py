@@ -1429,6 +1429,8 @@ def coverage_scope(s: Scoped) -> None:
     with as_actor(s.graph, s.manager):
         publish(s.b, 0, 5)()
         publish(s.b, 1, 6)()
+        assert urgent._coverage_published(clinic_id=s.b) is True
+        assert urgent._coverage_published(clinic_id=s.a) is False
         publish(s.a, 0, 3)()
     current = outcome(s, s.manager, lambda: urgent.current_coverage(clinic_id=s.a))[0]
     assert isinstance(current, urgent.Coverage)
