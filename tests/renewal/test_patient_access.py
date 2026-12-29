@@ -9,6 +9,7 @@ is never persisted and never reaches a URL.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
@@ -39,6 +40,7 @@ from apps.tenancy.db import clear_connection_tenant_gucs, tenant_context
 from django.db import connection, transaction
 from django.test import Client
 from django.utils import timezone
+from django.utils.html import escape
 from django.utils.translation import gettext
 
 from otp_test_support import OTP_RAW_CREDENTIAL, create_receptionist, runtime_role
@@ -579,6 +581,12 @@ def test_http_issue_redeem_view_and_logout_flow(
     assert sessions[0].revoked_at is not None
 
 
+def _refusal(page: str, code: str, clinic: UUID) -> str:
+    """The page of a refusal without what the visitor sent and the form's token."""
+    page = page.replace(str(clinic), "").replace(escape(code), "")
+    return re.sub(r'(name="csrfmiddlewaretoken" value=")\w+', r"\1", page)
+
+
 def test_http_redeem_failures_are_identical_and_non_enumerating(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -592,17 +600,33 @@ def test_http_redeem_failures_are_identical_and_non_enumerating(
         unknown = patient.post(redeem_a, {"code": "bogus-code"})
         assert unknown.status_code == 200
         assert INVALID_CODE_MESSAGE in unknown.content.decode()
+        refusal = _refusal(unknown.content.decode(), "bogus-code", rbac_graph.clinic_a)
+        malformed = patient.post(redeem_a, {"code": "não é <um> código!"})
+        assert malformed.status_code == 200
+        assert (
+            _refusal(
+                malformed.content.decode(), "não é <um> código!", rbac_graph.clinic_a
+            )
+            == refusal
+        )
 
         # Wrong clinic: identical status and message.
         wrong_clinic = patient.post(redeem_b, {"code": secret})
         assert wrong_clinic.status_code == 200
         assert INVALID_CODE_MESSAGE in wrong_clinic.content.decode()
+        assert (
+            _refusal(wrong_clinic.content.decode(), secret, rbac_graph.clinic_b)
+            == refusal
+        )
 
         # Consumed: identical failure.
         assert patient.post(redeem_a, {"code": secret}).status_code == 302
         consumed = patient.post(redeem_a, {"code": secret})
         assert consumed.status_code == 200
         assert INVALID_CODE_MESSAGE in consumed.content.decode()
+        assert (
+            _refusal(consumed.content.decode(), secret, rbac_graph.clinic_a) == refusal
+        )
 
     # Expired: identical failure.
     _expire_grant(grant_id, rbac_graph.organization_a)
@@ -613,6 +637,7 @@ def test_http_redeem_failures_are_identical_and_non_enumerating(
         assert expired.status_code == 200
         body = expired.content.decode()
         assert INVALID_CODE_MESSAGE in body
+        assert _refusal(body, second_secret, rbac_graph.clinic_a) == refusal
         # The failure never names the reason.
         for distinguishing in ("expired", "consumed", "used", "revoked"):
             assert distinguishing not in body.lower()
@@ -628,6 +653,13 @@ def test_http_redeem_links_only_an_error_the_page_already_marks(
 
     assert '<a href="#id_code">' in blank
     assert 'aria-invalid="true"' in blank
+    # Neither page is remembered by the browser, and no address is left in a form.
+    for page in (blank, refused):
+        form = re.search(r"<form\b[^>]*data-auth-form[^>]*>", page)
+        assert form is not None
+        assert f'action="{redeem}"' in form.group(0)
+        assert 'autocomplete="off"' in form.group(0)
+        assert 'href="/contact/#accessibility"' in page
     # A refused code still points at nothing.
     assert INVALID_CODE_MESSAGE in refused
     assert 'href="#id_code"' not in refused

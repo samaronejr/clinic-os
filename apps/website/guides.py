@@ -763,15 +763,14 @@ GUIDES: Final[tuple[Guide, ...]] = (
                 PUBLIC_BOOKING,
                 Label("Show available times"),
                 _("Choose a date and press {control}."),
-            ),
-            Step(
-                PUBLIC_BOOKING,
-                Label("Book this time"),
-                _("Pick a time and press {control}."),
-                _("Your appointment stays available in the patient portal."),
+                _(
+                    "Choose a time in your clinic's agenda, with verified patient "
+                    "access."
+                ),
             ),
         ),
         notes=(
+            _("Your appointment stays available in the patient portal."),
             _(
                 "This page is not monitored for emergencies. In an emergency, "
                 "seek urgent care."

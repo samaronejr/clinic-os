@@ -1216,10 +1216,8 @@ non_claims:
     reason: instruction
   - text: "Show available times"
     reason: label
-  - text: "Pick a time and press {control}."
+  - text: "Choose a time in your clinic's agenda, with verified patient access."
     reason: instruction
-  - text: "Book this time"
-    reason: label
   - text: "Service status"
     reason: heading
   - text: "Incidents and planned maintenance posted for Clinic Ops services."

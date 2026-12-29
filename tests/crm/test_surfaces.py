@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
@@ -150,12 +151,38 @@ def test_public_page_has_no_selector_in_url_and_requires_patient_verification(
         )
         assert client.get("/book/?patient=sentinel").status_code == 400
         assert client.post("/book/", {"action": "clear"}).status_code == 302
-        assert (
-            client.post(
-                "/book/", {"action": "select", "clinic_code": "missing"}
-            ).status_code
-            == 404
-        )
+        unknown = client.post("/book/", {"action": "select", "clinic_code": "missing"})
+        assert unknown.status_code == 404
+        refused = unknown.content.decode()
+        # What was typed is still there, and the message leads to it.
+        assert '<a href="#clinic-code">' in refused
+        field = re.search(r'<input id="clinic-code"[^>]*>', refused)
+        assert field is not None
+        assert 'value="missing"' in field.group(0)
+        assert 'aria-invalid="true"' in field.group(0)
+
+
+@pytest.mark.parametrize("path", ["/book/", "/book/access/"])
+def test_public_forms_post_to_a_plain_address_and_remember_nothing(
+    state: CrmWorld, path: str
+) -> None:
+    _profile(state)
+    client = Client()
+    with runtime_role():
+        pages = [client.get("/book/").content.decode()]
+        client.post("/book/", {"action": "select", "clinic_code": "synthetic-clinic"})
+        pages.append(client.get(path).content.decode())
+
+    for page in pages:
+        # A form without an action posts to the page's own address, with the
+        # "#field" of a link that was followed, and the next refusal lands there.
+        for form in re.findall(r"<form\b[^>]*>", page):
+            assert re.search(r' action="/book/(?:access/)?"', form), form
+        for field in re.findall(r"<input\b[^>]*>", page):
+            if 'type="hidden"' not in field:
+                assert 'autocomplete="off"' in field, field
+        assert 'href="/contact/#accessibility"' in page
+        assert '<meta name="robots" content="noindex">' in page
 
 
 def test_public_booking_reuses_patient_slot_authority(rbac_graph: RbacGraph) -> None:
@@ -173,7 +200,8 @@ def test_public_booking_reuses_patient_slot_authority(rbac_graph: RbacGraph) -> 
         client.post("/book/", {"action": "select", "clinic_code": "verified-clinic"})
         result = client.post("/book/", {"action": "slots", "day": "2035-06-02"})
         assert result.status_code == 200
-        assert gettext("Book this time").encode() in result.content
+        assert b"data-slot" in result.content
+        assert "Horários de sábado, 2 de junho de 2035".encode() in result.content
     with runtime_role(), patient_session_context(session):
         slot = patient_slots(date(2035, 6, 2))[0]
     with runtime_role():
@@ -191,10 +219,23 @@ def test_public_booking_reuses_patient_slot_authority(rbac_graph: RbacGraph) -> 
             gettext("Booking recorded. Review it in your portal.").encode()
             in result.content
         )
-        assert (
-            client.post("/book/", {"action": "slots", "day": "invalid"}).status_code
-            == 409
+        # Booking it once more is the same booking; the page offers the portal.
+        assert b'href="/patient/"' in result.content
+        refused = client.post("/book/", {"action": "slots", "day": "2035-13-40"})
+        assert refused.status_code == 409
+        page = refused.content.decode()
+        # The date is still there, the message leads to it, and the page does not
+        # say that a day it never looked at has no times.
+        assert '<input id="booking-day" name="day" type="date" value="2035-13-40"' in (
+            page
         )
+        assert '<a href="#booking-day">' in page
+        assert gettext("The time is unavailable. Choose a new time.") in page
+        nothing_free = gettext(
+            "No times are available for this date. Choose another date or contact"
+            " the clinic."
+        )
+        assert nothing_free not in page
         assert (
             client.post(
                 "/book/", {"action": "slots", "enrollment_id": str(uuid4())}
@@ -377,6 +418,13 @@ def test_public_invitation_uses_fixed_url_and_generic_failures(state: CrmWorld) 
         invalid = client.post("/book/access/", {"code": "synthetic-invalid"})
         assert invalid.status_code == 200
         assert b"synthetic-invalid" not in invalid.content
+        # As on the access page, a refused invitation points at nothing.
+        assert b'href="#id_code"' not in invalid.content
+        assert b"aria-invalid" not in invalid.content
+        blank = client.post("/book/access/", {"code": " "})
+        assert blank.status_code == 200
+        assert b'<a href="#id_code">' in blank.content
+        assert b'aria-invalid="true"' in blank.content
         assert (
             gettext("Access unavailable. Ask the clinic for a new invitation.").encode()
             in invalid.content
