@@ -32,7 +32,7 @@ ALGORITHM: Final = "file-duration-lpt-sha256-v2"
 NODE_ID_ENCODING: Final = "file+sha256"
 DURATIONS: Final = Path(__file__).with_name("ci-pytest-durations.json")
 DURATIONS_SHA256: Final = (
-    "a7c39f3c49e345cf7cb87725965d1b6241ffbf057db799029d0d7045150f7d36"
+    "885163673b9746662cae2d4fdf08b09325686c3f981ce5067472e2ee562d2cbf"
 )
 DURATIONS_SCHEMA: Final = 1
 DURATION_SOURCES: Final = ("local", "hosted")
