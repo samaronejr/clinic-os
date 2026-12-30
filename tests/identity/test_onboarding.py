@@ -265,12 +265,13 @@ def test_core_onboarding_steps_are_resumable(rbac_graph: RbacGraph) -> None:
         "recovery_enrollment",
         "provider_connections",
         "opening_agenda",
+        "urgent_coverage",
     }
     assert second == first
     with owner_context(rbac_graph.organization_a):
         assert (
             OnboardingProgress.objects.filter(clinic_id=rbac_graph.clinic_b).count()
-            == 5
+            == 6
         )
 
 
@@ -280,7 +281,7 @@ def test_first_steps_put_what_is_left_first_and_name_each_way(
     actor = admin(rbac_graph)
     base = f"/clinics/{rbac_graph.clinic_a}/settings/onboarding/"
     with staff_client(actor.pk) as client:
-        # Reviewing the providers finishes the fourth step of five.
+        # Reviewing the providers finishes the fourth step.
         assert client.post(f"{base}providers/review/").status_code == 302
         html = client.get(base).content.decode()
     steps = re.findall(
@@ -299,6 +300,7 @@ def test_first_steps_put_what_is_left_first_and_name_each_way(
         "recovery_enrollment",
         "provider_connections",
         "opening_agenda",
+        "urgent_coverage",
     ]
     assert left == [key for key in order if key in left]
     assert html.count("data-work-start") == 1

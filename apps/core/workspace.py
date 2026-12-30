@@ -17,6 +17,7 @@ from uuid import UUID
 
 from django.contrib.auth import SESSION_KEY
 from django.urls import reverse
+from django.utils.translation import gettext as _
 
 from apps.core.navigation import (
     DESTINATIONS,
@@ -117,6 +118,8 @@ class Workspace:
     palette_groups: tuple[PaletteGroup, ...] = ()
     patient: PatientBanner | None = None
     resume_path: str = ""
+    patient_search_notice: str = ""
+    can_publish_coverage: bool = False
 
     @property
     def home_url(self) -> str:
@@ -279,8 +282,19 @@ def resolve_workspace(request: HttpRequest) -> Workspace | None:
         granted=granted,
         view_name=view_name,
     )
+    notice = ""
+    if not allows(_PLACES["patients"], roles=clinic.roles, granted=granted):
+        notice = (
+            _("Your role cannot search for patients. Open Patients to see your visits.")
+            if allows(_PLACES["my-patients"], roles=clinic.roles, granted=granted)
+            else _("Your role cannot search for patients. Ask reception for help.")
+        )
     return Workspace(
         username=user.get_username(),
+        patient_search_notice=notice,
+        can_publish_coverage=allows(
+            _PLACES["urgent-coverage"], roles=clinic.roles, granted=granted
+        ),
         clinic=clinic,
         other_clinics=others,
         links=navigation.links,

@@ -116,6 +116,7 @@ class InboxItem:
     critical: bool = False
     action: str = ""
     bulk_eligible: bool = False
+    report_available: bool = False
     preview: tuple[InboxObservation, ...] = ()
     overdue: bool = False
     key: str = field(init=False)

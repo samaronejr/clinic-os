@@ -33,6 +33,10 @@ formmethod="dialog" submitter would never reach the browser.
       <button type="submit" data-move-confirm>{% trans "Move" %}</button>
     </div>
   </form>
+  {% if "physician" in workspace.clinic.roles %}<div class="dialog-actions" data-visit-actions hidden>
+    <button type="button" class="button--quiet" data-dialog-close>{% trans "Close" %}</button>
+    <button type="submit" data-visit-submit>{% trans "View encounter" %}</button>
+  </div>{% endif %}
   </div>
   <form class="agenda-move-find" method="post" action="{{ action_url }}" hx-post="{{ action_url }}" hx-target="#agenda-move-start" hx-swap="innerHTML" data-move-find autocomplete="off">
     {% csrf_token %}

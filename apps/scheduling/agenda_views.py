@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from django.http import HttpRequest
 
 AGENDA_TEMPLATE: Final = "scheduling/agenda.html"
+MAX_PAGE_DIGITS: Final = 9
 
 
 def agenda_continuation(
@@ -55,7 +56,6 @@ def _context(
     screen: AgendaScreen,
     agenda: AgendaPage | None,
     banner: str,
-    today: str,
 ) -> dict[str, object]:
     context: dict[str, object] = {
         "agenda": agenda,
@@ -75,7 +75,6 @@ def _context(
         context["can_transition"] = screen.can_manage or any(
             row.reschedule_url for day in days for row in day.rows
         )
-        context.update(navigation(clinic_id, agenda, today=today))
         context["board_url"] = board_url(
             clinic_id, "day" if agenda.view == DAY_VIEW else "week", agenda.date
         )
@@ -88,6 +87,17 @@ def _viewer(request: HttpRequest) -> UUID | None:
     return pk if isinstance(pk, UUID) else None
 
 
+def _patient_week(request: HttpRequest, today: str) -> tuple[str, int]:
+    day = request.GET.get("day") or today
+    raw = request.GET.get("page", "1")
+    if not raw.isdecimal() or len(raw) > MAX_PAGE_DIGITS:
+        raise AgendaInputError
+    # Leave room for a complete civil week and both neighbours.
+    if day.startswith(("0001-", "9999-")):
+        raise AgendaInputError
+    return day, int(raw)
+
+
 @privileged_totp_required(agenda_continuation)
 @require_http_methods(["GET"])
 def agenda_view(
@@ -98,11 +108,16 @@ def agenda_view(
     page: int = 1,
 ) -> HttpResponseBase:
     """Render one authorized clinic-local day or ISO-week appointment page."""
+    my_patients = bool(
+        request.resolver_match and request.resolver_match.url_name == "my-patients"
+    )
     try:
         screen = replace(agenda_screen(clinic_id), viewer_id=_viewer(request))
         today = clinic_local_today(screen.timezone_key)
         selected_day = day or today
         try:
+            if my_patients:
+                selected_day, page = _patient_week(request, today)
             agenda = view_agenda(
                 clinic_id=clinic_id,
                 view=view,
@@ -110,11 +125,13 @@ def agenda_view(
                 page=page,
             )
         except AgendaInputError:
-            context = _context(
-                clinic_id, screen, None, str(AGENDA_INPUT_MESSAGE), today
-            )
+            context = _context(clinic_id, screen, None, str(AGENDA_INPUT_MESSAGE))
         else:
-            context = _context(clinic_id, screen, agenda, "", today)
+            context = _context(clinic_id, screen, agenda, "")
+            context.update(
+                navigation(clinic_id, agenda, today=today, my_patients=my_patients)
+            )
     except AvailabilityAccessDeniedError as error:
         raise Http404 from error
+    context["my_patients"] = my_patients
     return render(request, AGENDA_TEMPLATE, context)

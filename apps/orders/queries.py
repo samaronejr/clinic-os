@@ -13,6 +13,7 @@ from django.db.models.expressions import RawSQL
 from apps.identity.current_context import CurrentActorError, require_permission
 from apps.orders.access import require_ingest
 from apps.orders.models import ResultAcknowledgment, ResultMatch, ResultRelease
+from apps.orders.storage import result_storage
 from apps.orders.values import OrdersAccessDeniedError
 
 if TYPE_CHECKING:
@@ -45,6 +46,19 @@ class ResultRow:
     can_release: bool = False
     can_upload: bool = False
     patient_released: bool = False
+
+    @property
+    def report_available(self) -> bool:
+        """Presence only; downloading independently verifies the source."""
+        return result_storage().available(self.match.version.storage_key)
+
+    @property
+    def reviewable(self) -> bool:
+        """Do not offer a review with nothing to read."""
+        return self.report_available or any(
+            item.source["value"].strip()
+            for item in self.match.version.observations.all()
+        )
 
 
 @dataclass(frozen=True, slots=True)

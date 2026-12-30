@@ -100,7 +100,7 @@ only in POST bodies.
   {% if board.view != "day" or filtered %}{% include "scheduling/partials/agenda_grid.html" %}{% endif %}
   {% if board.view == "day" or board.view == "week" %}{% if board.can_move or board.can_book %}<details class="disclosure agenda-shortcuts"><summary>{% trans "Shortcuts" %}</summary><p class="hint" id="agenda-grid-hint">{% if board.can_move %}{% trans "To move an appointment, drag it to a free time, or select it and press M." %} {% endif %}{% if board.can_book %}{% trans "To book, select a free time and press Enter." %}{% endif %}</p></details>{% endif %}{% endif %}
   {% if board.view == "day" %}<div class="agenda-remote-change" id="agenda-remote-change" aria-live="polite" data-remote-change></div>{% endif %}
-  {% if board.can_move or board.can_book %}{% include "scheduling/partials/agenda_move_dialog.html" %}{% endif %}
+  {% if board.can_move or board.can_book or board.own_practitioner %}{% include "scheduling/partials/agenda_move_dialog.html" %}{% endif %}
   {% if board.can_book %}{% include "scheduling/partials/agenda_book_dialog.html" %}{% endif %}
 </section>
 {% endblock %}

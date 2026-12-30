@@ -253,6 +253,16 @@
       box.querySelector("[data-move-find-status]").textContent = "";
     }
     var count = fillLifecycle(box, link);
+    var visit = box.querySelector("[data-visit-actions]");
+    if (visit) {
+      var submit = visit.querySelector("[data-visit-submit]");
+      visit.hidden = !link.hasAttribute("data-view-visit");
+      if (visit.hidden) {
+        submit.removeAttribute("form");
+      } else {
+        submit.setAttribute("form", link.form.id);
+      }
+    }
     form.hidden = !movable;
     var closeOnly = box.querySelector("[data-move-close-only]");
     if (closeOnly) {
@@ -376,6 +386,9 @@
   document.addEventListener("click", function (event) {
     var link = event.target.closest && event.target.closest("[data-move], .agenda-slot-actions");
     if (link) {
+      if (link.hasAttribute("data-view-visit") && (!dialog() || !window.ClinicDialog)) {
+        return;
+      }
       event.preventDefault();
       if (suppressClick) {
         suppressClick = false;

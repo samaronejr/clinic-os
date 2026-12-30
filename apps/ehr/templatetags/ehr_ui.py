@@ -1,16 +1,59 @@
 """Translate stored clinical vocabulary without placing authority in the UI."""
 
+from collections.abc import Iterable
+from typing import Protocol
 from uuid import UUID
 
 from django import template
 from django.utils.translation import gettext_lazy as _
 
+from apps.core.patient_context import patient_context_allowed
+from apps.ehr.inbox import _assigned
 from apps.ehr.longitudinal_access import patient_scope
 from apps.ehr.longitudinal_values import CODES, unit_symbol
+from apps.ehr.models import ClinicalDocumentVersion
 from apps.ehr.services import ClinicalAccessDeniedError
 from apps.ehr.workspace_forms import ROUTE_CHOICES
 
 register = template.Library()
+
+
+class Visit(Protocol):
+    """Shared fields on the day, agenda and grid read models."""
+
+    @property
+    def appointment_id(self) -> UUID:
+        """The scheduled appointment, not a clinical identifier."""
+        ...
+
+    @property
+    def status(self) -> str:
+        """The stored appointment state."""
+        ...
+
+
+@register.simple_tag
+def finished_encounters(clinic_id: UUID, visits: Iterable[Visit]) -> dict[UUID, UUID]:
+    """Resolve only assigned, visible records, without reading any note text."""
+    completed = [row.appointment_id for row in visits if row.status == "completed"]
+    if not completed or not patient_context_allowed(clinic_id=clinic_id):
+        return {}
+    visible = dict(
+        ClinicalDocumentVersion.objects.filter(
+            document__encounter__clinic_id=clinic_id,
+            document__encounter__appointment_id__in=completed,
+            document__encounter__appointment__status="completed",
+            state__in=("draft", "finalized"),
+        ).values_list("document__encounter__appointment_id", "document__encounter_id")
+    )
+    assigned = _assigned(set(visible.values()))
+    return {pk: record for pk, record in visible.items() if record in assigned}
+
+
+@register.filter
+def visit_record(records: dict[UUID, UUID], appointment_id: UUID) -> UUID | None:
+    """Look up one POST selector in the page's assigned encounters."""
+    return records.get(appointment_id)
 
 
 @register.filter

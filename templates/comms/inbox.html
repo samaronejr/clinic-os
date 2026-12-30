@@ -43,7 +43,7 @@
       {% for row in rows %}
       {% with label=row.label c=row.conversation %}
       <tr role="row" data-conversation="{{ c.pk }}"{% if forloop.first %} data-work-start{% endif %}{% if c.needs_clinician %} class="table-row--error"{% endif %}>
-        <th scope="row" role="rowheader">{{ label }}{% if c.needs_clinician %} <span class="badge badge--error">{% include "includes/components/icon.html" with name="alert" only %}{% trans "Clinical question" %}</span>{% endif %}</th>
+        <th scope="row" role="rowheader">{{ label }}{% if c.needs_clinician %} <span class="badge badge--error">{% include "includes/components/icon.html" with name="alert" only %}{% if c.triage_category == "urgent" %}{% trans "Urgent" %} · {% endif %}{% trans "Clinical question" %}</span>{% endif %}</th>
         <td role="cell">{% if c.channel == "portal" %}{% include "includes/components/icon.html" with name="user" only %}{% elif c.channel == "email" %}{% include "includes/components/icon.html" with name="messages" only %}{% else %}{% include "includes/components/icon.html" with name="phone" only %}{% endif %} {{ row.channel_label }}</td>
         <td role="cell">{{ row.purpose_label }}</td>
         <td role="cell">{{ row.state_label }}</td>

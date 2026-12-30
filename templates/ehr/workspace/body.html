@@ -4,7 +4,8 @@
   <header class="page-head">
     <h1 id="patient-workspace-title" tabindex="-1">{% trans "Patient workspace" %}</h1>
     {% if enrollment and not can_narrative %}<p class="page-head-status">{% trans "Your current access permits observation entry only." %}</p>{% elif enrollment and not can_write %}<p class="page-head-status">{% trans "Your current access allows reading this record, not editing it." %}</p>{% endif %}
-    <div class="page-head-tools"><a class="button button--quiet" hx-boost="false" href="{% url 'intake:patient-list' clinic_id=clinic_id %}">{% trans "Back to patients" %}</a></div>
+    {# The menu's own Patients link. An HTMX answer has no menu and never asks for one: hx-preserve keeps the link that is on the page. #}
+    <div class="page-head-tools" id="patient-workspace-back" hx-preserve>{% for link in workspace.links %}{% if link.key == "patients" %}<a class="button button--quiet" hx-boost="false" href="{{ link.url }}">{% trans "Back to patients" %}</a>{% endif %}{% endfor %}</div>
   </header>
   {% if enrollment %}
   {% timezone clinic.timezone %}

@@ -463,11 +463,49 @@ def test_destination_links_lead_to_the_first_open_place(
         )
     }
 
-    # The registry denies physicians, so Patients opens the consent entry.
-    assert physician_links["patients"] == f"/clinics/{clinic}/consent/"
+    # The registry denies physicians; Patients starts at their own week.
+    assert physician_links["patients"] == f"/scheduling/clinics/{clinic}/my-patients/"
     assert receptionist_links["patients"] == f"/intake/clinics/{clinic}/patients/"
     assert receptionist_links["operations"] == f"/retention/clinics/{clinic}/"
     assert receptionist_links["finance"] == f"/billing/clinics/{clinic}/finance/"
+
+
+@pytest.mark.parametrize("role", list(EXPECTED))
+def test_each_menu_link_keeps_its_short_name_and_opens(
+    rbac_graph: RbacGraph, role: str
+) -> None:
+    # The name of the section for every role, whichever of its pages opens: the
+    # phone's bottom bar has no room for a page title.
+    names = {
+        "today": "Today",
+        "agenda": "Agenda",
+        "patients": "Patients",
+        "inbox": "Clinical Inbox",
+        "messages": "Messages",
+        "finance": "Finance",
+        "operations": "Operations",
+        "automations": "Automations",
+        "reports": "Reports",
+        "settings": "Settings",
+    }
+    client, _user = _client_for(rbac_graph, role)
+    html = _get(client, "/auth/protected/").content.decode()
+    links = {key: url for url, key in NAV_LINK.findall(html)}
+    assert list(links) == EXPECTED[role]
+    for _group, key, inner in NAV_ITEM.findall(html):
+        url = links[key]
+        assert inner.split("<", 1)[0].strip() == gettext(names[key])
+        assert _get(client, url).status_code == OK, (role, key)
+    if role == "physician":
+        patients = _get(client, links["patients"])
+        assert gettext("My patients") in patients.content.decode()
+        notice = gettext(
+            "Your role cannot search for patients. Open Patients to see your visits."
+        )
+        assert notice in html
+        assert gettext("Patients: type the full name.") not in html
+    elif role == "receptionist":
+        assert gettext("Patients: type the full name.") in html
 
 
 @pytest.mark.parametrize("role", ["owner", "clinic_admin", "clinic_manager"])
@@ -937,6 +975,7 @@ def test_palette_search_filters_destinations_by_permission(
         "workflows:today",
         "scheduling:agenda",
         "scheduling:availability-list",
+        "scheduling:my-patients",
         "consent:staff",
         "workflows:inbox",
         "orders:results",
