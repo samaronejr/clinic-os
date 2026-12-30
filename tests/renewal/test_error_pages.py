@@ -8,12 +8,14 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 from django.template.loader import render_to_string
-from django.test import Client, RequestFactory
+from django.test import RequestFactory
 from django.utils.translation import gettext
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import AbstractContextManager
+
+    from django.test import Client
 
 HOME: Final = [("/", "Go to the home page")]
 PAGES: Final = {
@@ -73,5 +75,9 @@ def test_the_server_error_page_asks_the_database_nothing(
     assert gettext("Service temporarily unavailable") in page
 
 
-def test_the_home_page_answers_a_person_who_is_not_signed_in() -> None:
-    assert Client().get("/").status_code == 200
+def test_the_home_page_answers_a_person_who_is_not_signed_in(
+    no_db_client: Client,
+) -> None:
+    # It reads nothing. Only a connection that is already open costs a statement:
+    # the request clears the identity of whoever used that connection before.
+    assert no_db_client.get("/").status_code == 200
