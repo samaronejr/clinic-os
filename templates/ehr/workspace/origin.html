@@ -1,0 +1,8 @@
+{% load i18n ehr_ui %}{% comment %}
+Where an observation came from. The badge names it until a review replaces the
+badge; from then on the origin has a line of its own.
+
+Context:
+  item      The observation.
+  reviewed  When it was confirmed, where the review itself is on show.
+{% endcomment %}{% include "includes/components/provenance.html" with kind=item.provenance|provenance_style only %}{% if item.provenance == "reported_by_patient" %} <span class="patient-workspace-source">{% trans "by the patient" %}</span>{% endif %}{% if reviewed %} <time>{{ reviewed|date:"d/m/Y H:i" }}</time>{% endif %}{% if item.origin != item.provenance %}<p class="meta">{% trans "Origin" %}: {{ item.get_origin_display }}</p>{% endif %}

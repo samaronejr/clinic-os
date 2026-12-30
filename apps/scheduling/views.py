@@ -17,6 +17,7 @@ from apps.scheduling.availability_presenter import (
     authorized_screen,
     grouped_availability,
     manager_choices,
+    practitioner_choices,
     presented_rows,
 )
 from apps.scheduling.forms import (
@@ -75,7 +76,7 @@ def _blank_form(screen: AvailabilityScreen) -> AvailabilityCreateForm | None:
     """Offer managers a fresh create form carrying one new idempotency key."""
     if not screen.can_manage:
         return None
-    blank = AvailabilityCreateForm(screen.choices, None)
+    blank = AvailabilityCreateForm(practitioner_choices(screen.choices), None)
     blank.initial["idempotency_key"] = str(uuid4())
     return blank
 
@@ -170,7 +171,9 @@ def availability_list_view(
                 _screen_context(clinic_id, screen, _blank_form(screen), ""),
                 partial=False,
             )
-        form = AvailabilityCreateForm(manager_choices(clinic_id), request.POST)
+        form = AvailabilityCreateForm(
+            practitioner_choices(manager_choices(clinic_id)), request.POST
+        )
         if form.is_valid() and _created(form, clinic_id):
             return _completed_response(
                 request,

@@ -54,7 +54,7 @@ if TYPE_CHECKING:
 PATIENT = "Helena Sintética da Silva"
 CLINIC_A = "Clínica Vila Mariana"
 CLINIC_B = "Clínica Vila Olímpia"  # sorts after clinic A, so A is the default
-WIDTHS = (1280, 768, 375, 320)
+WIDTHS = (1280, 1024, 768, 375, 320)
 OK = 200
 NOT_FOUND = 404
 FORBIDDEN = 403

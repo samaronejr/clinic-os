@@ -8,6 +8,7 @@ from uuid import uuid4
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
+from apps.core.person_labels import person_label
 from apps.intake.models import PatientClinicEnrollment
 from apps.scheduling.access import AppointmentAccessDeniedError
 from apps.scheduling.appointment_forms import AppointmentCreateForm
@@ -43,7 +44,10 @@ def _configure_resources(form: AppointmentCreateForm, clinic_id: UUID) -> None:
         practitioner.label = _("Professional")
         practitioner.choices = [
             BLANK_CHOICE,
-            *((str(pk), label) for pk, label in service_practitioners(clinic_id)),
+            *(
+                (str(pk), person_label(label))
+                for pk, label in service_practitioners(clinic_id)
+            ),
         ]
 
 
@@ -59,7 +63,7 @@ def service_booking_entry(clinic_id: UUID) -> AppointmentCreateForm | None:
     if not services:
         return None
     practitioners = tuple(
-        (str(pk), label) for pk, label in service_practitioners(clinic_id)
+        (str(pk), person_label(label)) for pk, label in service_practitioners(clinic_id)
     )
     form = AppointmentCreateForm(practitioners)
     form.initial["idempotency_key"] = uuid4()

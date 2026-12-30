@@ -50,6 +50,7 @@ class TodayAppointment:
     encounter_open: bool
     can_start: bool
     enrollment_id: UUID | None = None
+    late: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +127,7 @@ def view_today(*, clinic_id: UUID) -> TodayView:
             encounter_open=row.pk in opened,
             can_start=row.status in STARTABLE,
             enrollment_id=enrolled.get(row.patient_id),
+            late=row.is_late(now),
         )
         for row in found[:PAGE_LIMIT]
     )

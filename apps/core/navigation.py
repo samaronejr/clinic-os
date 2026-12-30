@@ -455,6 +455,12 @@ DESTINATIONS: Final[tuple[Destination, ...]] = (
     ),
 )
 
+# Running the clinic: the shell draws these as a second group, after the
+# destinations about its patients. Presentation only; nothing is granted here.
+MANAGEMENT: Final = frozenset(
+    {"finance", "operations", "automations", "reports", "settings"}
+)
+
 # Commands that are not places: offered by the palette only.
 ACTIONS: Final[tuple[Destination, ...]] = (
     Destination(
@@ -570,6 +576,8 @@ class NavLink:
     url: str
     current: bool
     badge: str = ""
+    icon: str = ""
+    starts_group: bool = False
 
     @property
     def href(self) -> str:
@@ -635,6 +643,9 @@ def build_navigation(
                 url=destination_url(open_places[0], clinic_id),
                 current=current,
                 badge=badge_provider(clinic_id, timezone) if badge_provider else "",
+                icon=destination.key,
+                starts_group=destination.key in MANAGEMENT
+                and MANAGEMENT.isdisjoint(link.key for link in links),
             )
         )
         if current and len(open_places) > 1:

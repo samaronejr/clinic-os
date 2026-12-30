@@ -110,11 +110,11 @@ remains a tested stub until real requirements are recorded.
   allowed only where the agenda vertical slice selects them (ADR-001), with
   their Node toolchain confined to `frontend/`; no Tailwind, no third-party
   component library, and no browser storage of clinical text or audio.
-- Product name: the customer-facing brand is "Clinic Ops" [inferred from the
-  owner specification]. The shell wordmark, the installable manifest and the
-  icon alt text already carry it (renewal task 9). Code identifiers, routes,
-  static paths, page titles and other existing copy keep "Clinic OS" until a
-  separate renaming decision.
+- Product name: on 2026-12-25 the owner chose "Clinic Ops" as the one
+  customer-facing name. The shell wordmark, the installable manifest, the icon
+  alt text, page titles and pt-BR copy carry it. Code identifiers, English
+  msgids, routes, static paths, the authenticator issuer and stored values keep
+  "Clinic OS".
 - Terminology: "clinic" (tenant unit inside an organization), "agenda",
   "availability block", "appointment", "encounter", "step-up verification".
 
@@ -131,10 +131,10 @@ remains a tested stub until real requirements are recorded.
   da medicina"; "Organiza · Automatiza · Conecta · Libera tempo".
 - Voice: direct, reassuring, plain language; each screen names the next safe
   action and errors name both the problem and the recovery.
-- Incumbent visual world to preserve: warm paper canvas with raised white work
-  surfaces, tonal separation with precise 1px borders, no decorative shadows,
-  glass, glow or gradients. DESIGN.md reconciles this world with the brand
-  palette.
+- Visual world to preserve, chosen by the owner on 2026-12-25: a cool neutral
+  canvas mixed from the brand navy, flat white work surfaces with precise 1px
+  borders, and one soft shadow for what floats over the page. No decorative
+  shadows, glass, glow or gradients. DESIGN.md holds the exact values.
 
 ## Evidence on Hand
 

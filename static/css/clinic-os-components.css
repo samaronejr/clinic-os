@@ -8,7 +8,7 @@
    force the interaction states for documentation captures only. */
 
 /* ------------------------------------------------------------------ */
-/* Shared: forced interaction states, status tones, icons, state notes  */
+/* Shared: forced interaction states, status tones, state notes         */
 /* ------------------------------------------------------------------ */
 
 /* Component-owned [hidden] always wins over the display of its class. */
@@ -113,17 +113,6 @@ a.is-active {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-
-.icon {
-  width: var(--icon-size);
-  height: var(--icon-size);
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 .feedback--warning {
@@ -245,6 +234,110 @@ a.is-active {
 }
 
 /* ------------------------------------------------------------------ */
+/* Page head: title, context, status and tools, in this order          */
+/* ------------------------------------------------------------------ */
+
+/* One row that wraps to fit its own width. Its parts share a baseline, so the
+   title stays where it is when a chip opens. */
+.page-head {
+  margin-bottom: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+}
+
+.page-head > * {
+  min-width: 0;
+  margin: 0;
+}
+
+.page-head-context,
+.page-head-status {
+  color: var(--color-ink-soft);
+}
+
+.page-head-status {
+  font-size: var(--text-meta);
+  line-height: var(--leading-small);
+}
+
+/* What stands before the tools takes the free space and pushes them to the
+   end of the row. Tools that wrap start a row of their own at the left. */
+.page-head > :has(+ .page-head-tools) {
+  flex-grow: 1;
+}
+
+.page-head-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.page-head-tools :is(input, select) {
+  width: auto;
+  max-width: 100%;
+}
+
+/* ------------------------------------------------------------------ */
+/* Disclosures: native <details>, so they open without JavaScript      */
+/* ------------------------------------------------------------------ */
+
+/* The summary holds a chevron-right glyph that turns down when it opens. */
+.disclosure > summary,
+.chip-disclosure > summary {
+  width: fit-content;
+  max-width: 100%;
+  min-height: var(--control-height);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-1);
+  color: var(--color-primary-strong);
+  cursor: pointer;
+  font-weight: var(--weight-label);
+}
+
+.disclosure > summary::-webkit-details-marker,
+.chip-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure > summary:is(:hover, .is-hover),
+.chip-disclosure > summary:is(:hover, .is-hover) {
+  text-decoration: underline;
+}
+
+.disclosure > summary > .icon,
+.chip-disclosure .badge > .icon {
+  transition: var(--transition-reveal);
+}
+
+.disclosure[open] > summary > .icon,
+.chip-disclosure[open] .badge > .icon {
+  transform: rotate(90deg);
+}
+
+.disclosure > :last-child,
+.chip-disclosure > :last-child {
+  margin-bottom: 0;
+}
+
+/* A badge that opens to a sentence, for "Simulação". Never for something a
+   person has to know before acting: that stays in a notice. */
+.chip-disclosure .badge > .icon {
+  width: var(--text-small);
+  height: var(--text-small);
+}
+
+/* In a page head the chip stands last before the tools. Open, it keeps about
+   its closed width as a basis: it stays in its row and takes the free space. */
+.page-head > .chip-disclosure[open] {
+  flex: 1 1 7rem;
+}
+
+/* ------------------------------------------------------------------ */
 /* Dialog: decision-only, native <dialog>                              */
 /* ------------------------------------------------------------------ */
 
@@ -256,6 +349,12 @@ a.is-active {
   border-radius: var(--radius-2);
   background: var(--color-surface-raised);
   color: var(--color-ink);
+}
+
+/* The recording decision keeps its own layout in clinic-os-scribe.css. */
+.dialog,
+.scribe-decision {
+  box-shadow: var(--shadow-overlay);
 }
 
 .dialog::backdrop {
@@ -358,6 +457,7 @@ a.is-active {
     inset-block: var(--space-4);
     inset-inline-end: var(--space-4);
     width: min(26rem, 40vw);
+    box-shadow: var(--shadow-overlay);
     transition: var(--transition-reveal);
   }
 
@@ -408,6 +508,7 @@ a.is-active {
   border: var(--line-1) solid var(--color-control-border);
   border-radius: var(--radius-1);
   background: var(--color-surface-raised);
+  box-shadow: var(--shadow-overlay);
 }
 
 .combobox-listbox[hidden] {
@@ -886,6 +987,141 @@ a.resource-grid-free {
 }
 
 /* ------------------------------------------------------------------ */
+/* Visit scale: one tone per state of a visit, on every screen         */
+/* ------------------------------------------------------------------ */
+
+/* A tone sets ink and tint only, and comes after the resource grid, so a slot
+   can take it too. The word and the glyph say the same without color. The word
+   alone gives the badge its baseline. */
+.visit-state {
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.visit-state > .icon {
+  width: var(--space-4);
+  height: var(--space-4);
+  align-self: center;
+}
+
+.visit-state--neutral,
+.visit-state--off {
+  background: transparent;
+  color: var(--color-ink-soft);
+}
+
+.visit-state--off {
+  text-decoration: line-through;
+}
+
+.visit-state--pending {
+  background: var(--color-info-tint);
+  color: var(--color-info);
+}
+
+.visit-state--waiting {
+  background: var(--color-warning-tint);
+  color: var(--color-warning);
+}
+
+.visit-state--active {
+  background: var(--color-selection);
+  color: var(--color-primary-strong);
+}
+
+.visit-state--done {
+  background: var(--color-success-tint);
+  color: var(--color-success);
+}
+
+.visit-state--missed {
+  background: var(--color-error-tint);
+  color: var(--color-error);
+}
+
+/* ------------------------------------------------------------------ */
+/* Records: a table whose rows become two lines on a phone             */
+/* ------------------------------------------------------------------ */
+
+/* The last cell, the row's action, stands at the right. */
+.table--records tbody td:last-child:not(:only-child) {
+  text-align: end;
+}
+
+/* Below 48rem the name shares the first line with the action, and the other
+   cells have the whole width of the second: a state, a date and an amount do
+   not fit beside an action at 320px. The markup spells out the ARIA table
+   roles, because an element that changes display can lose its own. */
+@media (max-width: 47.99rem) {
+  .table--records,
+  .table--records tbody {
+    display: block;
+  }
+
+  .table--records thead {
+    position: absolute;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table--records tbody tr {
+    padding-block: var(--density-cell-block);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--space-2);
+    border-bottom: var(--line-1) solid var(--color-line);
+  }
+
+  /* The end of the first line. */
+  .table--records tbody tr::before {
+    content: "";
+    order: 2;
+    flex-basis: 100%;
+  }
+
+  .table--records tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+
+  .table--records tbody th {
+    flex: 1 1 0;
+    overflow-wrap: anywhere;
+  }
+
+  .table--records tbody td {
+    order: 3;
+    color: var(--color-ink-soft);
+    font-size: var(--text-meta);
+  }
+
+  .table--records tbody .num {
+    margin-inline-start: auto;
+  }
+
+  .table--records tbody td:last-child {
+    order: 1;
+  }
+
+  .table--records tbody .button {
+    padding: 0 var(--space-3);
+    font-size: var(--text-small);
+  }
+}
+
+/* On a small phone a label of two words takes two lines, inside the same 44px,
+   so that the name keeps one. */
+@media (max-width: 23.99rem) {
+  .table--records tbody .button {
+    width: min-content;
+    overflow-wrap: normal;
+    white-space: normal;
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Command palette                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -896,6 +1132,7 @@ a.resource-grid-free {
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-2);
   background: var(--color-surface-raised);
+  box-shadow: var(--shadow-overlay);
   color: var(--color-ink);
 }
 
@@ -920,9 +1157,11 @@ a.resource-grid-free {
   font-size: var(--text-body);
 }
 
+/* The palette floats as a whole, so the list inside it stays flat. */
 .command-palette .combobox-listbox {
   max-height: 22rem;
   border-color: var(--color-line);
+  box-shadow: none;
 }
 
 .command-palette-hint {
@@ -947,11 +1186,12 @@ kbd {
 /* Live announcer and toasts (never clinical content)                  */
 /* ------------------------------------------------------------------ */
 
+/* On the bottom bar of a phone, and clear of a notch (clinic-os-shell.css). */
 .toast-region {
   position: fixed;
-  z-index: 4;
-  inset-block-end: var(--space-4);
-  inset-inline-end: var(--space-4);
+  z-index: 6;
+  inset-block-end: calc(var(--shell-floor, 0rem) + var(--space-4));
+  inset-inline-end: max(var(--space-4), env(safe-area-inset-right, 0px));
   width: min(24rem, calc(100% - var(--space-6)));
   display: grid;
   gap: var(--space-2);
@@ -975,6 +1215,7 @@ kbd {
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-1);
   background: var(--color-surface-raised);
+  box-shadow: var(--shadow-overlay);
   color: var(--color-ink);
   overflow-wrap: anywhere;
   transition: var(--transition-reveal);
@@ -1115,6 +1356,7 @@ kbd {
 .segmented-options {
   display: inline-flex;
   flex-wrap: wrap;
+  align-items: stretch;
   gap: var(--line-2);
   padding: var(--line-2);
   border: var(--line-1) solid var(--color-control-border);
@@ -1138,6 +1380,12 @@ kbd {
   font-size: var(--text-small);
   font-weight: var(--weight-label);
   transition: var(--transition-state);
+}
+
+/* A label inside a field is a block with a margin under it; this one is not. */
+.segmented-options > .segmented-option {
+  margin: 0;
+  display: inline-flex;
 }
 
 .segmented-option input {
@@ -1622,9 +1870,10 @@ a.citation:hover,
 /* ------------------------------------------------------------------ */
 
 .chart {
+  container-type: inline-size;
   min-width: 0;
   margin: 0;
-  padding: var(--density-panel-pad);
+  padding: min(var(--density-panel-pad), 2.5vw);
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-2);
   background: var(--color-surface-raised);
@@ -1646,17 +1895,40 @@ a.citation:hover,
   font-size: var(--text-small);
 }
 
+/* One image with two drawings; the frame has the shape of the one that shows. */
 .chart-svg {
   display: block;
   width: 100%;
+  max-width: 34rem;
   height: auto;
+  aspect-ratio: 236 / 150;
   overflow: visible;
 }
 
+.chart-drawing--wide {
+  display: none;
+}
+
+@container (min-width: 25rem) {
+  .chart-svg {
+    aspect-ratio: 400 / 200;
+  }
+
+  .chart-drawing--wide {
+    display: inline;
+  }
+
+  .chart-drawing--narrow {
+    display: none;
+  }
+}
+
+/* The server places the labels for text of 12 units in a drawing of 236. Up to
+   that share of its width the text keeps its own size at every scale. */
 .chart-svg text {
   fill: var(--color-ink-soft);
   font-family: var(--font-ui);
-  font-size: var(--text-micro);
+  font-size: min(var(--text-micro), 100cqi * 12 / 236);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1783,7 +2055,7 @@ a.citation:hover,
   height: var(--icon-size);
 }
 
-/* The chord only helps a keyboard at a desk; phones keep the word. */
+/* The chord only helps a keyboard at a desk. */
 .nav-command-key {
   display: none;
   border-color: var(--color-ink-on-dark-muted);
@@ -1803,17 +2075,43 @@ a.citation:hover,
   padding-inline: var(--space-4);
 }
 
-/* The row wraps like the navigation above it (DESIGN.md Navigation: nothing
-   collapses behind a toggle), so no destination is clipped at any width. */
+/* The first word stands on the page's left edge. Under the phone's top bar the
+   places stay in one row that scrolls sideways, so the title keeps its height;
+   where the browser can, the row opens at the current place. Beside the rail
+   the row wraps. */
 .shell-subnav .tabs-list {
-  margin: 0;
-  flex-wrap: wrap;
-  overflow-x: visible;
+  margin: 0 calc(-1 * var(--space-4));
   border-bottom: 0;
 }
 
-.shell-subnav .tab {
-  white-space: normal;
+@media screen and (max-width: 63.999rem) {
+  /* Only where the row scrolls: elsewhere this would scroll the page. */
+  .shell-subnav .tab[aria-current="page"] {
+    scroll-initial-target: nearest;
+  }
+
+  /* A window too low for the patient and the bottom bar shows the patient. The bar
+     is back with the first scroll, or as soon as the keyboard is in it. */
+  .patient-banner {
+    container-type: inline-size;
+    position: relative;
+  }
+
+  .has-rail:not(:has(.nav-list :focus-visible)) .patient-banner {
+    z-index: 5;
+  }
+}
+
+@media (min-width: 64rem) {
+  .shell-subnav .tabs-list {
+    margin-inline-end: 0;
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .shell-subnav .tab {
+    white-space: normal;
+  }
 }
 
 /* Page-level action row (DESIGN.md Layout): a row of actions between page
@@ -1831,9 +2129,8 @@ a.citation:hover,
 }
 
 /* Patient banner: raised strip; identity first, actions last. Phones keep it
-   in flow at the top of every page (wrapped, it would cover a third of the
-   screen); from 48rem it is pinned, and the page scroll padding keeps a
-   focused field clear of it (WCAG 2.4.11). */
+   in flow at the top of every page; tablets and desks pin it, and the page
+   scroll padding keeps a focused field clear of it (WCAG 2.4.11). */
 .patient-banner {
   border-bottom: var(--line-1) solid var(--color-line);
   background: var(--color-surface-raised);
@@ -1863,13 +2160,15 @@ a.citation:hover,
 .patient-banner-identity {
   min-width: 0;
   margin: 0;
-  display: flex;
+  display: var(--tight-box, flex);
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--space-3);
 }
 
 .patient-banner-name {
+  order: var(--tight, 0);
+  flex-basis: var(--tight-row, auto);
   font-size: var(--text-body);
   font-weight: var(--weight-heading);
   line-height: var(--leading-label);
@@ -1877,18 +2176,36 @@ a.citation:hover,
 }
 
 .patient-banner-meta {
+  order: calc(var(--tight, 0) * 2);
   color: var(--color-ink-soft);
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
 }
 
+.patient-banner-legal {
+  order: calc(var(--tight, 0) * 3);
+}
+
 .patient-banner-flags {
   margin: 0;
   padding: 0;
-  display: flex;
+  display: var(--tight-box, flex);
   flex-wrap: wrap;
   gap: var(--space-2);
   list-style: none;
+}
+
+.patient-banner-flags li {
+  order: calc(var(--tight, 0) * 4);
+}
+
+/* The allergy, which the template puts first. Where it stands above the name it stays
+   at the top of the window until the bar has gone, so it never leaves first. */
+.patient-banner-flags li:first-child:not(:has(.badge--info)) {
+  order: 0;
+  position: var(--tight-pin, static);
+  z-index: 1;
+  top: var(--space-1);
 }
 
 .patient-banner-flags .badge {
@@ -1904,12 +2221,13 @@ a.citation:hover,
 
 .patient-banner-actions {
   margin-inline-start: auto;
-  display: flex;
+  display: var(--tight-box, flex);
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
 
 .patient-banner-actions form {
+  order: calc(var(--tight, 0) * 5);
   margin: 0;
 }
 
@@ -1956,19 +2274,137 @@ a.citation:hover,
   font-weight: 400;
 }
 
-@media (min-width: 48rem) {
-  .nav-command-key {
-    display: inline;
+/* Screens only: a sheet of paper is as narrow, and prints the bar of the desk. */
+@media screen and (max-width: 47.999rem) {
+  /* A phone shows the glyph; the words stay in the control as its name. */
+  .nav-command,
+  .patient-banner-close {
+    position: relative;
+    min-width: var(--control-height);
+    justify-content: center;
   }
 
+  /* Large text leaves the room to the clinic's name. */
+  .nav-command {
+    min-width: min(var(--control-height), 16%);
+  }
+
+  .nav-command > span,
+  .patient-banner-close > span {
+    position: absolute;
+    inset-inline-end: 0;
+    clip-path: inset(50%);
+  }
+
+  /* The banner takes two lines: who, then the allergy and the other indicators
+     with the cross that closes it. Both wrap rather than lose a word. A role
+     with more actions has them below, the cross still last. */
+  .patient-banner-inner {
+    padding-block-end: var(--space-1);
+    gap: var(--space-1);
+  }
+
+  .patient-banner-identity {
+    flex: 1 1 100%;
+  }
+
+  /* With nothing to indicate, the cross moves up beside the name. */
+  .patient-banner-inner:not(:has(.patient-banner-flags)) .patient-banner-identity {
+    flex: 999 1 11rem;
+  }
+
+  .patient-banner-flags {
+    flex: 999 1 11rem;
+    gap: var(--space-1);
+  }
+
+  .patient-banner-flags li {
+    display: flex;
+  }
+
+  .patient-banner-flags .badge {
+    padding-inline: calc(var(--space-1) + var(--line-2));
+    gap: var(--line-2);
+    font-size: var(--text-meta);
+    line-height: var(--leading-title);
+  }
+
+  .patient-banner-flags .icon {
+    width: var(--text-micro);
+    height: var(--text-micro);
+  }
+
+  /* The visit in progress steps back, so it shares the line with an allergy. */
+  .patient-banner-flags .badge--info {
+    font-size: var(--text-micro);
+  }
+
+  .patient-banner-actions {
+    flex: 1 1 auto;
+  }
+
+  .patient-banner-actions .button--quiet {
+    padding-inline: calc(var(--space-1) + var(--line-2));
+    font-size: var(--text-small);
+  }
+
+  .patient-banner-actions form:last-child {
+    margin-inline-start: auto;
+  }
+}
+
+/* The bar's own room is little, because the text is large or the window is low. Then
+   the eye finds the allergy first and next the name the patient goes by. The age,
+   the legal name, the other indicators and the buttons follow, and may go on below
+   the window. The markup, and with it the reading order, stays. */
+@media screen and (max-width: 47.999rem) {
+  @container (max-width: 18rem) {
+    .patient-banner-inner {
+      --tight: 1;
+      --tight-box: contents;
+      --tight-row: 100%;
+      --tight-pin: sticky;
+    }
+  }
+}
+
+@media screen and (min-width: 48rem) and (max-width: 63.999rem) {
+  @container (max-width: 40rem) {
+    .patient-banner-inner {
+      --tight: 1;
+      --tight-box: contents;
+      --tight-row: 100%;
+      --tight-pin: sticky;
+    }
+  }
+}
+
+@media screen and (max-width: 63.999rem) and (max-height: 20rem) {
+  .patient-banner-inner {
+    --tight: 1;
+    --tight-box: contents;
+    --tight-row: 100%;
+    --tight-pin: sticky;
+  }
+}
+
+/* Not on a phone that lies on its side: two pinned bars would leave no room. */
+@media (min-width: 64rem), (min-width: 48rem) and (min-height: 30rem) {
   .patient-banner:not(.patient-banner--specimen) {
     position: sticky;
     z-index: 2;
     top: 0;
+    box-shadow: var(--shadow-overlay);
   }
 
   html:has(.patient-banner:not(.patient-banner--specimen)) {
     scroll-padding-top: calc(var(--control-height) * 2 + var(--space-5));
+  }
+}
+
+@media (min-width: 48rem) {
+  .nav-command-key {
+    display: inline;
   }
 
   .shell-subnav .tabs,
@@ -2071,7 +2507,8 @@ a.citation:hover,
     stroke: CanvasText;
   }
 
-  .chart-point {
+  .chart-point,
+  .chart-svg text {
     fill: CanvasText;
   }
 

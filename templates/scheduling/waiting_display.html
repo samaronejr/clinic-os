@@ -6,6 +6,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% trans "Waiting display · Clinic OS" %}</title>
+  <link rel="preload" href="{% static 'vendor/ibm-plex-sans/IBMPlexSans-Regular-Latin1.woff2' %}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{% static 'vendor/ibm-plex-sans/IBMPlexSans-SemiBold-Latin1.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{% static 'css/clinic-os.css' %}">
   <link rel="stylesheet" href="{% static 'css/clinic-os-reception.css' %}">
   {% if connected %}<script src="{% static 'js/waiting-display.js' %}" defer></script>{% endif %}
@@ -21,7 +23,7 @@
   </div>
   <p class="feedback feedback--warning" data-display-offline role="status" hidden>{% trans "Realtime updates unavailable" %}</p>
   <ol class="waiting-tickets" aria-live="polite">
-    {% for ticket in tickets %}<li><strong>{{ ticket.ticket }}</strong><span>{% trans "Room" %} {{ ticket.room }}</span></li>
+    {% for ticket in tickets %}<li class="waiting-call"><strong>{{ ticket.ticket }}</strong><span>{% trans "Room" %} {{ ticket.room }}</span></li>
     {% empty %}<li class="waiting-empty">{% trans "Please wait for your ticket to be called." %}</li>{% endfor %}
   </ol>
   {% else %}

@@ -1,0 +1,4 @@
+{% comment %}One section's own form: the same command in the tab row and behind "Mais".{% endcomment %}<form novalidate data-auth-form method="post" action="{{ request.path }}">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+  <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="action" value="tab">
+  <button class="button button--quiet" type="submit" name="tab" value="{{ item.key }}" data-workspace-key="{{ item.shortcut }}"{% if item.key == tab %} aria-current="page"{% endif %}>{{ item.label }}<span class="patient-workspace-key"> <kbd>g</kbd> <kbd>{{ item.shortcut }}</kbd></span></button>
+</form>

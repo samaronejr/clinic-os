@@ -2,6 +2,32 @@
    Raw brand and paper values live only in :root; every rule below uses the
    semantic tokens. DESIGN.md is the normative record of these decisions. */
 
+/* The one interface font, in its two weights: unmodified upstream files with
+   the range upstream declares for them. */
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../vendor/ibm-plex-sans/IBMPlexSans-Regular-Latin1.woff2")
+    format("woff2");
+  unicode-range: U+0020-007E, U+00A0-00FF, U+0131, U+0152-0153, U+02C6, U+02DA,
+    U+02DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030,
+    U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+FB01-FB02;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../vendor/ibm-plex-sans/IBMPlexSans-SemiBold-Latin1.woff2")
+    format("woff2");
+  unicode-range: U+0020-007E, U+00A0-00FF, U+0131, U+0152-0153, U+02C6, U+02DA,
+    U+02DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030,
+    U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+FB01-FB02;
+}
+
 :root {
   /* Brand (Clinic Ops brand pack) */
   --brand-cyan: #00e5d0;
@@ -9,15 +35,15 @@
   --brand-teal-deep: #007a87;
   --brand-navy: #0f2d3a;
 
-  /* Warm paper neutrals (incumbent world) */
-  --paper: #f7f5f0;
+  /* Cool neutrals, mixed from the brand navy */
+  --paper: #f1f5f7;
   --paper-raised: #ffffff;
-  --paper-sunken: #eeebe4;
-  --paper-line: #dcd6c9;
+  --paper-sunken: #e7edf0;
+  --paper-line: #d3dde2;
 
   /* Text */
   --color-ink: var(--brand-navy);
-  --color-ink-soft: #4b6470;
+  --color-ink-soft: #4a616c;
   --color-ink-on-dark: #f2f7f8;
   --color-ink-on-dark-soft: #b7cbd2;
   --color-ink-on-dark-muted: #7f98a1;
@@ -29,7 +55,7 @@
   --color-surface-dark: var(--brand-navy);
   --color-surface-dark-hover: #1b3f4d;
   --color-line: var(--paper-line);
-  --color-control-border: var(--color-ink-soft);
+  --color-control-border: #667c87;
 
   /* Action */
   --color-primary: var(--brand-teal-deep);
@@ -38,22 +64,22 @@
 
   /* Current and selected markers: cyan only on navy, tint on paper */
   --color-marker: var(--brand-cyan);
-  --color-selection: #def5f3;
+  --color-selection: #dcf0f2;
 
   /* Focus */
   --color-focus: var(--brand-navy);
   --color-focus-on-dark: var(--brand-cyan);
 
   /* Status */
-  --color-success: #0b6b52;
-  --color-success-tint: #e6f7f1;
+  --color-success: #2b6443;
+  --color-success-tint: #e2f2e8;
   --color-success-marker: var(--brand-teal);
-  --color-error: #8f3f1f;
-  --color-error-tint: #fbede6;
-  --color-warning: #7a4d00;
-  --color-warning-tint: #fcf0d9;
-  --color-info: #1e5470;
-  --color-info-tint: #e6f0f6;
+  --color-error: #a3271b;
+  --color-error-tint: #fde8e5;
+  --color-warning: #7a4b00;
+  --color-warning-tint: #ffefcc;
+  --color-info: #1d5a8a;
+  --color-info-tint: #e4eff8;
   /* Text on a full-strength marker fill (navigation success badge). */
   --color-on-marker: var(--brand-navy);
 
@@ -72,6 +98,12 @@
   /* Flat scrim behind a modal dialog (no blur, no gradient). */
   --color-scrim: rgb(15 45 58 / 0.55);
 
+  /* The one shadow, only for what floats over the page: dialogs, docked
+     drawers, option lists, toasts, the phone's bottom bar with its menu, the
+     list of clinics and the pinned patient bar. */
+  --shadow-overlay: 0 1px 2px rgb(15 45 58 / 0.08),
+    0 8px 24px rgb(15 45 58 / 0.12);
+
   /* Space (4px base) */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -84,7 +116,7 @@
 
   /* Shape */
   --radius-1: 0.375rem;
-  --radius-2: 0.75rem;
+  --radius-2: 0.5rem;
   --radius-pill: 999rem;
   --line-1: 0.0625rem;
   --line-2: 0.125rem;
@@ -97,7 +129,8 @@
   /* Density: spacing inside work surfaces. Targets never shrink below
      --control-height in any density. */
   --density-stack: var(--space-5);
-  --density-cell-block: var(--space-3);
+  /* With a 44px control and its rule a row is 56px high, 52px in compact. */
+  --density-cell-block: 0.375rem;
   --density-cell-inline: var(--space-3);
   --density-panel-pad: var(--space-5);
   --density-notice-block: var(--space-3);
@@ -110,25 +143,26 @@
   --measure-wide: 80rem;
   --measure-copy: 65ch;
 
-  /* Type */
-  --font-ui: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui,
-    "Helvetica Neue", Arial, sans-serif;
-  /* Compatibility aliases for the intake and scheduling stylesheets. */
-  --font-display: var(--font-ui);
-  --font-body: var(--font-ui);
-  --text-title: 1.75rem;
-  --text-heading: 1.25rem;
-  --text-lede: 1.125rem;
+  /* Type: one shipped family, 400 for reading and 600 for the rest. */
+  --font-ui: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", system-ui,
+    sans-serif;
+  /* One time or amount per screen; the public site sets its own. */
+  --text-display: 2rem;
+  --text-title: 1.5rem;
+  --text-heading: 1.125rem;
+  --text-lede: 1rem;
   --text-body: 1rem;
   --text-small: 0.875rem;
-  /* Chart axis labels only (SVG user units scale with the chart). */
+  --text-meta: 0.8125rem;
+  /* Chart axis labels, whose size does not follow the drawing's, the words under the
+     icons of the phone's bottom bar, and one badge above it on the page. */
   --text-micro: 0.75rem;
-  --weight-title: 700;
-  --weight-heading: 650;
+  --weight-title: 600;
+  --weight-heading: 600;
   --weight-label: 600;
   --leading-title: 1.2;
   --leading-heading: 1.3;
-  --leading-body: 1.55;
+  --leading-body: 1.5;
   --leading-small: 1.5;
   --leading-label: 1.4;
 
@@ -151,37 +185,39 @@
    never by the OS alone. Cyan stays a marker and focus color; actions use a
    lightened teal with navy text. */
 [data-theme="dark"] {
-  --color-ink: #e6f0f2;
-  --color-ink-soft: #a9c0c8;
-  --color-surface: #0b1f28;
-  --color-surface-raised: #12303d;
-  --color-surface-sunken: #1a3a48;
-  --color-surface-dark: #07161d;
-  --color-surface-dark-hover: #1a3a48;
-  --color-line: #2b4b58;
-  --color-control-border: #8aa3ad;
+  --color-ink: #e7eff2;
+  --color-ink-soft: #a6b9c2;
+  --color-surface: #0c181e;
+  --color-surface-raised: #14242c;
+  --color-surface-sunken: #1d313a;
+  --color-surface-dark: #081217;
+  --color-surface-dark-hover: #172a33;
+  --color-line: #2b424d;
+  --color-control-border: #8099a4;
   --color-primary: #5cc8d3;
   --color-primary-strong: #8adbe2;
-  --color-on-primary: #0b1f28;
-  --color-selection: #1b4a55;
+  --color-on-primary: #06222a;
+  --color-selection: #17424c;
   --color-focus: var(--brand-cyan);
-  --color-success: #7fd8b4;
-  --color-success-tint: #0f3a30;
-  --color-error: #f0aa8a;
-  --color-error-tint: #3a2219;
-  --color-warning: #f0c56c;
-  --color-warning-tint: #33290f;
-  --color-info: #a3cde3;
-  --color-info-tint: #15313f;
-  --color-on-marker: #0b1f28;
+  --color-success: #92d6ac;
+  --color-success-tint: #143726;
+  --color-error: #f5a99f;
+  --color-error-tint: #43201b;
+  --color-warning: #f2c879;
+  --color-warning-tint: #3a2c0e;
+  --color-info: #a9cdea;
+  --color-info-tint: #16303f;
+  --color-on-marker: #06222a;
   --viz-1: #5cc8d3;
   --viz-2: #e0913f;
   --viz-3: #9a87f5;
   --viz-4: #ef6f8e;
   --viz-5: #d8e062;
   --viz-6: #b9e8b0;
-  --viz-grid: #2b4b58;
+  --viz-grid: #2b424d;
   --color-scrim: rgb(2 10 14 / 0.72);
+  --shadow-overlay: 0 1px 2px rgb(0 0 0 / 0.4),
+    0 8px 24px rgb(0 0 0 / 0.45);
   color-scheme: dark;
 }
 
@@ -193,6 +229,13 @@
   --density-panel-pad: var(--space-4);
   --density-notice-block: var(--space-2);
   --density-gap: var(--space-3);
+}
+
+/* Desk screens with the left rail set body text one step smaller. */
+@media (min-width: 64rem) {
+  .has-rail {
+    --text-body: 0.9375rem;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -217,6 +260,8 @@ body {
   color: var(--color-ink);
   font-family: var(--font-ui);
   font-size: var(--text-body);
+  /* No faked bold or slant: every glyph comes from a real font file. */
+  font-synthesis: none;
   line-height: var(--leading-body);
   caret-color: var(--color-primary);
   accent-color: var(--color-primary);
@@ -240,7 +285,7 @@ input:is([type="date"], [type="time"], [type="datetime-local"]):focus {
 .skip-link {
   position: absolute;
   z-index: 2;
-  top: -5rem;
+  bottom: 100%;
   left: var(--space-4);
   min-height: var(--control-height);
   padding: var(--space-2) var(--space-4);
@@ -254,6 +299,7 @@ input:is([type="date"], [type="time"], [type="datetime-local"]):focus {
 
 .skip-link:focus {
   top: 0;
+  bottom: auto;
 }
 
 /* Text for assistive technology only (a row action's patient name). */
@@ -269,18 +315,60 @@ input:is([type="date"], [type="time"], [type="datetime-local"]):focus {
   border: 0;
 }
 
+/* Line glyphs (includes/components/icon.html). A drawing without this rule
+   fills its container, so it belongs to the one sheet every page loads. */
+.icon {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Codes take the interface font, where I, l and 1 differ, instead of the
+   browser's monospace. */
+code,
+pre {
+  font-family: var(--font-ui);
+}
+
+/* The shipped figures all have one width; this keeps it so in a fallback. */
+code,
+dd,
+pre,
+time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Answers, notes and messages can hold one very long word. WebKit adds the
+   kerning it drops at each line break to the last line, which then widens the
+   page. This turns kerning off in WebKit only; font-kerning: none would make it
+   measure the kerned text around it wrong. */
+dd,
+pre,
+.consent-text,
+.portal-thread-body,
+.review-text,
+.thread__body {
+  text-rendering: optimizeSpeed;
+}
+
+/* Browsers make these 700, a weight the font does not have. */
+b,
+h4,
+strong,
+th {
+  font-weight: var(--weight-label);
+}
+
 h1,
 h2,
 h3,
-label,
-legend,
-button,
-.button,
-.status-label,
-.badge,
-caption,
-th {
-  font-family: var(--font-ui);
+h4 {
+  text-wrap: balance;
 }
 
 h1 {
@@ -289,7 +377,6 @@ h1 {
   font-weight: var(--weight-title);
   letter-spacing: -0.01em;
   line-height: var(--leading-title);
-  text-wrap: balance;
 }
 
 h2 {
@@ -323,9 +410,8 @@ p {
   font-size: var(--text-lede);
 }
 
-.hint,
 .meta {
-  font-size: var(--text-small);
+  font-size: var(--text-meta);
   line-height: var(--leading-small);
 }
 
@@ -366,12 +452,6 @@ ul {
 /* Shell and measures                                                  */
 /* ------------------------------------------------------------------ */
 
-/* The header is the navy navigation band; the band carries its own gutters. */
-.site-header {
-  margin: 0;
-  padding: 0;
-}
-
 .site-footer {
   padding: var(--space-4);
   border-top: var(--line-1) solid var(--color-line);
@@ -407,6 +487,17 @@ main {
   flex: 1;
 }
 
+/* Beside the rail nothing stands above the page, so its title starts high. */
+.has-rail main {
+  padding-top: var(--space-4);
+}
+
+@media (min-width: 64rem) {
+  .has-rail main {
+    padding-top: var(--space-5);
+  }
+}
+
 .shell-narrow {
   width: min(var(--measure-narrow), 100%);
   min-width: 0;
@@ -417,233 +508,6 @@ main {
   width: min(var(--measure-wide), 100%);
   min-width: 0;
   margin-inline: auto;
-}
-
-/* ------------------------------------------------------------------ */
-/* Navigation                                                          */
-/* ------------------------------------------------------------------ */
-
-.nav {
-  --color-focus: var(--color-focus-on-dark);
-  min-height: 3.5rem;
-  padding: var(--space-2) var(--space-4);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
-  background: var(--color-surface-dark);
-  color: var(--color-ink-on-dark-soft);
-}
-
-.nav-brand {
-  min-height: var(--control-height);
-  display: inline-flex;
-  align-items: center;
-  border-radius: var(--radius-1);
-  color: var(--color-ink-on-dark);
-  font-size: var(--text-lede);
-  font-weight: var(--weight-label);
-  letter-spacing: 0.01em;
-  text-decoration: none;
-}
-
-.nav-logo {
-  display: block;
-  width: auto;
-  height: var(--space-6);
-}
-
-.nav-wordmark {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-
-.nav-context {
-  min-width: 0;
-  margin: 0;
-  flex: 1 1 10rem;
-  color: var(--color-ink-on-dark-soft);
-  font-size: var(--text-small);
-  line-height: var(--leading-small);
-}
-
-.nav-context-label {
-  display: block;
-}
-
-.nav-clinic {
-  display: block;
-  color: var(--color-ink-on-dark);
-  font-size: var(--text-body);
-  font-weight: var(--weight-label);
-  line-height: var(--leading-label);
-  overflow-wrap: anywhere;
-}
-
-.nav-switch {
-  position: relative;
-}
-
-.nav-switch-summary {
-  min-height: var(--control-height);
-  padding: var(--space-1) var(--space-2);
-  margin-inline: calc(-1 * var(--space-2));
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  border-radius: var(--radius-1);
-  cursor: pointer;
-  list-style: none;
-}
-
-.nav-switch-summary::-webkit-details-marker {
-  display: none;
-}
-
-.nav-switch-summary:hover {
-  background: var(--color-surface-dark-hover);
-}
-
-.nav-switch-hint {
-  margin-inline-start: var(--space-1);
-  color: var(--color-ink-on-dark-soft);
-  font-size: var(--text-small);
-  font-weight: 400;
-  text-decoration: underline;
-  text-decoration-thickness: var(--line-1);
-  text-underline-offset: 0.18em;
-}
-
-.nav-switch[open] .nav-switch-hint {
-  text-decoration: none;
-}
-
-.nav-switch-list {
-  min-width: 12rem;
-  margin: 0;
-  padding: var(--space-1) 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  list-style: none;
-}
-
-.nav-switch-list .nav-link {
-  font-weight: 400;
-}
-
-.nav-list {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  flex: 1 1 100%;
-  align-items: center;
-  gap: var(--space-1);
-  list-style: none;
-}
-
-.nav-account {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-inline-start: auto;
-}
-
-/* The account name is desk context; a phone is personal and keeps only Sair. */
-.nav-user {
-  display: none;
-  color: var(--color-ink-on-dark-soft);
-  font-size: var(--text-small);
-  overflow-wrap: anywhere;
-}
-
-.nav-link {
-  min-height: var(--control-height);
-  padding: var(--space-2) var(--space-3);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  border-radius: var(--radius-1);
-  box-shadow: inset 0 calc(-1 * var(--line-3)) 0 transparent;
-  color: var(--color-ink-on-dark-soft);
-  font-weight: var(--weight-label);
-  overflow-wrap: anywhere;
-  text-decoration: none;
-  transition: var(--transition-state);
-}
-
-.nav-link:hover {
-  background: var(--color-surface-dark-hover);
-  color: var(--color-ink-on-dark);
-}
-
-.nav-link[aria-current="page"] {
-  box-shadow: inset 0 calc(-1 * var(--line-3)) 0 var(--color-marker);
-  color: var(--color-ink-on-dark);
-}
-
-.nav-link[aria-disabled="true"] {
-  color: var(--color-ink-on-dark-muted);
-  cursor: not-allowed;
-}
-
-.nav-link[aria-disabled="true"]:hover {
-  background: transparent;
-  color: var(--color-ink-on-dark-muted);
-}
-
-.nav-progress {
-  display: none;
-  color: var(--color-ink-on-dark-soft);
-  font-size: var(--text-small);
-  font-weight: 400;
-}
-
-.nav-link[aria-busy="true"],
-.nav-link.htmx-request {
-  cursor: progress;
-}
-
-.nav-link[aria-busy="true"] .nav-progress,
-.nav-link.htmx-request .nav-progress {
-  display: inline;
-}
-
-.nav-badge {
-  min-width: 1.5rem;
-  padding: 0 var(--space-2);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: var(--line-1) solid transparent;
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-dark-hover);
-  color: var(--color-ink-on-dark);
-  font-size: var(--text-small);
-  font-variant-numeric: tabular-nums;
-  line-height: var(--leading-small);
-  overflow-wrap: normal;
-  white-space: nowrap;
-}
-
-.nav-badge--error {
-  background: var(--color-error-tint);
-  color: var(--color-error);
-}
-
-.nav-badge--success {
-  background: var(--color-success-marker);
-  color: var(--color-on-marker);
 }
 
 /* ------------------------------------------------------------------ */
@@ -679,16 +543,35 @@ button,
   line-height: inherit;
 }
 
+::file-selector-button {
+  font: inherit;
+}
+
+/* iOS zooms the page when a field under 16px takes focus. */
+@media (max-width: 47.99rem) {
+  input,
+  select,
+  textarea {
+    font-size: max(1rem, 1em);
+  }
+}
+
 input,
 select,
 textarea {
   width: 100%;
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: var(--line-1) solid var(--color-control-border);
   border-radius: var(--radius-1);
   background: var(--color-surface-raised);
   color: var(--color-ink);
   transition: var(--transition-state);
+}
+
+/* A closed list shows only what fits. In a grid or flex row, WebKit lets the
+   rest of a long option widen the page. */
+select {
+  contain: paint;
 }
 
 /* Focus scrolling keeps the ring clear of the viewport edge. */
@@ -752,15 +635,32 @@ textarea[aria-invalid="true"],
 .hint,
 .field-error,
 .field-success,
-.field-progress {
+.field-progress,
+.errorlist {
   margin: var(--space-2) 0 0;
   overflow-wrap: anywhere;
   font-size: var(--text-small);
   line-height: var(--leading-small);
 }
 
-.field-error {
+.field-error,
+.errorlist {
   color: var(--color-error);
+}
+
+.field-error {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.field-error .icon {
+  margin-top: var(--line-2);
+}
+
+/* Django's own list of errors, printed by forms that loop over their fields. */
+.errorlist {
+  padding: 0;
+  list-style: none;
 }
 
 .field-success {
@@ -789,6 +689,36 @@ textarea[aria-invalid="true"],
   flex-direction: column;
   gap: var(--space-3);
   align-items: stretch;
+}
+
+/* No two controls touch: 8px at least. Rows and grids set their own gap; the
+   few that hold forms or buttons directly are left out below. In the plain
+   blocks that remain, the margins of forms and rows that stack collapse into
+   a larger one, so nothing is spaced twice. A form may keep its hidden token
+   between two controls. */
+:where(section, article, li, td, details, .panel):where(
+    :not(.candidate, .task-row, .tasks-panel)
+  )
+  > :where(form, .actions)
+  + :where(form, .actions, .button),
+:where(section, .panel) > form + p,
+.auth-card > * + * {
+  margin-block-start: var(--space-2);
+}
+
+:where(
+  :is(form, section, article):not(
+      [class*="actions"],
+      .evaluation-command,
+      [data-appointment] > form
+    )
+    > :is(button, .button):has(
+      + :is(button, .button),
+      + [type="hidden"] + :is(button, .button)
+    )
+) {
+  margin-block-end: var(--space-2);
+  margin-inline-end: var(--space-2);
 }
 
 button,
@@ -912,10 +842,13 @@ button:disabled:active,
 /* Status: notices and badges                                          */
 /* ------------------------------------------------------------------ */
 
+/* A notice is as wide as its text. */
 .feedback {
+  width: fit-content;
   min-width: 0;
+  max-width: min(100%, var(--measure-copy));
   margin-bottom: var(--density-stack);
-  padding: var(--density-notice-block) var(--space-4);
+  padding: var(--space-2) var(--space-3);
   overflow-wrap: anywhere;
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-1);
@@ -951,9 +884,15 @@ button:disabled:active,
   background: var(--color-error-tint);
 }
 
-.feedback--error h2,
-.feedback--error h3,
-.feedback--error p {
+/* What went wrong in a form is as wide as the form. A summary that takes the
+   focus keeps that width when it stands beside its form. */
+:is(form, .panel, .auth-card, .auth-shell, .shell-narrow) > .feedback--error,
+.feedback--error[data-focus-error] {
+  width: auto;
+  max-width: none;
+}
+
+.feedback--error :is(h2, h3, h4, p) {
   color: var(--color-error);
 }
 
@@ -962,9 +901,7 @@ button:disabled:active,
   background: var(--color-success-tint);
 }
 
-.feedback--success h2,
-.feedback--success h3,
-.feedback--success p {
+.feedback--success :is(h2, h3, h4, p) {
   color: var(--color-success);
 }
 
@@ -973,9 +910,7 @@ button:disabled:active,
   color: var(--color-ink-soft);
 }
 
-.feedback--muted h2,
-.feedback--muted h3,
-.feedback--muted p {
+.feedback--muted :is(h2, h3, h4, p) {
   color: var(--color-ink-soft);
 }
 
@@ -1024,7 +959,10 @@ button:disabled:active,
 /* Tables                                                              */
 /* ------------------------------------------------------------------ */
 
+/* Positioned, so a visually hidden caption, heading or name scrolls with its
+   table instead of widening the page. */
 .table-scroll {
+  position: relative;
   min-width: 0;
   margin-bottom: var(--space-5);
   overflow-x: auto;
@@ -1046,6 +984,13 @@ button:disabled:active,
   text-align: start;
 }
 
+/* Hidden where the page title already names the table. It stays in the flow:
+   out of it, it would leave an empty row under the headings. */
+.table caption.visually-hidden {
+  position: static;
+  margin: 0 0 -1px;
+}
+
 .table-progress {
   display: none;
   margin-left: var(--space-2);
@@ -1058,16 +1003,15 @@ button:disabled:active,
   display: inline;
 }
 
+/* One line per record, and the rule under it counts in the row's height. The
+   first lines of a row share a baseline, also beside a stack of actions. */
 .table th,
 .table td {
-  padding: var(--density-cell-block) var(--density-cell-inline);
+  padding: var(--density-cell-block) var(--density-cell-inline)
+    calc(var(--density-cell-block) - var(--line-1));
   border-bottom: var(--line-1) solid var(--color-line);
   text-align: start;
-  vertical-align: top;
-}
-
-.table th,
-.table td {
+  vertical-align: baseline;
   /* Words never break mid-token; an unbreakable value widens its column and
      the .table-scroll region scrolls instead of the page. */
   overflow-wrap: normal;
@@ -1078,19 +1022,28 @@ button:disabled:active,
 }
 
 .table thead th {
-  border-bottom-width: var(--line-2);
-  color: var(--color-ink);
-  font-size: var(--text-small);
-  font-weight: var(--weight-label);
+  color: var(--color-ink-soft);
+  font-size: var(--text-meta);
   line-height: var(--leading-label);
 }
 
-.table tbody th {
-  font-weight: var(--weight-label);
+/* A badge puts its word on the row's line, not its middle. */
+.table .badge {
+  vertical-align: baseline;
 }
 
-.table tbody tr:nth-child(even) {
-  background: var(--color-surface);
+/* Amounts and counts line up on the right, under their heading. */
+.table .num {
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* On a phone the charges still stack as labelled lines, read from the left. */
+@media (min-width: 48rem) {
+  .table .billing-amount {
+    text-align: end;
+    white-space: nowrap;
+  }
 }
 
 .table tbody tr.table-row--selected {
@@ -1127,10 +1080,6 @@ button:disabled:active,
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
-}
-
-.table td form {
-  margin: 0;
 }
 
 .table[aria-busy="true"] tbody {
@@ -1250,32 +1199,8 @@ button:disabled:active,
 /* ------------------------------------------------------------------ */
 
 @media (min-width: 48rem) {
-  .site-footer,
-  .nav {
+  .site-footer {
     padding-inline: var(--space-5);
-  }
-
-  .nav-context {
-    flex: 0 1 auto;
-  }
-
-  .nav-list {
-    flex: 1 1 auto;
-  }
-
-  .nav-user {
-    display: inline;
-  }
-
-  .nav-switch-list {
-    position: absolute;
-    z-index: 1;
-    inset-inline-start: calc(-1 * var(--space-2));
-    top: 100%;
-    padding: var(--space-2);
-    border: var(--line-1) solid var(--color-surface-dark-hover);
-    border-radius: var(--radius-1);
-    background: var(--color-surface-dark);
   }
 
   main {
@@ -1290,8 +1215,7 @@ button:disabled:active,
 }
 
 @media (min-width: 80rem) {
-  .site-footer,
-  .nav {
+  .site-footer {
     padding-inline: var(--space-7);
   }
 
@@ -1325,48 +1249,6 @@ button:disabled:active,
     outline-color: Highlight;
   }
 
-  .nav-link[aria-current="page"] {
-    text-decoration: underline;
-    text-decoration-thickness: var(--line-2);
-    text-underline-offset: 0.3em;
-  }
-
-  /* The supplied lockup is fixed-color artwork; forced colors get the name. */
-  .nav-logo {
-    display: none;
-  }
-
-  .nav-wordmark {
-    position: static;
-    width: auto;
-    height: auto;
-    margin: 0;
-    overflow: visible;
-    clip-path: none;
-  }
-
-  .nav,
-  .nav-switch-list {
-    border-bottom: var(--line-1) solid CanvasText;
-  }
-
-  /* Forced colors repaint the navy band as Canvas. The band's dark-surface
-     inks would otherwise still resolve through -webkit-text-fill-color, so its
-     text takes system colors outright: CanvasText, and LinkText for links,
-     always over Canvas so engines that match the query without forcing
-     backgrounds (WebKit's emulation) never keep navy behind them. */
-  .nav,
-  .nav * {
-    color: CanvasText;
-    background-color: Canvas;
-  }
-
-  .nav a[href],
-  .nav a[href] * {
-    color: LinkText;
-  }
-
-  .nav-link[aria-disabled="true"],
   .button[aria-disabled="true"],
   .panel--disabled,
   .panel[aria-disabled="true"],
@@ -1383,7 +1265,6 @@ button:disabled:active,
   .auth-card,
   .feedback,
   .badge,
-  .nav-badge,
   .skeleton,
   .table-empty {
     border-color: CanvasText;

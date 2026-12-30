@@ -187,6 +187,29 @@ def _open_agenda_encounter(page: Page) -> None:
     click_to_navigate(page.locator('button[value="open"]'))
 
 
+def consent_to_capture(staff: dict[str, str], visit: dict[str, str]) -> None:
+    """Record the consent and the disclosure for a visit that is already open."""
+    steps = (
+        (
+            {
+                "SCRIBE_FIXTURE_ENROLLMENT": visit["enrollment"],
+                "SCRIBE_FIXTURE_ACCEPTED": "1",
+            },
+            b"SCRIBE_FIXTURE_READY",
+        ),
+        (
+            {
+                "SCRIBE_FIXTURE_ACTION": "disclosure",
+                "SCRIBE_FIXTURE_APPOINTMENT": visit["appointment"],
+                "SCRIBE_FIXTURE_AI_REFUSED": "0",
+            },
+            b"SCRIBE_FIXTURE_DISCLOSED",
+        ),
+    )
+    for values, answer in steps:
+        assert fixture_command(staff, values) == answer
+
+
 def open_capture(
     page: Page,
     base: str,

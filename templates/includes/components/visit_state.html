@@ -1,0 +1,9 @@
+{% load clinic_locale %}{% comment %}
+Visit state: the one word, tone and glyph a visit has on every screen.
+
+Context:
+  status  Stored appointment status (required); any other value is an error.
+  late    True when a staff read model found the visit late. A page a patient
+          reads never passes it.
+Call it with "only". A grid slot takes its tone from the same visit_state tag.
+{% endcomment %}{% visit_state status late=late as state %}<span class="badge visit-state visit-state--{{ state.tone }}" data-visit-state="{{ status }}">{% include "includes/components/icon.html" with name=state.glyph only %}{{ state.word }}</span>

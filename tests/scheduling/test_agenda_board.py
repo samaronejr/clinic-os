@@ -11,23 +11,34 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
+from datetime import UTC, date, datetime
 from html.parser import HTMLParser
 from queue import Queue
 from threading import Barrier, Thread
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
 
 import pytest
 from apps.core.patient_context import SESSION_PREFIX
 from apps.identity.models import User, UserClinicRole
+from apps.identity.saved_views import SavedViewRecord
+from apps.identity.templatetags.clinic_locale import day_words, visit_state
 from apps.intake.models import PatientClinicEnrollment
+from apps.scheduling import agenda_board
 from apps.scheduling.agenda_board import (
     CROSS_ORGANIZATION_BUSY,
     AgendaFilters,
+    BoardLane,
+    DayCount,
     view_agenda_board,
 )
 from apps.scheduling.agenda_board_presenter import (
     filters_from_session,
+    month_weeks,
+    saved_params,
+    saved_views,
     session_key,
 )
 from apps.scheduling.agenda_board_views import (
@@ -43,7 +54,10 @@ from apps.scheduling.services import (
 )
 from apps.tenancy.db import tenant_context
 from django.db import connection, connections, transaction
+from django.template.loader import render_to_string
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from django.utils.html import strip_tags
 from django.utils.translation import gettext
 
 from auth.stepup_test_support import create_role_actor
@@ -55,11 +69,16 @@ from patient_http_support import (
     receptionist_client,
     verified_physician_client,
 )
-from scheduling.appointment_http_support import AGENDA_VIEWED_EVENT, seed_enrollment
+from scheduling.appointment_http_support import (
+    AGENDA_VIEWED_EVENT,
+    agenda_at_url,
+    seed_enrollment,
+)
 from scheduling.appointment_service_support import (
     create_synthetic_appointment,
     seed_appointment_setup,
 )
+from scheduling.test_agenda_board_layout import _board as _laid_out
 from scheduling.test_resource_role_matrix import _verified_client
 from scheduling.test_resources import _catalog
 
@@ -281,6 +300,142 @@ def test_a_physician_never_receives_another_lanes_appointment(
     for view, page in pages.items():
         assert page.status_code == 200, view
         assert str(foreign.pk).encode() not in page.content, view
+
+
+def _head(body: bytes) -> str:
+    [head] = re.findall(
+        r'<header class="page-head agenda-head">(.*?)</header>',
+        body.decode(),
+        re.DOTALL,
+    )
+    return str(head)
+
+
+def _outline(head: str) -> list[tuple[str, str]]:
+    """Each part of a page head and its class, in reading order."""
+    return re.findall(r'<(h1|h2|nav|ul|p|div)\b[^>]*?class="([^"]+)"', head)
+
+
+def test_the_boards_share_the_page_head_of_the_list(rbac_graph: RbacGraph) -> None:
+    client, _, setup, _ = _world(rbac_graph)
+    owner = _verified_client(
+        create_role_actor(rbac_graph, UserClinicRole.Role.OWNER),
+    )
+    views = ("day", "week", "month", "list")
+    with runtime_role():
+        listed = client.get(agenda_at_url(setup.clinic_id, "day", DAY))
+        boards = {view: client.get(_board(setup.clinic_id, view)) for view in views}
+        read_only = owner.get(_board(setup.clinic_id, "list"))
+
+    expected = _outline(_head(listed.content))
+    assert expected
+    for view, page in boards.items():
+        head = _head(page.content)
+        assert _outline(head) == expected, view
+        switch = re.findall(
+            r'<a class="segmented-option" href="([^"]+)"( aria-current="page")?>'
+            r"([^<]+)</a>",
+            head,
+        )
+        assert [(label, bool(current)) for _, current, label in switch] == [
+            (gettext(name), name.lower() == view)
+            for name in ("Day", "Week", "Month", "List")
+        ]
+        assert [href for href, _, _ in switch] == [
+            _grid(setup.clinic_id),
+            *(_board(setup.clinic_id, other) for other in views[1:]),
+        ]
+        registry = f"/intake/clinics/{setup.clinic_id}/patients/"
+        assert re.findall(r'<a class="button" href="([^"]+)"', head) == [registry]
+    assert day_words(DAY) in _head(boards["day"].content)
+    # The owner may read the board and not book on it.
+    assert gettext("Book appointment") not in _head(read_only.content)
+
+
+def test_the_board_list_reads_late_like_every_other_screen(
+    rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, setup, booked = _world(rbac_graph)
+    clock = SimpleNamespace(**vars(timezone))
+    with runtime_role():
+        before = client.get(_board(setup.clinic_id, "list"))
+        clock.now = lambda: datetime(2035, 6, 2, 23, 0, tzinfo=UTC)
+        monkeypatch.setattr(agenda_board, "timezone", clock)
+        after = client.get(_board(setup.clinic_id, "list"))
+
+    def state(body: bytes) -> str:
+        [cell] = re.findall(
+            r'<td role="cell" class="agenda-state">(.*?)</td>', body.decode(), re.DOTALL
+        )
+        return " ".join(strip_tags(cell).split())
+
+    assert state(before.content) == gettext("Scheduled")
+    assert state(after.content) == visit_state("scheduled", late=True).word
+    page = after.content.decode()
+    assert day_words(DAY) in page
+    assert gettext("No action available") not in page
+    # The focus finds its way back by id after a refresh.
+    for control in ("move", "arrive", "cancel"):
+        assert page.count(f'id="agenda-{control}-{booked.pk}"') == 1
+
+
+def test_the_month_names_its_counts_and_fills_in_today() -> None:
+    today, busy = date(2035, 6, 2), date(2035, 6, 14)
+    board = replace(
+        _laid_out(
+            (),
+            view="month",
+            days=tuple(date(2035, 6, day) for day in range(1, 31)),
+            counts=(DayCount(busy, 3),),
+        ),
+        first_day=date(2035, 6, 1),
+        last_day=date(2035, 6, 30),
+    )
+    markup = render_to_string(
+        "scheduling/partials/agenda_board_month.html",
+        {
+            "board": board,
+            "weeks": month_weeks(uuid4(), board, today.isoformat()),
+        },
+    )
+    cells = {
+        day: cell
+        for cell, day in re.findall(
+            r'(<td class="agenda-month-day[^>]*>.*?datetime="([^"]+)".*?</td>)',
+            markup,
+            re.DOTALL,
+        )
+    }
+    assert len(cells) == 30
+    busy_cell = cells[busy.isoformat()]
+    assert '<span aria-hidden="true">3</span>' in busy_cell
+    assert '<span class="visually-hidden">3 consultas</span>' in busy_cell
+    assert strip_tags(cells["2035-06-15"]).strip().endswith(gettext("No appointment"))
+    assert markup.count('aria-current="date"') == 1
+    assert markup.count("agenda-month-day--today") == 1
+
+
+def test_a_saved_view_names_the_professional_and_keeps_a_room_as_typed() -> None:
+    doctor, room = uuid4(), uuid4()
+    board = _laid_out(
+        (
+            BoardLane("practitioner", doctor, "helena.prado"),
+            BoardLane("room", room, "sala.dois"),
+        )
+    )
+    records = tuple(
+        SavedViewRecord(uuid4(), "agenda", saved_params("week", filters))
+        for filters in (
+            AgendaFilters(professional_id=doctor),
+            AgendaFilters(resource_id=room),
+            AgendaFilters(professional_id=uuid4()),
+        )
+    )
+    assert [view.label for view in saved_views(records, board)] == [
+        f"{gettext('Week')} · Helena Prado",
+        f"{gettext('Week')} · sala.dois",
+        f"{gettext('Week')} · {gettext('Unavailable')}",
+    ]
 
 
 # --------------------------------------------------------------------------

@@ -1,10 +1,9 @@
 {% extends "base.html" %}
 {% load i18n %}
-{% block title %}Retenção e guarda legal · Clinic OS{% endblock %}
+{% block title %}Retenção e guarda legal · Clinic Ops{% endblock %}
 {% block meta_description %}Políticas de retenção, guardas legais, liberações e exportações da clínica.{% endblock %}
 {% block content %}
 <section class="shell-narrow intake-create" aria-labelledby="retention-title">
-  <p class="eyebrow">Conformidade</p>
   <h1 id="retention-title">Retenção e guarda legal</h1>
   <p class="lede">{% trans "Clinical records are never automatically destroyed. Transient synthetic artifacts follow their retention policy; active legal holds block destruction." %}</p>
   {% for receipt in purge_receipts %}
@@ -14,7 +13,7 @@
   </p>
   {% endfor %}
   {% if error %}<div class="feedback feedback--error" role="alert" id="retention-error">{{ error }}</div>{% endif %}
-  {% if disposal %}<p class="feedback feedback--success" role="status" id="disposal-result">{{ disposal }}</p>{% endif %}
+  {% if disposal %}<p class="feedback feedback--success" role="status" id="disposal-result">Elegível desde {{ disposal.eligible_at|date:"d/m/Y H:i" }}. Nenhuma remoção automática existe; a eliminação exige um processo aprovado.</p>{% endif %}
   {% for message in messages %}<p class="feedback feedback--success" role="status">{{ message }}</p>{% endfor %}
 
   <section class="panel" aria-labelledby="policies-title">
@@ -131,7 +130,7 @@
       {% endfor %}
     </ul>
     {% endif %}
-    <p class="help-text">O pacote contém apenas versões liberadas, com manifesto e resumos SHA-256. Rascunhos, anexos, dados de outras clínicas e segredos internos nunca entram no pacote.</p>
+    <p class="help-text">O pacote contém apenas versões liberadas, com manifesto e códigos de integridade. Rascunhos, anexos, dados de outras clínicas e segredos internos nunca entram no pacote.</p>
   </section>
   {% endif %}
 </section>

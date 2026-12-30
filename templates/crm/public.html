@@ -1,4 +1,4 @@
-{% load static i18n tz %}
+{% load static i18n tz workspace clinic_locale %}
 <!doctype html>
 <html lang="pt-BR">
 <head>
@@ -7,6 +7,8 @@
   <meta name="robots" content="noindex">
   <title>{% if brand %}{{ brand.name }} · {% endif %}{% trans "Book with your clinic" %}</title>
   <link rel="icon" href="{% static 'icons/clinic-os.svg' %}">
+  <link rel="preload" href="{% static 'vendor/ibm-plex-sans/IBMPlexSans-Regular-Latin1.woff2' %}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{% static 'vendor/ibm-plex-sans/IBMPlexSans-SemiBold-Latin1.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{% static 'css/clinic-os.css' %}">
   <link rel="stylesheet" href="{% static 'css/clinic-os-crm.css' %}">
 </head>
@@ -61,7 +63,7 @@
           <p class="help-text">{% trans "Already verified? Return to this page to choose a time." %}</p>
         {% else %}
           <h2>{% trans "Choose your time" %}</h2>
-          <p>{% blocktrans %}Times follow the clinic timezone: {{ timezone }}.{% endblocktrans %}</p>
+    <p>{% blocktrans with timezone=timezone|zone_label %}Times follow the clinic timezone: {{ timezone }}.{% endblocktrans %}</p>
           <form method="post" action="{% url 'crm:public-booking' %}" novalidate>
             {% csrf_token %}<input type="hidden" name="action" value="slots">
             <label for="booking-day">{% trans "Date" %}</label>
@@ -89,7 +91,7 @@
               <input type="hidden" name="idempotency_key" value="{{ command_id }}">
               <input type="hidden" name="day" value="{{ day }}">
               <p><strong>{% timezone timezone %}{{ slot.start_at|date:"d/m/Y H:i" }}{% endtimezone %}</strong></p>
-              <p>{{ slot.practitioner }}</p>
+              <p>{{ slot.practitioner|person_label }}</p>
               <button type="submit">{% trans "Book this time" %}</button>
             </form>
           {% empty %}<p class="notice">{% trans "No times are available for this date. Choose another date or contact the clinic." %}</p>{% endfor %}

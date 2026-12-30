@@ -4,6 +4,7 @@ from typing import Any
 
 from django import template
 
+from apps.core.person_labels import person_label, person_signature
 from apps.core.workspace import (
     DENIED_ATTRIBUTE,
     Workspace,
@@ -12,6 +13,8 @@ from apps.core.workspace import (
 )
 
 register = template.Library()
+register.filter(person_label)
+register.filter(person_signature)
 
 
 @register.simple_tag(takes_context=True)

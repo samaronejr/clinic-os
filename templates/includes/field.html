@@ -1,5 +1,7 @@
 {% comment %}
-Field primitive for one bound Django form field.
+Field primitive for one bound Django form field with one control. A group
+(radio buttons, a checkbox list) is a fieldset with a legend instead, as in
+ai/settings.html.
 
 Context:
   field      BoundField (required). Django renders aria-invalid on error and
@@ -10,10 +12,10 @@ Context:
   busy       True while the check runs; sets aria-busy on the field.
   success    Confirmation text; renders the success tone.
 {% endcomment %}<div class="field{% if field.errors %} field--error{% elif success %} field--success{% endif %}"{% if busy %} aria-busy="true"{% endif %}>
-  {{ field.label_tag }}
+  <label for="{{ field.id_for_label }}">{{ field.label }}</label>
   {{ field }}
   {% if hint %}<p class="hint" id="{% if hint_id %}{{ hint_id }}{% else %}{{ field.auto_id }}_hint{% endif %}">{{ hint }}</p>{% endif %}
   {% if progress %}<p class="field-progress" id="{{ field.auto_id }}_progress" role="status">{{ progress }}</p>{% endif %}
   {% if success and not field.errors %}<p class="field-success" id="{{ field.auto_id }}_success">{{ success }}</p>{% endif %}
-  {% if field.errors %}<div class="field-errors" id="{{ field.auto_id }}_error">{% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+  {% include "includes/field_errors.html" with field=field only %}
 </div>

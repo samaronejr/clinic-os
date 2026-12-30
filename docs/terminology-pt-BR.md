@@ -4,7 +4,8 @@
 acolhedora e objetiva, alinhada a “Mais tempo para o que importa”. Use verbos
 que descrevem a tarefa; explique o problema e a próxima ação segura. Não
 explique banco de dados, transporte HTTP ou detalhes de implementação ao usuário.
-A marca permanece Clinic OS até a decisão de nome do produto.
+O nome do produto na interface é Clinic Ops, escolhido pelo responsável em
+2026-12-25; identificadores, rotas e msgids em inglês continuam com Clinic OS.
 
 | Conceito | Texto na interface |
 | --- | --- |
@@ -20,7 +21,7 @@ A marca permanece Clinic OS até a decisão de nome do produto.
 | availability block / window | período de disponibilidade |
 | retire availability | encerrar disponibilidade |
 | day / week agenda | agenda diária / semanal |
-| scheduled / cancelled | agendada / cancelada |
+| appointment status | ver “Situação da consulta”, abaixo |
 | patient_request / clinic_request | solicitação do paciente / da clínica |
 | practitioner_unavailable | médico indisponível |
 | duplicate / other | duplicidade / outro motivo |
@@ -28,6 +29,28 @@ A marca permanece Clinic OS até a decisão de nome do produto.
 | authentication code | código de autenticação |
 | two-step / step-up verification | verificação em duas etapas / confirmação de segurança |
 | sign in / sign out | entrar / sair |
+| digest | código de integridade |
+
+## Situação da consulta
+
+Cada situação tem uma só palavra em todas as telas. O tom e o ícone de cada uma
+estão em `DESIGN.md`, seção “Visit scale”.
+
+| Situação gravada | Texto na interface | Quando |
+| --- | --- | --- |
+| requested | Solicitada | o paciente pediu um horário e a clínica ainda não respondeu |
+| held | Reservada | o horário está guardado até alguém confirmar |
+| scheduled | Agendada | a consulta está confirmada e ainda não começou |
+| scheduled, depois do horário de início | Atrasada | o horário passou e ninguém registrou a chegada |
+| arrived | Aguardando | o paciente chegou e espera ser chamado |
+| in_progress | Em atendimento | o paciente está com o profissional |
+| completed | Concluída | o atendimento terminou |
+| no_show | Faltou | o paciente não veio |
+| cancelled | Cancelada | a clínica ou o paciente cancelou |
+| expired | Expirada | o horário guardado venceu sem confirmação |
+
+“Atrasada” é calculada na leitura e nunca gravada. Só as telas da equipe a
+mostram. O paciente, os relatórios, os filtros e a API veem a situação gravada.
 
 ## Formatos e limites
 

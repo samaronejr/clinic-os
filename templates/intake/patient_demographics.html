@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% load i18n %}
+{% extends "base.html" %}{% load i18n workspace %}
 {% block title %}{% trans "Patient registration · Clinic OS" %}{% endblock %}
 {% block content %}
 <section class="shell-narrow" aria-labelledby="demographics-title">
@@ -113,7 +113,7 @@
     <div class="table-scroll" role="region" aria-labelledby="corrections-caption" tabindex="0">
       <table class="table">
         <thead><tr><th scope="col">{% trans "Version" %}</th><th scope="col">{% trans "Recorded by" %}</th><th scope="col">{% trans "Date" %}</th><th scope="col">{% trans "Changed fields" %}</th><th scope="col">{% trans "Source" %}</th><th scope="col">{% trans "Reason" %}</th></tr></thead>
-        <tbody>{% for row in corrections %}<tr><td>{{ row.record.version }}</td><td>{{ row.record.actor_label }}</td><td>{{ row.record.created_at }}</td><td>{{ row.fields|join:", " }}</td><td>{% if row.record.source == "patient_reported" %}{% trans "Patient-reported" %}{% else %}{% trans "Staff-recorded" %}{% endif %}</td><td>{{ row.record.reason }}</td></tr>{% empty %}<tr><td colspan="6">{% trans "No corrections recorded." %}</td></tr>{% endfor %}</tbody>
+        <tbody>{% for row in corrections %}<tr><td>{{ row.record.version }}</td><td>{{ row.record.actor_label|person_signature }}</td><td>{{ row.record.created_at }}</td><td>{{ row.fields|join:", " }}</td><td>{% if row.record.source == "patient_reported" %}{% trans "Patient-reported" %}{% else %}{% trans "Staff-recorded" %}{% endif %}</td><td>{{ row.record.reason }}</td></tr>{% empty %}<tr><td colspan="6">{% trans "No corrections recorded." %}</td></tr>{% endfor %}</tbody>
       </table>
     </div>
   </section>

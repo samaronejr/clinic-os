@@ -107,6 +107,7 @@ class BoardAppointment:
     actions: tuple[str, ...]
     hold_until: str = ""
     hold_expiring: bool = False
+    late: bool = False
 
     @property
     def day(self) -> str:
@@ -501,6 +502,7 @@ def _presented(  # noqa: PLR0913 - one row needs its full authority context
             deadline.replace(second=0, microsecond=0), timezone_key
         )[LOCAL_TIME],
         hold_expiring=deadline is not None and deadline - now <= HOLD_WARNING,
+        late=row.is_late(now),
     )
 
 

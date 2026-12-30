@@ -1,4 +1,4 @@
-{% load i18n %}{% comment %}
+{% load i18n workspace %}{% comment %}
 Booking dialog of the agenda board: opened by static/js/agenda-grid.js from a
 free cell (click or Enter) and filled with that lane, day and time. It books
 for the patient in context (pinned through Search, kept server-side), first as
@@ -17,7 +17,7 @@ Without JavaScript the patient registry's "Book appointment" remains the path.
     <p class="hint" data-book-summary></p>
     <div class="field">
       <label for="agenda-book-professional">{% trans "Professional" %}</label>
-      <select id="agenda-book-professional" name="practitioner" data-book-professional>{% for lane in board.professionals %}{% if not board.own_practitioner or lane.lane_id == board.own_practitioner %}<option value="{{ lane.lane_id }}">{{ lane.label }}</option>{% endif %}{% endfor %}</select>
+      <select id="agenda-book-professional" name="practitioner" data-book-professional>{% for lane in board.professionals %}{% if not board.own_practitioner or lane.lane_id == board.own_practitioner %}<option value="{{ lane.lane_id }}">{{ lane.label|person_label }}</option>{% endif %}{% endfor %}</select>
     </div>
     <div class="field">
       <label for="agenda-book-start">{% trans "Start time" %}</label>

@@ -5,9 +5,11 @@ Context:
   instructions  PixInstructions (required).
   patient       True for the patient wording; staff wording otherwise.
 
-An expired request hides its code and image so nobody pays a dead code, and
-says what happens next. The copy text stays selectable without JavaScript;
-the copy button only appears when the browser can write to the clipboard.
+An expired request hides its code and image so nobody pays a dead code. The
+copy text stays selectable without JavaScript; the copy button only appears
+when the browser can write to the clipboard. A refresh of the payment state
+keeps the shown code (hx-preserve), so a selection, the focus and "copied"
+survive it; another code has another expiry and so another id.
 {% endcomment %}
 <div class="billing-instructions" data-instructions data-expired="{% if instructions.expired %}true{% else %}false{% endif %}">
   <div class="billing-instructions-head">
@@ -15,15 +17,15 @@ the copy button only appears when the browser can write to the clipboard.
     <span class="badge badge--muted">ensaio sintético · não pagável</span>
   </div>
   {% if instructions.expired %}
-    <p class="billing-expired" data-expiry>Este código expirou e não pode mais ser usado. {% if patient %}Peça um novo código à clínica; o valor da cobrança continua o mesmo.{% else %}Gere um novo código abaixo; a cobrança e o valor continuam os mesmos.{% endif %}</p>
+    <p class="billing-expired" data-expiry>Este código expirou e não pode mais ser usado. {% if patient %}Peça um novo código à clínica; o valor da cobrança continua o mesmo.{% else %}A cobrança e o valor continuam os mesmos.{% endif %}</p>
   {% else %}
     <p class="billing-expiry" data-expiry>Válido até {{ instructions.expires_at|date:"d/m/Y H:i" }}, horário da clínica.</p>
-    <div class="billing-instructions-body">
+    <div class="billing-instructions-body" id="pix-{{ instructions.expires_at|date:'U' }}" hx-preserve>
       <img class="billing-qr" src="data:image/png;base64,{{ instructions.qr_base64 }}"{% if instructions.qr_width %} width="{{ instructions.qr_width }}" height="{{ instructions.qr_height }}"{% endif %} alt="QR code com o código de pagamento desta cobrança. O mesmo código está disponível como texto abaixo." data-qr>
       <div class="billing-copy">
         <p class="field-label" id="pix-code-label">Código para copiar e colar</p>
         <code class="billing-code" id="pix-code" data-code tabindex="0" aria-labelledby="pix-code-label">{{ instructions.copy_code }}</code>
-        <button class="button button--secondary" type="button" data-copy="pix-code" aria-describedby="pix-copy-status" hidden>Copiar código</button>
+        <button class="button button--secondary" type="button" id="pix-copy" data-copy="pix-code" aria-describedby="pix-copy-status" hidden>Copiar código</button>
         <p class="hint" id="pix-copy-hint">Selecione o texto acima para copiar manualmente, se preferir.</p>
         <p class="action-outcome" role="status" id="pix-copy-status" data-copy-status></p>
       </div>

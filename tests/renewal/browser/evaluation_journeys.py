@@ -8,12 +8,16 @@ import subprocess
 import sys
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, Final
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urlsplit
 from uuid import UUID
 
 import psycopg
 from playwright.sync_api import expect
 
+from renewal.browser._error_summary import (
+    assert_links_reach_fields,
+    assert_summary_leads_on,
+)
 from renewal.browser._fixture_secrets import OWNER_PASSWORD, FixtureSecret, lock_dsn
 from renewal.browser._navigation import (
     expect_document,
@@ -22,7 +26,12 @@ from renewal.browser._navigation import (
 from renewal.browser._page_wait import _answer, evaluate_js, wait_for_js
 from renewal.browser.a11y_support import AXE_URL, check_page
 from renewal.browser.engines import full_page_screenshot
-from renewal.browser.evaluation_accessibility import fill_rating, required_states
+from renewal.browser.evaluation_accessibility import (
+    REVIEW_ITEMS,
+    fill_rating,
+    required_states,
+    tab_to,
+)
 from renewal.browser.evaluation_storage import (
     observe_storage,
     register_storage_observer,
@@ -91,7 +100,8 @@ def submit(
 ) -> None:
     """Subscribe before pressing; distinguish an actual HX swap from navigation."""
     expected_status = 400 if invalid else 200
-    url = page.url
+    # The browser never sends the fragment of a followed summary link.
+    url = urldefrag(page.url).url
     if enhanced:
         evaluate_js(
             page,
@@ -217,6 +227,18 @@ def audit_review(page: Page, base: str, root: Path, state: str) -> None:
         destination.chmod(0o600)
 
 
+def refused_again(page: Page, *, enhanced: bool) -> None:
+    """Follow the links, answer the first item only, and send the form once more."""
+    assert_links_reach_fields(page, REVIEW_ITEMS)
+    page.keyboard.press("Space")
+    button = f'{RATING} button[type="submit"]'
+    tab_to(page, button)
+    submit(page, page.locator(button), enhanced=enhanced, invalid=True, keyboard=True)
+    first = page.locator(f'{RATING} input[type="radio"]').first
+    expect(first).to_be_checked()
+    assert_summary_leads_on(page, REVIEW_ITEMS[1:], first)
+
+
 def rate(page: Page, *, enhanced: bool, negation: int = 0) -> list[str]:
     steps = fill_rating(page, negation=negation)
     submit(
@@ -320,9 +342,9 @@ def blinded_journey(
         submit(
             first, first.locator(f"{RATING} button"), enhanced=enhanced, invalid=True
         )
-        full_page_screenshot(first, folder / f"{scene}-required.png")
         accessibility = required_states(first, folder, scene)
         audit_review(first, base, root, f"{scene}-required")
+        refused_again(first, enhanced=enhanced)
         keyboard = {"rater_one": rate(first, enhanced=enhanced)}
         open_review(adjudicator, enhanced=enhanced)
         independent(adjudicator, seeded)

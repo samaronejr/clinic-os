@@ -1,7 +1,374 @@
-/* Agenda board (todo 24): toolbar, holds, other-unit busy cells, month and
-   list views, and the appointment and booking dialogs. Loaded only by
-   templates/scheduling/agenda_grid.html, after clinic-os-components.css.
-   Semantic tokens only; raw values live in clinic-os.css :root. */
+/* Agenda: the page head every view shares, the list, the month, the board's
+   toolbar, holds and dialogs. Loaded by scheduling/agenda.html and
+   agenda_grid.html after clinic-os-components.css. Everything answers to the
+   width of the shell: at a CSS zoom of 2 a 1280px window leaves it 25rem. */
+
+/* The only container. WebKit first lays a new one out empty, so one inside a
+   part that refreshes itself would send the page back to its top. */
+.agenda-shell {
+  container: agenda / inline-size;
+}
+
+/* Page head: title, steps, period, booking and the views              */
+
+/* The steps come before the period, so an arrow stays under the pointer while
+   the words beside it grow and shrink. The live status closes the head. */
+.agenda-head {
+  align-items: center;
+}
+
+.agenda-head > .page-head-status {
+  order: 1;
+  flex-basis: 100%;
+  margin-top: var(--space-1);
+}
+
+.agenda-steps,
+.agenda-views,
+.agenda-links {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+}
+
+/* Quiet on any sheet; :where leaves the shared hover colours in charge. */
+:where(.agenda-head, .agenda-links, .agenda-actions) .button--quiet {
+  background: transparent;
+}
+
+.agenda-step {
+  inline-size: var(--control-height);
+  padding: 0;
+}
+
+.agenda-period {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  align-items: center;
+  color: var(--color-ink);
+  font-size: var(--text-heading);
+  font-variant-numeric: tabular-nums;
+}
+
+.agenda-views .segmented-option {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.agenda-views [aria-current="page"] {
+  border-color: var(--color-primary);
+  background: var(--color-surface-raised);
+  color: var(--color-ink);
+}
+
+/* On a phone the day stands beside the title; the steps and the booking share
+   the next line and the views fill the third, so the first visit is in sight. */
+@container agenda (max-width: 33.99rem) {
+  .agenda-head > :is(h1, .agenda-period) {
+    order: -1;
+  }
+
+  .agenda-period {
+    min-width: min(100%, 11rem);
+    flex: 1 1 calc(100% - 8rem);
+    font-size: var(--text-body);
+  }
+
+  .agenda-period-text {
+    flex: 1 1 6rem;
+  }
+
+  .agenda-head > .page-head-tools {
+    display: contents;
+  }
+
+  .page-head-tools > .button {
+    margin-inline-start: auto;
+  }
+
+  .page-head-tools > nav {
+    flex-basis: 100%;
+    margin-top: var(--space-2);
+  }
+
+  .agenda-views {
+    padding: 0;
+  }
+
+  .agenda-views > li {
+    flex: 1 1 auto;
+  }
+
+  .agenda-views .segmented-option {
+    inline-size: 100%;
+  }
+}
+
+@media (max-width: 47.99rem) {
+  .agenda-head {
+    gap: 0 var(--space-2);
+  }
+
+  .agenda-head:has(+ .agenda-body) {
+    margin-bottom: 0;
+  }
+}
+
+/* List: one row for each visit                                        */
+
+.agenda-body {
+  display: flow-root;
+}
+
+/* When the list was read and what it holds, on one line. */
+:is(.agenda-results, .agenda-grid-results) > :is([data-refreshed-at], .agenda-status) {
+  margin: 0 var(--space-3) var(--space-1) 0;
+  display: inline-block;
+  vertical-align: top;
+  font-size: var(--text-meta);
+}
+
+.agenda-links {
+  gap: 0 var(--space-2);
+}
+
+.agenda-links--wide {
+  display: none;
+}
+
+/* Let the count and page number wrap below the links when they need to.
+   The ledger always starts below both, even with enlarged text. */
+@container agenda (min-width: 40rem) {
+  .agenda-links--wide {
+    float: inline-end;
+    display: flex;
+  }
+
+  .agenda-links--narrow {
+    display: none;
+  }
+
+  .agenda-results > :is(.agenda-list-scroll, .agenda-empty) {
+    clear: both;
+  }
+
+  .agenda-links--wide + .agenda-results > :is([data-refreshed-at], .agenda-status) {
+    margin-bottom: 0;
+    line-height: var(--control-height);
+  }
+}
+
+.agenda-table,
+.agenda-table :is(tbody, tr, th) {
+  display: block;
+}
+
+/* Out of sight and never "display: none": the roles keep naming the cells. */
+.agenda-table thead {
+  position: absolute;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.agenda-table tbody {
+  border-top: var(--line-1) solid var(--color-line);
+  background: var(--color-surface-raised);
+}
+
+.agenda-table .agenda-day-row th {
+  padding: var(--space-3) 0 var(--space-2);
+  background: var(--color-surface);
+}
+
+/* A phone reads time and state, then who comes to whom, then what to do. */
+.agenda-table .agenda-row {
+  padding: var(--density-cell-block) var(--space-3) calc(var(--density-cell-block) - var(--line-1));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  align-items: center;
+  border-bottom: var(--line-1) solid var(--color-line);
+}
+
+.agenda-table .agenda-row::before {
+  content: "";
+  order: 2;
+  flex-basis: 100%;
+}
+
+.agenda-table .agenda-row > * {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A name wraps, even mid-word, so the row's actions never leave the screen. */
+.agenda-row > :is(.agenda-patient, .agenda-physician, .agenda-resources) {
+  order: 3;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.agenda-table .agenda-time {
+  grid-area: time;
+  flex: 1 1 auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.agenda-table .agenda-patient {
+  grid-area: patient;
+  font-weight: var(--weight-label);
+}
+
+.agenda-row > :is(.agenda-physician, .agenda-resources) {
+  color: var(--color-ink-soft);
+  font-size: var(--text-small);
+}
+
+.agenda-table .agenda-state {
+  order: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.agenda-table .agenda-actions {
+  order: 4;
+  flex: 1 1 100%;
+  margin-inline-start: calc(-1 * var(--space-2));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+}
+
+.agenda-actions form {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+}
+
+.agenda-actions :is(button, .button) {
+  margin: 0;
+  padding-inline: var(--space-2);
+  font-size: var(--text-small);
+}
+
+.agenda-actions .button--secondary {
+  margin-inline-start: var(--space-2);
+}
+
+.agenda-table .agenda-row :is(button, .button, .visit-state) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* Two lines: who comes and in what state, then with whom and what to do. */
+@container agenda (min-width: 34rem) {
+  .agenda-table .agenda-row {
+    display: grid;
+    grid-template: "time patient state" auto ". who actions" auto ". where actions" auto / max-content minmax(0, 1fr) fit-content(65%);
+    gap: 0 var(--space-4);
+  }
+
+  .agenda-table .agenda-row::before {
+    content: none;
+  }
+
+  .agenda-row > .agenda-physician {
+    grid-area: who;
+  }
+
+  .agenda-row > .agenda-resources {
+    grid-area: where;
+  }
+
+  .agenda-row > .agenda-state {
+    grid-area: state;
+    justify-self: end;
+  }
+
+  .agenda-row > .agenda-actions {
+    grid-area: actions;
+    margin: 0;
+    justify-content: flex-end;
+  }
+
+  .agenda-actions :is(button, .button) {
+    padding-inline: var(--space-3);
+  }
+}
+
+/* The state and the actions stand beside both lines, in columns the whole
+   list shares, so that every row is one button high. */
+@container agenda (min-width: 60rem) {
+  .agenda-table {
+    display: grid;
+    grid-template-columns: max-content minmax(0, max-content) minmax(0, 1fr) max-content max-content;
+    column-gap: var(--space-4);
+  }
+
+  .agenda-table :is(thead, tbody, tr, .agenda-row) {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+  }
+
+  .agenda-table .agenda-day-row th {
+    grid-column: 1 / -1;
+  }
+
+  .agenda-table .agenda-row {
+    min-height: calc(var(--control-height) + 2 * var(--density-cell-block));
+    grid-template-areas: "time patient patient state actions" "time who where state actions";
+    align-content: center;
+  }
+
+  .agenda-row > .agenda-state {
+    justify-self: start;
+  }
+}
+
+/* The clinic's own list has room for a column of professionals. */
+@container agenda (min-width: 68rem) {
+  .agenda-table--columns {
+    grid-template-columns: max-content minmax(0, 3fr) minmax(0, 2fr) max-content max-content;
+  }
+
+  .agenda-table--columns .agenda-row {
+    grid-template-areas: "time patient who state actions";
+  }
+
+  .agenda-table--columns thead {
+    position: static;
+    height: auto;
+    clip-path: none;
+  }
+
+  .agenda-table--columns thead :is(tr, th) {
+    padding: 0;
+    border: 0;
+  }
+
+  .agenda-table--columns thead tr {
+    padding: var(--space-1) var(--space-3);
+  }
+}
+
+.agenda-pagination {
+  margin-top: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+/* Board: toolbar, holds and grid additions                            */
 
 .agenda-toolbar {
   margin-bottom: var(--space-5);
@@ -25,7 +392,7 @@
   gap: var(--space-2) var(--space-3);
 }
 
-.agenda-filter-fields .field {
+:is(.agenda-filter-fields, .agenda-move-find) .field {
   margin: 0;
 }
 
@@ -72,12 +439,6 @@
 .agenda-saved-label {
   overflow-wrap: anywhere;
   font-weight: var(--weight-label);
-}
-
-.agenda-saved-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
 }
 
 .agenda-remote-change > .state-note,
@@ -127,6 +488,7 @@
 }
 
 .agenda-hold-actions,
+.agenda-saved-actions,
 .agenda-action-group {
   display: flex;
   flex-wrap: wrap;
@@ -155,7 +517,6 @@
 
 .agenda-busy-other {
   color: var(--color-ink-soft);
-  font-style: italic;
 }
 
 .agenda-slot-actions {
@@ -173,32 +534,41 @@
   grid-auto-columns: minmax(7.5rem, 1fr);
 }
 
-/* The month and list tables carry .visually-hidden (absolute) labels; the
-   scroll region must be their containing block or they widen the page. */
-.agenda-month-scroll,
-.agenda-list-scroll {
-  position: relative;
+/* Month: how many visits each day holds                               */
+
+/* Seven targets of 44px: the month fits a 375px phone and scrolls at 320px. */
+.agenda-month {
+  min-width: 20rem;
+  table-layout: fixed;
 }
 
-/* Month: seven columns that keep their meaning at 320px in the scroll region. */
-.agenda-month {
-  min-width: 42rem;
-  table-layout: fixed;
+.agenda-month tbody {
+  background: var(--color-surface-raised);
 }
 
 .agenda-month th,
 .agenda-month td {
-  padding: var(--space-1);
+  padding: 0;
+  border-inline: var(--line-1) solid var(--color-line);
   vertical-align: top;
+}
+
+.agenda-month thead th {
+  padding-block: var(--space-1);
+  border-inline: 0;
+  text-align: center;
+}
+
+.agenda-month .agenda-month-caption {
+  color: var(--color-ink-soft);
+  font-size: var(--text-meta);
+  font-weight: 400;
 }
 
 .agenda-month-day--outside {
   background: var(--color-surface-sunken);
   color: var(--color-ink-soft);
-}
-
-.agenda-month .agenda-month-day--today .agenda-month-link {
-  border: var(--line-2) solid var(--color-primary);
+  text-align: center;
 }
 
 /* Scoped under .agenda-month so the global .table td a inline-flex rule
@@ -206,45 +576,51 @@
 .agenda-month .agenda-month-link {
   box-sizing: border-box;
   inline-size: 100%;
-  min-height: calc(var(--control-height) * 1.5);
-  padding: var(--space-1) var(--space-2);
+  min-height: calc(var(--control-height) * 1.25);
+  padding-block: var(--space-1);
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  align-items: flex-start;
-  border: var(--line-1) solid transparent;
-  border-radius: var(--radius-1);
+  gap: var(--line-2);
+  align-items: center;
   color: var(--color-ink);
   text-decoration: none;
 }
 
 .agenda-month .agenda-month-link:hover {
-  border-color: var(--color-primary-strong);
+  background: var(--color-selection);
 }
 
 .agenda-month-number {
-  font-weight: var(--weight-label);
+  min-inline-size: 1.75rem;
+  display: inline-block;
   font-variant-numeric: tabular-nums;
+  line-height: 1.75rem;
+  text-align: center;
+}
+
+/* Today is the one filled number; its border appears in forced colours. */
+.agenda-month-day--today .agenda-month-number {
+  outline: var(--line-2) solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-weight: var(--weight-label);
 }
 
 .agenda-month-count {
-  white-space: normal;
+  background: var(--color-selection);
+  color: var(--color-primary-strong);
 }
 
-.agenda-resources,
-.agenda-no-resource {
-  overflow-wrap: anywhere;
-}
+@container agenda (min-width: 44rem) {
+  .agenda-month :is(thead th, .agenda-month-day--outside, .agenda-month-link) {
+    padding: var(--space-1) var(--space-2);
+    text-align: start;
+  }
 
-.agenda-no-resource {
-  color: var(--color-ink-soft);
-}
-
-/* The inherited action cell is 1% wide. Board POST buttons, unlike the
-   classic agenda's .button links, need their own intrinsic text-width floor. */
-@media (min-width: 48rem) {
-  .agenda-board-list .agenda-actions button {
-    white-space: nowrap;
+  .agenda-month .agenda-month-link {
+    min-height: calc(var(--control-height) * 1.75);
+    align-items: flex-start;
   }
 }
 
@@ -271,10 +647,6 @@
   display: grid;
   gap: var(--space-2);
   border-top: var(--line-1) solid var(--color-line);
-}
-
-.agenda-move-find .field {
-  margin: 0;
 }
 
 .agenda-move-lifecycle-title {
@@ -327,5 +699,18 @@
   .agenda-hold-actions,
   .agenda-hold-actions button {
     width: 100%;
+  }
+}
+
+@media (forced-colors: active) {
+  .agenda-table :is(tbody, .agenda-row) {
+    border-color: CanvasText;
+  }
+
+  .agenda-views [aria-current="page"] {
+    border-color: Highlight;
+    text-decoration: underline;
+    text-decoration-thickness: var(--line-2);
+    text-underline-offset: 0.3em;
   }
 }

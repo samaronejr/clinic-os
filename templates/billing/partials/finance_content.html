@@ -1,43 +1,41 @@
 {% load i18n tz billing_money ai_availability %}
 <section class="billing-shell" id="finance-content" aria-labelledby="finance-title" data-finance-workspace>
-  <h1 id="finance-title">{% trans "Finance" %}</h1>
-  <p class="lede">{% trans "Close the day from verified money and a sealed journal." %}</p>
-  <p class="feedback feedback--muted" role="status">{% trans "Refund and payout sending is a local rehearsal. No real money is moved. PSP and live legs remain BLOCKED-ON-EG." %}</p>
-  <div class="actions actions--stack">
-    <a class="button button--secondary" href="{% url 'billing:finance' clinic_id %}" hx-get="{% url 'billing:finance' clinic_id %}" hx-target="#finance-content" hx-swap="outerHTML">{% trans "Refresh stored balances" %}</a>
-    {% if can_read %}<a class="button button--quiet" href="{% url 'billing:charges' clinic_id %}">{% trans "Charges" %}</a>{% endif %}
-    {% if can_review_revenue %}<a class="button button--secondary" data-manual-claim-link href="{% url 'ai:manual-claims' clinic_id %}">{% trans "Create an administrative appeal draft" %}</a>{% endif %}
-    {% ai_enabled "revenue_cycle" as revenue_enabled %}{% if can_review_revenue and revenue_enabled %}<a class="button button--quiet" href="{% url 'ai:revenue-cycle' clinic_id %}">{% trans "Revenue-cycle assistant" %}</a>{% endif %}
-  </div>
+  <header class="page-head">
+    <h1 id="finance-title">{% trans "Finance" %}</h1>
+    <div class="page-head-tools">
+      {% if can_read %}<a class="button button--secondary" href="{% url 'billing:charges' clinic_id %}">{% trans "Charges" %}</a>{% endif %}
+    </div>
+    <p class="page-head-status billing-limits">{% trans "Refund and payout sending is a local rehearsal. No real money is moved. PSP and live legs remain BLOCKED-ON-EG." %}</p>
+  </header>
   {% for message in messages %}<p class="feedback feedback--success" role="status" tabindex="-1" autofocus>{{ message }}</p>{% endfor %}
-  {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ error }}</div>{% endif %}
+  {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus><p>{{ error }}</p>{% for form in forms %}{% if form.errors %}{% include "includes/error_links.html" with form=form only %}{% endif %}{% endfor %}</div>{% endif %}
   {% if step_up_required %}<a class="button" href="{% url 'identity:step-up' %}">{% trans "Verify authenticator" %}</a>{% endif %}
-  {% if not book %}<p class="feedback" role="status">{% trans "The organization policy owner must open this clinic's book before financial operations." %}</p>{% elif not can_read %}<p class="feedback" role="status" data-finance-read="denied">{% trans "Charges, balances, journal records and financial actions need permission to view charges." %}</p>{% else %}
-  <p class="hint">{% trans "Recent tables show up to 100 records. Accountant exports include the full selected period." %}</p>
+  {% if not book %}<p class="feedback" role="status" data-work-start>{% trans "The organization policy owner must open this clinic's book before financial operations." %}</p>{% elif not can_read %}<p class="feedback" role="status" data-finance-read="denied" data-work-start>{% trans "Charges, balances, journal records and financial actions need permission to view charges." %}</p>{% else %}
   {% timezone clinic_timezone %}
   <section aria-labelledby="day-close-title">
     <h2 id="day-close-title">{% trans "Day close" %}</h2>
-    <p>{% trans "A cash count must match the sealed journal. Unposted money, unidentified receipts, suspense and unknown outcomes prevent close." %}</p>
     <div class="table-scroll" role="region" aria-labelledby="cash-caption" tabindex="0">
-      <table class="table">
-        <caption id="cash-caption">{% trans "Cash drawers" %}</caption>
-        <thead><tr><th scope="col">{% trans "Reference" %}</th><th scope="col">{% trans "State" %}</th><th scope="col">{% trans "Revision" %}</th><th scope="col">{% trans "Counted" %}</th><th scope="col">{% trans "Journal balance" %}</th></tr></thead>
-        <tbody>{% for row in cash_sessions %}<tr data-cash-state="{{ row.state }}"><th scope="row">{{ row.pk|truncatechars:12 }}</th><td>{{ row.state|money_state }}</td><td>{{ row.revision }}</td><td>{{ row.counted_minor|minor_brl }}</td><td>{{ row.expected_minor|minor_brl }}</td></tr>{% empty %}<tr><td colspan="5" class="table-empty">{% trans "No drawer opened. Count the physical cash, then use Open cash drawer below." %}</td></tr>{% endfor %}</tbody>
+      <table class="table billing-ledger" role="table" aria-labelledby="cash-caption">
+        <caption class="visually-hidden" id="cash-caption">{% trans "Cash drawers" %}</caption>
+        <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">{% trans "Reference" %}</th><th scope="col" role="columnheader">{% trans "State" %}</th><th scope="col" role="columnheader">{% trans "Revision" %}</th><th scope="col" role="columnheader" class="num">{% trans "Counted" %}</th><th scope="col" role="columnheader" class="num">{% trans "Journal balance" %}</th></tr></thead>
+        <tbody role="rowgroup">{% for row in cash_sessions %}<tr role="row" data-cash-state="{{ row.state }}"{% if forloop.first %} data-work-start{% endif %}><th scope="row" role="rowheader" class="billing-id">{{ row.pk|truncatechars:12 }}</th><td role="cell" data-label="{% trans "State" %}">{{ row.state|money_state }}</td><td role="cell" data-label="{% trans "Revision" %}">{{ row.revision }}</td><td role="cell" data-label="{% trans "Counted" %}" class="num">{{ row.counted_minor|minor_brl }}</td><td role="cell" data-label="{% trans "Journal balance" %}" class="num">{{ row.expected_minor|minor_brl }}</td></tr>{% empty %}<tr role="row"><td role="cell" colspan="5" class="table-empty" data-work-start>{% trans "No drawer opened. Count the physical cash, then use Open cash drawer below." %}</td></tr>{% endfor %}</tbody>
       </table>
     </div>
+    <p class="hint">{% trans "Close the day from verified money and a sealed journal." %} {% trans "A cash count must match the sealed journal. Unposted money, unidentified receipts, suspense and unknown outcomes prevent close." %}</p>
+    <div class="actions"><a class="button button--secondary" href="{% url 'billing:finance' clinic_id %}" hx-get="{% url 'billing:finance' clinic_id %}" hx-target="#finance-content" hx-swap="outerHTML">{% trans "Refresh stored balances" %}</a></div>
   </section>
   <div class="table-scroll" role="region" aria-labelledby="receivables-caption" tabindex="0">
-    <table class="table">
+    <table class="table billing-ledger" role="table" aria-labelledby="receivables-caption">
       <caption id="receivables-caption">{% trans "Receivables" %}</caption>
-      <thead><tr><th scope="col">{% trans "Charge" %}</th><th scope="col">{% trans "Net terms" %}</th><th scope="col">{% trans "Outstanding" %}</th><th scope="col">{% trans "Recognition" %}</th></tr></thead>
-      <tbody>{% for row in receivables %}<tr><th scope="row">{{ row.reference|truncatechars:16 }}</th><td>{{ row.net_minor|minor_brl }}</td><td>{{ row.outstanding_minor|minor_brl }}</td><td>{% if row.completed %}{% trans "Service completed" %}{% else %}{% trans "Awaiting service completion" %}{% endif %}</td></tr>{% empty %}<tr><td colspan="4" class="table-empty">{% trans "No frozen invoice terms. Issue a charge and record its net terms before allocating money." %}</td></tr>{% endfor %}</tbody>
+      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">{% trans "Charge" %}</th><th scope="col" role="columnheader" class="num">{% trans "Net terms" %}</th><th scope="col" role="columnheader" class="num">{% trans "Outstanding" %}</th><th scope="col" role="columnheader">{% trans "Recognition" %}</th></tr></thead>
+      <tbody role="rowgroup">{% for row in receivables %}<tr role="row"><th scope="row" role="rowheader" class="billing-id">{{ row.reference|truncatechars:16 }}</th><td role="cell" data-label="{% trans "Net terms" %}" class="num">{{ row.net_minor|minor_brl }}</td><td role="cell" data-label="{% trans "Outstanding" %}" class="num{% if row.outstanding_minor %} billing-due{% endif %}">{{ row.outstanding_minor|minor_brl }}</td><td role="cell" data-label="{% trans "Recognition" %}">{% if row.completed %}{% trans "Service completed" %}{% else %}{% trans "Awaiting service completion" %}{% endif %}</td></tr>{% empty %}<tr role="row"><td role="cell" colspan="4" class="table-empty">{% trans "No frozen invoice terms. Issue a charge and record its net terms before allocating money." %}</td></tr>{% endfor %}</tbody>
     </table>
   </div>
   <div class="table-scroll" role="region" aria-labelledby="collections-caption" tabindex="0">
-    <table class="table">
+    <table class="table billing-ledger" role="table" aria-labelledby="collections-caption">
       <caption id="collections-caption">{% trans "Collections" %}</caption>
-      <thead><tr><th scope="col">{% trans "Reference" %}</th><th scope="col">{% trans "Amount" %}</th><th scope="col">{% trans "State" %}</th><th scope="col">{% trans "Recorded at" %}</th></tr></thead>
-      <tbody>{% for row in settlements %}<tr data-collection-state="{{ row.state }}"><th scope="row">{{ row.pk|truncatechars:12 }}</th><td>{{ row.amount_minor|minor_brl }}</td><td>{{ row.state|money_state }}</td><td>{{ row.created_at|date:"d/m/Y H:i" }}</td></tr>{% empty %}<tr><td colspan="4" class="table-empty">{% trans "No collection recorded. Observed money still needs independent verification before posting." %}</td></tr>{% endfor %}</tbody>
+      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">{% trans "Reference" %}</th><th scope="col" role="columnheader" class="num">{% trans "Amount" %}</th><th scope="col" role="columnheader">{% trans "State" %}</th><th scope="col" role="columnheader">{% trans "Recorded at" %}</th></tr></thead>
+      <tbody role="rowgroup">{% for row in settlements %}<tr role="row" data-collection-state="{{ row.state }}"><th scope="row" role="rowheader" class="billing-id">{{ row.pk|truncatechars:12 }}</th><td role="cell" data-label="{% trans "Amount" %}" class="num">{{ row.amount_minor|minor_brl }}</td><td role="cell" data-label="{% trans "State" %}">{{ row.state|money_state }}</td><td role="cell" data-label="{% trans "Recorded at" %}">{{ row.created_at|date:"d/m/Y H:i" }}</td></tr>{% empty %}<tr role="row"><td role="cell" colspan="4" class="table-empty">{% trans "No collection recorded. Observed money still needs independent verification before posting." %}</td></tr>{% endfor %}</tbody>
     </table>
   </div>
   <section aria-labelledby="exceptions-title">
@@ -49,15 +47,22 @@
   {% include "billing/partials/finance_outgoing.html" %}
   <div class="table-scroll" role="region" aria-labelledby="accounts-caption" tabindex="0">
     <table class="table"><caption id="accounts-caption">{% trans "Journal balances" %}</caption>
-      <thead><tr><th scope="col">{% trans "Account" %}</th><th scope="col">{% trans "Debit balance; credits are negative" %}</th></tr></thead>
-      <tbody>{% for code, amount in accounts %}<tr><th scope="row">{{ code|account_label }}</th><td>{{ amount|minor_brl }}</td></tr>{% empty %}<tr><td colspan="2" class="table-empty">{% trans "No posted economic fact." %}</td></tr>{% endfor %}</tbody>
+      <thead><tr><th scope="col">{% trans "Account" %}</th><th scope="col" class="num">{% trans "Debit balance; credits are negative" %}</th></tr></thead>
+      <tbody>{% for code, amount in accounts %}<tr><th scope="row">{{ code|account_label }}</th><td class="num">{{ amount|minor_brl }}</td></tr>{% empty %}<tr><td colspan="2" class="table-empty">{% trans "No posted economic fact." %}</td></tr>{% endfor %}</tbody>
     </table>
   </div>
+  <p class="hint">{% trans "Recent tables show up to 100 records. Accountant exports include the full selected period." %}</p>
   {% endtimezone %}
   {% endif %}
   {% include "billing/partials/finance_fiscal.html" %}
+  {% if can_review_revenue %}
+  <div class="actions actions--stack">
+    <a class="button button--secondary" data-manual-claim-link href="{% url 'ai:manual-claims' clinic_id %}">{% trans "Create an administrative appeal draft" %}</a>
+    {% ai_enabled "revenue_cycle" as revenue_enabled %}{% if revenue_enabled %}<a class="button button--quiet" href="{% url 'ai:revenue-cycle' clinic_id %}">{% trans "Revenue-cycle assistant" %}</a>{% endif %}
+  </div>
+  {% endif %}
   {% if forms %}
-  <section aria-labelledby="financial-actions-title">
+  <section class="billing-controls" aria-labelledby="financial-actions-title">
     <h2 id="financial-actions-title">{% trans "Record a financial action" %}</h2>
     <p>{% trans "Amounts are reais. Rules use basis points (3000 means 30 percent) or fixed centavos. Discounts and payer adjustments precede PSP fees." %}</p>
     {% for form in forms %}
@@ -75,7 +80,7 @@
   </section>
   {% endif %}
   {% if book and can_export %}
-  <section class="panel" aria-labelledby="accountant-export-title">
+  <section class="panel billing-controls" aria-labelledby="accountant-export-title">
     <h2 id="accountant-export-title">{% trans "Accountant export" %}</h2>
     <p>{% trans "CSV and the documented OFX-like journal contain the same sealed centavo lines. This is not a bank statement or a fiscal document." %}</p>
     <form method="post" action="{% url 'billing:journal-export' clinic_id %}" novalidate>{% csrf_token %}

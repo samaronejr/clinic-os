@@ -1,0 +1,95 @@
+{% load i18n %}<section class="spec-section" id="page-head" aria-labelledby="page-head-title">
+  <h2 id="page-head-title">Cabeçalho da página</h2>
+  <div class="spec-grid spec-grid--stack">
+    <article class="spec" data-page-head="title">
+      <h3>Só o título</h3>
+      <header class="page-head"><h1 aria-level="4">Pacientes</h1></header>
+    </article>
+    <article class="spec" data-page-head="complete">
+      <h3>Título, contexto, situação e ferramentas</h3>
+      <header class="page-head">
+        <h1 aria-level="4">Recepção</h1>
+        <p class="page-head-context">23 consultas · 4 aguardando</p>
+        <p class="page-head-status">Atualizado às 09:42</p>
+        <div class="page-head-tools">
+          <label class="visually-hidden" for="page-head-room">Sala</label>
+          <select id="page-head-room" name="page-head-room"><option>Todas as salas</option><option>Consultório 1</option></select>
+          <button type="button" class="button--secondary">Filtrar</button>
+          <a class="button" href="#page-head">Agendar consulta</a>
+        </div>
+      </header>
+    </article>
+    <article class="spec" data-page-head="chip">
+      <h3>Com a etiqueta de simulação</h3>
+      <header class="page-head">
+        <h1 aria-level="4">Mensagens</h1>
+        <p class="page-head-status">Atualizado às 09:42</p>
+        <details class="chip-disclosure">
+          <summary><span class="badge badge--info">{% trans "Simulation" %}{% include "includes/components/icon.html" with name="chevron-right" only %}</span></summary>
+          <p>{% trans "Simulated environment: providers are synthetic and no real customer data is shown." %}</p>
+        </details>
+        <div class="page-head-tools"><button type="button" class="button--quiet">Atualizar</button></div>
+      </header>
+    </article>
+    <article class="spec" data-page-head="long">
+      <h3>Título longo com ferramentas</h3>
+      <header class="page-head">
+        <h1 aria-level="4">Reagendamentos pendentes de confirmação pelo responsável legal do paciente</h1>
+        <p class="page-head-context">terça, 4 de março de 2031</p>
+        <div class="page-head-tools">
+          <button type="button" class="button--quiet">Lembretes de consulta</button>
+          <button type="button" class="button--secondary">Lista de espera</button>
+          <button type="button">Agendar consulta</button>
+        </div>
+      </header>
+    </article>
+  </div>
+</section>
+
+<section class="spec-section" id="disclosure" aria-labelledby="disclosure-title">
+  <h2 id="disclosure-title">Conteúdo que se abre</h2>
+  <div class="spec-grid">
+    <article class="spec" data-disclosure="closed">
+      <h3>Fechado</h3>
+      <details class="disclosure">
+        <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}Filtros</summary>
+        <p>Escolha o profissional, a sala e a situação.</p>
+      </details>
+    </article>
+    <article class="spec" data-disclosure="open">
+      <h3>Aberto</h3>
+      <details class="disclosure" open>
+        <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}Filtros</summary>
+        <p>Escolha o profissional, a sala e a situação.</p>
+      </details>
+    </article>
+    <article class="spec" data-disclosure="hover">
+      <h3>{% trans "Hover" %}</h3>
+      <details class="disclosure">
+        <summary class="is-hover">{% include "includes/components/icon.html" with name="chevron-right" only %}Filtros</summary>
+        <p>Escolha o profissional, a sala e a situação.</p>
+      </details>
+    </article>
+    <article class="spec" data-disclosure="focus">
+      <h3>{% trans "Focus" %}</h3>
+      <details class="disclosure">
+        <summary class="is-focus">{% include "includes/components/icon.html" with name="chevron-right" only %}Filtros</summary>
+        <p>Escolha o profissional, a sala e a situação.</p>
+      </details>
+    </article>
+    <article class="spec" data-disclosure="chip-closed">
+      <h3>Etiqueta fechada</h3>
+      <details class="chip-disclosure">
+        <summary><span class="badge badge--info">{% trans "Simulation" %}{% include "includes/components/icon.html" with name="chevron-right" only %}</span></summary>
+        <p>{% trans "Simulated environment: providers are synthetic and no real customer data is shown." %}</p>
+      </details>
+    </article>
+    <article class="spec" data-disclosure="chip-open">
+      <h3>Etiqueta aberta</h3>
+      <details class="chip-disclosure" open>
+        <summary><span class="badge badge--info">{% trans "Simulation" %}{% include "includes/components/icon.html" with name="chevron-right" only %}</span></summary>
+        <p>{% trans "Simulated environment: providers are synthetic and no real customer data is shown." %}</p>
+      </details>
+    </article>
+  </div>
+</section>

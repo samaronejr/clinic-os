@@ -69,6 +69,10 @@ ITEM = {
     "instructions": "Orientações explícitas do médico. Sem sugestões automáticas.",
 }
 CALLBACK_PATH = "/prescription/signing/callback/synthetic-signature-v1/"
+# Steps and facts whose words run past their own box, over the next one.
+CROWDED_JS = """() => Array.from(
+  document.querySelectorAll('.rx-step, .rx-context-fact dd')
+).filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent.trim())"""
 
 
 def capture(page: Page, root: Path, state: str, width: int) -> None:
@@ -187,7 +191,7 @@ def test_manual_class_catalog_and_paper_path_without_javascript(
             f"{base}/scheduling/clinics/{staff['clinic_a']}/agenda/day/{CLASS_DAYS[width]}/1/",
         )
         press(page, "open")
-        click_to_navigate(page.get_by_role("button", name="Prescrição sintética"))
+        click_to_navigate(page.get_by_role("button", name="Prescrever"))
         press(page, "create")
         expect(page.locator("#id_category")).to_have_value("")
         page.locator("#id_catalog_query").fill("Synthetic catalog")
@@ -303,7 +307,7 @@ def author_and_render(page: Page, base: str, staff: dict[str, str], day: str) ->
         page, f"{base}/scheduling/clinics/{staff['clinic_a']}/agenda/day/{day}/1/"
     )
     press(page, "open")
-    click_to_navigate(page.get_by_role("button", name="Prescrição sintética"))
+    click_to_navigate(page.get_by_role("button", name="Prescrever"))
     press(page, "create")
     expect(page.locator("#id_category")).to_have_value("")
     page.locator("#id_category").select_option("synthetic_non_controlled")
@@ -388,7 +392,7 @@ def concurrent_sign(page: Page, url: str) -> list[tuple[int, str]]:
 
 
 def check_reflow(page: Page, root: Path, width: int) -> None:
-    """320px reflow, forced colors, reduced motion, keyboard and 44px targets."""
+    """320px reflow, CSS zoom, forced colors, reduced motion, keyboard, 44px targets."""
     page.set_viewport_size({"width": 320, "height": 900})
     page.emulate_media(forced_colors="active", reduced_motion="reduce")
     capture(page, root, "forced-colors-reflow", 320)
@@ -400,6 +404,12 @@ def check_reflow(page: Page, root: Path, width: int) -> None:
     assert page.locator("#sign-form button").evaluate_all(
         "nodes => nodes.every(node => node.getBoundingClientRect().height >= 44)"
     )
+    # Zoomed with CSS, the window still counts as wide; the page has 408px of it.
+    page.set_viewport_size({"width": 1280, "height": 900})
+    evaluate_js(page, "() => { document.documentElement.style.zoom = '2'; }")
+    assert evaluate_js(page, CROWDED_JS) == []
+    capture(page, root, "css-zoom-2", 1280)
+    evaluate_js(page, "() => { document.documentElement.style.zoom = ''; }")
     page.set_viewport_size({"width": width, "height": 900})
 
 
@@ -496,7 +506,7 @@ def test_prescribing_journey(  # noqa: PLR0915 - one linear clinician journey
             "data-encounter", encounter
         )
         capture(page, root, "returned-encounter", width)
-        click_to_navigate(page.get_by_role("button", name="Prescrição sintética"))
+        click_to_navigate(page.get_by_role("button", name="Prescrever"))
         expect(page.locator("[data-subject]")).to_have_attribute(
             "data-subject", encounter
         )

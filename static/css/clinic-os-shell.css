@@ -1,0 +1,689 @@
+/* Shell frame: the navigation (a rail from 64rem, two bars below it), the box of
+   the page, and paper. Keep it after clinic-os.css in base.html. */
+.site-header {
+  margin: 0;
+  padding: 0;
+}
+
+.has-rail > .site-header {
+  background: var(--color-surface-dark);
+}
+
+/* The first tab stop, above everything a page pins. */
+.skip-link {
+  z-index: 12;
+}
+
+/* Everything beside the rail or between the bars. The pinned patient bar can
+   only stick inside this box, so it runs to the end of the page. */
+.shell-content {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.nav {
+  --color-focus: var(--color-focus-on-dark);
+  min-height: 3.5rem;
+  padding: var(--space-2) min(var(--space-4), 5%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  background: var(--color-surface-dark);
+  color: var(--color-ink-on-dark-soft);
+}
+
+.nav-brand {
+  min-width: min(var(--control-height), 16%);
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-1);
+  color: var(--color-ink-on-dark);
+  font-size: var(--text-lede);
+  font-weight: var(--weight-label);
+  letter-spacing: 0.01em;
+  text-decoration: none;
+}
+
+.nav-logo {
+  display: block;
+  width: auto;
+  height: var(--space-6);
+}
+
+.nav-context {
+  container-type: inline-size;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  flex: 1 1 10rem;
+  color: var(--color-ink-on-dark-soft);
+  font-size: var(--text-small);
+  line-height: var(--leading-small);
+}
+
+.nav-clinic {
+  color: var(--color-ink-on-dark);
+  font-size: var(--text-body);
+  font-weight: var(--weight-label);
+  line-height: var(--leading-label);
+  overflow-wrap: anywhere;
+}
+
+.nav-switch {
+  position: relative;
+  cursor: pointer;
+}
+
+.nav-switch-summary {
+  min-height: var(--control-height);
+  padding: var(--space-1) var(--space-2);
+  margin-inline: calc(-1 * var(--space-2));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border-radius: var(--radius-1);
+  list-style: none;
+}
+
+.nav-switch-summary::-webkit-details-marker {
+  display: none;
+}
+
+/* A shadow does not show on navy, so the open switcher and its floating list
+   share the lighter navy and read as one surface. */
+.nav-switch-summary:hover,
+.nav-switch[open] .nav-switch-summary,
+.nav-switch-list {
+  background: var(--color-surface-dark-hover);
+}
+
+.nav-switch-list .nav-link:hover {
+  background: var(--color-surface-dark);
+}
+
+.nav-switch-hint {
+  color: var(--color-ink-on-dark-soft);
+  font-size: var(--text-small);
+  font-weight: 400;
+  text-decoration: underline;
+  text-decoration-thickness: var(--line-1);
+  text-underline-offset: 0.18em;
+}
+
+.nav-switch[open] .nav-switch-hint {
+  text-decoration: none;
+}
+
+/* Both lists open over the page; the browser itself opens and closes them. */
+.nav-switch-list,
+.nav-more-list {
+  margin: 0;
+  padding: var(--space-2);
+  border: var(--line-1) solid var(--color-surface-dark-hover);
+  box-shadow: var(--shadow-overlay);
+  color: inherit;
+  list-style: none;
+}
+
+.nav-switch-list {
+  position: absolute;
+  z-index: 12;
+  inset-inline-start: calc(-1 * var(--space-2));
+  top: 100%;
+  min-width: 12rem;
+  display: grid;
+  gap: var(--space-1);
+  border-radius: var(--radius-1);
+}
+
+/* An open list covers what follows, so it clears away while the keyboard is
+   elsewhere. A click that focuses nothing, as in Safari, still opens it; while it
+   is away, a click on the clinic only drops the focus, which brings it back. */
+.has-rail:has(:focus-visible) .nav-switch[open]:not(:focus-within) > * {
+  pointer-events: none;
+}
+
+.has-rail:has(:focus-visible) .nav-switch:not(:focus-within) .nav-switch-list {
+  opacity: 0;
+}
+
+/* Flush with the bottom bar, at the end where "Mais" is. */
+.nav-more-list {
+  inset: auto env(safe-area-inset-right, 0px) var(--shell-floor) auto;
+  width: min(28rem, 100%);
+  max-height: calc(100% - var(--shell-floor) - var(--space-4));
+  background: var(--color-surface-dark);
+}
+
+.nav-switch-list .nav-link {
+  font-weight: 400;
+}
+
+.nav-list {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  gap: var(--line-2);
+  list-style: none;
+}
+
+/* An item fills its place in the list, which is never narrower than its words. */
+:where(.nav-list li) {
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr);
+}
+
+.nav-account {
+  padding-inline-start: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.nav-user {
+  min-width: 0;
+  flex: 1;
+  color: var(--color-ink-on-dark-soft);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
+.nav-link,
+.nav-more-button {
+  min-width: var(--control-height);
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--space-3);
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-1);
+  background: transparent;
+  color: var(--color-ink-on-dark-soft);
+  font-weight: var(--weight-label);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  transition: var(--transition-state);
+}
+
+/* The current place is filled; "Mais" stands for one that it holds. */
+.nav-link:hover,
+.nav-more-button:hover,
+.nav-link[aria-current="page"],
+.nav-more-button[data-current] {
+  background: var(--color-surface-dark-hover);
+  color: var(--color-ink-on-dark);
+}
+
+.nav-link[aria-current="page"] svg,
+.nav-more-button[data-current] svg {
+  color: var(--color-marker);
+}
+
+.nav-link[aria-disabled="true"],
+.nav-link[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--color-ink-on-dark-muted);
+  cursor: not-allowed;
+}
+
+.nav-progress {
+  display: none;
+  color: var(--color-ink-on-dark-soft);
+  font-size: var(--text-small);
+  font-weight: 400;
+}
+
+.nav-link[aria-busy="true"],
+.nav-link.htmx-request {
+  cursor: progress;
+}
+
+.nav-link[aria-busy="true"] .nav-progress,
+.nav-link.htmx-request .nav-progress {
+  display: inline;
+}
+
+.nav-badge {
+  min-width: 1.5rem;
+  margin-inline-start: auto;
+  padding: 0 var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--line-1) solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-dark-hover);
+  color: var(--color-ink-on-dark);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-small);
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+/* A click lands on the item, not on its drawing: from there WebKit's Tab would
+   skip the menu that the click opened. */
+.nav-link .icon,
+.nav-more-button .icon {
+  order: -1;
+  pointer-events: none;
+}
+
+.nav-badge--error {
+  background: var(--color-error-tint);
+  color: var(--color-error);
+}
+
+.nav-badge--success {
+  background: var(--color-success-marker);
+  color: var(--color-on-marker);
+}
+
+@media (min-width: 48rem) {
+  .nav {
+    padding-inline: var(--space-5);
+  }
+}
+
+@media (min-width: 80rem) {
+  .nav {
+    padding-inline: var(--space-7);
+  }
+}
+
+@media screen and (max-width: 63.999rem) {
+  /* Focus stops 1em above the bar; WebKit treats root rem as 16px at any text size. */
+  html[data-theme] {
+    --shell-bar: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+    scroll-padding-block-end: calc(4.5em + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Native autofocus centers the box. Offset the bar's padding so the first line wins. */
+  .has-rail main :is([data-focus-error], [autofocus][tabindex="-1"]) {
+    scroll-margin-block: 1rem calc(-1 * var(--shell-bar) - 1rem);
+  }
+
+  .has-rail {
+    --shell-floor: var(--shell-bar);
+    padding-block-end: var(--shell-bar);
+  }
+
+  /* Clear of a notch; the navy still runs to the edge of the screen. */
+  .has-rail > :is(.site-header, .shell-content) {
+    padding-inline: env(safe-area-inset-left, 0px)
+      env(safe-area-inset-right, 0px);
+  }
+
+  .has-rail > .site-header > .nav {
+    padding-block: 0;
+    flex-wrap: nowrap;
+    gap: min(var(--space-3), 5%);
+  }
+
+  /* The mark stands for the whole logo. */
+  .has-rail .nav-logo {
+    width: min(1.75rem, 12vw);
+    height: auto;
+    aspect-ratio: 7 / 8;
+    object-fit: cover;
+    object-position: left;
+  }
+
+  /* Large text leaves few words to a line. Then two lines name the clinic, so
+     that the patient below, with the allergy, still opens in the window. */
+  @container (max-width: 10rem) {
+    .has-rail :is(p > .nav-clinic, .nav-clinic-name) {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+      font-size: var(--text-small);
+    }
+  }
+
+  .has-rail .nav-context-label,
+  .has-rail .nav-clinic-logo,
+  .has-rail .nav-list > li > .nav-link .nav-badge {
+    display: none;
+  }
+
+  /* Items are equally wide, or as wide as their longest word; larger text
+     scrolls inside the bar. The screen ends here, so a ring stays inside. */
+  .has-rail .nav-list {
+    --ring-offset: calc(-1 * var(--ring-width));
+    position: fixed;
+    z-index: 3;
+    inset: auto 0 0;
+    min-height: var(--shell-bar);
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+    display: grid;
+    grid-auto-columns: minmax(min-content, 1fr);
+    grid-auto-flow: column;
+    overflow-x: auto;
+    border-block-start: var(--line-1) solid var(--color-surface-dark-hover);
+    background: var(--color-surface-dark);
+    box-shadow: var(--shadow-overlay);
+  }
+
+  .has-rail .nav-list :is(.nav-link, .nav-more-button) {
+    padding: var(--line-2);
+    flex-flow: column nowrap;
+    justify-content: center;
+    row-gap: var(--line-2);
+    font-size: var(--text-micro);
+    line-height: var(--leading-title);
+    overflow-wrap: normal;
+    text-align: center;
+  }
+
+  /* In the open menu an item is a row again. The list also stays while it
+     holds the focus, which a link keeps when a narrower window puts it here. */
+  .has-rail .nav-more-list:focus-within:not(:popover-open) {
+    display: block;
+  }
+
+  .has-rail .nav-more-list:popover-open .nav-link,
+  .has-rail .nav-more-list:focus-within:not(:popover-open) .nav-link {
+    padding: var(--space-2) var(--space-3);
+    flex-flow: row;
+    justify-content: flex-start;
+    font-size: var(--text-body);
+  }
+
+  /* Like the switcher, it is never over what the keyboard is on. Inside a date
+     field only :focus-within tells. */
+  .has-rail:has(:focus-visible, input:focus-within)
+    .nav-more:not(:focus-within)
+    :popover-open:not(:focus-within) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* A browser without popover (iOS 16) has no menu and drops the rules above that
+   name :popover-open: its bar scrolls through every item. */
+@supports not selector(:popover-open) {
+  @media screen and (max-width: 63.999rem) {
+    .has-rail .nav-more,
+    .has-rail .nav-more-list {
+      display: contents;
+    }
+
+    .has-rail .nav-more-button,
+    .has-rail .nav-user {
+      display: none;
+    }
+  }
+}
+
+/* Leave room for the patient bar to lose a line when the font arrives. */
+@media (scripting: none) and (max-width: 63.999rem) and (max-height: 20rem) {
+  .has-rail .patient-banner ~ main [data-focus-error] {
+    scroll-margin-block-start: 2.5rem;
+  }
+}
+
+/* Left rail */
+@media screen and (min-width: 64rem) {
+  .has-rail {
+    --shell-rail: 14.5rem;
+    display: grid;
+    grid-template-columns: var(--shell-rail) minmax(0, 1fr);
+  }
+
+  /* Pinned by its edges: viewport units double with a CSS zoom. A window too
+     short scrolls the rail inside itself, so Sair stays in reach; a page wider
+     than the window slides under it, the patient bar included. */
+  .has-rail > .site-header > .nav {
+    position: fixed;
+    z-index: 3;
+    inset-block: 0;
+    inset-inline-start: 0;
+    width: var(--shell-rail);
+    padding: var(--space-4) var(--space-3);
+    flex-flow: column nowrap;
+    align-items: stretch;
+    gap: var(--space-2);
+    overflow-y: auto;
+    scroll-padding-block: var(--space-4);
+    scrollbar-color: var(--color-ink-on-dark-muted) var(--color-surface-dark);
+    scrollbar-width: thin;
+  }
+
+  /* It opens over the logo and wraps on the navy, so its ring is cyan. */
+  .has-rail > .skip-link {
+    --color-focus: var(--color-focus-on-dark);
+    left: var(--space-3);
+    max-width: calc(var(--shell-rail) - 2 * var(--space-3));
+    padding-inline: var(--space-2);
+  }
+
+  /* The logo, the clinic, the search and every item share one left edge. */
+  .has-rail .nav-brand,
+  .has-rail p.nav-context,
+  .has-rail .nav-switch-summary {
+    margin-inline: 0;
+    padding-inline: var(--space-3);
+  }
+
+  .has-rail > .site-header > .nav > :not(.nav-list) {
+    flex: none;
+  }
+
+  /* The clinic's logo stands before its label and name. Without one, the
+     first column is empty and takes no room. */
+  .has-rail p.nav-context,
+  .has-rail .nav-switch-summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: center;
+  }
+
+  .has-rail .nav-context-label,
+  .has-rail .nav-clinic {
+    grid-column: 2;
+  }
+
+  /* A logo is drawn for paper, so it keeps a white ground on the navy. */
+  .has-rail .nav-clinic-logo {
+    width: var(--space-7);
+    height: var(--space-7);
+    margin-inline-end: var(--space-2);
+    padding: var(--line-2);
+    display: block;
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    align-self: center;
+    border-radius: var(--radius-1);
+    background: var(--paper-raised);
+    object-fit: contain;
+  }
+
+  .has-rail .nav-switch-list {
+    inset-inline: 0;
+    padding: var(--space-1);
+  }
+
+  .has-rail .nav-command-key {
+    margin-inline-start: auto;
+  }
+
+  .has-rail .nav-list {
+    flex: 1 0 auto;
+    flex-flow: column nowrap;
+  }
+
+  /* What "Mais" holds stands in line. A menu that is open when a tablet turns
+     moves to the foot of the rail; the button stays only while focused. */
+  .has-rail .nav-more,
+  .has-rail .nav-more-list {
+    display: contents;
+  }
+
+  .has-rail .nav-more-list:popover-open {
+    inset: auto auto 0 0;
+    width: var(--shell-rail);
+  }
+
+  .has-rail .nav-more-button:not(:focus) {
+    display: none;
+  }
+
+  .has-rail .nav-link[aria-current="page"] .nav-badge {
+    background: var(--color-surface-dark);
+  }
+
+  /* Running the clinic follows caring for its patients, under a rule. */
+  .has-rail .nav-group:not(.nav-list > :first-child) {
+    margin-block-start: var(--space-2);
+    padding-block-start: var(--space-2);
+    border-block-start: var(--line-1) solid var(--color-surface-dark-hover);
+  }
+
+  .has-rail .nav-account {
+    margin-block-start: auto;
+    padding-block-start: var(--space-3);
+  }
+
+  /* The section row uses most of the gutter, so long sections wrap later. */
+  .has-rail .shell-subnav .tabs {
+    padding-inline-end: var(--space-4);
+  }
+
+  /* The pinned bar's shadow falls on the page below it, not on the rail. */
+  .has-rail .patient-banner {
+    clip-path: inset(0 0 calc(-1 * var(--space-6)));
+  }
+}
+
+/* Beside the rail and on paper, the title, the section row, the patient's name
+   and every column of the page start on one left edge. */
+@media print, screen and (min-width: 64rem) {
+  .has-rail main,
+  .has-rail .shell-subnav .tabs,
+  .has-rail .patient-banner-inner {
+    width: 100%;
+    max-width: 90rem;
+    margin-inline: 0;
+  }
+
+  /* A dialog keeps the automatic margins that center it. */
+  .has-rail main > :not(dialog) {
+    margin-inline: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .nav-link[aria-current="page"],
+  .nav-more-button[data-current] {
+    text-decoration: underline;
+    text-decoration-thickness: var(--line-2);
+    text-underline-offset: 0.3em;
+  }
+
+  .nav-logo {
+    display: none;
+  }
+
+  .nav-wordmark {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip-path: none;
+  }
+
+  .nav {
+    border-bottom: var(--line-1) solid CanvasText;
+  }
+
+  /* Forced colors repaint the navy as Canvas, but its inks would still resolve
+     through -webkit-text-fill-color, so text takes system colors outright. It
+     sets Canvas too, for engines that match the query without forcing
+     backgrounds (WebKit's emulation). */
+  .nav,
+  .nav * {
+    border-color: CanvasText !important;
+    color: CanvasText;
+    background-color: Canvas !important;
+  }
+
+  .nav a[href],
+  .nav a[href] * {
+    color: LinkText;
+  }
+
+  .nav-link[aria-disabled="true"] {
+    color: GrayText;
+  }
+}
+
+@media screen and (min-width: 64rem) and (forced-colors: active) {
+  .has-rail > .site-header {
+    border-inline-end: var(--line-1) solid CanvasText;
+    background: Canvas;
+  }
+
+  .has-rail > .site-header > .nav {
+    border-bottom: 0;
+  }
+}
+
+/* Paper: the page alone, headed by the clinic (clinic-os-settings.css) */
+
+@media print {
+  .has-rail,
+  .has-rail .shell-content {
+    display: block;
+  }
+
+  .has-rail :is(.skip-link, .site-header, .shell-subnav, .site-footer),
+  .has-rail :is(.toast-region, .patient-banner-actions) {
+    display: none;
+  }
+
+  .has-rail .shell-content .patient-banner {
+    position: static;
+    break-inside: avoid;
+    box-shadow: none;
+  }
+
+  /* Paper is white in both themes, so a dark screen prints with the light ink
+     and surfaces. Soft ink and the status colors have no name for their light
+     value, so they print as full ink: every status also says its word. */
+  html[data-theme="dark"] {
+    --color-ink: var(--brand-navy);
+    --color-ink-soft: var(--brand-navy);
+    --color-surface: var(--paper);
+    --color-surface-raised: var(--paper-raised);
+    --color-surface-sunken: var(--paper-sunken);
+    --color-line: var(--paper-line);
+    --color-control-border: var(--brand-navy);
+    --color-primary: var(--brand-teal-deep);
+    --color-primary-strong: var(--brand-teal-deep);
+    --color-on-primary: var(--paper-raised);
+    --color-selection: var(--paper-sunken);
+    --color-success: var(--brand-navy);
+    --color-success-tint: var(--paper-sunken);
+    --color-error: var(--brand-navy);
+    --color-error-tint: var(--paper-sunken);
+    --color-warning: var(--brand-navy);
+    --color-warning-tint: var(--paper-sunken);
+    --color-info: var(--brand-navy);
+    --color-info-tint: var(--paper-sunken);
+    --viz-1: var(--brand-teal-deep);
+    --viz-grid: var(--paper-line);
+    color-scheme: light;
+  }
+}

@@ -1,180 +1,315 @@
-.worklist,
-.worklist-board,
-.worklist-section,
-.worklist-items,
-.worklist-item,
-.worklist-preview,
-.today-main,
-.today-side,
-.today-brief {
-  display: grid;
-  min-width: 0;
-  align-content: start;
-}
-
+/* My day and the clinical inbox: one sheet of rows each, the first thing to do on
+   top. Both answer to their own width, so CSS zoom and the rail need no rule. */
 .worklist {
-  gap: var(--space-5);
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
 }
 
 .worklist [hidden] {
   display: none;
 }
 
-.worklist-header,
-.worklist-toolbar,
-.worklist-item-head {
-  display: flex;
+/* Enlarged text needs a second line more than it needs one line. */
+.worklist .visit-state {
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-3);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
-.worklist-header {
-  align-items: end;
+.worklist-head {
+  margin-bottom: var(--space-1);
+  align-items: start;
 }
 
-.worklist-header h1,
-.worklist-section > h2,
-.today-brief h2,
-.worklist-preview h2 {
+/* Each part is as tall as a control, so opening the hints moves none of them. */
+.worklist-head > :not(.worklist-shortcuts) {
+  min-height: var(--control-height);
+  display: flex;
+  align-items: center;
+}
+
+/* The mode takes the free space and gives it back when the hints open, so
+   "Atalhos" stays where it was pressed, at the end of the row. */
+.worklist-head > .page-head-status {
+  flex: 1 1 10rem;
+}
+
+.worklist-head > .page-head-tools,
+.worklist-shortcuts > summary {
+  margin-inline-start: auto;
+}
+
+.worklist-shortcuts {
+  max-width: 22rem;
+}
+
+:is(.worklist-shortcuts, .worklist-bulk, .today-side) .hint {
+  max-width: var(--measure-prose);
   margin: 0;
 }
 
-.worklist-header .lede,
-.worklist-keys {
-  margin: 0;
+.worklist > .feedback {
+  margin-block: var(--space-2);
 }
 
-.worklist-section > h2,
-.today-brief h2,
-.worklist-preview h2 {
-  font-size: var(--text-heading);
-  font-weight: var(--weight-heading);
-  line-height: var(--leading-heading);
+.worklist-board,
+.today-layout,
+.today-main,
+.today-side,
+.today-brief,
+.worklist-section,
+.worklist-bulk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
 }
 
 .worklist-board,
 .worklist-section,
+.worklist-bulk,
+.today-brief {
+  gap: var(--space-2);
+}
+
+.today-layout,
 .today-main,
 .today-side {
-  gap: var(--density-stack);
+  gap: var(--space-4);
 }
 
-.worklist-toolbar {
-  align-items: end;
-}
-
-.worklist-counts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
+.worklist :is(h2, h3, dl, dt, dd, ul, ol, .worklist-choice label) {
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.worklist-counts > div {
-  min-width: 7rem;
-  padding: var(--space-2) var(--space-3);
-  border: var(--line-1) solid var(--color-line);
-  border-radius: var(--radius-1);
-  background: var(--color-surface-raised);
-}
-
-.worklist-counts dt {
-  color: var(--color-ink-soft);
-  font-size: var(--text-small);
-  line-height: var(--leading-small);
-}
-
-.worklist-counts dd {
-  margin: 0;
+.worklist h2 {
   font-size: var(--text-heading);
   font-weight: var(--weight-heading);
   line-height: var(--leading-heading);
-  font-variant-numeric: tabular-nums;
 }
 
-.worklist-filters,
-.worklist-bulk,
-.worklist-item-actions,
-.worklist-acknowledge {
+.worklist .page-head-status {
+  margin: 0;
+}
+
+.worklist-count {
+  font-weight: var(--weight-label);
+}
+
+/* When the page was read and, in words, what narrows it. */
+.worklist-told {
+  font-size: var(--text-meta);
+  line-height: var(--leading-label);
+}
+
+.worklist-told :is(p, div, ul, li) {
+  display: inline;
+  line-height: inherit;
+}
+
+.worklist-told ul {
+  margin-inline-start: var(--space-2);
+}
+
+.worklist-told li {
+  font-weight: var(--weight-label);
+}
+
+.worklist-told li:not(:last-child)::after {
+  content: ",";
+}
+
+/* ---- What cannot wait: a word, a glyph and a number ---- */
+.worklist-alerts {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
-  gap: var(--space-3);
-  min-width: 0;
+  gap: var(--space-1) var(--space-3);
+  color: var(--color-ink-soft);
+  font-size: var(--text-small);
 }
 
+.worklist-alerts a {
+  color: inherit;
+}
+
+.worklist-alerts > div,
+.worklist-alerts dt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.worklist-alerts > div {
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-1);
+}
+
+.worklist-alerts .icon,
+.worklist-badges .icon {
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.worklist-alert {
+  font-weight: var(--weight-label);
+}
+
+.worklist .worklist-alert--critical {
+  background: var(--color-error-tint);
+  color: var(--color-error);
+}
+
+.worklist .worklist-alert--overdue {
+  background: var(--color-warning-tint);
+  color: var(--color-warning);
+}
+
+/* The counts stay in the window with the notice that the list changed; the script
+   says what else is pinned above them. */
+.worklist-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+@media (min-height: 30rem) {
+  html[data-theme]:has(.worklist) {
+    scroll-padding-top: calc(
+      var(--worklist-top, var(--control-height)) + var(--worklist-notice, 0px) +
+        var(--space-8)
+    );
+  }
+
+  @container (min-width: 17rem) {
+    .worklist > [data-worklist-stale],
+    .worklist-summary {
+      max-width: none;
+      position: sticky;
+      top: var(--worklist-top, 0px);
+      z-index: 1;
+    }
+
+    .worklist-summary {
+      top: calc(var(--worklist-top, 0px) + var(--worklist-notice, 0px));
+      margin-block: calc(-1 * var(--space-1));
+      padding-block: var(--space-1);
+      background: var(--color-surface);
+    }
+  }
+}
+
+/* ---- Filters: one row that scrolls inside itself on a phone ---- */
 .worklist-filters {
-  padding: var(--density-panel-pad);
-  border: var(--line-1) solid var(--color-line);
-  border-radius: var(--radius-2);
-  background: var(--color-surface-raised);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.worklist-filters .field,
-.worklist-acknowledge .field {
-  flex: 1 1 12rem;
-  min-width: 0;
+.worklist-filters > *,
+.worklist-kinds > * {
+  flex: none;
   margin: 0;
+}
+
+.worklist-filters > .button--quiet {
+  padding-inline: var(--space-1);
 }
 
 .worklist-kinds {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
+  gap: var(--space-2);
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-.worklist-kinds legend {
-  margin-bottom: var(--space-1);
-  padding: 0;
-  font-weight: var(--weight-label);
-}
-
+.worklist-chip,
 .worklist-check {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   min-height: var(--control-height);
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: normal;
   cursor: pointer;
 }
 
-.worklist-check input {
-  flex: 0 0 auto;
-  inline-size: var(--space-5);
-  block-size: var(--space-5);
+.worklist-chip {
+  padding-inline: var(--space-2);
+  border: var(--line-1) solid var(--color-control-border);
+  border-radius: var(--radius-1);
+  background: var(--color-surface-raised);
+}
+
+.worklist-chip:has(input:checked) {
+  border-color: var(--color-primary);
+  background: var(--color-selection);
+  font-weight: var(--weight-label);
+}
+
+.worklist-count--zero {
+  color: var(--color-ink-soft);
+  font-weight: normal;
+}
+
+.worklist :is(.worklist-chip, .worklist-check) input {
+  flex: none;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  min-height: 0;
   margin: 0;
+  padding: 0;
   accent-color: var(--color-primary);
 }
 
-.worklist-bulk {
+.worklist-choice {
+  display: flex;
   align-items: center;
+  gap: var(--space-2);
 }
 
-.worklist-bulk .hint {
-  flex: 1 1 20rem;
-  max-width: var(--measure-prose);
-  margin: 0;
+.worklist-choice select {
+  width: auto;
 }
 
+/* ---- One sheet of rows ---- */
 .worklist-items {
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  border: var(--line-1) solid var(--color-line);
+  border-radius: var(--radius-2);
+  background: var(--color-surface-raised);
 }
 
 .worklist-item {
-  gap: var(--space-3);
-  padding: var(--density-panel-pad);
-  border: var(--line-1) solid var(--color-line);
-  border-inline-start-width: var(--line-3);
-  border-radius: var(--radius-2);
-  background: var(--color-surface-raised);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  align-items: start;
+  padding: var(--space-2) var(--space-4);
+  border-inline-start: var(--line-3) solid transparent;
+  overflow-wrap: anywhere;
   transition: var(--transition-state);
+}
+
+.worklist-item + .worklist-item {
+  border-top: var(--line-1) solid var(--color-line);
+}
+
+.worklist-item:first-child {
+  border-start-start-radius: var(--radius-2);
+  border-start-end-radius: var(--radius-2);
+}
+
+.worklist-item:last-child {
+  border-end-start-radius: var(--radius-2);
+  border-end-end-radius: var(--radius-2);
 }
 
 .worklist-item--overdue {
@@ -189,60 +324,73 @@
   background: var(--color-selection);
 }
 
-.worklist-item:focus-visible,
 .worklist-item:focus {
   outline: var(--ring-width) solid var(--color-focus);
-  outline-offset: var(--ring-offset);
+  outline-offset: calc(-1 * var(--ring-width));
 }
 
-.worklist-item-head {
-  align-items: start;
+.worklist-item > .icon {
+  margin-top: var(--line-2);
+  color: var(--color-ink-soft);
+}
+
+.worklist-item--critical > .icon {
+  color: var(--color-error);
 }
 
 .worklist-item h3 {
-  margin: 0;
   font-size: var(--text-body);
   font-weight: var(--weight-label);
   line-height: var(--leading-body);
-  overflow-wrap: anywhere;
+  text-wrap: wrap;
 }
 
-.worklist-patient {
-  font-weight: normal;
+.worklist-item-actions {
+  grid-column: 2;
+  min-width: 0;
 }
 
-.worklist-badges {
+.worklist-item-head,
+.worklist-badges,
+.worklist-facts,
+.worklist-facts > div,
+.worklist-reading,
+.worklist-item-more,
+.worklist-acknowledge {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
   margin: 0;
+}
+
+.worklist-item-head,
+.worklist-item-more {
+  gap: var(--space-1) var(--space-3);
+}
+
+.worklist-badges .worklist-normal {
+  padding-inline: 0;
+  background: transparent;
+  color: var(--color-ink-soft);
+}
+
+.worklist-reading,
+.worklist-facts {
+  column-gap: var(--space-4);
+  font-size: var(--text-meta);
 }
 
 .worklist-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
-  margin: 0;
-}
-
-.worklist-facts dt {
   color: var(--color-ink-soft);
+}
+
+.worklist-values {
+  min-width: 0;
   font-size: var(--text-small);
-  line-height: var(--leading-small);
 }
 
-.worklist-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.worklist-values summary {
-  display: flex;
-  align-items: center;
-  min-height: var(--control-height);
-  color: var(--color-primary-strong);
-  font-weight: var(--weight-label);
-  cursor: pointer;
+.worklist-values[open] {
+  flex: 1 1 100%;
 }
 
 .worklist-values .table-scroll,
@@ -254,12 +402,29 @@
   font-size: var(--text-body);
 }
 
-.worklist-select {
-  flex: 1 1 14rem;
+.worklist-acknowledge {
+  align-items: end;
 }
 
+.worklist-acknowledge .field {
+  flex: 1 1 14rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.worklist-empty .state-note {
+  border: 0;
+}
+
+.worklist-bulk > button {
+  justify-self: start;
+}
+
+/* ---- Review before a bulk acknowledgement ---- */
 .worklist-preview {
+  display: grid;
   gap: var(--space-4);
+  min-width: 0;
   padding: var(--density-panel-pad);
   border: var(--line-1) dashed var(--color-warning);
   border-radius: var(--radius-2);
@@ -280,43 +445,54 @@
 }
 
 .worklist-preview-item h3 {
-  margin: 0;
   font-size: var(--text-body);
   font-weight: var(--weight-label);
   overflow-wrap: anywhere;
 }
 
-.worklist-empty {
-  list-style: none;
+/* ---- My day ---- */
+.today-layout > .page-head-status {
+  margin-bottom: calc(-1 * var(--space-2));
 }
 
-.today-layout {
-  display: grid;
-  gap: var(--space-5);
-  min-width: 0;
-}
-
-.today-main > .panel,
-.today-side > .panel {
-  margin-bottom: 0;
-}
-
-.today-next form {
-  display: grid;
-  gap: var(--space-2);
-  justify-items: start;
-}
-
-.today-next form .hint {
+.today-layout .panel {
   margin: 0;
+  padding: var(--space-4);
+}
+
+.today-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  gap: var(--space-3) var(--space-5);
+}
+
+.today-next > :is(h2, .state-note) {
+  flex: 1 1 100%;
+}
+
+.today-next h2 {
+  margin-bottom: calc(-1 * var(--space-2));
+  color: var(--color-ink-soft);
+  font-size: var(--text-small);
+}
+
+.today-next .state-note {
+  padding: 0;
+  border: 0;
+}
+
+.today-next-person {
+  flex: 1 1 18rem;
+  min-width: 0;
 }
 
 .today-next-name {
   margin: 0 0 var(--space-1);
-  font-size: var(--text-title);
+  font-size: var(--text-display);
   font-weight: var(--weight-title);
   line-height: var(--leading-title);
-  overflow-wrap: anywhere;
 }
 
 .today-next-meta {
@@ -324,18 +500,107 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  margin: 0 0 var(--space-4);
+  margin: 0;
+}
+
+.today-next form {
+  max-width: 100%;
+}
+
+.today-next form .hint {
+  max-width: 15rem;
+}
+
+/* The link covers its row, number included, and takes its ring there. */
+.today-counts > div {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-1);
+}
+
+.today-counts > div:not(:has(a)) {
   color: var(--color-ink-soft);
-  font-variant-numeric: tabular-nums;
 }
 
-.today-brief {
-  gap: var(--space-3);
+.today-counts dt {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
-.today-appointment time,
-.today-arrival-list time {
-  font-variant-numeric: tabular-nums;
+.today-counts > div:has(a) dd {
+  font-weight: var(--weight-label);
+}
+
+.today-counts a::after {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-1);
+  content: "";
+}
+
+.today-counts a:focus-visible {
+  outline: none;
+}
+
+.today-counts a:focus-visible::after {
+  outline: var(--ring-width) solid var(--color-focus);
+}
+
+.today-counts .worklist-alert a {
+  color: inherit;
+}
+
+.today-urgent h2 {
+  margin-bottom: var(--space-2);
+}
+
+.today-urgent .today-counts {
+  display: grid;
+  gap: var(--space-1) var(--space-2);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+
+.today-side .panel {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.today-side .panel > :is(dl, ul) {
+  width: 100%;
+}
+
+.today-appointment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 3.5rem;
+}
+
+.today-appointment h3 {
+  flex: 1 1 9rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+
+.today-appointment h3 .worklist-patient {
+  flex: 1 1 10rem;
+}
+
+.today-appointment > .visit-state {
+  justify-self: start;
+}
+
+.today-appointment form {
+  flex: 1 1 100%;
 }
 
 .today-appointment--completed,
@@ -343,49 +608,94 @@
   background: var(--color-surface);
 }
 
-.today-arrival-list {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-3);
-  padding: 0;
-  list-style: none;
+.worklist-patient {
+  font-weight: normal;
 }
 
-.today-counts .worklist-counts {
-  margin-bottom: var(--space-4);
+@container (min-width: 44rem) {
+  .worklist-filters {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  .worklist-kinds {
+    display: contents;
+  }
+
+  .worklist-item:not(.today-appointment) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .worklist-item-actions:not(:has(select)) {
+    grid-column: 3;
+  }
+
+  .today-appointment {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 9.5rem 13rem;
+  }
+
+  .today-appointment form {
+    grid-column: 3;
+    justify-self: end;
+  }
 }
 
-.today-counts .worklist-counts > div {
-  flex: 1 1 8rem;
+@container (min-width: 56rem) {
+  .worklist-item-actions:has(select) {
+    grid-column: 3;
+    max-width: 26rem;
+  }
 }
 
-@media (min-width: 64rem) {
+/* A 1280px window with its scroll bar leaves 59rem beside the rail. */
+@container (min-width: 58rem) {
   .today-layout {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-    align-items: start;
+    grid-template-columns: minmax(0, 1fr) 18rem;
+  }
+
+  .today-layout > .page-head-status {
+    grid-column: 1 / -1;
+  }
+
+  .today-main {
+    grid-column: 1;
+  }
+
+  /* Without the inbox the summary stands beside the next patient. */
+  .today-layout:not(:has(> .today-urgent)) > .today-side {
+    grid-area: 2 / 2 / span 2;
   }
 }
 
 @media (max-width: 40rem) {
-  .worklist-filters > *,
-  .worklist-bulk > *,
-  .worklist-item-actions > *,
-  .worklist-acknowledge > *,
-  .worklist-toolbar > form,
-  .worklist-header > .button {
-    flex: 1 1 100%;
+  /* The title keeps "Atualizar" beside it. Only words change place, so the
+     keyboard still goes from left to right and down. */
+  .worklist-head {
+    margin-block: calc(-1 * var(--space-3)) 0;
+    row-gap: 0;
   }
 
-  .worklist-item-actions button,
-  .worklist-item-actions .button,
-  .worklist-bulk button,
-  .worklist-toolbar button,
-  .worklist-filters button {
-    width: 100%;
+  .worklist-head > :is(.page-head-context, .page-head-status) {
+    flex: 1 1 10rem;
+    order: 1;
   }
 
-  .worklist-counts > div {
-    flex: 1 1 7rem;
+  .worklist-head > .worklist-shortcuts {
+    order: 2;
+  }
+
+  .worklist-head > .page-head-context {
+    flex-basis: 12rem;
+  }
+
+  .worklist-head > .page-head-context ~ .page-head-status {
+    flex-basis: 100%;
+    order: 3;
+  }
+
+  .worklist-board {
+    gap: var(--space-1);
   }
 }
 

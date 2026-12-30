@@ -1,8 +1,12 @@
 {% load i18n tz clinic_locale ai_availability %}
 <section class="reports-shell" id="reports-content" aria-labelledby="reports-title" data-reports>
-  <h1 id="reports-title">{% trans "Reports" %}</h1>
-  <p class="lede">{% trans "Defined metrics, visible denominators and accountable decisions." %}</p>
-  <p class="feedback feedback--muted">{% trans "Synthetic analyst only. Real providers remain BLOCKED-ON-EG. Cross-clinic benchmarking is disabled." %}</p>
+  <header class="page-head">
+    <h1 id="reports-title">{% trans "Reports" %}</h1>
+    <details class="chip-disclosure">
+      <summary><span class="badge badge--info">{% trans "Simulation" %}{% include "includes/components/icon.html" with name="chevron-right" only %}</span></summary>
+      <p>{% trans "Synthetic analyst only. Real providers remain BLOCKED-ON-EG. Cross-clinic benchmarking is disabled." %}</p>
+    </details>
+  </header>
   {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ error }}</div>{% endif %}
   {% if notice %}<p class="feedback feedback--success" role="status">{{ notice }}</p>{% endif %}
   <form class="reports-form" method="post" action="{% url 'analytics:reports' clinic_id %}" novalidate data-auth-form data-auth-errors hx-post="{% url 'analytics:reports' clinic_id %}" hx-target="#reports-content" hx-swap="outerHTML">
@@ -10,7 +14,7 @@
     {% if form.non_field_errors %}<div class="feedback feedback--error" role="alert" data-focus-error tabindex="-1">{{ form.non_field_errors }}</div>{% endif %}
     {% ai_enabled "analyst" as analyst_enabled %}
     <div class="reports-fields">{% for field in form %}{% if field.name != "question" or analyst_enabled %}<div{% if field.name == "metric" or field.name == "question" %} class="reports-field-wide"{% endif %}>{% include "includes/field.html" with field=field hint=field.help_text hint_id=field.auto_id|add:"_helptext" %}</div>{% endif %}{% endfor %}</div>
-    <p class="hint">{% trans "Dates use the clinic timezone. Balance metrics and staff usage support totals only." %} {{ clinic_timezone }}</p>
+  <p class="hint">{% trans "Dates use the clinic timezone. Balance metrics and staff usage support totals only." %} {{ clinic_timezone|zone_label }}</p>
     <div class="actions actions--stack">
       <button class="button" type="submit" name="action" value="refresh">{% trans "Refresh metric" %}</button>
       <button class="button button--secondary" type="submit" name="action" value="cached">{% trans "Read saved snapshot" %}</button>
@@ -33,7 +37,7 @@
     </form>
     {% elif proposal.state == "review" %}
     <p>{% trans "Review the exact metric, version, period and timezone before running this read-only query." %}</p>
-    {% timezone clinic_timezone %}<p>{% trans selected.label %} · {% trans "Version" %} 1 · {{ proposal.query.start|date:"d/m/Y H:i" }} — {{ proposal.query.end|date:"d/m/Y H:i" }} · {{ proposal.query.tz }}</p>{% endtimezone %}
+      {% timezone clinic_timezone %}<p>{% trans selected.label %} · {% trans "Version" %} 1 · {{ proposal.query.start|date:"d/m/Y H:i" }} — {{ proposal.query.end|date:"d/m/Y H:i" }} · {{ proposal.query.tz|zone_label }}</p>{% endtimezone %}
     <dl><dt>{% trans "Grouping" %}</dt><dd>{{ proposal_grouping }}</dd><dt>{% trans "Day filter" %}</dt><dd>{{ proposal_days }}</dd></dl>
     <form method="post" action="{% url 'analytics:reports' clinic_id %}">{% csrf_token %}
       <input type="hidden" name="reference" value="{{ proposal.invocation_id }}">

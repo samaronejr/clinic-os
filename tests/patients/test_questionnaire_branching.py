@@ -189,6 +189,46 @@ def test_fixed_authoring_rows_create_typed_declarative_rule() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
+def test_the_summary_links_only_a_question_that_is_shown(
+    rbac_graph: RbacGraph,
+) -> None:
+    legacy, session = seed(rbac_graph)
+    with (
+        runtime_role(),
+        tenant_context(rbac_graph.physician, rbac_graph.organization_a),
+    ):
+        template = publish_template(
+            clinic_id=rbac_graph.clinic_a,
+            key="branching",
+            title="Synthetic",
+            questions=deepcopy(DEFINITION),
+        )
+        response = assign_questionnaire(
+            clinic_id=rbac_graph.clinic_a,
+            enrollment_id=legacy.enrollment_id,
+            template_id=template.pk,
+        )
+    client = _patient_client(session)
+    answers = {
+        "action": "save",
+        "response_id": str(response.pk),
+        "revision": "1",
+        "q_detail": "x" * 101,
+    }
+    url = "/patient/questionnaires/"
+    with http_runtime_role():
+        shown = client.post(url, {**answers, "q_bool": "True"}).content.decode()
+        hidden = client.post(url, {**answers, "q_bool": "False"}).content.decode()
+
+    entry = '<p data-question-error="q_detail"%s><a href="#id_q_detail">'
+    assert entry % "" in shown
+    assert "<noscript>" not in shown
+    assert entry % " hidden" in hidden
+    # Without the script, the patient still reads which answer was refused.
+    assert "<noscript><p>Synthetic detail (obrigatório): " in hidden
+
+
+@pytest.mark.django_db(transaction=True)
 def test_carry_forward_requires_explicit_review_and_receipts_retain_provenance(
     rbac_graph: RbacGraph,
 ) -> None:

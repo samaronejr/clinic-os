@@ -5,7 +5,7 @@
   <article class="field consent-receipt" data-receipt="{{ receipt.pk }}" data-state="{% if receipt.revocation %}revoked{% else %}accepted{% endif %}">
     <h3>{{ receipt.text.get_purpose_display }} · {% translate "Version" %} {{ receipt.text.version }}</h3>
     <p>{% if receipt.revocation %}<strong>{% translate "Revoked" %}</strong> {{ receipt.revocation.revoked_at|date:"d/m/Y H:i:s" }}.{% else %}<strong>{% translate "Active" %}</strong>. {% translate "A newer version requires a new reading and acceptance for future use." %}{% endif %}</p>
-    <p>{% translate "Accepted by explicit patient action" %} {{ receipt.accepted_at|date:"d/m/Y H:i:s" }} · {{ receipt.text.language }}</p>
+    <p>{% translate "Accepted by explicit patient action" %} {{ receipt.accepted_at|date:"d/m/Y H:i:s" }}{% if not patient or not portal_v2 %} · {{ receipt.text.language }}{% endif %}</p>
     <details class="consent-provenance">
       <summary>{% translate "Inspect text and provenance" %}</summary>
       <dl>

@@ -48,6 +48,7 @@ from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
     goto_settled,
+    open_module,
     reload_settled,
     track_background_refreshes,
 )
@@ -541,7 +542,7 @@ def press_stepped(page: Page, staff: dict[str, str], action: str) -> None:
 def configure_clinic(case: Day, admin: Page, manager: dict[str, str]) -> None:
     """The clinic administrator publishes the day's templates and texts."""
     sign_in_manager(admin, case.base, case.staff, manager)
-    click_to_navigate(admin.locator("a[data-module=settings]"))
+    open_module(admin, "settings")
     specialty = admin.locator('[data-settings-form="specialty"]')
     specialty.locator("#id_key").fill(f"jornada-{case.tag}")
     specialty.locator("#id_title").fill(case.specialty_title)
@@ -784,7 +785,7 @@ def reception_records_arrival(case: Day, reception: Page) -> None:
     """Reception records arrival from the agenda (lifecycle v2, D-9)."""
     row = agenda_row(case, reception)
     click_to_navigate(row.locator('button[value="arrive"]'))
-    expect(agenda_row(case, reception)).to_contain_text("Paciente chegou")
+    expect(agenda_row(case, reception)).to_contain_text("Aguardando")
 
 
 def write_notes(case: Day, physician: Page) -> str:
@@ -952,7 +953,7 @@ def sign_document(case: Day, physician: Page, anonymous: Page) -> str:
     """Author, review, sign (synthetic provider), verify publicly, release."""
     base = case.base
     goto_settled(physician, case.url(f"/ehr/clinics/{case.clinic}/encounter/"))
-    click_to_navigate(physician.get_by_role("button", name="Prescrição sintética"))
+    click_to_navigate(physician.get_by_role("button", name="Prescrever"))
     press(physician, "create")
     physician.locator("#id_category").select_option("synthetic_non_controlled")
     for name, value in ITEM.items():
@@ -1068,7 +1069,7 @@ def patient_downloads_document(case: Day, patient: Page, document: str) -> None:
 
 def charge_and_receipt(case: Day, reception: Page, patient: Page) -> None:
     """Reception charges the visit; the patient pays synthetically; receipt."""
-    click_to_navigate(reception.locator("a[data-module=finance]"))
+    open_module(reception, "finance")
     # Since plan item 56 the finance module lands on its workspace; reception's
     # charge ledger is the workspace's Charges link, one step further.
     assert reception.url == case.url(f"/billing/clinics/{case.clinic}/finance/")

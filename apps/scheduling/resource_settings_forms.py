@@ -9,6 +9,7 @@ from django.utils.dates import WEEKDAYS
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 
+from apps.core.person_labels import person_label
 from apps.scheduling.models import AvailabilityTemplate, Resource
 from apps.scheduling.resource_booking import service_practitioners
 from apps.scheduling.resource_forms import (
@@ -45,7 +46,9 @@ class TemplateCatalogRow(TypedDict):
 
 
 def _template_catalog(clinic_id: UUID) -> list[TemplateCatalogRow]:
-    professionals: dict[UUID | None, str] = dict(service_practitioners(clinic_id))
+    professionals: dict[UUID | None, str] = {
+        pk: person_label(label) for pk, label in service_practitioners(clinic_id)
+    }
     result: list[TemplateCatalogRow] = []
     for row in (
         AvailabilityTemplate.objects.filter(clinic_id=clinic_id)
@@ -83,7 +86,8 @@ def _template_catalog(clinic_id: UUID) -> list[TemplateCatalogRow]:
 def _forms(clinic_id: UUID, request: HttpRequest) -> dict[str, DefinitionForm]:
     subjects = {
         "practitioners": [
-            (str(pk), label) for pk, label in service_practitioners(clinic_id)
+            (str(pk), person_label(label))
+            for pk, label in service_practitioners(clinic_id)
         ],
         "resources": [
             (str(row.pk), row.name)

@@ -3,11 +3,15 @@ Chart: server-rendered SVG trend with an optional reference range and a
 table alternative from the same rows (apps/core/charts.py). Series colors
 come from --viz-1..6 through classes; each series also has its own marker
 shape; out-of-range points get an error ring and are counted in the summary.
+The image holds a wide and a narrow drawing, and CSS shows the one that fits.
+Its text stands outside the scaled part, so it keeps its size at every width.
 
 Context:
   id        Figure id (required).
   title     Chart title with unit (required).
-  labels    X labels (clinic-local dates), one per value.
+  labels    X labels (clinic-local dates), one per value. The axis shortens
+            dates and shows the first, the last and those that fit; the
+            table and each point's own text keep every label in full.
   series    Iterable of {name, values} (values are decimal strings or None).
   ref_low / ref_high  Reference range bounds (optional).
   summary   One-sentence text alternative (required when drawn).
@@ -22,13 +26,16 @@ Context:
   {% elif state == "empty" %}{% include "includes/components/state.html" with state="empty" title=_("No results in this period") message=_("Results appear here as they arrive.") only %}
   {% elif state == "error" or state == "permission-denied" %}{% include "includes/components/state.html" with state=state message=message only %}
   {% else %}{% if state == "stale" or state == "conflict" or state == "offline" or state == "success" or state == "disabled" %}{% include "includes/components/state.html" with state=state message=message only %}{% endif %}
-  {% trend_chart series labels ref_low ref_high as geo %}
-  {% localize off %}<svg class="chart-svg" viewBox="0 0 {{ geo.width }} {{ geo.height }}" role="img" aria-labelledby="{{ id }}-title {{ id }}-summary">
-    {% if geo.reference %}<rect class="chart-range" x="{{ geo.reference.x }}" y="{{ geo.reference.y }}" width="{{ geo.reference.width }}" height="{{ geo.reference.height }}"/>{% endif %}
-    {% for tick in geo.ticks %}<line class="chart-grid" x1="{{ geo.plot_left }}" x2="{{ geo.plot_right }}" y1="{{ tick.y }}" y2="{{ tick.y }}"/><text x="{{ geo.plot_left|add:-8 }}" y="{{ tick.y }}" text-anchor="end" dominant-baseline="middle">{{ tick.label }}</text>{% endfor %}
-    {% for label in geo.x_labels %}<text x="{{ label.x }}" y="{{ geo.height|add:-10 }}" text-anchor="middle">{{ label.label }}</text>{% endfor %}
-    {% for line in geo.series %}<polyline class="chart-line chart-series--{{ line.index }}" points="{{ line.line_points }}"/>{% for point in line.points %}<path class="chart-point chart-fill--{{ line.index }}{% if point.out_of_range %} chart-point--out{% endif %}{% if state == "hover" and forloop.last %} is-hover{% endif %}" d="{{ point.marker_path }}"/>{% endfor %}{% endfor %}
-  </svg>{% endlocalize %}
+  {% trend_chart series labels ref_low ref_high as drawings %}{% with geo=drawings.0 %}
+  {% localize off %}<svg class="chart-svg" role="img" aria-labelledby="{{ id }}-title {{ id }}-summary">{% for drawing in drawings %}{% with frame=drawing.frame %}<g class="chart-drawing--{{ frame.name }}">
+    <svg viewBox="0 0 {{ frame.width }} {{ frame.height }}">
+    {% if drawing.reference %}<rect class="chart-range" x="{{ drawing.reference.x }}" y="{{ drawing.reference.y }}" width="{{ drawing.reference.width }}" height="{{ drawing.reference.height }}"/>{% endif %}
+    {% for tick in drawing.ticks %}<line class="chart-grid" x1="{{ drawing.plot_left }}" x2="{{ drawing.plot_right }}" y1="{{ tick.y }}" y2="{{ tick.y }}"/>{% endfor %}
+    {% for line in drawing.series %}<polyline class="chart-line chart-series--{{ line.index }}" points="{{ line.line_points }}"/>{% for point in line.points %}<path class="chart-point chart-fill--{{ line.index }}{% if point.out_of_range %} chart-point--out{% endif %}{% if state == "hover" and forloop.last %} is-hover{% endif %}" d="{{ point.marker_path }}"><title>{{ line.name }} · {{ point.label }} · {{ point.value }}</title></path>{% endfor %}{% endfor %}
+    </svg>
+    {% for tick in drawing.ticks %}<text x="{{ drawing.plot_left|add:-8|percent_of:frame.width }}" y="{{ tick.y|percent_of:frame.height }}" text-anchor="end" dominant-baseline="middle">{{ tick.label }}</text>{% endfor %}
+    {% for label in drawing.x_labels %}{% with x=label.x|percent_of:frame.width %}<text x="{{ x }}" y="{{ drawing.label_line|percent_of:frame.height }}" text-anchor="{{ label.anchor }}">{{ label.label }}{% if label.hour %}<tspan x="{{ x }}" dy="1.15em">{{ label.hour }}</tspan>{% endif %}</text>{% endwith %}{% endfor %}
+  </g>{% endwith %}{% endfor %}</svg>{% endlocalize %}
   <ul class="chart-legend">{% for line in geo.series %}<li>{% localize off %}<svg viewBox="0 0 24 12" aria-hidden="true" focusable="false"><line class="chart-line chart-series--{{ line.index }}" x1="0" x2="24" y1="6" y2="6"/><path class="chart-point chart-fill--{{ line.index }}" d="{{ line.legend_path }}"/></svg>{% endlocalize %}{{ line.name }}</li>{% endfor %}{% if geo.reference %}<li><svg viewBox="0 0 24 12" aria-hidden="true" focusable="false"><rect class="chart-range" x="1" y="1" width="22" height="10"/></svg>{% blocktrans with range=geo.reference.label %}Reference range {{ range }}{% endblocktrans %}</li>{% endif %}</ul>
   <details class="chart-data"{% if state == "active" %} open{% endif %}>
     <summary class="{% if state == "focus" %}is-focus{% endif %}">{% trans "Show data as a table" %}</summary>
@@ -39,5 +46,5 @@ Context:
         <tbody>{% for row in geo.rows %}<tr><th scope="row">{{ row.label }}</th>{% for value in row.values %}<td>{{ value|default:"—" }}</td>{% endfor %}</tr>{% endfor %}</tbody>
       </table>
     </div>
-  </details>{% endif %}
+  </details>{% endwith %}{% endif %}
 </figure>

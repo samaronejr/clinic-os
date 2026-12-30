@@ -8,21 +8,20 @@
 <script src="{% static 'js/reception.js' %}" defer></script>
 {% endblock %}
 {% block content %}
-<section class="reception" aria-labelledby="reception-title"
+<section class="reception" id="call-queue" aria-labelledby="reception-title"
   data-realtime-topic="clinic:{{ clinic_id }}:queue"
   data-realtime-enabled="{{ realtime_enabled|yesno:'true,false' }}"
   data-realtime-polling="{{ realtime_polling|yesno:'true,false' }}">
   {% csrf_token %}
-  <header class="reception-header">
-    <div><h1 id="reception-title">{% trans "Reception Today" %}</h1>
-      <p>{% trans "Arrivals, readiness and rooms in one place." %}</p></div>
-    <a class="button button--secondary" href="{{ action_url }}">{% trans "Refresh" %}</a>
-  </header>
-  <p class="feedback feedback--warning" data-realtime-unavailable role="status" hidden>{% trans "Realtime updates unavailable" %}</p>
-  <p class="feedback feedback--warning" data-reception-stale role="status" hidden>{% trans "The queue changed. Finish this form, then refresh." %}</p>
-  <p class="feedback" data-reception-saving role="status" hidden>{% trans "Updating reception..." %}</p>
-  <p class="feedback feedback--warning" data-reception-offline role="status" hidden>{% trans "Connection unavailable. No update has been confirmed. Refresh when you reconnect." %}</p>
-  {% if not error %}{% for message in messages %}{% if "reception" in message.tags %}<p class="feedback feedback--success" role="status">{{ message }}</p>{% endif %}{% endfor %}{% endif %}
-  {% include "scheduling/partials/reception_board.html" %}
+  <div class="reception-status page-head-status">
+    <span data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</span>
+    <span class="feedback feedback--warning" data-reception-stale role="status" hidden>{% trans "The queue changed. Finish this form, then refresh." %}</span>
+    <span data-reception-saving role="status" hidden>{% trans "Updating reception..." %}</span>
+    <span class="feedback feedback--warning" data-reception-offline role="status" hidden>{% trans "Connection unavailable. No update has been confirmed. Refresh when you reconnect." %}</span>
+    {% if not error %}{% for message in messages %}{% if "reception" in message.tags %}<span class="feedback feedback--success" role="status" autofocus tabindex="-1">{{ message }}</span>{% endif %}{% endfor %}{% endif %}
+  </div>
+  {# Outside the board, which a live update replaces, and outside every form. #}
+  {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" autofocus data-focus-error>{{ error }} <a href="{{ action_url }}">{% trans "Refresh" %}</a></div>{% endif %}
+  {% include "scheduling/partials/reception_board.html" with error="" %}
 </section>
 {% endblock %}

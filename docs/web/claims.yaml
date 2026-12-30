@@ -380,9 +380,11 @@ claims:
       - "def test_home_lists_only_granted_destinations_and_never_placeholders"
   - id: reception-board
     claim: "The front desk sees the day, the arrivals and the rooms on one screen."
-    evidence_ref: templates/scheduling/reception.html
+    evidence_ref: templates/scheduling/partials/reception_board.html
     evidence_quote:
-      - "Arrivals, readiness and rooms in one place."
+      - "Reception Today"
+      - "Arrivals and readiness"
+      - "Room status"
   - id: clinician-flow
     claim: "From the next patient to the finalized note, with AI that only suggests."
     evidence_ref: PRODUCT.md
@@ -398,11 +400,6 @@ claims:
     evidence_ref: DESIGN.md
     evidence_quote:
       - "compact dark lockup (`brand/clinic-ops-logo-compact-dark.svg`"
-  - id: type-family
-    claim: "Avenir Next, then the system interface font. One family, tuned by weight."
-    evidence_ref: DESIGN.md
-    evidence_quote:
-      - "one workhorse sans for everything, tuned by weight"
   - id: g-invite-summary
     claim: "Send an invitation for each role. Access starts only after the person sets a password and an authenticator."
     surface: guides
@@ -814,19 +811,19 @@ non_claims:
     reason: brand
   - text: "Paper"
     reason: brand
-  - text: "#F7F5F0"
+  - text: "#F1F5F7"
     reason: brand
   - text: "Canvas"
     reason: brand
   - text: "Type"
     reason: heading
-  - text: "Aa"
+  - text: "Aa Il1"
+    reason: brand
+  - text: "IBM Plex Sans"
     reason: brand
   - text: "Regular for reading"
     reason: brand
-  - text: "Semibold for labels"
-    reason: brand
-  - text: "Bold for titles"
+  - text: "Semibold for titles and labels"
     reason: brand
   - text: "Voice"
     reason: heading

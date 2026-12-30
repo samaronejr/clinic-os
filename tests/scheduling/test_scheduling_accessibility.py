@@ -5,6 +5,7 @@ from uuid import UUID
 
 import pytest
 from django.contrib.staticfiles import finders
+from django.utils.html import strip_tags
 from django.utils.translation import gettext
 
 from accessible_document import Document
@@ -129,9 +130,11 @@ def test_populated_agenda_exposes_an_accessible_table(
     assert response.status_code == 200
     _assert_shared_contract(document)
     caption = gettext("Appointments on this day")
-    assert f'<caption id="agenda-table-caption">{caption}</caption>'.encode() in (
-        response.content
-    )
+    # The page title names the table for the eye; the caption still names it aloud.
+    assert (
+        f'<caption class="visually-hidden" id="agenda-table-caption">{caption}'
+        "</caption>"
+    ).encode() in response.content
     assert document.attributes_for("agenda-status")["role"] == "status"
     assert {attributes.get("scope") for attributes in document.tagged("th")} == {
         "col",
@@ -187,7 +190,11 @@ def test_physician_agenda_is_readable_and_offers_no_write_control(
     assert response.status_code == 200
     _assert_shared_contract(document)
     assert document.tagged("form") == []
-    assert document.tagged("button") == []
+    assert document.tagged("button") == [
+        {"class": "nav-more-button", "type": "button", "popovertarget": "nav-more"}
+    ]
+    button = response.content.decode().split("<button", 1)[1].split("</button>", 1)[0]
+    assert strip_tags("<button" + button).strip() == "Mais"
 
 
 def test_reschedule_screen_meets_the_dom_accessibility_contract(

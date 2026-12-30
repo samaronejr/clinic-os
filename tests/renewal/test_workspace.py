@@ -43,9 +43,12 @@ NAV_LINK: Final = re.compile(
     r'<a class="nav-link" href="([^"]+)" data-module="([a-z]+)"( aria-current="page")?>'
 )
 NAV_CLINIC: Final = re.compile(
-    r'<strong class="nav-clinic">([^<]+?)\s*(?:<span|</strong>)'
+    r'<strong class="nav-clinic">(?:<span class="nav-clinic-name">)?([^<]+?)\s*</'
 )
 PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
+# The bottom bar reaches the edge of a phone with a home indicator only when the
+# page asks for the whole screen.
+WHOLE_SCREEN: Final = b"initial-scale=1, viewport-fit=cover"
 # A physician sees every IA destination their bundle and routes open (plan
 # annex IA, todo 13): Patients leads to consent, never to the registry, and
 # the clinic billing ledger stays hidden. Task 53: Automations leads a
@@ -137,6 +140,42 @@ def test_receptionist_sees_manager_modules_for_the_url_clinic(
         rb"hoje \d\d/\d\d</span>",
         response.content,
     )
+
+
+def test_the_rail_holds_only_the_navigation_and_the_page_sits_beside_it(
+    rbac_graph: RbacGraph,
+) -> None:
+    client, _receptionist = receptionist_client(rbac_graph)
+
+    with runtime_role():
+        response = client.get(f"/scheduling/clinics/{rbac_graph.clinic_a}/agenda/")
+
+    html = response.content.decode()
+    assert '<body class="has-rail">' in html
+    assert re.search(r"<html [^>]*data-theme=", html)
+    # The section row, the page and the footer share one box after the header:
+    # the pinned patient bar can only stick inside the box that holds it.
+    marks = (
+        '<header class="site-header">',
+        'class="nav-account"',
+        "</header>",
+        '<div class="shell-content">',
+        'class="clinic-brand"',
+        'class="shell-subnav"',
+        '<main id="main-content"',
+        '<footer class="site-footer">',
+    )
+    # The page has a head of its own; around it the shell closes exactly one.
+    shell, page = html.split('<main id="main-content"', 1)
+    assert shell.count("</header>") == 1
+    assert "</header>" not in page.split("</main>", 1)[1]
+    counts = {mark: html.count(mark) for mark in marks if mark != "</header>"}
+    assert set(counts.values()) == {1}, counts
+    assert sorted(marks, key=html.index) == list(marks)
+    footer = html.split('<footer class="site-footer">', 1)[1]
+    assert "Clinic Ops" in footer
+    assert footer.count("<a ") == 1
+    assert WHOLE_SCREEN in response.content
 
 
 def test_physician_never_sees_the_registry_and_the_route_still_denies(
@@ -335,6 +374,10 @@ def test_authentication_screens_keep_a_brand_only_header(
     assert b'class="nav-list"' not in anonymous.content
     assert b'class="nav-brand"' in anonymous.content
     assert b"Clinic Ops" in anonymous.content
+    # The rail, the theme and the phone's bars come with the workspace.
+    assert b"has-rail" not in anonymous.content
+    assert b"data-theme" not in anonymous.content
+    assert WHOLE_SCREEN not in anonymous.content
 
     client, _receptionist = receptionist_client(rbac_graph)
     with runtime_role():
@@ -342,6 +385,8 @@ def test_authentication_screens_keep_a_brand_only_header(
     assert logout.status_code == OK
     assert b'class="nav-list"' not in logout.content
     assert b"data-service-worker" not in logout.content
+    assert b"has-rail" not in logout.content
+    assert b"data-theme" not in logout.content
 
     # A session refused at the tenant boundary gets the same brand-only shell.
     session = client.session

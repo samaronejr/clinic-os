@@ -1,14 +1,72 @@
 """Display-only formats: never use these helpers for persistence or parsing input."""
 
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal
 
 from django import template
+from django.utils import timezone
 from django.utils.formats import date_format, number_format
+from django.utils.translation import gettext, pgettext, pgettext_lazy
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import pgettext_lazy
 
 register = template.Library()
+
+ZONE_LABELS = {
+    "America/Sao_Paulo": _("Brasília time"),
+    "America/Bahia": _("Brasília time"),
+    "America/Fortaleza": _("Brasília time"),
+    "America/Recife": _("Brasília time"),
+    "America/Belem": _("Brasília time"),
+    "America/Maceio": _("Brasília time"),
+    "America/Araguaina": _("Brasília time"),
+    "America/Manaus": _("Manaus time"),
+    "America/Cuiaba": _("Cuiabá time"),
+    "America/Rio_Branco": _("Acre time"),
+    "America/Noronha": _("Fernando de Noronha time"),
+}
+GEOGRAPHIC_AREAS = frozenset(
+    {
+        "Africa",
+        "America",
+        "Antarctica",
+        "Arctic",
+        "Asia",
+        "Atlantic",
+        "Australia",
+        "Europe",
+        "Indian",
+        "Pacific",
+    }
+)
+
+
+@register.filter
+def zone_label(value: str) -> str:
+    """Name a clinic clock without exposing the picker or storage key."""
+    if value in ZONE_LABELS:
+        return str(ZONE_LABELS[value])
+    # Offsets and aliases such as Etc/GMT+4 and US/Eastern have no city.
+    if value.partition("/")[0] not in GEOGRAPHIC_AREAS:
+        return gettext("Clinic time")
+    city = value.rsplit("/", 1)[-1].replace("_", " ")
+    return gettext("Local time (%(city)s)") % {"city": city}
+
+
+@register.filter
+def day_words(value: date | str) -> str:
+    """Convert instants only; dates and clinic-local ISO minutes are civil."""
+    if isinstance(value, datetime):
+        day = timezone.localdate(value)
+    elif isinstance(value, str):
+        day = date.fromisoformat(value.partition("T")[0])
+    else:
+        day = value
+    weekday = date_format(day, "l").partition("-")[0].lower()
+    month = date_format(day, "F").lower()
+    year = "" if day.year == timezone.localdate().year else f" de {day.year}"
+    return f"{weekday}, {day.day} de {month}{year}"
+
 
 APPOINTMENT_LABELS = {
     "scheduled": _("Scheduled"),
@@ -26,6 +84,36 @@ APPOINTMENT_LABELS = {
     "duplicate": _("Duplicate"),
     "other": _("Other"),
 }
+# The visit scale of DESIGN.md: the tone and the glyph of each stored status.
+VISIT_LOOKS = {
+    "requested": ("pending", "clock"),
+    "held": ("pending", "clock"),
+    "scheduled": ("neutral", "agenda"),
+    "arrived": ("waiting", "clock"),
+    "in_progress": ("active", "user"),
+    "completed": ("done", "check"),
+    "no_show": ("missed", "close"),
+    "cancelled": ("off", "close"),
+    "expired": ("neutral", "close"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class VisitState:
+    """How one state of a visit reads and looks on every screen."""
+
+    word: str
+    tone: str
+    glyph: str
+
+
+@register.simple_tag
+def visit_state(status: str, *, late: bool = False) -> VisitState:
+    """Return the one word, tone and glyph of a visit, late or as stored."""
+    if late and status == "scheduled":
+        return VisitState(pgettext("visit state", "Late"), "missed", "clock")
+    tone, glyph = VISIT_LOOKS[status]
+    return VisitState(appointment_label(status), tone, glyph)
 
 
 @register.filter

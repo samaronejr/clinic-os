@@ -90,7 +90,7 @@ if TYPE_CHECKING:
 __all__ = ("availability_staff",)
 DAYS = {1280: "2035-08-06", 768: "2035-08-07", 375: "2035-08-08"}
 NAMES = ("Paciente Sintético Um", "Paciente Sintético Dois")
-WIDE_PX = 1024
+WIDE_PX = 1280
 FORBIDDEN = 403
 UNAVAILABLE = 503
 OK = 200
@@ -388,6 +388,44 @@ def _document(physician: Page, case: _Case, version: str) -> None:
         physician.evaluate("() => window.scrollTo(0, 0)")
 
 
+def _cross_the_wide_breakpoint(physician: Page) -> None:
+    """Focus outlives the panel switch, in a live call with an unsaved edit."""
+    switch = physician.locator("[data-switch]")
+    plan = physician.locator("#id_plan")
+    typed = plan.input_value()
+    plan.focus()
+    physician.set_viewport_size({"width": WIDE_PX - 1, "height": 900})
+    expect(switch).to_be_visible()
+    # Narrower: the panel being written in stays, with the caret in its field.
+    expect(plan).to_be_focused()
+    expect(physician.locator("#notes-panel")).to_be_visible()
+    expect(physician.locator("#room-panel")).to_be_hidden()
+    expect(physician.locator("#tab-notes")).to_have_attribute("aria-selected", "true")
+    for tab, panel in (("#tab-video", "#room-panel"), ("#tab-notes", "#notes-panel")):
+        physician.locator(tab).click()
+        physician.locator(tab).focus()
+        physician.set_viewport_size({"width": WIDE_PX, "height": 900})
+        expect(switch).to_be_hidden()
+        # Wider: the tab is gone, so the focus is on the panel it stood for.
+        expect(physician.locator(panel)).to_be_focused()
+        physician.set_viewport_size({"width": WIDE_PX - 1, "height": 900})
+        expect(physician.locator(tab)).to_have_attribute("aria-selected", "true")
+        expect(physician.locator(panel)).to_be_visible()
+    physician.set_viewport_size({"width": WIDE_PX, "height": 900})
+    expect(switch).to_be_hidden()
+    # The call and the unsaved words never noticed.
+    expect(plan).to_have_value(typed)
+    expect(physician.locator("#save-state")).to_have_attribute("data-state", "unsaved")
+    expect(physician.locator("#video-session")).to_have_attribute(
+        "data-state", "active"
+    )
+    expect(physician.locator("#room-panel")).to_have_attribute(
+        "data-connection", "connected"
+    )
+    for kind in ("audio", "video"):
+        assert physician.evaluate(TRACK_JS, kind) == {"enabled": True, "state": "live"}
+
+
 def _start_and_end_check(physician: Page, case: _Case) -> None:
     """Start the consultation from the workspace; the notes stay untouched."""
     physician.locator("#id_plan").fill(FIRST["plan"] + " (edição pendente)")
@@ -410,6 +448,8 @@ def _start_and_end_check(physician: Page, case: _Case) -> None:
     )
     expect(physician.locator("#save-state")).to_have_attribute("data-state", "unsaved")
     _capture(physician, case, "active-unsaved")
+    if case.wide:
+        _cross_the_wide_breakpoint(physician)
     _save(physician)
     expect(physician.locator("#notes-panel")).to_have_attribute("data-revision", "3")
 

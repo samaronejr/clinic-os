@@ -1,27 +1,30 @@
 {% extends "base.html" %}
-{% load i18n static patient_portal %}
+{% load i18n static patient_portal workspace %}
 {% block title %}{% trans "Your records · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "View and export the records the clinic released to you." %}{% endblock %}
 {% block extra_head %}{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}
 <section class="intake-shell{% if portal_v2 %} portal-page portal-page--prose{% endif %}" aria-labelledby="patient-records-title">
-  {% if portal_v2 %}{% include "intake/partials/portal_back.html" only %}{% else %}<p class="eyebrow">{% trans "Patient portal" %}</p>{% endif %}
+  {% if portal_v2 %}{% include "intake/partials/portal_back.html" only %}{% endif %}
   <h1 id="patient-records-title">Seus registros</h1>
-  <p class="lede">Somente os documentos liberados pela clínica aparecem aqui. A exportação gera um pacote com manifesto e resumos de integridade.</p>
+{% if not portal_v2 %}  <p class="page-head-context">{% trans "Patient portal" %}</p>
+{% endif %}  <p class="lede">Somente os documentos liberados pela clínica aparecem aqui. A exportação gera um pacote com manifesto e resumos de integridade.</p>
   {% if records %}
   <section class="panel" aria-labelledby="released-title">
     <h2 id="released-title">Documentos liberados</h2>
     {% for record in records %}
     <article class="record-review" data-release="{{ record.release_id }}" data-version="{{ record.version_id }}" data-state="{{ record.state }}">
       <h3>Documento versão {{ record.version }}{% if record.state == "superseded" %} · substituído{% endif %}</h3>
-      <p>Finalizado em {{ record.finalized_at|date:"d/m/Y H:i" }} · Autor: {{ record.author_label }}{% if record.amendment_of_version %} · Retifica a versão {{ record.amendment_of_version }}{% endif %}</p>
+      <p>Finalizado em {{ record.finalized_at|date:"d/m/Y H:i" }} · Autor: {{ record.author_label|person_signature }}{% if record.amendment_of_version %} · Retifica a versão {{ record.amendment_of_version }}{% endif %}</p>
       <dl class="record-review">
         <div><dt>Subjetivo</dt><dd>{{ record.subjective }}</dd></div>
         <div><dt>Objetivo</dt><dd>{{ record.objective }}</dd></div>
         <div><dt>Avaliação</dt><dd>{{ record.assessment }}</dd></div>
         <div><dt>Plano</dt><dd>{{ record.plan }}</dd></div>
       </dl>
-      <p class="help-text">Resumo do conteúdo (SHA-256): <code>{{ record.content_digest }}</code></p>
+      {% if portal_v2 %}<details class="disclosure"><summary>{% trans "Technical details" %}</summary>{% endif %}
+      <p class="help-text">Código de integridade: <code>{{ record.content_digest }}</code></p>
+      {% if portal_v2 %}</details>{% endif %}
     </article>
     {% endfor %}
   </section>
@@ -33,7 +36,8 @@
   {% else %}
   <section class="panel"><p id="records-empty">Nenhum documento foi liberado para você ainda.</p></section>
   {% endif %}
-{% if not portal_v2 %}  <p><a href="{% url 'intake:patient-home' %}">Voltar</a></p>
+  {% if not patient_timezone %}<p class="hint">{% trans "Times are shown in Brasília time." %}</p>{% endif %}
+  {% if not portal_v2 %}  <p><a href="{% url 'intake:patient-home' %}">Voltar</a></p>
 {% endif %}{% if portal_v2 %}  {% include "intake/partials/portal_help.html" only %}
 {% endif %}</section>
 {% endblock %}

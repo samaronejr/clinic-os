@@ -12,18 +12,20 @@ import json
 import os
 import re
 import secrets
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 from uuid import uuid4
 
 import psycopg
 import pytest
 from apps.intake.patient_name_index import PURPOSE, normalized_name_bytes
 from django.contrib.auth.hashers import make_password
+from django.template.loader import render_to_string
 from django.utils.translation import gettext
 from django_otp.oath import TOTP
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import expect
 
+from renewal.browser._first_viewport import assert_seen, read_seen
 from renewal.browser._fixture_secrets import fixture_dsn, new_password, new_totp_key
 from renewal.browser._navigation import (
     click_to_navigate,
@@ -41,8 +43,15 @@ from renewal.browser._page_wait import (
 )
 from renewal.browser._protected import encrypt, kek
 from renewal.browser._totp_devices import reset_totp_device, seed_totp_device
-from renewal.browser.engines import full_page_screenshot
+from renewal.browser.engines import (
+    focus_reveal,
+    focuses_dialogs_and_scrollers,
+    full_page_screenshot,
+)
 from renewal.browser.test_availability import _sign_in_physician, availability_staff
+from renewal.browser.test_billing import LONG_NAME, seed_patient
+from renewal.browser.test_clinical_history import edit as edit_history
+from renewal.browser.test_clinical_history import save as save_history
 from renewal.browser.test_encounter import press
 from renewal.browser.test_encounter import seed as seed_encounter
 
@@ -50,7 +59,15 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from playwright.sync_api import Browser, Error, Locator, Page, Response, Route
+    from playwright.sync_api import (
+        Browser,
+        Error,
+        Locator,
+        Page,
+        Response,
+        Route,
+        ViewportSize,
+    )
 
 __all__ = ("availability_staff",)
 
@@ -58,13 +75,82 @@ PATIENT_BASE: Final = "Helena Navegação Sintética"
 FOREIGN_BASE: Final = "Otávio Vizinho Sintético"
 CLINIC_B: Final = "Clínica Sintética Navegação B"
 WIDTHS: Final = (1280, 375, 320)
-ROLE_WIDTHS: Final = (1280, 768, 375, 320)
+ROLE_WIDTHS: Final = (1280, 1024, 768, 375, 320)
 MIN_TARGET_PX: Final = 44
 PINNED_FROM_PX: Final = 768
+# From 64rem the navigation is a rail on the left; below it two bars of 56px, the
+# lower one with four places and "Mais", which opens the rest.
+RAIL_FROM_PX: Final = 1024
+MAX_TITLE_TOP_PX: Final = 112
+BAR_PX: Final = 56
+BAR_PLACES: Final = 4
+# Running the clinic: the rail opens this second group with a rule.
+MANAGEMENT: Final = ("finance", "operations", "automations", "reports", "settings")
+PHONE: Final[ViewportSize] = {"width": 390, "height": 844}
+TABLET: Final[ViewportSize] = {"width": 768, "height": 1024}
+DESK: Final[ViewportSize] = {"width": 1280, "height": 900}
+# A sheet of A4 inside the margins that Chrome leaves.
+PAPER: Final[ViewportSize] = {"width": 718, "height": 1000}
+# At 390px, how far down the title may start: alone, under section tabs, with a patient
+# open, and with both.
+PHONE_TITLE_PX: Final = (100, 160, 210, 230)
+# Phones, one with its keyboard open, one on its side, and a browser at 400%.
+SHORT_WINDOWS: Final[tuple[ViewportSize, ...]] = (
+    PHONE,
+    {"width": 320, "height": 640},
+    {"width": 390, "height": 480},
+    {"width": 844, "height": 390},
+    {"width": 320, "height": 256},
+)
+SOAP_FIELDS: Final = frozenset(
+    {"id_subjective", "id_objective", "id_assessment", "id_plan"}
+)
+REGISTRY_FIELDS: Final = frozenset({"id_full_name", "id_birth_date"})
+# What a person sets to read with ease, as a window's height and what it does to the
+# page: text at 200%, the page at twice its size, and a browser at 400%, which leaves a
+# quarter of a desktop window. Two windows are too short for the patient and both bars.
+ENLARGED: Final[dict[str, tuple[int, dict[str, str]]]] = {
+    "as-is": (640, {}),
+    "text-200": (780, {"fontSize": "200%"}),
+    "zoom-2": (780, {"zoom": "2"}),
+    "browser-400": (256, {}),
+    "text-200-short": (480, {"fontSize": "200%"}),
+    "browser-400-short": (200, {}),
+}
+
+
+def _views() -> dict[str, tuple[ViewportSize, dict[str, str]]]:
+    """Each phone width at each size; a phone with its keyboard open or on its side."""
+    keyboard: ViewportSize = {"width": 390, "height": 480}
+    side: ViewportSize = {"width": 844, "height": 390}
+    views: dict[str, tuple[ViewportSize, dict[str, str]]] = {
+        "390-keyboard": (keyboard, {}),
+        "side-as-is": (side, {}),
+        "side-text-200": (side, {"fontSize": "200%"}),
+        "side-zoom-2": (side, {"zoom": "2"}),
+    }
+    for width in (320, 375, 390):
+        for name, (height, style) in ENLARGED.items():
+            size: ViewportSize = {"width": width, "height": height}
+            views[f"{width}-{name}"] = (size, style)
+    return views
+
+
+VIEWS: Final = _views()
+ENLARGE_JS: Final = """(style) => {
+  Object.assign(document.documentElement.style, {fontSize: '', zoom: '', ...style});
+  scrollTo(0, 0);
+}"""
+SOCIAL_NAME: Final = "Lia Wanderley"
+# With a six-letter suffix this is a 60-character clinic name.
+LONG_CLINIC: Final = "Centro Sintético de Especialidades e Exames da Região"
 OK: Final = 200
 FORBIDDEN: Final = 403
 NOT_FOUND: Final = 404
 ENCOUNTER_DAY: Final = "2035-07-03"
+PHONE_ENCOUNTER_DAY: Final = "2035-07-04"
+FORM_ENCOUNTER_DAY: Final = "2035-07-05"
+SOCIAL_ENCOUNTER_DAY: Final = "2035-07-09"
 AXE_URL: Final = "/static/vendor/axe/axe.min.js"
 PRIVILEGED: Final = frozenset(
     {"physician", "clinic_admin", "owner", "clinic_manager", "org_admin"}
@@ -171,6 +257,156 @@ TARGETS_JS: Final = """(minimum) => {
     }
   }
   return {checked, small};
+}"""
+# Where the rail, the page beside it and its title sit, from the window's edge.
+FRAME_JS: Final = """() => {
+  const box = (selector) => {
+    const {left, top, right, bottom} = document.querySelector(selector)
+      .getBoundingClientRect();
+    return {left, top, right, bottom};
+  };
+  const nav = document.querySelector('.site-header .nav');
+  return {rail: box('.site-header'), nav: box('.site-header .nav'),
+    main: box('main'), title: box('main h1'), exit: box('.nav-account a'),
+    scrolls: nav.scrollHeight > nav.clientHeight,
+    sideways: nav.scrollWidth > nav.clientWidth, height: innerHeight};
+}"""
+# Whether a person can see the focused control, read without changing the page. It is
+# painted itself: an opacity of 0, its own or around it, takes clicks but shows nothing.
+# Covered are the heights, of three inside the window, where something else is painted
+# over it, even what lets clicks through. The edges count its focus ring.
+FOCUS_SHOWN_JS: Final = """() => {
+  const el = document.activeElement;
+  const box = el.getBoundingClientRect();
+  const painted = {checkOpacity: true, checkVisibilityCSS: true};
+  const through = Array.from(document.body.querySelectorAll('*')).filter((other) =>
+    !el.contains(other) && !other.contains(el) && other.checkVisibility(painted)
+    && getComputedStyle(other).pointerEvents === 'none'
+  ).map((other) => other.getBoundingClientRect());
+  const x = box.left + box.width / 2;
+  const covered = [0.1, 0.5, 0.9]
+    .map((part) => box.top + box.height * part)
+    .filter((y) => y >= 0 && y < innerHeight)
+    .filter((y) => !el.contains(document.elementFromPoint(x, y))
+      || through.some(({left, top, right, bottom}) =>
+        left < x && x < right && top < y && y < bottom));
+  const {outlineWidth, outlineOffset} = getComputedStyle(el);
+  const zoom = box.height / el.offsetHeight;
+  const ring = (parseFloat(outlineWidth) + parseFloat(outlineOffset)) * zoom;
+  return {control: el.dataset.module || el.className || el.tagName,
+    visible: el.checkVisibility(painted), covered,
+    top: box.top - ring, bottom: box.bottom + ring, height: innerHeight,
+    inside: Math.min(box.bottom, innerHeight) - Math.max(box.top, 0)};
+}"""
+# The bars of a phone, read without changing the page: where they stand, and for each
+# item its target and whether its words fit.
+BARS_JS: Final = """() => {
+  const box = (el) => {
+    const {left, top, right, bottom, width, height} = el.getBoundingClientRect();
+    return {left, top, right, bottom, width, height};
+  };
+  const items = document.querySelectorAll('.nav-list > li > :is(a, button)');
+  return {top: box(document.querySelector('.site-header .nav')),
+    bar: box(document.querySelector('.nav-list')),
+    items: Array.from(items, (el) => ({...box(el),
+      name: el.dataset.module || el.className,
+      fits: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight})),
+    width: innerWidth, height: innerHeight};
+}"""
+# The focused control, read without changing the page: whether it is painted at all, at
+# how many of three heights it is on top, and where the room for it begins and ends:
+# under the patient bar where that is pinned, and above the bottom bar.
+FOCUSED_JS: Final = """() => {
+  const el = document.activeElement;
+  const {left, top, right, bottom, width, height} = el.getBoundingClientRect();
+  const clear = [0.1, 0.5, 0.9].filter((part) => el.contains(
+    document.elementFromPoint(left + width / 2, top + height * part))).length;
+  const edge = (selector, position, side, none) => {
+    const pinned = el.closest('main, .site-footer') && document.querySelector(selector);
+    return pinned && getComputedStyle(pinned).position === position
+      ? pinned.getBoundingClientRect()[side] : none;
+  };
+  return {control: el.dataset.module || el.id || el.className || el.tagName, clear,
+    painted: el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}),
+    ceiling: edge('[data-patient-banner]', 'sticky', 'bottom', 0),
+    floor: edge('.nav-list', 'fixed', 'top', innerHeight), width: innerWidth,
+    left, top, right, bottom, height};
+}"""
+# The same once the page has drawn it: WebKit scrolls to a field with the next frame.
+DRAWN_FOCUS_JS: Final = f"""() => new Promise((done) => requestAnimationFrame(
+  () => requestAnimationFrame(() => done(({FOCUSED_JS})()))))"""
+# The caret's line in the focused text area, at the start or at the end of its text.
+CARET_LINE_JS: Final = """() => new Promise((done) => requestAnimationFrame(
+  () => requestAnimationFrame(() => {
+    const field = document.activeElement;
+    const box = field.getBoundingClientRect();
+    const {lineHeight, paddingTop, paddingBottom} = getComputedStyle(field);
+    const height = parseFloat(lineHeight);
+    const last = field.selectionEnd > 0;
+    const top = last ? box.bottom - parseFloat(paddingBottom) - height
+      : box.top + parseFloat(paddingTop);
+    done({top, bottom: top + height, caret: field.selectionEnd,
+      length: field.value.length,
+      floor: document.querySelector('.nav-list').getBoundingClientRect().top});
+  })))"""
+# A Tab that is over before a frame comes, then a late scroll of the browser, perhaps
+# with a finger on the page: how far the page has scrolled once that frame is drawn.
+SHORT_TAB_JS: Final = """(touched) => new Promise((done) => {
+  const field = document.querySelector('#id_assessment');
+  const send = (event) => document.activeElement.dispatchEvent(event);
+  field.blur();
+  send(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true}));
+  field.focus({preventScroll: true});
+  send(new KeyboardEvent('keyup', {key: 'Tab', bubbles: true}));
+  scrollTo(0, 0);
+  if (touched) send(new PointerEvent('pointerdown', {bubbles: true}));
+  requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)));
+})"""
+# Where each part of the patient bar stands, and whether its words fit.
+BANNER_JS: Final = """() => {
+  const banner = document.querySelector('[data-patient-banner]');
+  const part = (el) => {
+    const {left, top, right, bottom, width, height} = el.getBoundingClientRect();
+    // An inline box has no width of its own to run out of.
+    const fits = !el.clientWidth || el.scrollWidth <= el.clientWidth;
+    return {text: el.textContent.trim(), left, top, right, bottom, width, height, fits};
+  };
+  return {name: part(banner.querySelector('.patient-banner-name')),
+    age: part(banner.querySelector('.patient-banner-meta')),
+    flags: Array.from(banner.querySelectorAll('.patient-banner-flags .badge'), part),
+    close: part(banner.querySelector('.patient-banner-close')), width: innerWidth};
+}"""
+# The ends of each line of the focused skip link's label that something covers: with
+# WCAG 1.4.12 text spacing, then with a label too long for the rail.
+COVERED_SKIP_LINK_JS: Final = """() => {
+  const link = document.querySelector('.skip-link');
+  link.focus();
+  return [
+    {lineHeight: '1.5', letterSpacing: '0.12em', wordSpacing: '0.16em'},
+    {maxWidth: 'none', whiteSpace: 'nowrap'},
+  ].flatMap((style) => {
+    Object.assign(link.style, style);
+    const words = document.createRange();
+    words.selectNodeContents(link);
+    return Array.from(words.getClientRects()).flatMap((line) =>
+      [line.left + 2, line.right - 2]
+        .map((x) => document.elementFromPoint(x, line.top + line.height / 2))
+        .filter((hit) => !link.contains(hit))
+        .map((hit) => [Object.keys(style)[0], hit && hit.className]));
+  });
+}"""
+# The tokens a page is written and drawn with.
+PAPER_TOKENS: Final = (
+    "--color-ink",
+    "--color-primary",
+    "--color-surface",
+    "--color-surface-raised",
+    "--color-surface-sunken",
+    "--color-line",
+)
+TOKENS_JS: Final = """(names) => {
+  const style = getComputedStyle(document.documentElement);
+  return names.map((name) => style.getPropertyValue(name).trim());
 }"""
 # Everything the browser keeps for the page: web storage and readable cookies.
 STORAGE_JS: Final = """() => ({
@@ -349,6 +585,211 @@ def _modules(page: Page) -> list[str]:
     return [str(module) for module in modules]
 
 
+def _tab_stops(page: Page, count: int) -> list[str]:
+    """Press Tab and name each control it reaches: its module, else its class."""
+    stops = []
+    for _ in range(count):
+        page.keyboard.press("Tab")
+        stops.append(
+            evaluate_js(
+                page,
+                "document.activeElement.dataset.module"
+                " || document.activeElement.className",
+            )
+        )
+    return stops
+
+
+def _assert_focus_shown(page: Page, *, partly: bool = False) -> str:
+    """The focused control is painted, uncovered and whole in the window; name it.
+
+    With ``partly`` it may reach past an edge of the window, but not leave it.
+    """
+    shown = evaluate_js(page, FOCUS_SHOWN_JS)
+    assert shown["control"] != "BODY", shown
+    assert shown["visible"], shown
+    assert shown["covered"] == [], shown
+    if partly:
+        assert shown["inside"] > 0, shown
+    else:
+        assert shown["top"] >= 0, shown
+        assert shown["bottom"] <= shown["height"], shown
+    return str(shown["control"])
+
+
+def _tab_through_the_rail(page: Page) -> None:
+    """From the logo: the switcher, the search, ten destinations, then Sair.
+
+    On the way Firefox scrolls only to a stop that is entirely out of view. Sair is
+    whole in every engine.
+    """
+    partly = focus_reveal(page.context, text_entry=False) != "whole"
+    page.locator(".nav-brand").focus()
+    for _ in range(12):
+        page.keyboard.press("Tab")
+        _assert_focus_shown(page, partly=partly)
+    page.keyboard.press("Tab")
+    expect(page.locator(".nav-account a")).to_be_focused()
+    _assert_focus_shown(page)
+    assert evaluate_js(page, "scrollY") == 0
+
+
+def _assert_frame(page: Page) -> dict[str, Any]:
+    """The rail is one window tall on the left edge; the page starts beside it."""
+    frame: dict[str, Any] = evaluate_js(page, FRAME_JS)
+    assert frame["rail"]["left"] == 0, frame
+    assert (frame["nav"]["top"], frame["nav"]["bottom"]) == (0, frame["height"]), frame
+    assert frame["main"]["left"] == frame["rail"]["right"], frame
+    assert not frame["sideways"], frame
+    return frame
+
+
+def _assert_rail(page: Page) -> dict[str, Any]:
+    """The page stands beside the rail and its title starts near the top.
+
+    Only for a page without a live connection: this suite has no realtime service.
+    test_reception.py holds the same budget while the connection is up.
+    """
+    expect(page.locator("[data-realtime-topic]")).to_have_count(0)
+    frame = _assert_frame(page)
+    assert frame["title"]["top"] <= MAX_TITLE_TOP_PX, frame
+    return frame
+
+
+def _assert_group_rule(page: Page, places: list[str]) -> None:
+    """One rule in the rail, above the second group, wherever "Mais" splits the list."""
+    ruled = evaluate_all_js(
+        page.locator(".nav-list li"),
+        "items => items.filter((li) => parseFloat(getComputedStyle(li).borderTopWidth))"
+        ".map((li) => li.querySelector('a').dataset.module)",
+    )
+    first = next((place for place in places if place in MANAGEMENT), places[0])
+    assert ruled == ([] if first == places[0] else [first]), places
+
+
+def _assert_bars(page: Page, places: list[str]) -> None:
+    """Below 64rem: one bar at the top, one at the foot with four places and Mais."""
+    bars: dict[str, Any] = evaluate_js(page, BARS_JS)
+    top, bar, width = bars["top"], bars["bar"], bars["width"]
+    assert (top["top"], top["height"]) == (0, BAR_PX), bars
+    assert (bar["top"], bar["bottom"]) == (bars["height"] - BAR_PX, bars["height"])
+    assert (bar["left"], bar["right"]) == (0, width), bars
+    shown = [item["name"] for item in bars["items"]]
+    assert shown == [*places[:BAR_PLACES], "nav-more-button"], bars
+    # Side by side, none over the next one or past the screen; Firefox rounds a
+    # column up by a sixtieth of a pixel.
+    end = 0.0
+    for item in bars["items"]:
+        assert item["fits"], item
+        assert min(item["width"], item["height"]) >= MIN_TARGET_PX, item
+        assert item["left"] >= end - 0.5, (end, item)
+        end = item["right"]
+    assert end <= width + 0.5, bars
+    seen = assert_seen(page.locator(".nav-list > li > :is(a, button)"))
+    assert len(seen) == len(shown), seen
+
+
+def _assert_focus_clear(page: Page, *, scripts: bool = True) -> str:
+    """Neither a bar nor the open menu hides the focused control; return its name.
+
+    A control taller than the room between the bars shows its first line. A page
+    without scripts has no frames to wait for and keeps the engine's own scroll, which
+    leaves a control where it is while a part of it shows.
+    """
+    focused = evaluate_js(page, DRAWN_FOCUS_JS if scripts else FOCUSED_JS)
+    assert focused["painted"], focused
+    if not scripts:
+        whole = focus_reveal(page.context, text_entry=True) == "whole"
+        assert focused["clear"] >= (3 if whole else 1), focused
+        return str(focused["control"])
+    ceiling, floor = focused["ceiling"], focused["floor"]
+    assert focused["top"] >= ceiling - 0.5, focused
+    if focused["right"] - focused["left"] <= focused["width"]:
+        assert focused["left"] >= -0.5, focused
+        assert focused["right"] <= focused["width"] + 0.5, focused
+    if focused["height"] <= floor - ceiling:
+        assert focused["bottom"] <= floor + 0.5, focused
+        assert focused["clear"] == 3, focused
+    else:
+        assert focused["top"] + MIN_TARGET_PX <= floor, focused
+        assert focused["clear"] >= 1, focused
+    return str(focused["control"])
+
+
+def _tab_through_the_page(page: Page, *, back: bool = False) -> list[str]:
+    """Tab from the search to the footer, or back; nothing hides any stop on the way."""
+    start, end = page.locator(".nav-command"), page.locator(".site-footer a")
+    if back:
+        start, end = end, start
+    start.focus()
+    stops: list[str] = []
+    for _ in range(120):
+        if back:
+            page.keyboard.press("Shift+Tab")
+        else:
+            page.keyboard.press("Tab")
+        stops.append(_assert_focus_clear(page))
+        if evaluate_js(end, "el => el === document.activeElement"):
+            return stops
+    raise AssertionError(stops)
+
+
+def _title_top(page: Page) -> float:
+    title = page.locator("main h1")
+    assert_seen(title)
+    box = title.bounding_box()
+    assert box is not None
+    return box["y"]
+
+
+def _assert_paper(page: Page) -> None:
+    """In print the page names its clinic and starts at the edge of the paper."""
+    clinic = page.locator(".nav-clinic").text_content()
+    assert clinic
+    expect(page.locator(".clinic-brand")).to_be_hidden()
+    page.emulate_media(media="print")
+    expect(page.locator(".site-header")).to_be_hidden()
+    expect(page.locator(".site-footer")).to_be_hidden()
+    expect(page.locator(".clinic-brand")).to_be_visible()
+    expect(page.locator(".clinic-brand")).to_contain_text(clinic.strip())
+    assert evaluate_js(page, FRAME_JS)["main"]["left"] == 0
+    page.emulate_media(media="screen")
+
+
+def _assert_pinned_banner(page: Page) -> None:
+    """The banner stays as the page scrolls, under the skip link and the rail."""
+    page.locator(".skip-link").focus()
+    skip = page.locator(".skip-link").bounding_box()
+    assert skip is not None
+    rail = evaluate_js(page, FRAME_JS)["rail"]
+    assert skip["x"] + skip["width"] <= rail["right"], (skip, rail)
+    assert evaluate_js(page, COVERED_SKIP_LINK_JS) == []
+    page.mouse.wheel(0, 2000)
+    expect(page.locator("[data-patient-banner]")).to_be_in_viewport()
+    # A page wider than the window slides under the rail.
+    slide = "width => { document.querySelector('main').style.width = width; }"
+    evaluate_js(page, slide, "200vw")
+    evaluate_js(page, "() => scrollTo(600, 0)")
+    page.locator(".nav-brand").focus()
+    _assert_focus_shown(page)
+    evaluate_js(page, slide, "")
+
+
+def _flag_sizes(page: Page) -> list[tuple[float, float]]:
+    flags = evaluate_js(page, BANNER_JS)["flags"]
+    return [(flag["width"], flag["height"]) for flag in flags]
+
+
+def _assert_banner_on_paper(page: Page) -> None:
+    """Paper keeps the patient's name and drops the banner's buttons."""
+    banner = page.locator("[data-patient-banner]")
+    page.emulate_media(media="print")
+    expect(banner).to_have_css("position", "static")
+    expect(banner.locator(".patient-banner-name")).to_be_visible()
+    expect(banner.locator(".patient-banner-actions")).to_be_hidden()
+    page.emulate_media(media="screen")
+
+
 def _axe(page: Page, base: str, include: list[list[str]] | None = None) -> list[object]:
     if not evaluate_js(page, "typeof window.axe !== 'undefined'"):
         with page.expect_response(f"{base}{AXE_URL}") as loaded:
@@ -418,15 +859,29 @@ def test_every_role_sees_exactly_its_destinations(
                 expect(page.locator(f'[data-module="{key}"]')).to_have_count(
                     int(key in expected)
                 )
+            # One list and one order: search, the destinations, then Sair.
+            assert _tab_stops(page, len(expected) + 4) == [
+                "skip-link",
+                "nav-brand",
+                "nav-command",
+                *expected,
+                "nav-link",
+            ], role
             violations = _axe(page, renewal_base_url)
             axe_results[role] = violations
             assert violations == [], (role, violations)
             for width in ROLE_WIDTHS:
                 page.set_viewport_size({"width": width, "height": 900})
                 assert _no_overflow(page), (role, width)
+                if width >= RAIL_FROM_PX:
+                    _assert_rail(page)
+                    _assert_group_rule(page, expected)
+                else:
+                    _assert_bars(page, expected)
                 captures.append(
                     _capture(page, renewal_artifact_root, f"role-{role}-{width}")
                 )
+                _assert_paper(page)
         finally:
             context.close()
     _write(
@@ -521,10 +976,14 @@ def test_physician_reaches_the_agenda_by_keyboard(
         with expect_document(page):
             page.keyboard.press("Enter")
         assert page.url == f"{renewal_base_url}{agenda}"
-        expect(page.locator('a[data-module="agenda"]')).to_have_attribute(
-            "aria-current", "page"
-        )
+        current = page.locator('a[data-module="agenda"]')
+        expect(current).to_have_attribute("aria-current", "page")
         agenda_capture = _capture(page, renewal_artifact_root, "keyboard-agenda-1280")
+        # Forced colors drop the fill and the cyan icon: a line marks the place.
+        page.emulate_media(forced_colors="active")
+        expect(current).to_have_css("text-decoration-line", "underline")
+        _capture(page, renewal_artifact_root, "rail-forced-colors-1280")
+        page.emulate_media(forced_colors="none")
         # Escape closes and returns focus to the element that opened it.
         trigger = page.locator(".nav-command")
         _open_by_keyboard(trigger)
@@ -603,13 +1062,680 @@ def test_reception_pins_a_patient_from_the_palette_at_every_width(
             _capture(page, renewal_artifact_root, f"banner-{width}")
             # From 48rem the banner stays pinned while the page scrolls.
             if width >= PINNED_FROM_PX:
-                page.mouse.wheel(0, 2000)
-                expect(banner).to_be_in_viewport()
+                _assert_pinned_banner(page)
+            _assert_banner_on_paper(page)
             report.append({"width": width, "targets": targets, "errors": errors})
             assert not errors
         finally:
             context.close()
     _write(renewal_artifact_root, "banner-report.json", report)
+
+
+def _add_clinic(staff: dict[str, str], user: str, name: str, *roles: str) -> str:
+    """Give one synthetic user another clinic with these roles; return its id."""
+    clinic = str(uuid4())
+    with psycopg.connect(fixture_dsn()) as connection:
+        connection.execute(
+            "SELECT set_config('app.current_tenant', %s, true)",
+            [staff["organization"]],
+        )
+        connection.execute(
+            "INSERT INTO clinic_app.identity_clinic "
+            "(id, organization_id, name, crm_uf, timezone) "
+            "VALUES (%s, %s, %s, 'SP', 'America/Sao_Paulo')",
+            [clinic, staff["organization"], name],
+        )
+        for role in roles:
+            connection.execute(
+                "INSERT INTO clinic_app.identity_userclinicrole "
+                "(id, user_id, organization_id, clinic_id, role, "
+                "workflow_bundle_version) VALUES (%s, %s, %s, %s, %s, 1)",
+                [
+                    str(uuid4()),
+                    staff[f"{user}_id"],
+                    staff["organization"],
+                    clinic,
+                    role,
+                ],
+            )
+    return clinic
+
+
+def _click_middle(page: Page, selector: str) -> None:
+    """Click where a person would, whatever takes the click there."""
+    box = page.locator(selector).bounding_box()
+    assert box is not None
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+
+@pytest.mark.parametrize("scripts", [True, False], ids=["scripts", "no-scripts"])
+def test_focus_that_leaves_the_open_switcher_is_never_covered(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    nav_staff: dict[str, str],
+    scripts: bool,
+) -> None:
+    """The list of clinics floats over the items below it, in the rail and the band."""
+    for name in ("Unidade Norte", "Unidade Sul"):
+        _add_clinic(nav_staff, "receptionist", f"{name} {uuid4().hex}", "receptionist")
+    context = nav_browser.new_context(
+        locale="pt-BR",
+        viewport={"width": 1280, "height": 900},
+        java_script_enabled=scripts,
+    )
+    page = context.new_page()
+    agenda = f"/scheduling/clinics/{nav_staff['clinic_a']}/agenda/"
+    menu = page.locator(".nav-switch-list")
+    try:
+        _sign_in(page, renewal_base_url, nav_staff, "receptionist")
+        for width in (1280, 768):
+            page.set_viewport_size({"width": width, "height": 900})
+            goto_settled(page, f"{renewal_base_url}{agenda}")
+            _open_by_keyboard(page.locator(".nav-switch-summary"))
+            expect(menu).to_be_visible()
+            # Through both clinics, past them, and back over the same stops.
+            clinics = ["nav-link", "nav-link"]
+            for stop in (*clinics, "nav-command", "today", "agenda"):
+                page.keyboard.press("Tab")
+                assert _assert_focus_shown(page) == stop
+            for stop in ("today", "nav-command", *clinics):
+                page.keyboard.press("Shift+Tab")
+                assert _assert_focus_shown(page) == stop
+            for stop in ("nav-switch-summary", "nav-brand"):
+                page.keyboard.press("Shift+Tab")
+                assert _assert_focus_shown(page) == stop
+            _capture(
+                page,
+                renewal_artifact_root,
+                f"switcher-left-{width}-{'js' if scripts else 'nojs'}",
+                full_page=False,
+            )
+            # The list is open but away. A click on the clinic brings it back, the
+            # next one closes it and a third opens it, also where a click does not
+            # focus the summary (Safari).
+            expect(menu).to_have_css("opacity", "0")
+            _click_middle(page, ".nav-switch-summary")
+            expect(menu).to_have_css("opacity", "1")
+            expect(menu).to_be_visible()
+            _click_middle(page, ".nav-switch-summary")
+            expect(menu).to_be_hidden()
+            _click_middle(page, ".nav-switch-summary")
+            evaluate_js(page, "() => document.activeElement.blur()")
+            expect(menu).to_be_visible()
+            expect(menu.locator("a").first).to_be_visible()
+            expect(menu).to_have_css("opacity", "1")
+    finally:
+        context.close()
+
+
+def test_a_short_window_scrolls_the_rail_inside_itself(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    nav_staff: dict[str, str],
+) -> None:
+    """All ten destinations and a 60-character clinic name, 600px of height."""
+    name = f"{LONG_CLINIC} {nav_staff['patient_name'][-6:]}"
+    assert len(name) == 60
+    clinic = _add_clinic(
+        nav_staff, "clinic_admin", name, "clinic_admin", "receptionist"
+    )
+    context = nav_browser.new_context(
+        locale="pt-BR", viewport={"width": 1280, "height": 600}
+    )
+    page = context.new_page()
+    try:
+        _sign_in(page, renewal_base_url, nav_staff, "clinic_admin")
+        availability = f"{renewal_base_url}/scheduling/clinics/{clinic}/availability/"
+        goto_settled(page, availability)
+        expect(page.locator(".nav-clinic")).to_contain_text(name)
+        assert len(_modules(page)) == 10
+        frame = _assert_rail(page)
+        assert frame["scrolls"], frame
+        assert frame["exit"]["bottom"] > frame["height"], frame
+        _capture(page, renewal_artifact_root, "rail-short-1280x600", full_page=False)
+
+        # Each stop scrolls into view inside the rail; the page stays where it is.
+        _tab_through_the_rail(page)
+        frame = _assert_rail(page)
+        assert frame["exit"]["top"] >= 0, frame
+        assert frame["exit"]["bottom"] <= frame["height"], frame
+        _capture(page, renewal_artifact_root, "rail-short-exit", full_page=False)
+
+        # The switcher's menu floats inside the rail and never over the page.
+        page.locator(".nav-switch-summary").click()
+        menu = page.locator(".nav-switch-list")
+        expect(menu).to_have_css("position", "absolute")
+        box = menu.bounding_box()
+        assert box is not None
+        assert box["x"] + box["width"] <= frame["rail"]["right"]
+        _capture(page, renewal_artifact_root, "rail-short-switch", full_page=False)
+
+        # The frozen suites zoom with CSS, which leaves the rail layout on and half
+        # of the window. On a page as long as a full day every stop is still in it.
+        page.set_viewport_size({"width": 1280, "height": 900})
+        goto_settled(page, availability)
+        evaluate_js(
+            page,
+            "() => { document.documentElement.style.zoom = '2';"
+            " document.querySelector('main').style.minHeight = '300rem'; }",
+        )
+        _tab_through_the_rail(page)
+        frame = _assert_frame(page)
+        assert frame["exit"]["top"] >= 0, frame
+        assert frame["exit"]["bottom"] <= frame["height"], frame
+        _capture(page, renewal_artifact_root, "rail-css-zoom-2", full_page=False)
+    finally:
+        context.close()
+
+
+def test_the_agenda_without_live_updates_warns_right_below_its_title(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    nav_staff: dict[str, str],
+) -> None:
+    """The fallback stays adjacent to the title without displacing it."""
+    context = nav_browser.new_context(
+        locale="pt-BR", viewport={"width": 1280, "height": 900}
+    )
+    page = context.new_page()
+    try:
+        _sign_in(page, renewal_base_url, nav_staff, "receptionist")
+        goto_settled(
+            page,
+            f"{renewal_base_url}/scheduling/clinics/{nav_staff['clinic_a']}/agenda/",
+        )
+        warning = page.locator("[data-realtime-unavailable]")
+        title = page.locator("main h1")
+        for width in (1440, 1280, 1024):
+            page.set_viewport_size({"width": width, "height": 900})
+            expect(warning).to_be_visible()
+            frame = _assert_frame(page)
+            words = page.locator("main").inner_text().split("\n")
+            first = [line.strip() for line in words if line.strip()][:2]
+            assert first == [title.inner_text(), warning.inner_text()]
+            below = warning.bounding_box()
+            heading = title.bounding_box()
+            assert below is not None
+            assert heading is not None
+            assert below["y"] >= heading["y"] + heading["height"], frame
+            assert frame["title"]["top"] <= MAX_TITLE_TOP_PX, frame
+        _capture(page, renewal_artifact_root, "agenda-warning-1024", full_page=False)
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("scripts", [True, False], ids=["scripts", "no-scripts"])
+def test_a_tap_on_mais_opens_the_rest_right_above_the_bar(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    nav_staff: dict[str, str],
+    scripts: bool,
+) -> None:
+    """The browser itself opens the menu, so it works without scripts too."""
+    context = nav_browser.new_context(
+        locale="pt-BR", viewport=PHONE, java_script_enabled=scripts
+    )
+    page = context.new_page()
+    form = f"/intake/clinics/{nav_staff['clinic_a']}/patients/new/"
+    more, menu = page.locator(".nav-more-button"), page.locator("#nav-more")
+    try:
+        _sign_in(page, renewal_base_url, nav_staff, "receptionist")
+        for size in (PHONE, TABLET):
+            page.set_viewport_size(size)
+            goto_settled(page, f"{renewal_base_url}{form}")
+            expect(menu).to_be_hidden()
+            more.click()
+            expect(menu).to_be_visible()
+            box, bar = menu.bounding_box(), page.locator(".nav-list").bounding_box()
+            assert box is not None
+            assert bar is not None
+            assert box["y"] + box["height"] == pytest.approx(bar["y"], abs=0.5)
+            assert box["x"] >= 0
+            assert box["x"] + box["width"] == size["width"]
+            held = assert_seen(menu.locator(".nav-link, .nav-user"))
+            assert len(held) == len(EXPECTED["receptionist"]) - BAR_PLACES + 2, held
+            assert _targets(page)["small"] == []
+            if scripts:
+                assert _axe(page, renewal_base_url) == []
+            name = f"mais-{size['width']}-{'js' if scripts else 'nojs'}"
+            _capture(page, renewal_artifact_root, name, full_page=False)
+            more.click()
+            expect(menu).to_be_hidden()
+
+        # It leads to every place that it holds, and is marked while one is open.
+        expect(more).not_to_have_attribute("data-current", "")
+        more.click()
+        click_to_navigate(page.locator('a[data-module="settings"]'))
+        assert page.url.endswith(f"/{nav_staff['clinic_a']}/settings/")
+        expect(more).to_have_attribute("data-current", "")
+        expect(menu).to_be_hidden()
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("scripts", [True, False], ids=["scripts", "no-scripts"])
+def test_the_open_menu_gives_way_to_the_keyboard(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    nav_staff: dict[str, str],
+    scripts: bool,
+) -> None:
+    """Through all that "Mais" holds and on into the form, nothing hides the focus."""
+    context = nav_browser.new_context(
+        locale="pt-BR", viewport=PHONE, java_script_enabled=scripts
+    )
+    page = context.new_page()
+    form = f"/intake/clinics/{nav_staff['clinic_a']}/patients/new/"
+    more, menu = page.locator(".nav-more-button"), page.locator("#nav-more")
+    held = [*EXPECTED["receptionist"][BAR_PLACES:], "nav-link"]
+    try:
+        _sign_in(page, renewal_base_url, nav_staff, "receptionist")
+        for size in (PHONE, TABLET):
+            page.set_viewport_size(size)
+            goto_settled(page, f"{renewal_base_url}{form}")
+            _open_by_keyboard(more)
+            expect(menu).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+            expect(more).to_be_focused()
+            # It also takes over from a click, even one on the drawing.
+            more.locator("svg").click(force=True)
+            for stop in held:
+                page.keyboard.press("Tab")
+                assert _assert_focus_clear(page, scripts=scripts) == stop
+            # The menu stays open but clears away while the focus is in the page.
+            page.keyboard.press("Tab")
+            expect(menu).to_have_css("opacity", "0")
+            if scripts:
+                # Through the whole form, every part of its date field included.
+                for _ in range(8):
+                    page.keyboard.press("Tab")
+                    _assert_focus_clear(page)
+                    expect(menu).to_have_css("opacity", "0")
+                for _ in range(8):
+                    page.keyboard.press("Shift+Tab")
+            page.keyboard.press("Shift+Tab")
+            assert _assert_focus_clear(page, scripts=scripts) == "nav-link"
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+            expect(more).to_be_focused()
+    finally:
+        context.close()
+
+
+def _assert_held_tab_hides_nothing(page: Page) -> None:
+    """The key repeats without a release; every stop on the way still shows."""
+    page.locator(".nav-command").focus()
+    stops = []
+    for _ in range(40):
+        page.keyboard.down("Tab")
+        stops.append(_assert_focus_clear(page))
+        if stops[-1] == "id_plan":
+            break
+    page.keyboard.up("Tab")
+    assert set(stops) >= SOAP_FIELDS, stops
+
+
+def _assert_a_short_tab_counts(page: Page) -> None:
+    """It brings the field into view too, but moves nothing under a finger."""
+    evaluate_js(page, SHORT_TAB_JS, arg=False)
+    assert _assert_focus_clear(page) == "id_assessment"
+    assert evaluate_js(page, SHORT_TAB_JS, arg=True) == 0
+
+
+def _assert_caret_line_shows(page: Page) -> None:
+    """Back in a filled field that is taller than the room, the caret's line shows."""
+    note = page.locator("#id_subjective")
+    note.fill("Linha da consulta com texto suficiente para dobrar. " * 40)
+    note.press("Control+End")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Shift+Tab")
+    expect(note).to_be_focused()
+    line = evaluate_js(page, CARET_LINE_JS)
+    assert line["bottom"] <= line["floor"] + 0.5, line
+    assert line["top"] >= -0.5, line
+
+
+def test_every_field_of_a_real_form_stops_above_the_bar(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    nav_staff: dict[str, str],
+    availability_staff: dict[str, str],
+) -> None:
+    """Tab through a consultation, a registration and the settings, before typing.
+
+    The settings have note fields that a short window cannot show whole.
+    """
+    base, clinic = renewal_base_url, nav_staff["clinic_a"]
+    data = seed_encounter(availability_staff, FORM_ENCOUNTER_DAY)
+    context = nav_browser.new_context(locale="pt-BR", viewport=PHONE)
+    page = track_background_refreshes(context.new_page())
+    try:
+        _sign_in_physician(page, base, availability_staff)
+        goto_settled(
+            page,
+            f"{base}/scheduling/clinics/{clinic}/agenda/day/{FORM_ENCOUNTER_DAY}/1/",
+        )
+        press(page, "open")
+        page.locator("#template-id").select_option(data["specialty"])
+        press(page, "template")
+        for size in SHORT_WINDOWS:
+            page.set_viewport_size(size)
+            assert set(_tab_through_the_page(page)) >= SOAP_FIELDS, size
+        page.set_viewport_size({"width": 390, "height": 480})
+        _assert_held_tab_hides_nothing(page)
+        _assert_a_short_tab_counts(page)
+        page.set_viewport_size({"width": 320, "height": 256})
+        evaluate_js(page, ENLARGE_JS, {"fontSize": "200%"})
+        _assert_caret_line_shows(page)
+        # A phone on its side with text at 200% still has room for one field.
+        page.set_viewport_size({"width": 844, "height": 390})
+        evaluate_js(page, ENLARGE_JS, {"fontSize": "200%"})
+        assert set(_tab_through_the_page(page)) >= SOAP_FIELDS
+    finally:
+        context.close()
+    for role, path, fields in (
+        ("receptionist", f"/intake/clinics/{clinic}/patients/new/", REGISTRY_FIELDS),
+        ("clinic_admin", f"/clinics/{clinic}/settings/", SOAP_FIELDS),
+    ):
+        context = nav_browser.new_context(locale="pt-BR", viewport=PHONE)
+        page = context.new_page()
+        try:
+            _sign_in(page, base, nav_staff, role)
+            goto_settled(page, f"{base}{path}")
+            for size in SHORT_WINDOWS:
+                page.set_viewport_size(size)
+                assert set(_tab_through_the_page(page)) >= fields, (path, size)
+            page.set_viewport_size(PHONE)
+            assert set(_tab_through_the_page(page, back=True)) >= fields, path
+        finally:
+            context.close()
+
+
+def _as_before_popover(route: Route) -> None:
+    """Serve what a browser without popover makes of the page: iOS 16, for one.
+
+    It ignores both attributes, drops every rule that names :popover-open and applies
+    the @supports block that asks for its absence.
+    """
+    response = route.fetch()
+    body = response.text()
+    assert "popover" in body
+    for modern, old in (
+        ('popovertarget="nav-more"', ""),
+        ('id="nav-more" popover>', 'id="nav-more">'),
+        ("@supports not selector(:popover-open)", "@supports selector(:focus)"),
+        (":popover-open", ":unknown-to-it"),
+    ):
+        body = body.replace(modern, old)
+    route.fulfill(response=response, body=body)
+
+
+def test_a_browser_without_popover_scrolls_its_bar_through_every_place(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    nav_staff: dict[str, str],
+) -> None:
+    # Routing needs the app worker out of the way (engines.py, WebKit).
+    context = nav_browser.new_context(
+        locale="pt-BR", viewport=PHONE, service_workers="block"
+    )
+    page = context.new_page()
+    path = f"/intake/clinics/{nav_staff['clinic_a']}/patients/new/"
+    places = EXPECTED["receptionist"]
+    try:
+        _sign_in(page, renewal_base_url, nav_staff, "receptionist")
+        page.route("**/static/css/clinic-os-shell.css", _as_before_popover)
+        page.route(f"{renewal_base_url}{path}", _as_before_popover)
+        for width in (390, 320, 768):
+            page.set_viewport_size({"width": width, "height": 844})
+            goto_settled(page, f"{renewal_base_url}{path}")
+            expect(page.locator(".nav-more-button")).to_be_hidden()
+            assert _no_overflow(page), width
+            bar = page.locator(".nav-list").bounding_box()
+            assert bar is not None
+            assert (bar["y"], bar["height"]) == (844 - BAR_PX, BAR_PX)
+            # By touch: every item scrolls into the bar, with all of its words.
+            links = page.locator(".nav-list a")
+            assert links.count() == len(places) + 1
+            for link in links.all():
+                link.scroll_into_view_if_needed()
+                box = link.bounding_box()
+                assert box is not None
+                assert box["x"] >= -0.5, box
+                assert box["x"] + box["width"] <= width + 0.5, box
+                assert box["y"] >= bar["y"], box
+                assert box["width"] >= MIN_TARGET_PX, box
+                assert_seen(link)
+            _capture(
+                page, renewal_artifact_root, f"no-popover-{width}", full_page=False
+            )
+            # By keyboard, in the same order. Firefox also stops on the bar itself.
+            page.locator(".nav-command").focus()
+            for place in (*places, "nav-link"):
+                page.keyboard.press("Tab")
+                stop = _assert_focus_clear(page)
+                if stop == "nav-list" and focuses_dialogs_and_scrollers(context):
+                    page.keyboard.press("Tab")
+                    stop = _assert_focus_clear(page)
+                assert stop == place
+            # The end of the page stays above the bar.
+            page.locator(".site-footer a").focus()
+            assert evaluate_js(page, FOCUSED_JS)["bottom"] <= bar["y"]
+        click_to_navigate(page.locator('a[data-module="settings"]'))
+        assert page.url.endswith("/settings/")
+        # Beside the page such a browser has the whole rail.
+        page.set_viewport_size({"width": 1280, "height": 900})
+        goto_settled(page, f"{renewal_base_url}{path}")
+        for place in places:
+            expect(page.locator(f'a[data-module="{place}"]')).to_be_visible()
+        expect(page.locator(".nav-more-button")).to_be_hidden()
+    finally:
+        context.close()
+
+
+def test_the_focus_outlives_the_change_between_bars_and_rail(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    nav_staff: dict[str, str],
+) -> None:
+    """A tablet turns, or a window grows, with the focus or the menu in either."""
+    wide: ViewportSize = {"width": 1180, "height": 820}
+    narrow: ViewportSize = {"width": 820, "height": 1180}
+    context = nav_browser.new_context(locale="pt-BR", viewport=wide)
+    page = context.new_page()
+    more, menu = page.locator(".nav-more-button"), page.locator("#nav-more")
+    held = EXPECTED["receptionist"][BAR_PLACES:]
+    try:
+        _sign_in(page, renewal_base_url, nav_staff, "receptionist")
+        expect(more).to_be_hidden()
+        # A link that the bar has no room for keeps the focus, in the open list.
+        page.locator('a[data-module="operations"]').focus()
+        for size in (narrow, wide, narrow):
+            page.set_viewport_size(size)
+            assert _assert_focus_clear(page) == "operations"
+        page.keyboard.press("Tab")
+        assert _assert_focus_clear(page) == "settings"
+        page.locator(".nav-brand").focus()
+        expect(menu).to_be_hidden()
+
+        # "Mais" itself stays for as long as it has the focus.
+        more.focus()
+        page.set_viewport_size(wide)
+        assert _assert_focus_clear(page) == "nav-more-button"
+        page.keyboard.press("Tab")
+        assert _assert_focus_clear(page) == held[0]
+        expect(more).to_be_hidden()
+
+        # An open menu goes to the foot of the rail, with every place still in view.
+        page.set_viewport_size(narrow)
+        _open_by_keyboard(more)
+        page.keyboard.press("Tab")
+        page.set_viewport_size(wide)
+        assert _assert_focus_clear(page) == held[0]
+        _capture(page, renewal_artifact_root, "rail-menu-open", full_page=False)
+        rail = evaluate_js(page, FRAME_JS)["rail"]
+        for place in EXPECTED["receptionist"]:
+            box = page.locator(f'a[data-module="{place}"]').bounding_box()
+            assert box is not None, place
+            assert box["x"] + box["width"] <= rail["right"], place
+        assert _no_overflow(page)
+        page.keyboard.press("Escape")
+        assert _modules(page) == EXPECTED["receptionist"]
+        for place in EXPECTED["receptionist"]:
+            expect(page.locator(f'a[data-module="{place}"]')).to_be_visible()
+    finally:
+        context.close()
+
+
+def test_a_phone_page_starts_right_under_its_top_bar(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    nav_staff: dict[str, str],
+) -> None:
+    """The title's budget alone, under section tabs, with a patient open, and both."""
+    alone, tabbed, patient, both = PHONE_TITLE_PX
+    context = nav_browser.new_context(locale="pt-BR", viewport=PHONE)
+    page = context.new_page()
+    registry = f"{renewal_base_url}/intake/clinics/{nav_staff['clinic_a']}/patients/"
+    preferences = f"{renewal_base_url}/account/preferences/"
+    try:
+        _sign_in(page, renewal_base_url, nav_staff, "receptionist")
+        goto_settled(page, preferences)
+        assert _title_top(page) <= alone
+        goto_settled(page, registry)
+        expect(page.locator(".shell-subnav")).to_be_visible()
+        assert _title_top(page) <= tabbed
+        page.locator(".nav-command").click()
+        with page.expect_response(_is_options("Helena")) as found:
+            page.locator("#command-palette-input").fill(nav_staff["patient_name"])
+        assert found.value.status == OK
+        click_to_navigate(
+            page.locator("#command-palette-input-listbox [data-kind=patient]")
+        )
+        expect(page.locator("[data-patient-banner]")).to_be_visible()
+        goto_settled(page, preferences)
+        assert _title_top(page) <= patient
+        goto_settled(page, registry)
+        assert _title_top(page) <= both
+        _capture(page, renewal_artifact_root, "phone-title-patient", full_page=False)
+    finally:
+        context.close()
+
+
+def test_a_long_section_row_scrolls_and_leaves_the_page_at_its_top(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    nav_staff: dict[str, str],
+) -> None:
+    """Five sections take one row on a phone, several beside the rail."""
+    context = nav_browser.new_context(locale="pt-BR", viewport=PHONE)
+    page = context.new_page()
+    path = f"/clinics/{nav_staff['clinic_a']}/settings/urgent-coverage/"
+    current = page.locator('.shell-subnav a[aria-current="page"]')
+    try:
+        _sign_in(page, renewal_base_url, nav_staff, "clinic_admin")
+        for size in (PHONE, DESK):
+            page.set_viewport_size(size)
+            goto_settled(page, f"{renewal_base_url}{path}")
+            assert page.locator(".shell-subnav a").count() == 5
+            assert evaluate_js(page, "scrollY") == 0
+            assert _no_overflow(page)
+            _capture(
+                page,
+                renewal_artifact_root,
+                f"section-row-{size['width']}",
+                full_page=False,
+            )
+            if size == PHONE:
+                assert _title_top(page) <= PHONE_TITLE_PX[1]
+                opens = "CSS.supports('scroll-initial-target', 'nearest')"
+                if evaluate_js(page, opens):
+                    expect(current).to_be_in_viewport(ratio=0.99)
+                    assert_seen(current)
+            else:
+                expect(current).to_be_in_viewport(ratio=0.99)
+                assert_seen(current)
+    finally:
+        context.close()
+
+
+def test_phone_bars_hold_in_forced_colors_and_without_motion(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    nav_staff: dict[str, str],
+) -> None:
+    context = nav_browser.new_context(
+        locale="pt-BR",
+        viewport=PHONE,
+        forced_colors="active",
+        reduced_motion="reduce",
+    )
+    page = context.new_page()
+    more, menu = page.locator(".nav-more-button"), page.locator("#nav-more")
+    current = page.locator('.nav-more-list a[aria-current="page"]')
+    try:
+        _sign_in(page, renewal_base_url, nav_staff, "receptionist")
+        goto_settled(
+            page,
+            f"{renewal_base_url}/scheduling/clinics/{nav_staff['clinic_a']}/settings/",
+        )
+        more.click()
+        # Without the shadow and the fill, a line edges what floats and marks the place.
+        for marked in (more, current):
+            expect(marked).to_have_css("text-decoration-line", "underline")
+        for floating in (page.locator(".nav-list"), menu):
+            expect(floating).to_have_css("border-top-style", "solid")
+            expect(floating).to_have_css("border-top-width", "1px")
+        # Nothing in either bar moves.
+        for part in (more, current, menu, page.locator(".nav-command")):
+            expect(part).to_have_css("transition-duration", "0s")
+            expect(part).to_have_css("animation-name", "none")
+        assert evaluate_js(page, "document.getAnimations().length") == 0
+        _capture(page, renewal_artifact_root, "mais-forced-colors", full_page=False)
+    finally:
+        context.close()
+
+
+def test_a_dark_screen_prints_the_page_alone_in_light_ink(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    nav_staff: dict[str, str],
+) -> None:
+    context = nav_browser.new_context(
+        locale="pt-BR", viewport={"width": 1280, "height": 900}
+    )
+    page = context.new_page()
+    try:
+        _sign_in(page, renewal_base_url, nav_staff, "receptionist")
+        goto_settled(
+            page,
+            f"{renewal_base_url}/scheduling/clinics/{nav_staff['clinic_a']}/agenda/",
+        )
+        names = list(PAPER_TOKENS)
+        light = evaluate_js(page, TOKENS_JS, names)
+        page.locator("html").evaluate("node => { node.dataset.theme = 'dark'; }")
+        dark = evaluate_js(page, TOKENS_JS, names)
+        assert all(dark), dark
+        assert not set(dark) & set(light), (dark, light)
+        expect(page.locator(".shell-subnav")).to_be_visible()
+
+        page.emulate_media(media="print")
+        assert evaluate_js(page, TOKENS_JS, names) == light
+        expect(page.locator(".shell-subnav")).to_be_hidden()
+        page.emulate_media(media="screen")
+        _assert_paper(page)
+    finally:
+        context.close()
 
 
 def test_unsaved_note_holds_the_patient_until_discarded(
@@ -661,6 +1787,179 @@ def test_unsaved_note_holds_the_patient_until_discarded(
         )
         expect(page.locator("[data-patient-banner]")).to_have_count(0)
         _capture(page, renewal_artifact_root, "after-discard-1280")
+    finally:
+        context.close()
+
+
+def assert_who_and_allergy_together(
+    page: Page, also: Callable[[], object] | None = None
+) -> None:
+    """Both show when the page opens, and for as long as the name stays in view.
+
+    ``also`` looks at what has to show with them, at every step of the scroll.
+    """
+    both = page.locator(
+        "[data-patient-banner] :is(.patient-banner-name, .badge--error)"
+    )
+    assert len(assert_seen(both)) == 2
+    for top in range(0, 1200, 30):
+        evaluate_js(page, "(top) => scrollTo(0, top)", top)
+        if also is not None:
+            also()
+        name = read_seen(both.first)[0]
+        if name["outside"] or name["covered"]:
+            break
+        assert len(assert_seen(both)) == 2
+    evaluate_js(page, "() => scrollTo(0, 0)")
+
+
+def _register_with_social_name(page: Page, base: str, clinic: str) -> dict[str, str]:
+    """Register the patient with both names in the real form; return the new ids."""
+    goto_settled(page, f"{base}/intake/clinics/{clinic}/patients/new/")
+    page.locator("#id_full_name").fill(LONG_NAME)
+    page.locator("#id_birth_date").fill("1990-05-17")
+    page.locator("#id_social_name").fill(SOCIAL_NAME)
+    form = page.locator("form:has(#id_full_name)")
+    click_to_navigate(form.locator('button[type="submit"]').last)
+    with psycopg.connect(fixture_dsn()) as connection:
+        connection.execute(
+            "SELECT set_config('app.current_tenant', %s, true)",
+            [os.environ["CLINIC_RENEWAL_ORGANIZATION_ID"]],
+        )
+        row = connection.execute(
+            "SELECT patient_id::text, id::text "
+            "FROM clinic_app.intake_patientclinicenrollment WHERE clinic_id = %s",
+            [clinic],
+        ).fetchone()
+    assert row is not None
+    return {"patient": row[0], "enrollment": row[1]}
+
+
+def open_hardest_patient(
+    page: Page, base: str, staff: dict[str, str], day: str, *, social: bool = False
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Open a real visit of the patient who needs the most room.
+
+    A 61-character name, two allergies recorded in the real form and a visit in
+    progress, in one of two clinics, with a name of 60 characters. With ``social`` the
+    patient goes by a social name and the long one is the legal name. Return the staff
+    as that clinic knows them, and the visit.
+    """
+    name = f"{LONG_CLINIC} {uuid4().hex[:6]}"
+    roles = ("physician", "receptionist") if social else ("physician",)
+    clinic = _add_clinic(staff, "physician_a", name, *roles)
+    there = {**staff, "clinic_a": clinic}
+    _sign_in_physician(page, base, staff)
+    patient = (
+        _register_with_social_name(page, base, clinic)
+        if social
+        else seed_patient(there, LONG_NAME)
+    )
+    visit = seed_encounter(there, day, patient=patient)
+    goto_settled(page, f"{base}/scheduling/clinics/{clinic}/agenda/day/{day}/1/")
+    press(page, "open")
+    page.locator("#template-id").select_option(visit["specialty"])
+    press(page, "template")
+    history = page.locator('form[action$="/history/"] button[value="open"]')
+    click_to_navigate(history)
+    for allergen in ("Dipirona sintética", "Látex sintético"):
+        edit_history(page, "allergy", "new")
+        page.locator("#id_description").fill(allergen)
+        page.locator("#id_reason").fill("Relato sintético")
+        save_history(page)
+    goto_settled(page, f"{base}/ehr/clinics/{clinic}/encounter/")
+    return there, visit
+
+
+def _assert_two_line_banner(page: Page, width: int) -> None:
+    """At an ordinary text size: who first, then the allergy beside the cross."""
+    assert_seen(page.locator(".patient-banner-meta, .patient-banner .badge"))
+    banner = evaluate_js(page, BANNER_JS)
+    name, age, flags, close = (
+        banner[part] for part in ("name", "age", "flags", "close")
+    )
+    assert name["text"] == LONG_NAME
+    assert [flag["text"] for flag in flags] == [
+        "2 alergias ativas",
+        gettext("Encounter in progress"),
+    ]
+    # All of it, in the window: who first, then the allergy with the cross.
+    for part in (name, age, *flags, close):
+        assert part["fits"], (width, part)
+        assert part["left"] >= 0, (width, part)
+        assert part["right"] <= width, (width, part)
+    assert max(name["bottom"], age["bottom"]) <= flags[0]["top"], banner
+    assert flags[0]["right"] <= close["left"], banner
+    assert close["top"] < flags[0]["bottom"], banner
+    assert flags[0]["top"] < close["bottom"], banner
+    assert min(close["width"], close["height"]) >= MIN_TARGET_PX, banner
+
+
+def _assert_toast_shows_with_both(page: Page) -> None:
+    """No page mounts a toast yet; the first one that does must not lose it here."""
+    toasts = [{"tone": "error", "message": "Falha ao salvar. Tente novamente."}]
+    region = render_to_string("includes/components/announcer.html", {"toasts": toasts})
+    page.set_viewport_size({"width": 390, "height": 780})
+    evaluate_js(page, ENLARGE_JS, {"fontSize": "200%"})
+    evaluate_js(
+        page, "(html) => document.body.insertAdjacentHTML('beforeend', html)", region
+    )
+    assert_seen(page.locator(".toast-message"))
+    assert_who_and_allergy_together(page)
+    evaluate_js(page, "() => document.querySelector('[data-toast-region]').remove()")
+
+
+@pytest.mark.parametrize("social", [False, True], ids=["one-name", "social-name"])
+def test_the_phone_patient_bar_never_cuts_a_name_or_an_allergy(
+    nav_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+    social: bool,
+) -> None:
+    """Who it is and the allergy are seen together, whatever the size of the text."""
+    day = SOCIAL_ENCOUNTER_DAY if social else PHONE_ENCOUNTER_DAY
+    context = nav_browser.new_context(
+        locale="pt-BR", viewport={"width": 320, "height": 640}
+    )
+    page = track_background_refreshes(context.new_page())
+    base = renewal_base_url
+    try:
+        open_hardest_patient(page, base, availability_staff, day, social=social)
+        called = page.locator(".patient-banner-name")
+        expect(called).to_have_text(SOCIAL_NAME if social else LONG_NAME)
+        for view, (size, style) in VIEWS.items():
+            page.set_viewport_size(size)
+            evaluate_js(page, ENLARGE_JS, style)
+            assert_who_and_allergy_together(page)
+            # The clinic's name gives way, the way to the other clinic does not.
+            assert_seen(page.locator(".nav-switch-hint"))
+            assert _no_overflow(page), view
+            name = f"phone-banner-{'social' if social else 'one'}-{view}"
+            _capture(page, renewal_artifact_root, name, full_page=False)
+        _assert_toast_shows_with_both(page)
+        evaluate_js(page, ENLARGE_JS, {})
+        if social:
+            return
+        for width in (320, 375, 390):
+            page.set_viewport_size({"width": width, "height": 640})
+            _assert_two_line_banner(page, width)
+        # The list of clinics opens over the patient.
+        switch = page.locator(".nav-switch-summary")
+        switch.click()
+        assert_seen(page.locator(".nav-switch-list a"))
+        switch.click()
+        # Only the cross shows, and it still says what it does.
+        cross = page.get_by_role("button", name=gettext("Close patient"), exact=True)
+        expect(cross).to_be_visible()
+        expect(cross.locator("span")).to_have_css("clip-path", "inset(50%)")
+        assert _axe(page, base) == []
+        # Paper is as narrow as a phone, and prints the allergy as large as a desk.
+        page.set_viewport_size(DESK)
+        desk = _flag_sizes(page)
+        page.emulate_media(media="print")
+        page.set_viewport_size(PAPER)
+        assert _flag_sizes(page) == desk
     finally:
         context.close()
 

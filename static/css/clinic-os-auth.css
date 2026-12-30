@@ -7,17 +7,6 @@
   margin-inline: auto;
 }
 
-/* Legacy kicker above the title. Do not add new ones; these lines leave with
-   the pt-BR copy pass (DESIGN.md, Don'ts). */
-.eyebrow {
-  margin-bottom: var(--space-2);
-  color: var(--color-primary-strong);
-  font-size: var(--text-small);
-  font-weight: var(--weight-label);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
 /* Step-up context: the fixed subject of the action being confirmed, read
    as label-over-value facts on a paper surface bounded by a rule. */
 .auth-context {

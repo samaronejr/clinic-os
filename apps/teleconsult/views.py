@@ -24,6 +24,7 @@ from apps.identity.models import Clinic
 from apps.identity.otp import privileged_totp_required
 from apps.intake.access import PatientAccessDeniedError
 from apps.intake.patient_access import patient_session_overview
+from apps.intake.portal import patient_timezone
 from apps.teleconsult import participants
 from apps.teleconsult.hints import patient_topic
 from apps.teleconsult.models import (
@@ -545,6 +546,7 @@ def _patient_context() -> dict[str, object]:
         "rows": rows,
         "live_rows": [row for row in rows if row["state"] in _LIVE_STATES],
         "past_rows": [row for row in rows if row["state"] not in _LIVE_STATES],
+        "patient_timezone": patient_timezone(),
     }
 
 

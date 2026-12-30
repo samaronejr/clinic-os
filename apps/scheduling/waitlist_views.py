@@ -12,6 +12,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
+from apps.core.person_labels import person_label
 from apps.identity.current_context import list_active_clinic_physicians
 from apps.identity.otp import privileged_totp_required
 from apps.intake.models import PatientClinicEnrollment
@@ -78,7 +79,7 @@ def _staff_screen(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
         request.POST if action == "offer" else None, prefix="offer"
     )
     choices = [
-        (str(row.user_id), row.display_label)
+        (str(row.user_id), person_label(row.display_label))
         for row in list_active_clinic_physicians(clinic_id)
     ]
     cast("forms.ChoiceField", entry_form.fields["practitioner"]).choices = choices

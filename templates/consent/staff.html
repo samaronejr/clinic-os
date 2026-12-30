@@ -29,8 +29,8 @@
     <p>{% translate "Only an authorized clinician can record this encounter-specific disclosure. It never substitutes for the patient's consent." %}</p>
     <form method="post" novalidate>
       {% csrf_token %}{{ disclosure_form.non_field_errors }}{% include "includes/field.html" with field=disclosure_form.encounter_id %}
-      <div class="consent-choice">{{ disclosure_form.informed }}{{ disclosure_form.informed.label_tag }}</div>
-      <div class="consent-choice">{{ disclosure_form.refused }}{{ disclosure_form.refused.label_tag }}</div>
+      <div class="consent-choice">{{ disclosure_form.informed }}<label for="{{ disclosure_form.informed.id_for_label }}">{{ disclosure_form.informed.label }}</label></div>
+      <div class="consent-choice">{{ disclosure_form.refused }}<label for="{{ disclosure_form.refused.id_for_label }}">{{ disclosure_form.refused.label }}</label></div>
       <button class="button button--primary" type="submit" name="action" value="disclosure">{% translate "Record disclosure" %}</button>
     </form>
   </section>

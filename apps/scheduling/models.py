@@ -41,6 +41,8 @@ from apps.scheduling.resource_models import (
 from apps.tenancy.models import TenantScopedModel
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from django.db.models.constraints import BaseConstraint
 
 
@@ -397,6 +399,10 @@ class Appointment(TenantScopedModel):
                 name="sched_appt_status_start_idx",
             ),
         ]
+
+    def is_late(self, now: datetime) -> bool:
+        """Report a visit still scheduled after its start: worked out, never stored."""
+        return self.status == self.Status.SCHEDULED and self.start_at < now
 
 
 class WaitlistEntry(TenantScopedModel):

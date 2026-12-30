@@ -84,6 +84,7 @@
     {% else %}
       <p data-data-requests-empty>{% trans "You have not made any request yet." %}</p>
     {% endif %}
+    {% if not patient_timezone %}<p class="hint">{% trans "Times are shown in Brasília time." %}</p>{% endif %}
   </section>
 
   {% if sharing %}

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+import yaml
 from apps.core.views import SHELL_STATIC_ASSETS
 
 ROOT: Final = Path(__file__).resolve().parents[2]
@@ -25,15 +26,52 @@ SHELL_CSS: Final = CSS / "clinic-os.css"
 COMPONENT_CSS: Final = CSS / "clinic-os-components.css"
 RECEPTION_CSS: Final = CSS / "clinic-os-reception.css"
 INBOX_CSS: Final = CSS / "clinic-os-inbox.css"
-INTAKE_CSS: Final = CSS / "clinic-os-intake.css"
 MESSAGES_CSS: Final = CSS / "clinic-os-messages.css"
-SETTINGS_CSS: Final = CSS / "clinic-os-settings.css"
 WEBSITE_CSS: Final = CSS / "clinic-os-website.css"
+PORTAL_CONTRAST_CSS: Final = CSS / "clinic-os-portal-contrast.css"
 AXE: Final = ROOT / "static" / "vendor" / "axe"
 AXE_SHA256: Final = "c24f097bd2f451d4f933e8bc7d8d539f8672a2ebcb5cc9f9f3eec8ca9470a0c1"
 AXE_LICENSE_SHA256: Final = (
     "af175b9d96ee93c21a036152e1b905b0b95304d4ae8c2c921c7609100ba8df7e"
 )
+PLEX: Final = ROOT / "static" / "vendor" / "ibm-plex-sans"
+PLEX_FACES: Final = {
+    "400": "IBMPlexSans-Regular-Latin1.woff2",
+    "600": "IBMPlexSans-SemiBold-Latin1.woff2",
+}
+PLEX_SHA256: Final = {
+    "IBMPlexSans-Regular-Latin1.woff2": (
+        "bdb53f2af84b15e0a742428f5e199dacc3e6fd60776f0aebd9f700e2c97c960f"
+    ),
+    "IBMPlexSans-SemiBold-Latin1.woff2": (
+        "8251b7fc61b580c2f52550fa69b3c49fb94fc333815ad301ca6b1f6d15420f85"
+    ),
+    "LICENSE.txt": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da",
+}
+# The range upstream declares for these files: exactly the characters they hold.
+PLEX_RANGE: Final = (
+    "U+0020-007E, U+00A0-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC,"
+    " U+2013-2014, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030,"
+    " U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+FB01-FB02"
+)
+# DESIGN.md type role -> its size, weight and line-height tokens. No weight
+# token means regular, 400.
+TYPE_ROLES: Final[dict[str, tuple[str, str | None, str | None]]] = {
+    "display": ("--text-display", "--weight-title", "--leading-title"),
+    "title": ("--text-title", "--weight-title", "--leading-title"),
+    "heading": ("--text-heading", "--weight-heading", "--leading-heading"),
+    "lede": ("--text-lede", None, "--leading-body"),
+    "body": ("--text-body", None, "--leading-body"),
+    "small": ("--text-small", None, "--leading-small"),
+    "label": ("--text-small", "--weight-label", "--leading-label"),
+    "meta": ("--text-meta", None, "--leading-small"),
+    "micro": ("--text-micro", None, None),
+}
+RADII: Final = {
+    "control": "--radius-1",
+    "surface": "--radius-2",
+    "pill": "--radius-pill",
+}
 TEXT: Final = 4.5
 UI: Final = 3.0
 CVD_MIN_DELTA_E: Final = 12.0
@@ -54,6 +92,7 @@ PAIRS: Final = (
     ("--color-ink-soft", "--color-surface", TEXT, "hints on canvas"),
     ("--color-ink-soft", "--color-surface-raised", TEXT, "hints on panels"),
     ("--color-ink-soft", "--color-surface-sunken", TEXT, "disabled text"),
+    ("--color-ink-soft", "--color-selection", TEXT, "quiet state on selected rows"),
     ("--color-primary", "--color-surface", TEXT, "links on canvas"),
     ("--color-primary", "--color-surface-raised", TEXT, "links on panels"),
     ("--color-primary-strong", "--color-surface-raised", TEXT, "secondary action"),
@@ -90,6 +129,21 @@ DARK_UNCHANGED: Final = frozenset(
     {"--color-ink-on-dark", "--color-ink-on-dark-soft", "--color-ink-on-dark-muted"}
 )
 VIZ_SURFACES: Final = ("--color-surface", "--color-surface-raised")
+# Every selector that takes the overlay shadow: only what floats over the page.
+OVERLAY_SURFACES: Final = frozenset(
+    {
+        ".combobox-listbox",
+        ".command-palette",
+        ".dialog",
+        ".drawer--docked",
+        ".has-rail .nav-list",
+        ".nav-more-list",
+        ".nav-switch-list",
+        ".patient-banner:not(.patient-banner--specimen)",
+        ".scribe-decision",
+        ".toast",
+    }
+)
 CVD: Final[dict[str, tuple[tuple[float, float, float], ...]]] = {
     "protan": (
         (0.152286, 1.052583, -0.204868),
@@ -207,7 +261,7 @@ def contrast_rows(theme: str) -> list[tuple[str, str, str, str, str, float, floa
                 bg,
                 fg_value,
                 bg_value,
-                round(contrast(fg_value, bg_value), 2),
+                contrast(fg_value, bg_value),
                 minimum,
             )
         )
@@ -222,7 +276,7 @@ def contrast_rows(theme: str) -> list[tuple[str, str, str, str, str, float, floa
                     surface,
                     fg_value,
                     bg_value,
-                    round(contrast(fg_value, bg_value), 2),
+                    contrast(fg_value, bg_value),
                     UI,
                 )
             )
@@ -242,6 +296,9 @@ def test_token_blocks_exist_and_dark_overrides_every_semantic_color() -> None:
         light_colors - DARK_UNCHANGED - set(tokens["dark"])
     )
     assert {f"--viz-{n}" for n in range(1, 7)} <= set(tokens["dark"])
+    # A navy shadow cannot lift a surface off a navy canvas, so dark decides
+    # the one overlay shadow again.
+    assert "--shadow-overlay" in set(tokens["root"]) & set(tokens["dark"])
     assert set(tokens["compact"]) == {
         "--density-stack",
         "--density-cell-block",
@@ -266,6 +323,16 @@ def test_every_token_pair_meets_its_contrast_floor(theme: str) -> None:
     assert failures == []
 
 
+def test_portal_higher_contrast_draws_lines_at_the_text_floor() -> None:
+    sheet = _strip_comments(PORTAL_CONTRAST_CSS.read_text(encoding="utf-8"))
+    default = _theme("light")
+    chosen = default | _block(sheet, ":root")
+    for line in ("--color-line", "--color-control-border"):
+        for surface in ("--color-surface", "--color-surface-raised"):
+            ratio = contrast(_resolve(chosen, line), _resolve(default, surface))
+            assert ratio >= TEXT, (line, surface, round(ratio, 2))
+
+
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_data_viz_hues_stay_distinct_under_color_vision_deficiency(theme: str) -> None:
     tokens = _theme(theme)
@@ -283,41 +350,30 @@ def test_data_viz_hues_stay_distinct_under_color_vision_deficiency(theme: str) -
 
 
 def test_raw_values_live_only_in_the_token_blocks() -> None:
-    css = _strip_comments(SHELL_CSS.read_text(encoding="utf-8"))
-    for selector in BLOCKS.values():
-        css = re.sub(
-            re.escape(selector) + r"\s*\{.*?\n\}", "", css, count=1, flags=re.DOTALL
-        )
-    assert RAW_COLOR.findall(css) == []
-    components = _strip_comments(COMPONENT_CSS.read_text(encoding="utf-8"))
-    assert RAW_COLOR.findall(components) == []
-    assert (
-        RAW_COLOR.findall(_strip_comments(INBOX_CSS.read_text(encoding="utf-8"))) == []
-    )
-    # Message bubbles read the theme's own surface and ink, never a raw color.
+    for path in CSS.glob("*.css"):
+        css = _strip_comments(path.read_text(encoding="utf-8"))
+        if path == SHELL_CSS:
+            for selector in BLOCKS.values():
+                css = re.sub(
+                    re.escape(selector) + r"\s*\{.*?\n\}",
+                    "",
+                    css,
+                    count=1,
+                    flags=re.DOTALL,
+                )
+        assert RAW_COLOR.findall(css) == [], path.name
+
     messages = _strip_comments(MESSAGES_CSS.read_text(encoding="utf-8"))
-    assert RAW_COLOR.findall(messages) == []
     assert "var(--rule" not in messages
     assert "var(--paper" not in messages
-    # The clinic brand banner is on every branded page, so it follows the theme.
-    settings = _strip_comments(SETTINGS_CSS.read_text(encoding="utf-8"))
-    assert RAW_COLOR.findall(settings) == []
-    # Contact statuses read the success token, never a raw fallback color.
-    intake = _strip_comments(INTAKE_CSS.read_text(encoding="utf-8"))
-    assert RAW_COLOR.findall(intake) == []
-    # The website reads the same semantic tokens; the brand board's swatches
-    # reference the brand variables by name, never a raw value.
-    website = _strip_comments(WEBSITE_CSS.read_text(encoding="utf-8"))
-    assert RAW_COLOR.findall(website) == []
 
 
-def test_component_styles_keep_the_flat_ledger_rules() -> None:
+def test_component_styles_keep_work_surfaces_flat() -> None:
     components = _strip_comments(COMPONENT_CSS.read_text(encoding="utf-8"))
     reception = _strip_comments(RECEPTION_CSS.read_text(encoding="utf-8"))
     inbox = _strip_comments(INBOX_CSS.read_text(encoding="utf-8"))
     website = _strip_comments(WEBSITE_CSS.read_text(encoding="utf-8"))
     for banned in (
-        "box-shadow",
         "gradient(",
         "backdrop-filter",
         "filter: blur",
@@ -331,6 +387,18 @@ def test_component_styles_keep_the_flat_ledger_rules() -> None:
         assert banned not in reception, f"{RECEPTION_CSS.name}: {banned}"
         assert banned not in inbox, f"{INBOX_CSS.name}: {banned}"
         assert banned not in website, f"{WEBSITE_CSS.name}: {banned}"
+    # Work surfaces stay flat; what floats takes the one overlay shadow.
+    for path, css in (
+        (COMPONENT_CSS, components),
+        (RECEPTION_CSS, reception),
+        (INBOX_CSS, inbox),
+        (WEBSITE_CSS, website),
+    ):
+        for value in re.findall(r"box-shadow\s*:\s*([^;}]+)", css, re.IGNORECASE):
+            assert value.strip() in {"var(--shadow-overlay)", "none"}, (
+                path.name,
+                value,
+            )
     # Every transition goes through the motion tokens and reduced motion
     # removes the reveal transitions.
     for value in re.findall(r"transition:\s*([^;]+);", components + inbox + website):
@@ -341,6 +409,19 @@ def test_component_styles_keep_the_flat_ledger_rules() -> None:
         }, value
     assert "@media (prefers-reduced-motion: reduce)" in components
     assert "@media (forced-colors: active)" in components
+
+
+def test_only_the_listed_surfaces_take_the_overlay_shadow() -> None:
+    users = {
+        " ".join(selector.split())
+        for path in CSS.glob("*.css")
+        for selectors, body in re.findall(
+            r"([^{}]+)\{([^{}]*)\}", _strip_comments(path.read_text(encoding="utf-8"))
+        )
+        if re.search(r"var\(\s*--shadow-overlay\b", body, re.IGNORECASE)
+        for selector in selectors.split(",")
+    }
+    assert users == OVERLAY_SURFACES
 
 
 def test_design_md_documents_exactly_the_implemented_raw_colors() -> None:
@@ -358,6 +439,117 @@ def test_design_md_documents_exactly_the_implemented_raw_colors() -> None:
     assert documented == implemented, (
         sorted(documented - implemented),
         sorted(implemented - documented),
+    )
+
+
+def test_design_md_documents_the_implemented_type_and_radii() -> None:
+    design = (ROOT / "DESIGN.md").read_text(encoding="utf-8")
+    documented = yaml.safe_load(design.split("---", 2)[1])
+    root = _tokens()["root"]
+    rail = _block(_strip_comments(SHELL_CSS.read_text(encoding="utf-8")), ".has-rail")
+    typography = dict(documented["typography"])
+    # The rail changes the size of body text and nothing else.
+    body_rail = {**typography["body"], "fontSize": rail["--text-body"]}
+    assert typography.pop("body-rail") == body_rail
+    assert set(typography) == set(TYPE_ROLES)
+    for role, (size, weight, leading) in TYPE_ROLES.items():
+        style = typography[role]
+        assert style["fontFamily"] == root["--font-ui"].replace('"', ""), role
+        assert style["fontSize"] == root[size], role
+        assert str(style["fontWeight"]) == (root[weight] if weight else "400"), role
+        if leading is not None:
+            assert str(style["lineHeight"]) == root[leading], role
+    assert documented["rounded"] == {name: root[token] for name, token in RADII.items()}
+    # A new size or radius needs its line in DESIGN.md.
+    for prefix, tokens in (
+        ("--text-", {size for size, _, _ in TYPE_ROLES.values()}),
+        ("--radius-", set(RADII.values())),
+    ):
+        assert {name for name in root if name.startswith(prefix)} == tokens
+
+
+def test_ui_font_is_vendored_unmodified_and_never_precached() -> None:
+    shipped = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in PLEX.glob("*")
+    }
+    assert shipped == PLEX_SHA256
+    assert not any("ibm-plex" in asset for asset in SHELL_STATIC_ASSETS)
+
+
+def test_font_faces_live_in_one_sheet_and_every_document_preloads_them() -> None:
+    declared = {}
+    for path in CSS.glob("*.css"):
+        css = _strip_comments(path.read_text(encoding="utf-8"))
+        faces = re.findall(r"@font-face\s*\{(.*?)\}", css, flags=re.DOTALL)
+        if faces:
+            declared[path.name] = [
+                dict(re.findall(r"([a-z-]+)\s*: ([^;]+);", " ".join(face.split())))
+                for face in faces
+            ]
+    assert declared == {
+        SHELL_CSS.name: [
+            {
+                "font-family": '"IBM Plex Sans"',
+                "font-style": "normal",
+                "font-weight": weight,
+                "font-display": "swap",
+                "src": f'url("../vendor/ibm-plex-sans/{name}") format("woff2")',
+                "unicode-range": PLEX_RANGE,
+            }
+            for weight, name in PLEX_FACES.items()
+        ]
+    }
+    # Without crossorigin the preload does not match the font request, and the
+    # browser downloads each file twice.
+    documents = [
+        path
+        for path in (ROOT / "templates").rglob("*.html")
+        if "static 'css/clinic-os.css'" in path.read_text(encoding="utf-8")
+    ]
+    assert documents
+    for path in documents:
+        for name in PLEX_FACES.values():
+            assert (
+                '<link rel="preload" href="{% static '
+                f"'vendor/ibm-plex-sans/{name}'"
+                ' %}" as="font" type="font/woff2" crossorigin>'
+            ) in path.read_text(encoding="utf-8"), (path.name, name)
+
+
+def test_styles_ask_only_for_the_two_shipped_weights() -> None:
+    # A browser fakes any other weight, or picks the nearest file without saying so.
+    root = _tokens()["root"]
+    tokens = {name for name in root if name.startswith("--weight-")}
+    allowed = {*PLEX_FACES, *(f"var({name})" for name in tokens)}
+    keywords = {"normal": "400", "bold": "700"}
+    for path in CSS.glob("*.css"):
+        css = _strip_comments(path.read_text(encoding="utf-8"))
+        # A sheet may not give a weight token another value either.
+        for value in re.findall(r"--weight-[\w-]+\s*:\s*([^;}]+)", css):
+            assert value.strip() in PLEX_FACES, (path.name, value)
+        for value in re.findall(r"font-weight\s*:\s*([^;}]+)", css):
+            weight = value.strip()
+            assert keywords.get(weight, weight) in allowed, (path.name, weight)
+        # The shorthand could bring in a family and a weight of its own.
+        for value in re.findall(r"(?<![\w-])font\s*:\s*([^;}]+)", css):
+            assert value.strip() == "inherit", (path.name, value)
+
+
+def test_long_words_and_options_cannot_widen_the_page_in_webkit() -> None:
+    # Only WebKit needs these two rules, so the other engines would not miss them.
+    css = _strip_comments(SHELL_CSS.read_text(encoding="utf-8"))
+    rules = [
+        ({name.strip() for name in selectors.split(",")}, body)
+        for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+    ]
+    typed = {"dd", "pre", ".consent-text", ".portal-thread-body", ".review-text"}
+    assert any(
+        {*typed, ".thread__body"} <= names and "text-rendering: optimizeSpeed" in body
+        for names, body in rules
+    )
+    assert any(
+        names == {"select"} and "contain: paint" in body for names, body in rules
     )
 
 

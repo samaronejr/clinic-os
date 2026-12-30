@@ -18,6 +18,10 @@ from django.utils.translation import gettext
 from PIL import Image
 from playwright.sync_api import expect
 
+from renewal.browser._error_summary import (
+    assert_links_reach_fields,
+    assert_summary_leads_on,
+)
 from renewal.browser._fixture_secrets import lock_dsn
 from renewal.browser._navigation import (
     click_to_navigate,
@@ -280,14 +284,66 @@ def publish_brand(page: Page, width: int) -> int:
     )
     submit(page, "settings")
     expect(page.locator("[data-configuration-version]")).to_have_text(str(version + 1))
-    expect(page.locator("[data-clinic-brand] strong")).to_have_text(
-        f"Marca Sintética {width}"
-    )
+    # The letterhead only prints. On screen the clinic's logo sits in the rail,
+    # which starts at 64rem.
+    letterhead = page.locator("[data-clinic-brand]")
+    expect(letterhead).to_be_hidden()
+    expect(letterhead.locator("strong")).to_have_text(f"Marca Sintética {width}")
     assert contrast(page) >= 4.5
-    assert page.locator("[data-clinic-brand] img").evaluate(
-        "e => e.complete && e.naturalWidth > 0"
-    )
+    logo = page.locator(".nav-context .nav-clinic-logo")
+    expect(logo).to_be_visible(visible=width >= 1024)
+    for picture in (logo, letterhead.locator("img")):
+        assert picture.evaluate("e => e.complete && e.naturalWidth > 0")
+    page.emulate_media(media="print")
+    expect(letterhead).to_be_visible()
+    page.emulate_media(media="screen")
     return version + 1
+
+
+@pytest.mark.parametrize("touch", [False, True], ids=["mouse", "touch"])
+def test_pressing_a_tall_summary_keeps_the_page_still(
+    renewal_page: Page, renewal_base_url: str, *, touch: bool
+) -> None:
+    """Tab to the last link, then press the summary itself, not a link."""
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = new_context(browser, viewport=ZOOM_400_VIEWPORT, has_touch=touch)
+    page = context.new_page()
+    url = renewal_base_url + "/summary/"
+    html = """<!doctype html>
+      <script defer src="/static/js/auth-ui.js"></script>
+      <main style="padding-block: 300px">
+        <div data-focus-error tabindex="-1" style="padding-top: 350px">
+          <a href="#limit">Review the limit</a>
+        </div>
+        <input id="limit">
+      </main>"""
+    settled = """() => new Promise(resolve => requestAnimationFrame(
+        () => requestAnimationFrame(() => resolve(scrollY))))"""
+    try:
+        page.route(
+            url, lambda route: route.fulfill(content_type="text/html", body=html)
+        )
+        goto_settled(page, url)
+        summary = page.locator("[data-focus-error]")
+        expect(summary).to_be_focused()
+        start = evaluate_js(page, settled)
+        page.keyboard.press("Tab")
+        expect(summary.get_by_role("link")).to_be_focused()
+        before = evaluate_js(page, settled)
+        assert before > start
+        assert evaluate_js(summary, "s => document.elementFromPoint(160, 60) === s")
+        if touch:
+            page.touchscreen.tap(160, 60)
+        else:
+            page.mouse.move(160, 60)
+            page.mouse.down()
+            assert evaluate_js(page, settled) == before
+            page.mouse.up()
+        expect(summary).to_be_focused()
+        assert evaluate_js(page, settled) == before
+    finally:
+        context.close()
 
 
 @pytest.mark.parametrize("width", [1280, 768, 375])
@@ -639,10 +695,12 @@ def keyboard_save(page: Page, scene: AIScene) -> dict[str, object]:
 
 
 def keyboard_error(page: Page, scene: AIScene, state: str) -> dict[str, Any]:
-    """An invalid limit by keyboard: 400, focus on the error summary, Tab on."""
+    """Two invalid limits by keyboard; then one is corrected through its link."""
     scene.phase = f"{state}-keyboard-error"
-    tab_to(page, scene, "#id_monthly_budget_micros")
-    type_value(page, "-1")
+    invalid = ("id_monthly_budget_micros", "id_limit_front_desk")
+    for field in invalid:
+        tab_to(page, scene, f"#{field}")
+        type_value(page, "-1")
     status = keyboard_submit(page)
     assert status == 400
     assert evaluate_js(page, SUMMARY_FOCUSED_JS)
@@ -654,7 +712,23 @@ def keyboard_error(page: Page, scene: AIScene, state: str) -> dict[str, Any]:
     shot = shoot(page, scene, f"{state}-error-summary-focus", viewport=True)
     budget = evaluate_js(page.locator("#id_monthly_budget_micros"), FIELD_STATE_JS)
     assert budget["invalid"] == "true", budget
+    first = page.locator("#id_enabled")
+    assert_summary_leads_on(page, invalid, first)
+    # Back to a link: its ring counts like that of any other stop.
+    page.keyboard.press("Shift+Tab")
+    link = focused(page, scene)
+    assert link is not None
+    assert link["label"] == "a", link
     page.keyboard.press("Tab")
+    assert_links_reach_fields(page, invalid)
+    if selected_engine() == "webkit":
+        # WebKit focuses the field of a followed link, but it takes no typing
+        # until it is entered with Tab.
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Tab")
+    type_value(page, "250000")
+    assert keyboard_submit(page) == status
+    assert_summary_leads_on(page, invalid[1:], first)
     after = focused(page, scene)
     assert after is not None
     assert after["label"] == "#id_enabled", after

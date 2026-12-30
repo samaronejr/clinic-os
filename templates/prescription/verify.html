@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n static %}
+{% load i18n static tz %}
 {% block title %}{% trans "Document verification · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Public verification status for a signed document." %}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-prescription.css' %}">{% endblock %}
@@ -20,7 +20,7 @@
   {% if result.document_version %}
   <dl class="rx-facts" id="verify-details">
     <div class="rx-fact"><dt>{% trans "Document version" %}</dt><dd data-field="version">{{ result.document_version }}</dd></div>
-    {% if result.issued_at %}<div class="rx-fact"><dt>{% trans "Issued at" %}</dt><dd>{% blocktrans with moment=result.issued_at|date:"d/m/Y H:i" %}{{ moment }} (UTC){% endblocktrans %}</dd></div>{% endif %}
+      {% if result.issued_at %}<div class="rx-fact"><dt>{% trans "Issued at" %}</dt><dd>{% timezone "America/Sao_Paulo" %}{{ result.issued_at|date:"d/m/Y H:i" }}{% endtimezone %} · {% trans "Brasília time" %}</dd></div>{% endif %}
     {% if result.issuer_label %}<div class="rx-fact"><dt>{% trans "Issuer" %}</dt><dd>{{ result.issuer_label }}</dd></div>{% endif %}
     {% if result.clinic_label %}<div class="rx-fact"><dt>{% trans "Clinic" %}</dt><dd>{{ result.clinic_label }}</dd></div>{% endif %}
     {% if result.content_digest %}<div class="rx-fact rx-fact--wide"><dt>{% trans "Content digest (SHA-256)" %}</dt><dd><code>{{ result.content_digest }}</code></dd></div>{% endif %}

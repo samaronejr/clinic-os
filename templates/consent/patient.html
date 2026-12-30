@@ -24,7 +24,7 @@
     {% for notice in notices %}
     <article>
       <h3>{{ notice.get_topic_display }}</h3>
-      <p class="muted">{% translate "Version" %} {{ notice.version }} · {{ notice.language }}</p>
+      <p class="muted">{% translate "Version" %} {{ notice.version }}{% if not portal_v2 %} · {{ notice.language }}{% endif %}</p>
       <div class="consent-text">{{ notice.text }}</div>
     </article>
     {% endfor %}
@@ -35,7 +35,7 @@
     {% for row in texts %}
     <form method="post" class="consent-text-option">
       {% csrf_token %}<input type="hidden" name="text_id" value="{{ row.pk }}">
-      <p>{{ row.get_purpose_display }} · {% translate "Version" %} {{ row.version }} · {{ row.language }}</p>
+      <p>{{ row.get_purpose_display }} · {% translate "Version" %} {{ row.version }}{% if not portal_v2 %} · {{ row.language }}{% endif %}</p>
       <button class="button button--secondary" type="submit" name="action" value="read">{% translate "Read the current text" %}<span class="visually-hidden">: {{ row.get_purpose_display }}</span></button>
     </form>
     {% empty %}<p>{% translate "No current text is available." %}</p>{% endfor %}
@@ -46,9 +46,9 @@
     <div id="consent-text" class="consent-text">{{ text.text }}</div>
     <form method="post" class="consent-acceptance" novalidate>
       {% csrf_token %}{{ form.offer }}{{ form.purpose }}
-      <div class="consent-choice">{{ form.accepted }}{{ form.accepted.label_tag }}</div>
+      <div class="consent-choice">{{ form.accepted }}<label for="{{ form.accepted.id_for_label }}">{{ form.accepted.label }}</label></div>
       <p id="consent-choice-help">{% translate "To accept, select the checkbox. To refuse, leave it clear. Neither choice grants permission for another purpose." %}</p>
-      <div class="consent-actions" aria-describedby="consent-choice-help">
+      <div class="actions" aria-describedby="consent-choice-help">
         <button class="button button--primary" type="submit" name="action" value="accept">{% translate "Accept this purpose" %}</button>
         <button class="button button--secondary" type="submit" name="action" value="refuse">{% translate "Refuse this purpose" %}</button>
       </div>
@@ -63,8 +63,12 @@
     {% for refusal in refusals %}
     <article>
       <h3>{{ refusal.text.get_purpose_display }} · {% translate "Version" %} {{ refusal.text.version }}</h3>
-      <p>{% translate "Refused" %} {{ refusal.refused_at|date:"d/m/Y H:i:s" }} · {{ refusal.text.language }}</p>
-      <details class="consent-provenance"><summary>{% translate "Read the refused text" %}</summary><div class="consent-text">{{ refusal.text.text }}</div></details>
+      <p>{% translate "Refused" %} {{ refusal.refused_at|date:"d/m/Y H:i:s" }}{% if not portal_v2 %} · {{ refusal.text.language }}{% endif %}</p>
+      <details class="consent-provenance">
+        <summary>{% translate "Read the refused text" %}</summary>
+        {% if portal_v2 %}<dl><dt>{% translate "Language" %}</dt><dd>{{ refusal.text.language }}</dd></dl>{% endif %}
+        <div class="consent-text">{{ refusal.text.text }}</div>
+      </details>
     </article>
     {% endfor %}
   </section>
@@ -81,7 +85,8 @@
     {% endfor %}
   </section>
   {% endif %}
-{% if not portal_v2 %}  <a class="button button--secondary" href="{% url 'intake:patient-home' %}">{% translate "Back to the portal" %}</a>
+  {% if not patient_timezone %}<p class="hint">{% trans "Times are shown in Brasília time." %}</p>{% endif %}
+  {% if not portal_v2 %}  <a class="button button--secondary" href="{% url 'intake:patient-home' %}">{% translate "Back to the portal" %}</a>
 {% endif %}{% if portal_v2 %}  {% include "intake/partials/portal_help.html" only %}
 {% endif %}</section>
 {% endblock %}

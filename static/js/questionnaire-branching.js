@@ -81,6 +81,11 @@
                     control.disabled = hidden;
                 });
             });
+            // The error summary stands beside the form: a question that is not
+            // shown takes its link with it.
+            form.parentElement.querySelectorAll("[data-question-error]").forEach(function (entry) {
+                entry.hidden = visible.indexOf(entry.dataset.questionError) === -1;
+            });
         }
         form.addEventListener("input", update);
         form.addEventListener("change", update);

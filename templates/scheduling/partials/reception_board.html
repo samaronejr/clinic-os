@@ -1,21 +1,41 @@
-{% load i18n %}
+{% load i18n workspace tz clinic_locale %}
 <div id="reception-board">
-  {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ error }} <a href="{{ action_url }}">{% trans "Refresh" %}</a></div>{% endif %}
-  <form class="reception-date" method="post" action="{{ action_url }}">
-    {% csrf_token %}<input type="hidden" name="intent" value="view">
-    <label for="reception-day">{% trans "Date" %}</label>
-    <input id="reception-day" type="date" name="day" value="{{ screen.day|date:'Y-m-d' }}" required>
-    <button type="submit" class="button--secondary">{% trans "Open day" %}</button>
-  </form>
-  <p class="reception-summary">
-    {% blocktrans with late=screen.late_count conflicts=screen.conflict_count %}{{ late }} late arrivals · {{ conflicts }} room conflicts{% endblocktrans %}
-    {% if screen.pending_tasks != None %} · {% blocktrans with count=screen.pending_tasks %}{{ count }} pending tasks{% endblocktrans %}{% endif %}
-  </p>
+  {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" autofocus data-focus-error>{{ error }} <a href="{{ action_url }}">{% trans "Refresh" %}</a></div>{% endif %}
+  {% timezone screen.clinic.timezone %}
+  {% now "H:i" as time %}{% now "Y-m-d" as today %}
+  <header class="page-head reception-header">
+    <h1 id="reception-title">{% trans "Reception Today" %}</h1>
+    <div class="page-head-context reception-summary">
+      <span>{% if can_manage_reception %}{% blocktrans count count=visit_count %}{{ count }} visit{% plural %}{{ count }} visits{% endblocktrans %} · {% endif %}
+      {% blocktrans with count=waiting_count %}{{ count }} waiting{% endblocktrans %}</span>
+      {% if screen.day|date:"Y-m-d" == today %}
+        {% if screen.late_count or screen.conflict_count or screen.pending_tasks %}
+        <span class="reception-exceptions">
+          {% if screen.late_count %}<span>{% trans "Overdue" %}: {{ screen.late_count }}</span>{% endif %}
+          {% if screen.conflict_count %}<span>{% trans "Room unavailable" %}: {{ screen.conflict_count }}</span>{% endif %}
+          {% if screen.pending_tasks %}<span class="hint">{% blocktrans with count=screen.pending_tasks %}{{ count }} pending tasks{% endblocktrans %}</span>{% endif %}
+        </span>
+        {% endif %}
+      {% endif %}
+    </div>
+    <p class="page-head-status" data-refreshed-at>{% blocktrans %}Updated at {{ time }}{% endblocktrans %} <span>{{ screen.clinic.timezone|zone_label }}</span></p>
+    {# The link stands outside the form: reception.js takes a focus in a form for a form in use. #}
+    <div class="page-head-tools reception-date">
+    <form method="post" action="{{ action_url }}">
+      {% csrf_token %}<input type="hidden" name="intent" value="view">
+      <label for="reception-day">{% trans "Date" %}</label>
+      <input id="reception-day" type="date" name="day" value="{{ screen.day|date:'Y-m-d' }}" required>
+      <button type="submit"{% if first_arrival or first_call %} class="button--secondary"{% endif %}>{% trans "Open day" %}</button>
+    </form>
+    <a class="button button--quiet" href="{{ action_url }}">{% trans "Refresh" %}</a>
+    </div>
+  </header>
+  {% endtimezone %}
   {% if screen.limited %}<p class="feedback feedback--warning" role="status">{% trans "This day exceeds the reception limit. Use the agenda to review all appointments." %}</p>{% endif %}
   {% if issued_token %}
   <div class="feedback feedback--warning" role="status">
-    <details>
-      <summary>{% trans "Show device token" %}</summary>
+    <details class="disclosure">
+      <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "Show device token" %}</summary>
       <label for="issued-display-token">{% trans "Device token — shown only once" %}</label>
       <input id="issued-display-token" type="text" value="{{ issued_token }}" readonly autocomplete="off">
     </details>
@@ -23,51 +43,22 @@
   </div>
   {% endif %}
   <div class="reception-layout">
-    <div class="reception-main">
-      <section class="reception-section" aria-labelledby="arrivals-title">
-        <h2 id="arrivals-title">{% trans "Arrivals and readiness" %}</h2>
-        <p class="hint">{% trans "Readiness is informational. Optional consent, documents and payment never prevent arrival." %}</p>
-        {% for row in screen.arrivals %}
-        <article class="reception-arrival">
-          <header><h3>{{ row.time }} · {{ row.appointment.patient.full_name }}</h3>
-            {% if row.late %}<span class="badge badge--warning">{% trans "Late" %}</span>{% endif %}
-            {% if row.room_conflict %}<span class="badge badge--warning">{% trans "Room unavailable" %}</span>{% endif %}
-          </header>
-          <ul class="reception-readiness">
-            <li>{% blocktrans with count=row.readiness.forms_pending %}Pending questionnaires: {{ count }}{% endblocktrans %}</li>
-            <li>{% blocktrans with count=row.readiness.consents_pending %}Optional consents to review: {{ count }}{% endblocktrans %}</li>
-            <li>{% if row.readiness.payment_pending == None %}{% trans "Payment status unavailable for this role" %}{% elif row.readiness.payment_pending %}{% trans "Payment pending" %}{% else %}{% trans "No issued payment pending" %}{% endif %}</li>
-            <li>{% if row.readiness.identity_document_recorded %}{% trans "Identity document recorded" %}{% else %}{% trans "Identity document not recorded" %}{% endif %}</li>
-          </ul>
-          {% if row.can_arrive %}
-          {% if screen.locations %}
-          <form class="reception-inline" method="post" action="{{ action_url }}">
-            {% csrf_token %}
-            <input type="hidden" name="intent" value="arrive">
-            <input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}">
-            <input type="hidden" name="appointment_id" value="{{ row.appointment.pk }}">
-            <input type="hidden" name="expected_revision" value="{{ row.appointment.revision }}">
-            <input type="hidden" name="command_id" value="{{ row.command_id }}">
-            <label for="arrival-location-{{ forloop.counter }}">{% trans "Arrival location" %}</label>
-            <select id="arrival-location-{{ forloop.counter }}" name="location_id">{% for location in screen.locations %}<option value="{{ location.pk }}">{{ location.name }}</option>{% endfor %}</select>
-            <button type="submit">{% if row.appointment.status == "arrived" %}{% trans "Add to arrival queue" %}{% else %}{% trans "Register arrival" %}{% endif %}</button>
-          </form>
-          {% else %}<p class="feedback feedback--warning">{% trans "Configure an arrival location in Scheduling settings before registering arrivals." %}</p>{% endif %}
-          {% elif row.appointment.status == "arrived" %}<p class="hint">{% trans "Arrival registered" %}</p>
-          {% elif row.appointment.status == "in_progress" %}<p class="hint">{% trans "Care in progress" %}</p>
-          {% else %}<p class="hint">{% trans "Arrival is unavailable for this state or role." %}</p>{% endif %}
-        </article>
-        {% empty %}<p class="reception-empty">{% trans "No arrivals to manage for this day." %}</p>{% endfor %}
-      </section>
-      <section class="reception-section" aria-labelledby="queue-title">
-        <h2 id="queue-title">{% trans "Location queues" %}</h2>
-        {% for entry in screen.queue %}
-        <article class="reception-queue-row">
-          <div>
-            <h3><span class="reception-ticket">{{ entry.ticket_code }}</span> · {{ entry.appointment.patient.full_name }}</h3>
-            <p class="hint">{{ entry.location.name }} · {% blocktrans with position=entry.position %}Position {{ position }}{% endblocktrans %}</p>
-            <p>{% if entry.state == "waiting" %}{% trans "Waiting" %}{% elif entry.state == "called" %}{% trans "Called" %}{% elif entry.state == "in_room" %}{% trans "In room" %}{% else %}{% trans "Done" %}{% endif %}{% if entry.room %} · {{ entry.room.name }} · {% blocktrans with unit=entry.room_unit %}Unit {{ unit }}{% endblocktrans %}{% endif %}</p>
-          </div>
+    <section class="reception-section reception-queue" aria-labelledby="queue-title">
+      <div class="reception-queue-head">
+        <h2 id="queue-title">{% include "includes/components/icon.html" with name="clock" only %}{% trans "Location queues" %}</h2>
+        {% if queue|length > 1 or queue and not next_call %}
+        <a href="#call-queue" class="queue-open" aria-describedby="queue-title">{% trans "Show" %}{% include "includes/components/icon.html" with name="chevron-right" only %}</a>
+        <a href="#reception-title" class="queue-close" aria-describedby="queue-title">{% trans "Close" %}{% include "includes/components/icon.html" with name="close" only %}</a>
+        {% endif %}
+      </div>
+      {% if next_call %}<div class="reception-call-columns" aria-hidden="true"><span>{% trans "Room" %}</span><span>{% trans "Unit" %}</span></div>{% endif %}
+      <div class="reception-tickets" role="group" aria-labelledby="queue-title">
+        {% for entry in queue %}
+        <article class="reception-queue-row{% if entry.pk == next_call %} reception-next" data-work-start{% elif older_calls and forloop.counter > older_from %} reception-older"{% else %}"{% endif %}>
+          <h3 id="ticket-{{ forloop.counter }}"><span class="reception-ticket">{{ entry.ticket_code }}</span> {{ entry.appointment.patient.full_name }}</h3>
+          {% if several_locations or entry.state != "waiting" %}
+          <p class="hint">{% if several_locations %}{{ entry.location.name }}{% if entry.state != "waiting" %} · {% endif %}{% endif %}{% if entry.state == "waiting" %}{% elif entry.state == "called" %}{% trans "Called" %}{% elif entry.state == "in_room" %}{% trans "In room" %}{% else %}{% trans "Done" %}{% endif %}{% if entry.room %} · {{ entry.room.name }} · {% blocktrans with unit=entry.room_unit %}Unit {{ unit }}{% endblocktrans %}{% endif %}</p>
+          {% endif %}
           {% if entry.state == "waiting" %}
           <form class="reception-call" method="post" action="{{ action_url }}">
             {% csrf_token %}
@@ -81,19 +72,86 @@
             </select>
             <label for="queue-unit-{{ forloop.counter }}">{% trans "Unit" %}</label>
             <input id="queue-unit-{{ forloop.counter }}" type="number" name="unit" min="1" max="64" value="1" required>
-            <button type="submit"{% if not screen.rooms %} disabled{% endif %}>{% trans "Call to room" %}</button>
+            <button type="submit" aria-describedby="ticket-{{ forloop.counter }}"{% if first_arrival or first_call != entry.pk %} class="button--secondary"{% endif %}{% if not screen.rooms %} disabled{% endif %}>{% trans "Call to room" %}</button>
           </form>
           {% endif %}
         </article>
         {% empty %}<p class="reception-empty">{% trans "The arrival queue is empty." %}</p>{% endfor %}
-      </section>
-    </div>
+      </div>
+      {% if older_calls %}
+      <a href="#call-queue" class="older-open" aria-describedby="queue-title">{% trans "Show" %} ({{ older_calls }}){% include "includes/components/icon.html" with name="chevron-right" only %}</a>
+      <a href="#reception-title" class="older-close" aria-describedby="queue-title">{% trans "Close" %}{% include "includes/components/icon.html" with name="close" only %}</a>
+      {% endif %}
+    </section>
+    <section class="reception-main{% if screen.locations|length > 1 %} reception-main--desks{% endif %} reception-section" aria-labelledby="arrivals-title">
+      <h2 id="arrivals-title" class="visually-hidden">{% trans "Arrivals and readiness" %}</h2>
+      {% if can_manage_reception and arrivals %}
+      <p class="reception-note">{% trans "Readiness is informational. Optional consent, documents and payment never prevent arrival." %}</p>
+      <div class="reception-columns" aria-hidden="true">
+        <span>{% trans "Time" %}</span><span>{% trans "Patient" %}</span><span>{% trans "Professional" %}</span><span>{% trans "Status" %}</span>{% if screen.locations|length > 1 %}<span>{% trans "Arrival location" %}</span>{% endif %}
+      </div>
+      {% endif %}
+      {% for row, professional, ticket in arrivals %}
+      <article class="reception-arrival"{% if forloop.first and not next_call %} data-work-start{% endif %}>
+        <time>{{ row.time }}</time>
+        <h3 id="arrival-{{ forloop.counter }}">{{ row.appointment.patient.full_name }}</h3>
+        <span class="reception-professional">{{ professional|person_label|default:"—" }}</span>
+        <div class="reception-state">
+          {% include "includes/components/visit_state.html" with status=row.appointment.status late=row.late only %}
+          {% if row.room_conflict and screen.day|date:"Y-m-d" == today %}<span class="badge badge--warning">{% trans "Room unavailable" %}</span>{% endif %}
+        </div>
+        {% with ready=row.readiness %}
+        {% if ready.forms_pending or ready.payment_pending or not ready.identity_document_recorded or ready.consents_pending %}
+        <p class="reception-readiness">
+          <strong>{% trans "Pending items:" %}</strong>
+          {% if ready.forms_pending %}<span>{% blocktrans count count=ready.forms_pending %}{{ count }} questionnaire{% plural %}{{ count }} questionnaires{% endblocktrans %}</span>{% endif %}
+          {% if ready.payment_pending %}<span>{% trans "payment" %}</span>{% endif %}
+          {% if not ready.identity_document_recorded %}<span>{% trans "identity document" %}</span>{% endif %}
+          {% if ready.consents_pending %}<span>{% blocktrans count count=ready.consents_pending %}{{ count }} optional consent{% plural %}{{ count }} optional consents{% endblocktrans %}</span>{% endif %}
+        </p>
+        {% endif %}
+        {% endwith %}
+        <div class="reception-action">
+          {% if row.can_arrive %}
+          {% if screen.locations %}
+          <form class="reception-inline" method="post" action="{{ action_url }}">
+            {% csrf_token %}
+            <input type="hidden" name="intent" value="arrive">
+            <input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}">
+            <input type="hidden" name="appointment_id" value="{{ row.appointment.pk }}">
+            <input type="hidden" name="expected_revision" value="{{ row.appointment.revision }}">
+            <input type="hidden" name="command_id" value="{{ row.command_id }}">
+            {% if screen.locations|length == 1 %}
+            <input type="hidden" name="location_id" id="arrival-location-{{ forloop.counter }}" value="{{ screen.locations.0.pk }}">
+            {% else %}
+            <label for="arrival-location-{{ forloop.counter }}">{% trans "Arrival location" %}</label>
+            <select id="arrival-location-{{ forloop.counter }}" name="location_id">{% for location in screen.locations %}<option value="{{ location.pk }}">{{ location.name }}</option>{% endfor %}</select>
+            {% endif %}
+            <button type="submit" aria-describedby="arrival-{{ forloop.counter }}"{% if row.appointment.pk != first_arrival %} class="button--secondary"{% endif %}>{% if row.appointment.status == "arrived" %}{% trans "Add to arrival queue" %}{% else %}{% trans "Register arrival" %}{% endif %}</button>
+          </form>
+          {% else %}<p class="feedback feedback--warning">{% trans "Configure an arrival location in Scheduling settings before registering arrivals." %}</p>{% endif %}
+          {% elif ticket %}<span class="reception-ticket-code">{{ ticket }}</span>
+          {% elif row.appointment.status != "in_progress" %}<p class="hint">{% trans "Arrival is unavailable for this state or role." %}</p>{% endif %}
+        </div>
+      </article>
+      {% empty %}
+      <div class="reception-empty"{% if not next_call %} data-work-start{% endif %}>
+        {% if can_manage_reception %}
+          {% trans "No arrivals to manage for this day." as empty %}
+          {% include "includes/components/state.html" with state="empty" title=empty only %}
+        {% else %}
+          {% trans "Arrival is unavailable for this state or role." as unavailable %}
+          {% include "includes/components/state.html" with state="permission-denied" title=unavailable only %}
+        {% endif %}
+      </div>
+      {% endfor %}
+    </section>
     <aside class="reception-rooms" aria-labelledby="rooms-title">
-      <h2 id="rooms-title">{% trans "Room status" %}</h2>
+      <h2 id="rooms-title">{% include "includes/components/icon.html" with name="room" only %}{% trans "Room status" %}</h2>
       {% for item in screen.rooms %}
       <section class="reception-room" aria-labelledby="room-title-{{ forloop.counter }}">
         <h3 id="room-title-{{ forloop.counter }}">{{ item.room.name }} · {{ item.unit }}</h3>
-        <p class="hint">{% if item.code %}{% trans "Display code" %}: {{ item.code }}{% else %}{% trans "The display code is assigned when this room unit is first used." %}{% endif %}</p>
+        {% if item.code %}<p class="hint">{% trans "Display code" %}: {{ item.code }}</p>{% endif %}
         {% if item.state == "occupied" %}
         <p class="badge badge--info">{% trans "Occupied" %} · {{ item.ticket }}</p>
         {% else %}
@@ -118,8 +176,15 @@
     </aside>
   </div>
   {% if can_manage_reception %}
-  <section class="reception-section" aria-labelledby="delays-title">
+  {% if active_delays %}
+  <section class="reception-delays" aria-labelledby="delays-title">
     <h2 id="delays-title">{% trans "Clinician delays" %}</h2>
+    <ul>{% for item in active_delays %}<li>{% blocktrans with name=item.label|person_label minutes=item.minutes %}{{ name }} · {{ minutes }} minutes{% endblocktrans %}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+  {# Never render a disclosure open: reception.js takes an open one for a form in use. #}
+  <details class="disclosure reception-section">
+    <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "Broadcast delay" %}</summary>
     {% for item in delay_rows %}
     <form class="reception-inline" method="post" action="{{ action_url }}">
       {% csrf_token %}
@@ -127,14 +192,14 @@
       <input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}">
       <input type="hidden" name="practitioner_id" value="{{ item.id }}">
       <input type="hidden" name="expected_revision" value="{{ item.revision }}">
-      <label for="delay-{{ forloop.counter }}">{% blocktrans with name=item.label %}{{ name }} — delay in minutes{% endblocktrans %}</label>
+      <label for="delay-{{ forloop.counter }}">{% blocktrans with name=item.label|person_label %}{{ name }} — delay in minutes{% endblocktrans %}</label>
       <input id="delay-{{ forloop.counter }}" type="number" name="minutes" value="{{ item.minutes }}" min="0" max="720" required>
       <button type="submit" class="button--secondary">{% trans "Broadcast delay" %}</button>
     </form>
     {% empty %}<p class="reception-empty">{% trans "No active clinician configured." %}</p>{% endfor %}
-  </section>
-  <details class="reception-section">
-    <summary>{% trans "Waiting display devices" %}</summary>
+  </details>
+  <details class="disclosure reception-section">
+    <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "Waiting display devices" %}</summary>
     <p>{% trans "Public screens show ticket and room codes only, never patient names or service details." %}</p>
     <form method="post" action="{{ action_url }}">{% csrf_token %}<input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}"><input type="hidden" name="intent" value="issue_device"><button type="submit" class="button--secondary">{% trans "Issue display token" %}</button></form>
     {% for device in screen.devices %}

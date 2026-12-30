@@ -618,6 +618,22 @@ def test_http_redeem_failures_are_identical_and_non_enumerating(
             assert distinguishing not in body.lower()
 
 
+def test_http_redeem_links_only_an_error_the_page_already_marks(
+    rbac_graph: RbacGraph,
+) -> None:
+    redeem = f"/patient/access/{rbac_graph.clinic_a}/"
+    with runtime_role():
+        blank = Client().post(redeem, {"code": " "}).content.decode()
+        refused = Client().post(redeem, {"code": "bogus-code"}).content.decode()
+
+    assert '<a href="#id_code">' in blank
+    assert 'aria-invalid="true"' in blank
+    # A refused code still points at nothing.
+    assert INVALID_CODE_MESSAGE in refused
+    assert 'href="#id_code"' not in refused
+    assert "aria-invalid" not in refused
+
+
 def test_http_patient_routes_fail_closed_without_a_session(
     rbac_graph: RbacGraph,
 ) -> None:

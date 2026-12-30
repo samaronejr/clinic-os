@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static i18n %}
 {% block extra_head %}<meta name="referrer" content="same-origin"><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="{% static 'css/clinic-os-teleconsult.css' %}"><script src="{% static 'js/realtime.js' %}" defer></script><script src="{% static 'js/teleconsult-patient.js' %}" defer></script>{% endblock %}
-{% block title %}Sala de teleconsulta · Clinic OS{% endblock %}
+{% block title %}Sala de teleconsulta · Clinic Ops{% endblock %}
 {% block meta_description %}Sala de teleconsulta do paciente.{% endblock %}
 {% block content %}
 <section class="shell-wide tele-room" aria-labelledby="room-title" data-teleconsult="room" data-realtime-topic="{{ realtime_topic }}" data-realtime-enabled="{{ realtime_enabled|yesno:'true,false' }}" data-realtime-polling="{{ realtime_polling|yesno:'true,false' }}" data-text-removed-title="{% trans 'You left the room' %}" data-text-removed-status="{% trans 'You left the room.' %}" data-text-removed-text="{% trans 'The physician removed you from the room or your room access ended. Camera and microphone were turned off.' %}" data-text-removed-help="{% trans 'Return to the waiting room to enter again if the physician asks.' %}" data-text-reconnecting="{% trans 'Reconnecting to the room…' %}" data-text-offline="{% trans 'Connection lost. Nothing was recorded.' %}">

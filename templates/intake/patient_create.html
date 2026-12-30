@@ -15,6 +15,7 @@
         {% else %}
           <p>{% trans "Check the highlighted fields and try again." %}</p>
         {% endif %}
+        {% include "includes/error_links.html" with form=form only %}
       </div>
     {% endif %}
     <form method="post" action="{{ create_url }}"
@@ -23,23 +24,23 @@
           hx-indicator="#intake-progress" data-auth-form>
       {% csrf_token %}
       <div class="field{% if form.full_name.errors %} field--error{% endif %}">
-        {{ form.full_name.label_tag }}
+        <label for="{{ form.full_name.id_for_label }}">{{ form.full_name.label }}</label>
         {{ form.full_name }}
         <p class="hint" id="patient-create-name-help">{% trans "Use the patient's registered legal name." %}</p>
-        {% if form.full_name.errors %}<div class="field-errors" id="{{ form.full_name.auto_id }}_error">{% for error in form.full_name.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+        {% include "includes/field_errors.html" with field=form.full_name only %}
       </div>
       <div class="field{% if form.birth_date.errors %} field--error{% endif %}">
-        {{ form.birth_date.label_tag }}
+        <label for="{{ form.birth_date.id_for_label }}">{{ form.birth_date.label }}</label>
         {{ form.birth_date }}
         <p class="hint" id="patient-create-birth-date-help">{% trans "The birth date cannot be later than today in this clinic." %}</p>
-        {% if form.birth_date.errors %}<div class="field-errors" id="{{ form.birth_date.auto_id }}_error">{% for error in form.birth_date.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+        {% include "includes/field_errors.html" with field=form.birth_date only %}
       </div>
       {% for field in form.visible_fields %}
         {% if field.name != "full_name" and field.name != "birth_date" %}
         <div class="field{% if field.errors %} field--error{% endif %}">
-          {{ field.label_tag }}
+          <label for="{{ field.id_for_label }}">{{ field.label }}</label>
           {{ field }}
-          {% if field.errors %}<div class="field-errors" id="{{ field.auto_id }}_error">{% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+          {% include "includes/field_errors.html" with field=field only %}
         </div>
         {% endif %}
       {% endfor %}

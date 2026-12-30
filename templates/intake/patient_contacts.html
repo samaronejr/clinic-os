@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n %}
+{% load i18n workspace %}
 {% block title %}{% trans "Contacts and preferences · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Manage one patient's verified contacts and messaging preferences without exposing destinations in the address bar." %}{% endblock %}
 {% block content %}
@@ -126,7 +126,7 @@
               <td data-label="{% trans "Channel" %}">{{ event.channel_label }}</td>
               <td data-label="{% trans "Purpose" %}">{{ event.purpose_label }}</td>
               <td data-label="{% trans "Version" %}">{{ event.version }}</td>
-              <td data-label="{% trans "Recorded by" %}">{{ event.actor_label }}</td>
+              <td data-label="{% trans "Recorded by" %}">{{ event.actor_label|person_signature }}</td>
               <td data-label="{% trans "When" %}">{{ event.created_at|date:"d/m/Y H:i" }}</td>
             </tr>
             {% endfor %}

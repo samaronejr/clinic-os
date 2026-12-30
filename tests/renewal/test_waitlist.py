@@ -42,6 +42,7 @@ from apps.scheduling.waitlist import (
     respond_to_offer,
     waitlist_notice_channels,
 )
+from apps.scheduling.waitlist_views import OpeningForm
 from apps.tenancy.db import tenant_context
 from django.db import DatabaseError, connection, connections, transaction
 from django.test import Client
@@ -529,6 +530,10 @@ def test_native_staff_and_patient_post_states(rbac_graph: RbacGraph) -> None:
             client.post(queue, {**entry_body, "entry-end_local": "invalid"}).status_code
             == 409
         )
+        blank = client.post(queue, {**entry_body, "entry-end_local": ""})
+        assert blank.status_code == 409
+        assert "Confira os campos e tente novamente." in blank.content.decode()
+        assert b'<a href="#id_entry-end_local">' in blank.content
         assert client.post(queue, entry_body).status_code == 303
         assert client.post(queue, offer_body).status_code == 303
         assert client.get(queue).status_code == 200
@@ -553,6 +558,22 @@ def test_native_staff_and_patient_post_states(rbac_graph: RbacGraph) -> None:
         )
         assert patient.get(URL).status_code == 200
         assert client.post(queue, offer_body).status_code == 409
+
+
+def test_staff_forms_show_their_general_errors(
+    rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(form: OpeningForm) -> None:
+        form.add_error(None, "Synthetic general error.")
+
+    monkeypatch.setattr(OpeningForm, "clean", refuse)
+    client, _ = receptionist_client(rbac_graph)
+    queue = f"/scheduling/clinics/{rbac_graph.clinic_a}/waitlist/"
+    with runtime_role():
+        for action in ("add", "offer"):
+            response = client.post(queue, {"action": action})
+            assert response.status_code == 409
+            assert response.content.decode().count("Synthetic general error.") == 1
 
 
 def test_exact_waitlist_database_posture_and_immutable_history(

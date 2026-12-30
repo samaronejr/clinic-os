@@ -1,5 +1,5 @@
 {% load i18n %}{% if primitive == "navigation" %}<nav class="nav" aria-label="{% blocktrans with state=label %}Workspace, {{ state }}{% endblocktrans %}">
-  <a class="nav-brand" href="#navigation">Clinic OS</a>
+  <a class="nav-brand" href="#navigation">Clinic Ops</a>
   {% if state == "empty" %}<p class="nav-context">{% trans "No module is enabled for your role yet." %}</p>
   {% else %}<ul class="nav-list">
     <li><a class="nav-link{% if state == "hover" %} is-hover{% elif state == "active" %} is-active{% endif %}" href="#navigation"{% if state == "active" %} aria-current="page"{% endif %}>Agenda{% if state == "stale" %} <span class="nav-badge nav-badge--warning">{% trans "out of date" %}</span>{% elif state == "conflict" %} <span class="nav-badge nav-badge--warning">{% trans "1 conflict" %}</span>{% elif state == "offline" %} <span class="nav-badge nav-badge--info">{% trans "offline" %}</span>{% endif %}</a></li>
@@ -36,7 +36,7 @@
       <caption id="{{ tid }}-caption">{% trans "Appointments today" %}</caption>
       <thead><tr><th scope="col">{% trans "Patient" %}</th><th scope="col">{% trans "Time" %}</th><th scope="col">{% trans "Status" %}</th><th scope="col">{% trans "Change" %}</th></tr></thead>
       <tbody>
-        <tr class="{% if state == "hover" %}is-hover{% elif state == "conflict" %}table-row--warning{% elif state == "offline" %}table-row--muted{% endif %}"><th scope="row">Marina Duarte Sampaio</th><td>{% trans "09:00 to 09:30" %}</td><td>{% if state == "conflict" %}<span class="badge badge--warning">{% trans "Conflict" %}</span>{% else %}<span class="badge">{% trans "Scheduled" %}</span>{% endif %}</td><td>{% if state == "offline" %}{% trans "Unavailable offline" %}{% else %}<a class="{% if state == "active" %}is-active{% endif %}" href="#table">{% if state == "conflict" %}{% trans "Choose another time" %}{% else %}{% trans "Reschedule" %}{% endif %}</a>{% endif %}</td></tr>
+        <tr class="{% if state == "hover" %}is-hover{% elif state == "conflict" %}table-row--warning{% elif state == "offline" %}table-row--muted{% endif %}"><th scope="row">Marina Duarte Sampaio</th><td>{% trans "09:00 to 09:30" %}</td><td>{% if state == "conflict" %}<span class="badge badge--warning">{% trans "Conflict" %}</span>{% else %}{% include "includes/components/visit_state.html" with status="scheduled" only %}{% endif %}</td><td>{% if state == "offline" %}{% trans "Unavailable offline" %}{% else %}<a class="{% if state == "active" %}is-active{% endif %}" href="#table">{% if state == "conflict" %}{% trans "Choose another time" %}{% else %}{% trans "Reschedule" %}{% endif %}</a>{% endif %}</td></tr>
       </tbody>
     </table>
   </div>{% endif %}{% endwith %}

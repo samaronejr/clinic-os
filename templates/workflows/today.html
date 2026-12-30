@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n static %}
+{% load i18n clinic_locale static %}
 {% block title %}{% trans "Today" %} · Clinic Ops{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
@@ -14,17 +14,19 @@
   data-realtime-enabled="{{ realtime_enabled|yesno:'true,false' }}"
   data-realtime-polling="{{ realtime_polling|yesno:'true,false' }}">
   {% csrf_token %}
-  <header class="worklist-header">
-    <div>
-      <h1 id="today-title">{% trans "Today" %}</h1>
-      <p class="lede"><time datetime="{{ screen.day|date:'Y-m-d' }}">{{ screen.day|date:"l, d/m/Y" }}</time> · {{ screen.clinic.name }}</p>
-    </div>
-    <a class="button button--secondary" href="{{ action_url }}">{% trans "Refresh" %}</a>
+  <header class="page-head worklist-head">
+    <h1 id="today-title">{% trans "Today" %}</h1>
+    <p class="page-head-context"><time datetime="{{ screen.day|date:'Y-m-d' }}">{{ screen.day|day_words }}</time></p>
+    <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
+    <div class="page-head-tools"><a class="button button--quiet" href="{{ action_url }}">{% trans "Refresh" %}</a></div>
+    {# Outside the board: an open disclosure in there would hold live updates back. #}
+    <details class="disclosure worklist-shortcuts">
+      <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "Shortcuts" %}</summary>
+      <p class="hint" id="today-keys">{% trans "Keyboard: J and K move between appointments, Enter starts the selected encounter." %}</p>
+    </details>
   </header>
-  <p class="feedback feedback--warning" data-realtime-unavailable role="status" hidden>{% trans "Realtime updates unavailable" %}</p>
   <p class="feedback feedback--warning" data-worklist-stale role="status" hidden>{% trans "Your day changed. Finish what you are doing, then refresh." %}</p>
   <p class="feedback feedback--warning" data-worklist-offline role="status" hidden>{% trans "Connection unavailable. Nothing was confirmed. Refresh when you reconnect." %}</p>
-  <p class="hint worklist-keys" id="today-keys">{% trans "Keyboard: J and K move between appointments, Enter starts the selected encounter." %}</p>
   {% include "workflows/partials/today_board.html" %}
 </section>
 {% endblock %}

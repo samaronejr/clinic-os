@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Final, Literal
 from uuid import UUID
 
 from django.db import transaction
+from django.utils import timezone
 
 from apps.audit.services import record_phase1_event
 from apps.identity.current_context import (
@@ -59,6 +60,7 @@ class AgendaItem:
     status: str
     service_type_id: UUID | None = None
     revision: int = 1
+    late: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +159,7 @@ def view_agenda(
         selected_rows = tuple(ordered[offset : offset + AGENDA_PAGE_SIZE])
         practitioner_ids = tuple(sorted({row.practitioner_id for row in selected_rows}))
         labels = _labels(scope, practitioner_ids)
+        now = timezone.now()
         items = tuple(
             AgendaItem(
                 appointment_id=row.pk,
@@ -168,6 +171,7 @@ def view_agenda(
                 status=row.status,
                 service_type_id=row.service_type_id,
                 revision=row.revision,
+                late=row.is_late(now),
             )
             for row in selected_rows
         )

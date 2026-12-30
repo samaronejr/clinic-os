@@ -10,6 +10,14 @@
   margin-inline: auto;
 }
 
+/* Beside the rail the patient bar takes two rows for an allergy and an open visit,
+   or for a long name. The page starts closer to it, so its title stays high. */
+@media (min-width: 64rem) {
+  .has-rail .rx-shell {
+    margin-block-start: calc(-1 * var(--space-3));
+  }
+}
+
 .rx-title-row {
   display: flex;
   flex-wrap: wrap;
@@ -49,6 +57,7 @@
 
 .rx-context-grid {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
   gap: var(--space-2) var(--space-4);
   margin: 0;
 }
@@ -76,14 +85,17 @@
   line-height: var(--leading-heading);
 }
 
-.rx-context-fact--patient {
-  grid-column: 1 / -1;
+/* What qualifies a fact stands on its own line under it. */
+.rx-context-fact dd > :is(.meta, .badge) {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  font-weight: 400;
 }
 
-.rx-context .badge {
-  margin-inline-start: var(--space-2);
-  /* A state word never breaks across lines inside its pill. */
-  white-space: nowrap;
+.rx-context-fact dd > .badge {
+  margin-block-start: var(--space-1);
+  font-weight: var(--weight-label);
 }
 
 /* ------------------------------------------------------------------ */
@@ -449,17 +461,8 @@ form[data-once][aria-busy="true"] .rx-once-status {
 /* ------------------------------------------------------------------ */
 
 @media (min-width: 48rem) {
-  .rx-context-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .rx-context-fact--patient {
-    grid-column: auto;
-  }
-
   .rx-steps {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
   }
 
   .rx-facts {
@@ -468,12 +471,6 @@ form[data-once][aria-busy="true"] .rx-once-status {
 
   .rx-history-actions .button {
     flex: 0 1 auto;
-  }
-}
-
-@media (min-width: 64rem) {
-  .rx-context-grid {
-    grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
   }
 }
 

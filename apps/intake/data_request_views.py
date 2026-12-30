@@ -40,6 +40,7 @@ from apps.intake.data_requests import (
     submit_data_subject_request,
 )
 from apps.intake.models import PatientClinicEnrollment
+from apps.intake.portal import patient_timezone
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponseBase
@@ -188,6 +189,7 @@ def _patient_context(scope: PatientRequestScope, **extra: object) -> dict[str, o
         "requests": requests,
         "sharing": sharing,
         "details_max": DATA_REQUEST_DETAILS_MAX,
+        "patient_timezone": patient_timezone(),
         **extra,
     }
 

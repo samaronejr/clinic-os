@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from django.db import DataError, transaction
+from django.utils import timezone
 
 from apps.audit.services import record_phase1_event
 from apps.identity.current_context import (
@@ -46,6 +47,7 @@ class AppointmentTransitionView:
     end_local: str
     status: str
     cancellation_reason: str | None
+    late: bool = False
 
 
 def authorize_transition_view(*, appointment_id: UUID) -> None:
@@ -100,6 +102,7 @@ def view_appointment_for_transition(
             end_local=format_local_minute(appointment.end_at, timezone_key),
             status=appointment.status,
             cancellation_reason=appointment.cancellation_reason,
+            late=appointment.is_late(timezone.now()),
         )
         record_phase1_event(
             "scheduling.appointment.viewed",

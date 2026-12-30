@@ -273,9 +273,28 @@ def test_bound_search_errors_are_described_and_announced(
         "patient-search-help id_q_error"
     )
     assert document.attributes_for("intake-errors")["role"] == "alert"
+    assert '<a href="#id_q">' in response.content.decode()
     document.assert_unique_identifiers()
     document.assert_descriptions_resolve()
     document.assert_every_control_is_labelled()
+
+
+def test_a_search_conflict_stands_beside_the_link_to_the_missing_field(
+    rbac_graph: RbacGraph,
+) -> None:
+    client, _ = receptionist_client(rbac_graph)
+
+    with runtime_role():
+        response = client.post(
+            patient_list_url(rbac_graph.clinic_a),
+            {"q": "Ana", "identifier_value": "123", "page": "1"},
+        )
+
+    content = response.content.decode()
+    kind = Document(response.content).attributes_for("id_identifier_kind")
+    assert kind["aria-invalid"] == "true"
+    assert gettext("Search by name or by document, not both.") in content
+    assert re.findall(r'<a href="#([^"]*)">', content) == ["id_identifier_kind"]
 
 
 def test_empty_search_names_the_term_and_offers_registration(
@@ -380,6 +399,9 @@ def test_bound_create_errors_are_described_and_announced(
     assert errors["role"] == "alert"
     assert errors["tabindex"] == "-1"
     assert "autofocus" in errors
+    links = re.findall(r'<a href="#([^"]*)">', response.content.decode())
+    assert "id_full_name" in links
+    assert "id_idempotency_key" not in links
     document.assert_unique_identifiers()
     document.assert_descriptions_resolve()
 

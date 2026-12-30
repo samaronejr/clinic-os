@@ -7,6 +7,7 @@ from uuid import UUID
 import pytest
 from apps.identity.models import User
 from django.contrib.staticfiles import finders
+from django.utils.html import strip_tags
 from django.utils.translation import gettext
 
 from accessible_document import Document
@@ -245,7 +246,11 @@ def test_physician_screen_is_readable_and_offers_no_write_control(
     assert response.status_code == 200
     assert len(document.tagged("h1")) == 1
     assert document.tagged("form") == []
-    assert document.tagged("button") == []
+    assert document.tagged("button") == [
+        {"class": "nav-more-button", "type": "button", "popovertarget": "nav-more"}
+    ]
+    button = response.content.decode().split("<button", 1)[1].split("</button>", 1)[0]
+    assert strip_tags("<button" + button).strip() == "Mais"
     document.assert_unique_identifiers()
     document.assert_descriptions_resolve()
     assert f'<time datetime="{FUTURE_DATE}">'.encode() in response.content

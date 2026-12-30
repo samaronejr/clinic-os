@@ -779,6 +779,22 @@ def test_contacts_http_flow_masks_edits_verifies_and_revokes(
         )
         assert edit.status_code == 200
 
+        refused = client.post(
+            url,
+            {
+                "action": "save",
+                "enrollment_id": str(contacts.enrollment_id),
+                "channel": SMS,
+                "destination": "",
+                "expected_version": "abc",
+            },
+        ).content.decode()
+        assert gettext("Enter a valid destination for this channel.") in refused
+        assert '<a href="#id_destination">' in refused
+        # The error of a hidden field is readable, but leads nowhere.
+        assert gettext("Enter a whole number.") in refused
+        assert "#id_expected_version" not in refused
+
         saved = client.post(
             url,
             {

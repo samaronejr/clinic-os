@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load static tz i18n %}
-{% block title %}{% trans "Clinical documents" %} · {% if step == "result" %}resultado{% else %}assinatura{% endif %} · Clinic OS{% endblock %}
+{% block title %}{% trans "Clinical documents" %} · {% if step == "result" %}resultado{% else %}assinatura{% endif %} · Clinic Ops{% endblock %}
 {% block meta_description %}Estado explícito de uma operação de assinatura e as evidências do documento resultante.{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-prescription.css' %}"><script src="{% static 'js/prescription-workflow.js' %}" defer></script>{% endblock %}
 {% block content %}
@@ -89,9 +89,9 @@
       <div class="rx-fact"><dt>Registro profissional verificado</dt><dd data-evidence="registration">{% if evidence %}{{ evidence.jurisdiction }} {{ evidence.registration_number }} · {{ evidence.status }}{% if evidence.synthetic %} <span class="badge badge--muted">evidência sintética</span>{% endif %}<span class="meta"> · conferido em {{ evidence.checked_at|date:"d/m/Y H:i:s"|default:"—" }}</span>{% else %}<span class="meta">não verificado nesta tentativa</span>{% endif %}</dd></div>
       <div class="rx-fact"><dt>Autorização válida até</dt><dd data-evidence="authorized_until">{% if operation.authorized_until %}{{ operation.authorized_until|date:"d/m/Y H:i:s" }}{% else %}<span class="meta">—</span>{% endif %}</dd></div>
       <div class="rx-fact"><dt>Iniciada em</dt><dd>{{ operation.created_at|date:"d/m/Y H:i:s" }}</dd></div>
-      <div class="rx-fact rx-fact--wide"><dt>Resumo do conteúdo (SHA-256)</dt><dd data-evidence="content_digest"><code>{{ operation.content_digest }}</code></dd></div>
+      <div class="rx-fact rx-fact--wide"><dt>Código de integridade</dt><dd data-evidence="content_digest"><code>{{ operation.content_digest }}</code></dd></div>
       {% if view.complete %}
-      <div class="rx-fact rx-fact--wide"><dt>Resumo do artefato assinado (SHA-256)</dt><dd data-evidence="signed_digest"><code>{{ operation.signed_digest }}</code></dd></div>
+      <div class="rx-fact rx-fact--wide"><dt>Código de integridade da assinatura</dt><dd data-evidence="signed_digest"><code>{{ operation.signed_digest }}</code></dd></div>
       <div class="rx-fact"><dt>Assinatura verificada em</dt><dd data-evidence="completed_at">{{ operation.completed_at|date:"d/m/Y H:i:s" }} <span class="meta">· horário da evidência de assinatura, não do servidor</span></dd></div>
       <div class="rx-fact"><dt>Verificação pública</dt><dd data-evidence="verify"><a class="rx-verify-link" href="{{ verify_path }}">{{ verify_path }}</a><span class="meta"> · informa somente o estado; nunca o conteúdo</span></dd></div>
       {% endif %}

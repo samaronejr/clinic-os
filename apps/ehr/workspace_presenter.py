@@ -52,13 +52,17 @@ TABS = (
     ("encounters", _("Encounters"), "e"),
     ("medications", _("Medications"), "m"),
     ("results", _("Results"), "r"),
+    ("vitals", _("Vitals and observations"), "v"),
     ("documents", _("Documents"), "d"),
     ("plans", _("Plans"), "p"),
     ("forms", _("Forms"), "f"),
     ("messages", _("Messages"), "c"),
-    ("vitals", _("Vitals and observations"), "v"),
     ("specialty", _("Specialty records"), "s"),
 )
+# These open from "Mais", at the end of the tab row.
+MORE_TABS: Final = frozenset({"documents", "plans", "forms", "messages", "specialty"})
+# Read as a pair, but only when both halves were measured at the same moment.
+BLOOD_PRESSURE: Final = ("systolic_bp", "diastolic_bp")
 # Results, plans and conversations are owned by Results, care coordination and
 # Messages; the workspace reads them through those features' own scoped queries.
 CARE_PLAN_LIMIT = 20
@@ -121,38 +125,66 @@ def _messages_context(*, scope: PatientScope) -> dict[str, object]:
     return {"conversations": rows}
 
 
+def _beside_the_trend(
+    *, shown: str, latest: dict[str, Observation]
+) -> tuple[list[Observation], list[Observation]]:
+    """Take the newest value of the kind on show, and the other half of a pressure.
+
+    Two halves lead together only when they carry the same time of measurement.
+    Otherwise the newer one leads alone, and the other one follows as older.
+    """
+    if shown not in latest:
+        return [], []
+    kinds = BLOOD_PRESSURE if shown in BLOOD_PRESSURE else (shown,)
+    found = [latest[key] for key in kinds if key in latest]
+    moment = max(item.effective_at for item in found)
+    return (
+        [item for item in found if item.effective_at == moment],
+        [item for item in found if item.effective_at != moment],
+    )
+
+
 def _vitals_context(
-    *, scope: PatientScope, zone: ZoneInfo, trend_kind: str
+    *, scope: PatientScope, zone: ZoneInfo, named: str
 ) -> dict[str, object]:
-    """Build one unit-consistent chart and table from the same authorized values."""
-    context: dict[str, object] = {}
+    """Build one unit-consistent chart and table from the same authorized values.
+
+    The chart shows the kind the person named, else the first in the vocabulary
+    that has a value: blood pressure leads it. Without a number there is no chart.
+    """
     observations = list(
         Observation.objects.filter(
             clinic_id=scope.clinic_id, patient_id=scope.patient_id
         ).order_by("-effective_at", "-created_at")[:200]
     )
-    context["observations"] = observations
-    if trend_kind not in CODES or CODES[trend_kind].choices:
-        trend_kind = "temperature"
-    series = list(reversed([o for o in observations if o.kind == trend_kind][:25]))
+    latest: dict[str, Observation] = {}
+    for item in observations:
+        latest.setdefault(item.kind, item)
+    kinds = {key: code for key, code in CODES.items() if not code.choices}
+    chosen = named if observations and named in kinds else ""
+    shown = chosen or next((key for key in kinds if key in latest), "")
+    context: dict[str, object] = {
+        "observations": observations,
+        "trend_kind": shown,
+        "trend_chosen": chosen,
+    }
+    if not shown:
+        return context
+    code = kinds[shown]
+    series = list(reversed([o for o in observations if o.kind == shown][:25]))
+    newest, older = _beside_the_trend(shown=shown, latest=latest)
     context.update(
-        trend_kind=trend_kind,
-        trend_choices=[
-            (key, code.label) for key, code in CODES.items() if not code.choices
-        ],
+        newest=newest,
+        older=older,
+        trend_choices=[(key, choice.label) for key, choice in kinds.items()],
         chart_labels=[
             timezone.localtime(o.effective_at, zone).strftime("%d/%m/%Y %H:%M")
             for o in series
         ],
         chart_series=[
-            {
-                "name": str(CODES[trend_kind].label),
-                "values": [o.value["value"] for o in series],
-            }
+            {"name": str(code.label), "values": [o.value["value"] for o in series]}
         ],
-        chart_title=(
-            f"{CODES[trend_kind].label} ({unit_symbol(CODES[trend_kind].unit)})"
-        ),
+        chart_title=f"{code.label} ({unit_symbol(code.unit)})",
         chart_state="default" if series else "empty",
     )
     return context
@@ -300,17 +332,22 @@ def workspace_context(
     if not _section_open(key=tab, scope=scope):
         raise ClinicalAccessDeniedError
     permissions = _editing_permissions(scope=scope)
+    tabs = [
+        {"key": key, "label": label, "shortcut": shortcut}
+        for key, label, shortcut in TABS
+        if (narrative or key in {"overview", "vitals", "timeline"})
+        and _section_open(key=key, scope=scope)
+    ]
+    more = [item for item in tabs if item["key"] in MORE_TABS]
     context: dict[str, object] = {
         "clinic_id": scope.clinic_id,
         "clinic": clinic,
         "enrollment": enrollment,
         "tab": tab,
-        "tabs": [
-            {"key": key, "label": label, "shortcut": shortcut}
-            for key, label, shortcut in TABS
-            if (narrative or key in {"overview", "vitals", "timeline"})
-            and _section_open(key=key, scope=scope)
-        ],
+        "tabs": tabs,
+        "row_tabs": [item for item in tabs if item not in more],
+        "more_tabs": more,
+        "more_open": next((item["label"] for item in more if item["key"] == tab), ""),
         "can_write": permissions["write"],
         "can_narrative": narrative,
         "can_observe": permissions["observe"],
@@ -325,9 +362,7 @@ def workspace_context(
     )
     if tab in {"overview", "vitals"}:
         context.update(
-            _vitals_context(
-                scope=scope, zone=ZoneInfo(zone_name), trend_kind=trend_kind
-            )
+            _vitals_context(scope=scope, zone=ZoneInfo(zone_name), named=trend_kind)
         )
     if tab in SECTION_CONTEXTS:
         context.update(SECTION_CONTEXTS[tab](scope=scope))

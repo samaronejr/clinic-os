@@ -51,6 +51,7 @@ from apps.identity.stepup import (
     set_step_up_intent,
 )
 from apps.intake.patient_access import patient_session_overview
+from apps.intake.portal import patient_timezone
 from apps.prescription.authoring import author_data, catalog_context
 from apps.prescription.class_policy import class_eligibility
 from apps.prescription.document_rendering import DocumentRenderingError
@@ -342,7 +343,7 @@ def _step_up_intent(
             ("Paciente", subject.patient_name),
             ("Médico", subject.issuer_name),
             ("Clínica", subject.clinic_name),
-            ("Resumo do conteúdo", f"SHA-256 {document.pdf_digest[:16]}…"),
+            ("Código de integridade", f"{document.pdf_digest[:16]}…"),
         ],
     )
 
@@ -1430,7 +1431,11 @@ def patient_documents_view(request: HttpRequest) -> HttpResponseBase:
     return render(
         request,
         "prescription/patient_documents.html",
-        {"documents": documents, "overview": overview},
+        {
+            "documents": documents,
+            "overview": overview,
+            "patient_timezone": patient_timezone(),
+        },
     )
 
 

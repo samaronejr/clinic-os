@@ -361,7 +361,9 @@ def _patient_journey(  # noqa: PLR0913 - the journey needs its full context
     assert received.value.status == FOUND
     patient.wait_for_url("**/patient/")
     assert code not in patient.url
-    expect(patient.locator("h1")).to_have_text(gettext("Your enrollment"))
+    expect(patient.locator("h1")).to_have_text(
+        gettext("Hello, %(name)s") % {"name": "Marina"}
+    )
     expect(patient.locator("#patient-name")).to_have_text(PATIENT_A)
     expect(patient.locator("#patient-clinic")).to_have_text(CLINIC_A)
     body = patient.content()
@@ -517,11 +519,17 @@ def test_failure_states_reject_and_stay_generic(
         ),
     )
     try:
+        # A blank code: the summary leads to the field the page marks.
+        _redeem(patient, renewal_base_url, access_staff["clinic_a"], " ")
+        alert = patient.locator("#access-errors")
+        alert.get_by_role("link").click()
+        expect(patient.locator("#id_code")).to_be_focused()
+
         # Unknown, wrong-clinic and expired codes fail identically.
         _redeem(patient, renewal_base_url, access_staff["clinic_a"], "bogus")
-        alert = patient.locator("#access-errors")
         expect(alert).to_have_attribute("role", "alert")
         expect(alert).to_contain_text(INVALID_CODE)
+        expect(alert.get_by_role("link")).to_have_count(0)
         _capture(patient, root, f"redeem-unknown-{width}")
 
         _redeem(patient, renewal_base_url, access_staff["clinic_b"], code)

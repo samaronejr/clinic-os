@@ -148,7 +148,9 @@ CANCEL = Screen(
     Label("Cancel an appointment"),
 )
 RECEPTION = Screen(
-    "scheduling:reception", "scheduling/reception.html", Label("Reception Today")
+    "scheduling:reception",
+    "scheduling/partials/reception_board.html",
+    Label("Reception Today"),
 )
 TODAY = Screen("workflows:today", "workflows/today.html", Label("Today"))
 ENCOUNTER = Screen(

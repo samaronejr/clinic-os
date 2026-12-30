@@ -67,6 +67,11 @@
   margin-bottom: 0;
 }
 
+/* A whole form keeps the spacing it has in the product. */
+.spec form.panel > :is(.feedback, .field):not(:last-child) {
+  margin-bottom: var(--density-stack);
+}
+
 .spec .nav {
   border-radius: var(--radius-1);
 }

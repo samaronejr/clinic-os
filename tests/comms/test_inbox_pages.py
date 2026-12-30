@@ -19,7 +19,7 @@ PYTHON: Final = (
 )
 CATALOG: Final = ROOT / "locale" / "pt_BR" / "LC_MESSAGES" / "django.po"
 # Brand and proper names stay as they are in every language.
-BRAND: Final = frozenset({"Clinic", "OS"})
+BRAND: Final = frozenset({"Clinic", "Ops"})
 SAME_IN_PORTUGUESE: Final = frozenset({"WhatsApp", "SMS", "Portal", "Marketing"})
 TRANS_TAG: Final = re.compile(
     r"\{% trans (?:\"((?:[^\"\\]|\\.)*)\"|'([^']*)')(?: context \"([^\"]*)\")? %\}"
@@ -87,6 +87,10 @@ def _catalog() -> dict[tuple[str | None, str], str]:
 def test_each_inbox_page_carries_the_synthetic_disclosure(page: str) -> None:
     source = (TEMPLATES / page).read_text(encoding="utf-8")
     assert "data-synthetic-disclosure" in source
+    assert '<details class="chip-disclosure">' in source
+    assert '{% trans "Simulation" %}' in source
+    assert '<header class="page-head">' in source
+    assert not re.search(r"<form\b(?![^>]*\baction=)", source)
 
 
 @pytest.mark.parametrize("page", PAGES)

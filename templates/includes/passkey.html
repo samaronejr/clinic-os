@@ -12,7 +12,7 @@
   <input type="hidden" name="next" value="{{ next }}">
   {% if clinic_id %}<input type="hidden" name="clinic_id" value="{{ clinic_id }}">{% endif %}
   {% if kind == 'register' %}
-    <div class="field">{{ registration_form.nickname.label_tag }}{{ registration_form.nickname }}
+    <div class="field"><label for="{{ registration_form.nickname.id_for_label }}">{{ registration_form.nickname.label }}</label>{{ registration_form.nickname }}
       <p class="hint">{% trans "Choose a short name so you can recognize this device later." %}</p>
     </div>
   {% endif %}

@@ -235,6 +235,8 @@ SCRIPT_TARGETS = {
     "js/teleconsult-patient.js": "{% url 'teleconsult:patient' %}",
     "js/teleconsult-devices.js": DEVICE_ACTION_TARGET,
 }
+# A form that names the page it stands on, without or with the query.
+OWN_PAGE_TARGETS = frozenset({"{{ request.path }}", "{{ request.get_full_path }}"})
 THIRD_PARTY_SCRIPTS = "vendor/"
 URL_TAG = re.compile(r"\{%\s*url\s+'(?P<name>[^']+)'(?P<args>[^%]*)%\}")
 URL_VARIABLE = re.compile(r"\{\{\s*(?P<name>\w+)\s*\}\}")
@@ -478,11 +480,9 @@ def posted_routes(targets: set[str], rendering: set[str]) -> set[str]:
     if not targets:
         return rendering
     reached = {
-        view
-        for target in targets - {"{{ request.path }}"}
-        for view in target_views(target)
+        view for target in targets - OWN_PAGE_TARGETS for view in target_views(target)
     }
-    same_page = rendering if "{{ request.path }}" in targets else set()
+    same_page = rendering if targets & OWN_PAGE_TARGETS else set()
     return same_page | {route for route, view in ROUTE_VIEWS.items() if view in reached}
 
 

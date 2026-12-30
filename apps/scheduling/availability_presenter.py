@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import TYPE_CHECKING
 
+from apps.core.person_labels import person_label
 from apps.identity.current_context import (
     CurrentActorError,
     list_active_clinic_physicians,
@@ -102,6 +103,13 @@ def manager_choices(clinic_id: UUID) -> tuple[tuple[str, str], ...]:
             key=lambda item: (item.display_label.casefold(), item.user_id),
         )
     )
+
+
+def practitioner_choices(
+    logins: tuple[tuple[str, str], ...],
+) -> tuple[tuple[str, str], ...]:
+    """Print the catalog's logins as names for a select; values and order stay."""
+    return tuple((value, person_label(login)) for value, login in logins)
 
 
 def presented_rows(

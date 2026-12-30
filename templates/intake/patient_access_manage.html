@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n %}
+{% load i18n workspace %}
 {% block title %}{% trans "Patient access · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Issue and revoke single-use patient invitations without exposing patient data in the address bar." %}{% endblock %}
 {% block content %}
@@ -57,7 +57,7 @@
             {% for grant in grant_rows %}
             <tr>
               <th scope="row">{{ grant.state }}</th>
-              <td data-label="{% trans "Issued by" %}">{{ grant.issued_by_label }}</td>
+              <td data-label="{% trans "Issued by" %}">{{ grant.issued_by_label|person_signature }}</td>
               <td data-label="{% trans "Issued" %}">{{ grant.created_at|date:"d/m/Y H:i" }}</td>
               <td data-label="{% trans "Expires" %}">{{ grant.expires_at|date:"d/m/Y H:i" }}</td>
               <td data-label="{% trans "Action" %}">
