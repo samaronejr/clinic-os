@@ -19,6 +19,7 @@ from django.utils.translation import ngettext
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
+from apps.core.form_recovery import check_form_owner, form_owner
 from apps.core.patient_context import bind_patient_context
 from apps.identity.otp import privileged_totp_required
 from apps.intake.access import authorized_manager_clinic
@@ -319,6 +320,7 @@ def patient_list_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase
 
 
 def _create_context(
+    request: HttpRequest,
     clinic_id: UUID,
     form: PatientCreateForm,
     idempotency_key: str,
@@ -327,6 +329,7 @@ def _create_context(
         "clinic_id": clinic_id,
         "create_url": patient_create_continuation(clinic_id),
         "form": form,
+        "form_owner": form_owner(request.user.pk),
         "idempotency_key": idempotency_key,
         "list_url": patient_list_continuation(clinic_id),
     }
@@ -361,13 +364,21 @@ def patient_create_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBa
         required_fields = registration_required_fields(clinic_id=clinic_id)
     except PatientAccessDeniedError as denied:
         raise Http404 from denied
+    if check := check_form_owner(request):
+        return check
+    return _registration(request, clinic_id, required_fields)
+
+
+def _registration(
+    request: HttpRequest, clinic_id: UUID, required_fields: tuple[str, ...]
+) -> HttpResponseBase:
     if request.method != "POST":
         _require_clinic(clinic_id)
         blank = PatientCreateForm(required_fields=required_fields)
         return render(
             request,
             "intake/patient_create.html",
-            _create_context(clinic_id, blank, str(uuid4())),
+            _create_context(request, clinic_id, blank, str(uuid4())),
         )
     submitted_key = request.POST.get("idempotency_key", "")
     form = PatientCreateForm(data=request.POST, required_fields=required_fields)
@@ -411,7 +422,7 @@ def patient_create_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBa
     response = render(
         request,
         "intake/patient_create.html",
-        _create_context(clinic_id, form, submitted_key),
+        _create_context(request, clinic_id, form, submitted_key),
     )
     setattr(response, HANDLED_REJECTION_ATTR, True)
     return response

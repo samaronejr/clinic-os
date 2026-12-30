@@ -12158,5 +12158,53 @@ msgstr "Até lá, o gestor da clínica responde por esta fila. Mensagens urgente
 msgid "Check messages you can access"
 msgstr "Ver mensagens disponíveis para você"
 
+msgid "Could not send. Your session ended or your access changed."
+msgstr "Não foi possível enviar. Sua sessão terminou ou seu acesso mudou."
+
+msgid "Here is what you wrote:"
+msgstr "O que você escreveu está aqui:"
+
+msgid "Closing this tab will erase this copy."
+msgstr "Ao fechar esta aba, você perde esta cópia."
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Copied"
+msgstr "Copiado"
+
+msgid "Select the text and copy it manually."
+msgstr "Selecione o texto e copie manualmente."
+
+msgid "Sign in again"
+msgstr "Entrar de novo"
+
+msgid "Retry this submission"
+msgstr "Tentar de novo"
+
+msgid "Someone else signed in. Nothing was sent. Sign in with the original account."
+msgstr "Outra pessoa entrou. Nada foi enviado. Entre com a mesma conta de antes."
+
+msgid "Offline. Keep this tab open and try again when connected."
+msgstr "Sem conexão. Mantenha esta aba aberta e tente de novo quando a conexão voltar."
+
+msgid "No confirmation yet. Check the fields and try again."
+msgstr "Ainda não houve confirmação. Confira os campos e tente de novo."
+
+msgid "We could not confirm this request. You can try again without sending twice."
+msgstr "Não foi possível confirmar. Você pode tentar de novo sem enviar duas vezes."
+
+msgid "Message sent to the queue."
+msgstr "Mensagem enviada para a fila."
+
+msgid "Ask the clinic for a new code. The answers saved in your draft will be there when you return."
+msgstr "Peça um novo código à clínica. Quando voltar, você encontrará as respostas salvas no rascunho."
+
+msgid "Draft saved"
+msgstr "Rascunho salvo"
+
+msgid "When you leave a question, we save a draft. If your session ends, you can return to the last saved answers with a new code from the clinic."
+msgstr "Ao sair de uma pergunta, o rascunho é salvo. Se a sessão terminar, use um novo código da clínica para retomar as últimas respostas salvas."
+
 msgid "A clinic administrator requested a reset of your authenticator. The reset can be performed only after a full 24 hours following delivery of this notification. Contact your clinic administrator if you did not request this change."
 msgstr "Um administrador da clínica solicitou a redefinição do seu aplicativo autenticador. A redefinição só pode ser feita depois de 24 horas completas, contadas da entrega desta notificação. Se você não pediu esta mudança, procure o administrador da clínica."

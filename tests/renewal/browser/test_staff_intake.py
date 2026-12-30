@@ -1238,6 +1238,54 @@ def test_a_request_that_never_arrives_says_so_and_keeps_what_was_typed(
         context.close()
 
 
+def test_keep_text_registration(
+    renewal_page: Page, renewal_base_url: str, intake_staff: dict[str, str]
+) -> None:
+    page, base, staff = renewal_page, renewal_base_url, intake_staff
+    _sign_in(page, base, staff)
+    patients = f"{base}/intake/clinics/{staff['clinic_a']}/patients/"
+    goto_settled(page, patients + "new/")
+    name = f"Cadastro Sintético Recuperado {uuid4().hex[:8]}"
+    key = page.locator("[name=idempotency_key]").input_value()
+
+    def registrations() -> int:
+        with psycopg.connect(staff["dsn"]) as conn:
+            conn.execute(
+                "SELECT set_config('app.current_tenant',%s,true)",
+                [staff["organization"]],
+            )
+            row = conn.execute(
+                "SELECT count(*) FROM clinic_app.intake_patientclinicenrollment "
+                "WHERE clinic_id=%s AND idempotency_key=%s",
+                [staff["clinic_a"], key],
+            ).fetchone()
+            assert row is not None
+            return int(row[0])
+
+    page.locator("#id_full_name").fill(name)
+    page.locator("#id_birth_date").fill("3999-01-01")
+    assert _submit(page, REGISTER) == OK
+    expect(page.locator(ALERT)).to_be_visible()
+    page.locator("#id_birth_date").fill("1990-05-17")
+    other = page.context.new_page()
+    goto_settled(other, base + "/auth/logout/")
+    click_to_navigate(other.locator("form button[type=submit]"))
+    page.locator(REGISTER).click()
+    expect(page.get_by_text("Sua sessão terminou", exact=False)).to_be_visible()
+    assert registrations() == 0
+    copies = page.get_by_role("textbox")
+    expect(copies).to_have_count(2)
+    expect(copies.first).to_have_value(name)
+    expect(copies.last).to_have_value("1990-05-17")
+    expect(page.locator(".nav, input")).to_have_count(0)
+    _sign_in(other, base, staff)
+    click_to_navigate(page.get_by_role("button", name="Tentar de novo"))
+    expect(page).to_have_url(patients)
+    assert registrations() == 1
+    _search(page, name)
+    assert _row_names(page) == [name]
+
+
 # What htmx writes for each request that it cancels.
 CANCELLED_LOG = [
     f"htmx:{event}, [object HTMLDivElement]" for event in ("afterRequest", "sendAbort")

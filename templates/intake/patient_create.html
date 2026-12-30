@@ -4,6 +4,7 @@
 {% block meta_description %}{% trans "Register a clinic patient without exposing demographics in the address bar." %}{% endblock %}
 {% block content %}
 <section class="intake-registration" aria-labelledby="intake-title">
+  {% include "includes/form_recovery.html" with form_owner=form_owner only %}
   <header class="page-head"><h1 id="intake-title">{% trans "Register a patient" %}</h1></header>
   <div class="panel" id="patient-create-panel">
     {% if form.errors %}
@@ -17,9 +18,8 @@
         {% include "includes/error_links.html" with form=form only %}
       </div>
     {% endif %}
-    <form method="post" action="{{ create_url }}"
-          hx-post="{{ create_url }}" hx-target="#patient-create-panel"
-          hx-select="#patient-create-panel" hx-swap="outerHTML show:window:top"
+    <form method="post" action="{{ create_url }}" id="register-patient"
+          hx-post="{{ create_url }}" hx-select="#register-patient" hx-swap="outerHTML show:window:top"
           hx-indicator="#intake-progress" data-auth-form autocomplete="off">
       {% csrf_token %}
       <fieldset class="intake-group">

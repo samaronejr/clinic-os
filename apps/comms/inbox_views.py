@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.contrib import messages
-from django.http import Http404, HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
@@ -41,6 +41,7 @@ from apps.comms.inbox_services import (
     InboxRefusedError,
 )
 from apps.comms.models import Message, QuickReply, TemplateVersion
+from apps.core.form_recovery import check_form_owner, form_owner
 from apps.identity.current_context import CurrentActorError, current_actor_id
 from apps.intake.access import PatientAccessDeniedError
 from apps.intake.patient_search import PatientSearchInputError
@@ -48,7 +49,7 @@ from apps.intake.patient_search import PatientSearchInputError
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from django.http import HttpRequest, HttpResponse, QueryDict
+    from django.http import HttpRequest, QueryDict
 
     from apps.ai.pending_outputs import RenderSelection
 
@@ -195,6 +196,12 @@ def _refresh_url(
 @require_http_methods(["GET", "POST"])
 def inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
     """List the threads this actor may handle; unknown clinics look identical."""
+    if check := check_form_owner(request):
+        return check
+    return _inbox(request, clinic_id)
+
+
+def _inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
     choices: tuple[PatientChoice, ...] = ()
     notice = ""
     searched = False
@@ -359,10 +366,14 @@ def _state(request: HttpRequest, clinic_id: UUID, conversation_id: UUID) -> str:
 
 
 def _note(request: HttpRequest, clinic_id: UUID, conversation_id: UUID) -> str:
-    services.add_internal_note(
+    command_id = parse_uuid(request.POST.get("command_id"))
+    if not command_id and "command_id" in request.POST:
+        raise InboxRefusedError(services.Reason.INVALID_BODY)
+    services.save_internal_note(
         clinic_id=clinic_id,
         conversation_id=conversation_id,
         body=request.POST.get("body", ""),
+        command_id=command_id or uuid4(),
     )
     return gettext("Internal note saved.")
 
@@ -451,7 +462,9 @@ def _page(
     context = {
         "clinic_id": clinic_id,
         "view": view,
-        "command_id": uuid4(),
+        "form_owner": form_owner(request.user.pk),
+        # Django calls this once per rendered command field, not once per page.
+        "command_id": uuid4,
         "clinician": clinician,
         "can_link": conversation.enrollment_id is None
         and conversation.purpose != "marketing"
@@ -566,6 +579,7 @@ def _conversation_post(
         if "quick_reply_id" in request.POST
         else request.POST.get("action", "")
     )
+    confirmed = False
     visible = False
     try:
         view = conversation_view(
@@ -600,7 +614,18 @@ def _conversation_post(
     except ValueError:
         messages.error(request, str(DEFAULT_REFUSAL))
     else:
+        confirmed = True
         messages.success(request, confirmation)
     if visible:
         request.session[REOPEN_SESSION_KEY] = str(conversation_id)
+    return _return_to_inbox(request, clinic_id, action, confirmed=confirmed)
+
+
+def _return_to_inbox(
+    request: HttpRequest, clinic_id: UUID, action: str, *, confirmed: bool
+) -> HttpResponse:
+    if "X-Form-Owner" in request.headers and action in {"send", "note"}:
+        if not confirmed:
+            return HttpResponse(status=403)
+        return HttpResponse(status=204, headers={"HX-Redirect": request.path})
     return HttpResponseRedirect(reverse("comms:inbox", args=(clinic_id,)))

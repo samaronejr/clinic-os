@@ -17,8 +17,8 @@ from psycopg.types.json import Jsonb
 from renewal.browser._disclosure import open_form
 from renewal.browser._fixture_secrets import new_access_code
 from renewal.browser._navigation import click_to_navigate, expect_document, goto_settled
-from renewal.browser._page_wait import await_autofocus, evaluate_js
-from renewal.browser._protected import encrypt
+from renewal.browser._page_wait import await_autofocus, click_when_hittable, evaluate_js
+from renewal.browser._protected import decrypt, encrypt
 from renewal.browser.a11y_support import check_page
 from renewal.browser.engines import full_page_screenshot, new_context
 from renewal.browser.test_availability import (
@@ -29,9 +29,9 @@ from renewal.browser.test_availability import (
 from renewal.browser.test_patient_access import _redeem, _width
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
-    from playwright.sync_api import Page
+    from playwright.sync_api import Dialog, Page
 
 QUESTIONS = [
     {
@@ -72,6 +72,8 @@ LONG_QUESTIONS: list[dict[str, object]] = [
     }
     for index in range(40)
 ]
+# Revision one, one confirmed save per question (the last is explicit).
+LONG_DRAFT = 1 + len(LONG_QUESTIONS)
 __all__ = ("availability_staff",)
 
 
@@ -165,6 +167,227 @@ def _seed(
             ],
         )
     return values
+
+
+@pytest.fixture
+def draft_page(renewal_page: Page) -> Iterator[Page]:
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(service_workers="block", locale="pt-BR") as context:
+        yield context.new_page()
+
+
+def _stored_answer(staff: dict[str, str], data: dict[str, str]) -> tuple[int, str, str]:
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant',%s,true)", [staff["organization"]]
+        )
+        row = conn.execute(
+            "SELECT revision,state,answers "
+            "FROM clinic_app.intake_questionnaireresponse "
+            "WHERE id=%s",
+            [data["response"]],
+        ).fetchone()
+        assert row is not None
+        raw = decrypt(conn, "intake.questionnaireresponse.answers", row[2])
+        return row[0], row[1], json.loads(raw)["q_text"] if raw else ""
+
+
+def _expire_patient(staff: dict[str, str], data: dict[str, str]) -> None:
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant',%s,true)", [staff["organization"]]
+        )
+        expired = conn.execute(
+            "UPDATE clinic_app.intake_patientsession "
+            "SET created_at=now()-interval '31 minutes', "
+            "idle_expires_at=now()-interval '1 minute' WHERE patient_id=%s",
+            [data["patient"]],
+        )
+        assert expired.rowcount == 1
+
+
+@pytest.mark.parametrize("action", ["save", "submit"])
+@pytest.mark.parametrize("ending", ["expired", "offline"])
+def test_keep_text_explicit(
+    draft_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    action: str,
+    ending: str,
+) -> None:
+    page, base, staff = draft_page, renewal_base_url, availability_staff
+    data = _seed(staff, questions=QUESTIONS[:1])
+    _redeem(page, base, staff["clinic_a"], data["code"])
+    path = base + "/patient/questionnaires/"
+    goto_settled(page, path)
+    _press(page, "open")
+    answer = page.locator("#id_q_text")
+    answer.fill(PRIVATE)
+    if ending == "expired":
+        _expire_patient(staff, data)
+    else:
+        page.route(path, lambda route: route.abort(), times=1)
+    button = page.locator(f'button[value="{action}"]')
+    with page.expect_request(lambda req: req.method == "POST") as attempt:
+        button.click()
+    assert _stored_answer(staff, data) == (1, "draft", "")
+    sent = attempt.value.post_data_json
+    assert sent is not None
+    assert sent["action"] == action
+    assert sent["revision"] == "1"
+    if ending == "expired":
+        expect(page.get_by_text("Sua sessão terminou", exact=False)).to_be_visible()
+        expect(page.get_by_role("textbox")).to_have_value(PRIVATE)
+        return
+    expect(page.get_by_role("alert")).to_contain_text("Sem conexão")
+    expect(answer).to_have_value(PRIVATE)
+    expect(answer).to_be_editable()
+    page.route(path, lambda route: route.fulfill(status=503), times=1)
+    with page.expect_request(lambda req: req.method == "POST") as retry:
+        button.click()
+    assert retry.value.post_data_json == sent
+    assert _stored_answer(staff, data) == (1, "draft", "")
+    expect(page.get_by_role("alert")).to_contain_text("sem enviar duas vezes")
+    expect(answer).to_have_value(PRIVATE)
+    expect(answer).to_be_editable()
+    button.click()
+    state = "draft" if action == "save" else "submitted"
+    expect(page.locator("[data-revision]")).to_have_text("2")
+    assert _stored_answer(staff, data) == (2, state, PRIVATE)
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_keep_text_refusal(
+    draft_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    *,
+    stale: bool,
+) -> None:
+    page, base, staff = draft_page, renewal_base_url, availability_staff
+    second = {**QUESTIONS[0], "id": "q_more", "label": "Outra resposta"}
+    data = _seed(staff, questions=[QUESTIONS[0], second])
+    _redeem(page, base, staff["clinic_a"], data["code"])
+    path = base + "/patient/questionnaires/"
+    goto_settled(page, path)
+    _press(page, "open")
+    if stale:
+        peer = page.context.new_page()
+        goto_settled(peer, path)
+        _press(peer, "open")
+        peer.locator("#id_q_text").fill("Outro aparelho")
+        peer.locator('button[value="save"]').click()
+        expect(peer.locator("[data-revision]")).to_have_text("2")
+        peer.close()
+    answer = page.locator("#id_q_text")
+    answer.fill(PRIVATE)
+    action = "save" if stale else "submit"
+    page.locator(f'button[value="{action}"]').click()
+    expect(page.get_by_role("alert")).to_be_visible()
+    warnings: list[str] = []
+
+    def dismiss(dialog: Dialog) -> None:
+        warnings.append(dialog.type)
+        dialog.dismiss()
+
+    page.on("dialog", dismiss)
+    page.locator("[data-portal-back-link]").click()
+    assert _stored_answer(staff, data) == (
+        (2, "draft", "Outro aparelho") if stale else (1, "draft", "")
+    )
+    assert warnings == ["beforeunload"]
+    expect(answer).to_have_value(PRIVATE)
+    _expire_patient(staff, data)
+    if not stale:
+        page.locator("#id_q_more").fill("Segunda resposta")
+    page.locator(f'button[value="{action}"]').click()
+    expect(page.get_by_text("Sua sessão terminou", exact=False)).to_be_visible()
+    assert _stored_answer(staff, data) == (
+        (2, "draft", "Outro aparelho") if stale else (1, "draft", "")
+    )
+    copies = page.get_by_role("textbox")
+    expect(copies).to_have_count(1 if stale else 2)
+    expect(copies.first).to_have_value(PRIVATE)
+    if not stale:
+        expect(copies.last).to_have_value("Segunda resposta")
+
+
+def test_keep_text_on_portal_return(
+    draft_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    page, base, staff = draft_page, renewal_base_url, availability_staff
+    data = _seed(staff)
+    _redeem(page, base, staff["clinic_a"], data["code"])
+    path = base + "/patient/questionnaires/"
+    goto_settled(page, path)
+    _press(page, "open")
+    answer = page.locator("#id_q_text")
+    answer.fill(PRIVATE)
+    click_to_navigate(page.locator("[data-portal-back-link]"))
+    goto_settled(page, path)
+    _press(page, "open")
+    expect(answer).to_have_value(PRIVATE)
+    answer.fill("Resposta atualizada")
+    page.keyboard.press("Tab")
+    expect(page.get_by_text("Rascunho salvo", exact=True)).to_be_visible()
+    code = new_access_code()
+    _expire_patient(staff, data)
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant',%s,true)", [staff["organization"]]
+        )
+        conn.execute(
+            "INSERT INTO clinic_app.intake_patientaccessgrant "
+            "(id,organization_id,clinic_id,patient_id,enrollment_id,issued_by_id,"
+            "issued_by_label,secret_hash,operations,expires_at,created_at) "
+            "SELECT %s,organization_id,clinic_id,patient_id,enrollment_id,issued_by_id,"
+            "issued_by_label,%s,operations,expires_at,now() "
+            "FROM clinic_app.intake_patientaccessgrant WHERE id=%s",
+            [uuid4(), hashlib.sha256(code.encode()).digest(), data["grant"]],
+        )
+    answer.fill("Edição sem confirmação")
+    page.keyboard.press("Tab")
+    expect(page.get_by_text("Sua sessão terminou", exact=False)).to_be_visible()
+    expect(page.locator("textarea")).to_have_value("Edição sem confirmação")
+    other = page.context.new_page()
+    _redeem(other, base, staff["clinic_a"], code)
+    goto_settled(other, path)
+    _press(other, "open")
+    expect(other.locator("#id_q_text")).to_have_value("Resposta atualizada")
+
+
+def test_keep_text_warns_only_for_an_unsaved_answer(
+    draft_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    page, base, staff = draft_page, renewal_base_url, availability_staff
+    data = _seed(staff)
+    _redeem(page, base, staff["clinic_a"], data["code"])
+    path = base + "/patient/questionnaires/"
+    goto_settled(page, path)
+    _press(page, "open")
+    answer = page.locator("#id_q_text")
+    answer.fill(PRIVATE)
+    page.route(path, lambda route: route.abort())
+    page.keyboard.press("Tab")
+    expect(page.get_by_text("Sem conexão", exact=False)).to_be_visible()
+    back = page.locator("[data-portal-back-link]")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    with page.expect_event("dialog") as warning:
+        back.click()
+    assert warning.value.type == "beforeunload"
+    expect(answer).to_have_value(PRIVATE)
+    page.unroute(path)
+    answer.fill("")
+    warnings: list[str] = []
+
+    def dismiss(dialog: Dialog) -> None:
+        warnings.append(dialog.type)
+        dialog.dismiss()
+
+    page.on("dialog", dismiss)
+    click_to_navigate(back)
+    assert not warnings
 
 
 def test_shared_javascript_branching_vectors(
@@ -568,7 +791,17 @@ def _capture(page: Page, root: Path, state: str, width: int) -> None:
 
 
 def _press(page: Page, action: str) -> None:
-    click_to_navigate(page.locator(f'button[value="{action}"]').first, hittable=True)
+    button = page.locator(f'button[value="{action}"]').first
+    if action in {"save", "submit"} and page.evaluate("() => Boolean(window.htmx)"):
+        old = page.locator("[data-branching-form]").element_handle()
+        assert old is not None
+        with expect_document(page, wait_until="boosted_post") as response:
+            click_when_hittable(button)
+        assert response.value.status == 200
+        old.wait_for_element_state("hidden")
+        expect(page.locator("body.htmx-settling")).to_have_count(0)
+    else:
+        click_to_navigate(button, hittable=True)
 
 
 def _other_patient_denial(
@@ -728,9 +961,9 @@ def test_versioned_patient_and_clinical_journey(
         page.locator("#id_q_text").fill(PRIVATE)
         page.locator("#id_q_choice").select_option("Mensagem")
         page.locator("#id_q_bool").select_option("False")
-        # Native keyboard submission, no JS-only form transport.
+        # The same submit button works by keyboard with enhanced transport.
         page.locator('button[value="submit"]').focus()
-        with expect_document(page):
+        with expect_document(page, wait_until="boosted_post"):
             page.keyboard.press("Enter")
         expect(page.locator("[data-template-version]")).to_have_attribute(
             "data-state", "submitted"
@@ -780,11 +1013,11 @@ def _stale_editor_conflict(
     )
     other.locator("#id_q_long_39").fill(saved_answer)
     _press(other, "save")
-    expect(other.locator('[name="revision"]')).to_have_value("3")
+    expect(other.locator('[name="revision"]')).to_have_value(str(LONG_DRAFT + 1))
     page.locator("#id_q_long_39").fill(rejected_answer)
     _press(page, "save")
     expect(page.get_by_role("alert")).to_be_visible()
-    expect(page.locator('[name="revision"]')).to_have_value("2")
+    expect(page.locator('[name="revision"]')).to_have_value(str(LONG_DRAFT))
     expect(page.locator("#id_q_long_39")).to_have_value(rejected_answer)
     expect(page.locator("[data-template-version]")).to_have_attribute(
         "data-template-version", "1"
@@ -792,20 +1025,34 @@ def _stale_editor_conflict(
     capture(page, "stale-editor-conflict")
 
     # Recover through the rendered open action, not a DB or DOM reset.
+    page.once("dialog", lambda dialog: dialog.accept())
     _press(page, "open")
     expect(page.get_by_role("alert")).to_have_count(0)
-    expect(page.locator('[name="revision"]')).to_have_value("3")
+    expect(page.locator('[name="revision"]')).to_have_value(str(LONG_DRAFT + 1))
     expect(page.locator("#id_q_long_39")).to_have_value(saved_answer)
     expect(page.locator("#id_q_long_0")).to_have_value(LONG_ANSWER)
     page.locator('button[value="submit"]').focus()
     expect(page.locator('button[value="submit"]')).to_be_focused()
-    with expect_document(page):
+    with expect_document(page, wait_until="boosted_post"):
         page.keyboard.press("Enter")
     expect(page.locator("[data-template-version]")).to_have_attribute(
         "data-state", "submitted"
     )
     capture(page, "stale-editor-recovered-submitted")
     return saved_answer
+
+
+def _save_long_draft(page: Page) -> None:
+    for index in range(40):
+        page.locator(f"#id_q_long_{index}").fill(
+            LONG_ANSWER if index == 0 else f"Resposta sintética {index + 1}"
+        )
+        if index < len(LONG_QUESTIONS) - 1:
+            page.keyboard.press("Tab")
+            expect(page.locator('[name="revision"]')).to_have_value(str(index + 2))
+    _press(page, "save")
+    expect(page.locator('[name="revision"]')).to_have_value(str(LONG_DRAFT))
+    expect(page.locator("#id_q_long_0")).to_have_value(LONG_ANSWER)
 
 
 @pytest.mark.parametrize(
@@ -873,13 +1120,7 @@ def test_long_content_and_stale_editor_matrix(
         _redeem(page, renewal_base_url, staff["clinic_a"], data["code"])
         goto_settled(page, f"{renewal_base_url}/patient/questionnaires/")
         _press(page, "open")
-        for index in range(40):
-            page.locator(f"#id_q_long_{index}").fill(
-                LONG_ANSWER if index == 0 else f"Resposta sintética {index + 1}"
-            )
-        _press(page, "save")
-        expect(page.locator('[name="revision"]')).to_have_value("2")
-        expect(page.locator("#id_q_long_0")).to_have_value(LONG_ANSWER)
+        _save_long_draft(page)
         capture(page, "long-content-draft")
 
         # Publish a genuinely different three-question schema while v1 is open.
@@ -917,8 +1158,8 @@ def test_long_content_and_stale_editor_matrix(
             "unbroken_answer_length": len(LONG_ANSWER),
             "published_version": 2,
             "retained_version": 1,
-            "stale_revision": 2,
-            "recovered_revision": 3,
+            "stale_revision": LONG_DRAFT,
+            "recovered_revision": LONG_DRAFT + 1,
             "keyboard_submission": True,
             "concurrent_answer_preserved": True,
             "console_errors": errors,

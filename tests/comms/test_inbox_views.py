@@ -623,6 +623,44 @@ def test_a_refused_text_is_only_in_its_own_field(
         assert not InternalNote.objects.exists()
 
 
+def test_note_retry_checks_the_actor_and_reuses_only_an_identical_write(
+    world: InboxWorld,
+) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Qual o horário?"))
+    _, thread = _thread(graph)
+    client, _ = receptionist_client(graph)
+    marker = _show(client, thread).split('data-form-owner="')[1].split('"')[0]
+    headers = {"X-Form-Owner": marker}
+    data = thread.body(
+        {"action": "note", "body": "Texto sintético.", "command_id": str(uuid4())}
+    )
+    other = verified_physician_client(graph)
+    with runtime_role():
+        assert other.get(thread.url, headers=headers).status_code == 403
+        assert other.post(thread.url, data, headers=headers).status_code == 403
+        token = client.get(thread.url, headers=headers)
+        assert token.status_code == 204
+        assert token["X-CSRFToken"]
+        assert "no-store" in token["Cache-Control"]
+        unknown = client.post(
+            thread.url, {**data, "conversation_id": str(uuid4())}, headers=headers
+        )
+        assert unknown.status_code == NOT_FOUND
+        assert "HX-Redirect" not in unknown
+        for _attempt in range(2):
+            assert client.post(thread.url, data, headers=headers).status_code == 204
+        refused = client.post(
+            thread.url, {**data, "body": "Outro texto."}, headers=headers
+        )
+    assert refused.status_code == OK
+    assert gettext("This send was already made with different content.") in (
+        refused.content.decode()
+    )
+    with owner_context(graph.organization_a):
+        assert InternalNote.objects.get().body == data["body"]
+
+
 def test_closed_while_typing_returns_unsent_text_without_a_send_action(
     world: InboxWorld,
 ) -> None:

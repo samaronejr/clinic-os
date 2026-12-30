@@ -16,7 +16,7 @@ import json
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
-from uuid import UUID
+from uuid import UUID, uuid4, uuid5
 
 from django.conf import settings
 from django.db import DatabaseError, IntegrityError, connection, transaction
@@ -493,11 +493,32 @@ def clear_clinician_flag(
 
 def add_internal_note(*, clinic_id: UUID, conversation_id: UUID, body: str) -> UUID:
     """Append a staff-only note; it is never part of anything sent."""
-    conversation, actor = _conversation(clinic_id, conversation_id)
+    return save_internal_note(
+        clinic_id=clinic_id,
+        conversation_id=conversation_id,
+        body=body,
+        command_id=uuid4(),
+    )
+
+
+def save_internal_note(
+    *, clinic_id: UUID, conversation_id: UUID, body: str, command_id: UUID
+) -> UUID:
+    """Use the note's own key for replay after an unconfirmed save."""
+    conversation, actor = _conversation(clinic_id, conversation_id, lock=True)
     text = body.strip() if type(body) is str else ""
     if not text or len(text) > MAX_NOTE_CHARS:
         raise InboxRefusedError(Reason.INVALID_BODY)
+    note_id = uuid5(conversation_id, f"{actor}:{command_id}")
+    existing = InternalNote.objects.filter(
+        pk=note_id, conversation=conversation, author_id=actor
+    ).first()
+    if existing:
+        if existing.body != text:
+            raise InboxConflictError(Reason.IDEMPOTENCY_CONFLICT)
+        return existing.pk
     note = InternalNote.objects.create(
+        id=note_id,
         organization_id=conversation.organization_id,
         conversation=conversation,
         author_id=actor,
