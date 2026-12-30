@@ -74,11 +74,20 @@
       return status.getAttribute("data-text-" + key) || "";
     }
 
+    // The message takes one line or more, so each save would push what follows it down
+    // and up again. What a person has in hand stays where it is. Whole pixels, and only if
+    // it moved: WebKit drops the fraction, and there any call stops a scroll under way.
     function setState(state, message) {
+      var held = document.activeElement;
+      var before = held.getBoundingClientRect();
       status.setAttribute("data-state", state);
       status.textContent = message;
       status.classList.toggle("feedback--error", state !== "saved" && state !== "saving");
       status.classList.toggle("feedback--success", state === "saved");
+      var moved = Math.round(held.getBoundingClientRect().top - before.top);
+      if (moved && before.bottom > 0 && before.top < window.innerHeight) {
+        window.scrollBy(0, moved);
+      }
     }
 
     function revisionInputs() {
