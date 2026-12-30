@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n %}
+{% load i18n clinic_locale %}
 {% block title %}{% trans "Portal preferences · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Choose larger text or higher contrast and see how the clinic contacts you." %}{% endblock %}
 {% block extra_head %}{% include "intake/partials/portal_head.html" %}{% endblock %}
@@ -14,7 +14,7 @@
   <section class="panel" aria-labelledby="preferences-display-title">
     <h2 id="preferences-display-title">{% trans "Accessibility" %}</h2>
     <p class="hint">{% trans "These choices are kept by the clinic system for this session only. Nothing is saved on your device." %}</p>
-    <form method="post" novalidate data-display-form>
+    <form method="post" action="{% url 'intake:patient-preferences' %}" novalidate data-display-form>
       {% csrf_token %}
       <input type="hidden" name="action" value="display">
       <fieldset class="portal-choice">
@@ -31,6 +31,18 @@
       </fieldset>
       <button class="button" type="submit" data-display-save>{% trans "Save display preferences" %}</button>
     </form>
+  </section>
+
+  <section class="panel" aria-labelledby="preferences-access-title">
+    <h2 id="preferences-access-title">{% trans "Your enrollment" %}</h2>
+    <dl class="portal-request-dates">
+      <div><dt>{% trans "Enrolled" %}</dt><dd>{{ overview.enrolled_at|date:"d/m/Y H:i" }}</dd></div>
+      <div><dt>{% trans "Session ends" %}</dt><dd>{{ overview.expires_at|date:"d/m/Y H:i" }}</dd></div>
+    </dl>
+    <p class="hint">{% if patient_timezone %}{{ patient_timezone|zone_label }}{% else %}{% trans "Times are shown in Brasília time." %}{% endif %}</p>
+    {% if unified_at %}<p class="feedback">{% blocktrans with date=unified_at|date:"SHORT_DATE_FORMAT" %}Unified registration since {{ date }}{% endblocktrans %}</p>{% endif %}
+    <p id="portal-switch-hint">{% trans "Only representations the clinic verified and activated are listed. Each one expires on the date the clinic set." %}</p>
+    <a class="button button--secondary" href="{% url 'identity:patient-access-log' %}">{% trans "Your emergency access log" %}</a>
   </section>
 
   <section class="panel" aria-labelledby="preferences-channels-title" data-channel-preferences>

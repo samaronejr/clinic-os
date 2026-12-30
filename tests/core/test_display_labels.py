@@ -158,7 +158,7 @@ def test_missing_booking_scope_is_not_a_blanket_exception(
 @pytest.mark.parametrize(
     ("page", "context"),
     [
-        ("intake/patient_home", {"overview": {"expires_at": INSTANT}}),
+        ("intake/patient_preferences", {"overview": {"expires_at": INSTANT}}),
         ("intake/patient_home_v1", {"overview": {"enrolled_at": INSTANT}}),
         ("consent/patient", {"disclosures": [{"recorded_at": INSTANT}]}),
         ("intake/data_requests", {"requests": [{"row": {"received_at": INSTANT}}]}),
@@ -189,6 +189,28 @@ def test_patient_instants(
     assert text.count(notice) == int(not zone)
     if not zone:
         assert text.index(expected) < text.index(notice)
+
+
+@pytest.mark.parametrize(("zone", "hour"), [*ZONES, ("", "23:14")])
+def test_portal_deadline_uses_the_local_year_only_when_ending_soon(
+    zone: str, hour: str
+) -> None:
+    context = {"patient_timezone": zone, "overview": {"expires_at": INSTANT}}
+    template = "intake/patient_home.html"
+    expected = f"Seu acesso termina às {hour} · 31/12/2026"
+    notice = gettext("Times are shown in Brasília time.")
+    regular = strip_tags(render_to_string(template, {**context, "ending_soon": False}))
+    assert "Seu acesso termina" not in regular
+    assert notice not in regular
+    html = render_to_string(template, {**context, "ending_soon": True})
+    text = strip_tags(html)
+    assert expected in text
+    assert "01/01/2027" not in text
+    assert text.count(notice) == int(not zone)
+    if not zone:
+        assert f"{expected}<br>{notice}" in html
+    else:
+        assert f"{expected} · {clinic_locale.zone_label(zone)}" in text
 
 
 @pytest.mark.parametrize(

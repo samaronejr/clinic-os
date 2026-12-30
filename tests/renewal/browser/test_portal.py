@@ -40,6 +40,11 @@ from django.utils.translation import gettext
 from playwright.sync_api import expect
 from psycopg.types.json import Jsonb
 
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+)
 from renewal.browser._fixture_secrets import new_access_code
 from renewal.browser._navigation import click_to_navigate, goto_settled
 from renewal.browser._page_wait import evaluate_js
@@ -77,7 +82,7 @@ from renewal.browser.test_self_booking import _choose_day
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import Browser, BrowserContext, Page
+    from playwright.sync_api import Browser, BrowserContext, Page, Route
     from psycopg.rows import TupleRow
 
 __all__ = ("availability_staff",)
@@ -368,7 +373,15 @@ def test_home_lists_only_granted_destinations_and_never_placeholders(
         errors = _watch_errors(page)
         _redeem(page, renewal_base_url, staff["clinic_a"], full["code"])
         expect(page.locator("[data-portal-home]")).to_be_visible()
-        expect(page.locator("h1")).to_have_text(gettext("Your enrollment"))
+        assert assert_seen(page.locator("h1")) == ["Olá, Paciente"]
+        assert "Paciente Sintético" not in page.title()
+        body_size = page.evaluate(
+            "parseFloat(getComputedStyle(document.body).fontSize)"
+        )
+        assert body_size >= 17
+        assert_work_starts(page)
+        assert_reflows(page)
+        expect(page.locator("[data-work-start] a")).to_have_text("Agendar consulta")
         expect(page.locator("#patient-name")).to_have_text(
             f"Paciente Sintético Portal {width}"
         )
@@ -376,7 +389,7 @@ def test_home_lists_only_granted_destinations_and_never_placeholders(
         expect(page.locator("#messages-link")).to_have_attribute(
             "href", "/patient/messages/"
         )
-        expect(page.locator("[data-portal-help]")).to_be_visible()
+        _expect_support_panel(page)
         expect(page.locator("[data-portal-delegate]")).to_have_count(0)
         assert _small_targets(page) == []
         _axe_clean(page, renewal_base_url, renewal_artifact_root, f"home-{width}")
@@ -390,6 +403,8 @@ def test_home_lists_only_granted_destinations_and_never_placeholders(
         _redeem(page, renewal_base_url, staff["clinic_a"], limited["code"])
         expect(page.locator("[data-portal-home]")).to_be_visible()
         assert _destinations(page) == list(LIMITED_ORDER)
+        assert_work_starts(page)
+        expect(page.locator('a[href="/patient/appointments/"]')).to_have_count(0)
         expect(page.locator("[data-portal-empty]")).to_have_count(0)
         for name in (
             "Suas consultas",
@@ -400,6 +415,26 @@ def test_home_lists_only_granted_destinations_and_never_placeholders(
             expect(page.get_by_role("link", name=name)).to_have_count(0)
         _axe_clean(page, renewal_base_url, renewal_artifact_root, f"limited-{width}")
         _capture(page, renewal_artifact_root, f"limited-{width}")
+
+
+def _expect_next_visit(patient: Page, day: str, physician: str) -> None:
+    next_visit = patient.locator("[data-portal-next] time")
+    expect(next_visit).to_have_attribute("datetime", f"{day}T08:00")
+    assert_work_starts(patient)
+    assert_reflows(patient)
+    assert assert_seen(next_visit) == ["08:00"]
+    assert next_visit.evaluate("el => getComputedStyle(el).fontSize") == "32px"
+    card = patient.locator("[data-work-start][data-portal-next]")
+    expect(card).to_contain_text("Terça, 3 de julho")
+    expect(card).to_contain_text("Agendada")
+    expect(card).not_to_contain_text("11:00")
+    expect(card).not_to_contain_text(physician)
+    expect(card.get_by_role("link", name="Ver consulta")).to_have_attribute(
+        "href", "/patient/appointments/"
+    )
+    expect(card.locator("[data-appointment-status]")).to_have_attribute(
+        "data-appointment-status", "scheduled"
+    )
 
 
 def test_summaries_follow_booking_and_released_synthetic_charge(
@@ -444,11 +479,7 @@ def test_summaries_follow_booking_and_released_synthetic_charge(
         click_to_navigate(patient.locator("[data-slot] button").first)
         expect(patient.locator("[data-appointment]")).to_have_count(1)
         goto_settled(patient, f"{base}/patient/")
-        next_visit = patient.locator("[data-portal-next] time")
-        expect(next_visit).to_have_attribute("datetime", f"{day}T08:00")
-        expect(
-            patient.locator("[data-portal-next] [data-appointment-status]")
-        ).to_have_attribute("data-appointment-status", "scheduled")
+        _expect_next_visit(patient, day, staff["physician_a"])
 
         sign_in_manager(admin, base, staff, manager)
         charge_url = create_charge(
@@ -501,6 +532,12 @@ def _expect_support_panel(page: Page) -> None:
     support = page.locator("#portal-help[data-portal-help]")
     expect(support).to_have_count(1)
     expect(support).to_be_visible()
+    emergency = support.locator('a[href="tel:192"]')
+    expect(emergency).to_have_text(gettext("In an emergency, call 192."))
+    expect(emergency).to_be_visible()
+    box = emergency.bounding_box()
+    assert box is not None
+    assert min(box["width"], box["height"]) >= MIN_TARGET_PX
 
 
 def _expect_support(page: Page) -> None:
@@ -618,13 +655,17 @@ def test_reflow_zoom_forced_colors_keyboard_and_native_baseline(
         _redeem(page, base, staff["clinic_a"], data["code"])
         _capture(page, renewal_artifact_root, "reflow-320-forced-colors")
         focused: list[str] = []
+        _tab_until(page, page.get_by_role("button", name=gettext("Sign out")), focused)
+        _tab_until(page, page.get_by_role("link", name="Agendar consulta"), focused)
         for key in DESTINATION_ORDER:
             _tab_until(
                 page,
                 page.locator(f'[data-portal-destination="{key}"] a'),
                 focused,
             )
-        _tab_until(page, page.get_by_role("button", name=gettext("Sign out")), focused)
+        _tab_until(page, page.locator('a[href="tel:192"]'), focused)
+        page.keyboard.press("Shift+Tab")
+        expect(page.locator("#data-requests-link")).to_be_focused()
         zoom_context, zoomed = zoom_200(page)
         with zoom_context:
             goto_settled(zoomed, f"{base}/patient/")
@@ -787,7 +828,11 @@ ACCESS_LOG_WIDTHS: Final = (1280, 375)
 
 
 def _seed_delegate_reads(
-    staff: dict[str, str], represented: dict[str, str], delegate: dict[str, str]
+    staff: dict[str, str],
+    represented: dict[str, str],
+    delegate: dict[str, str],
+    *,
+    operations: tuple[str, ...] = ("records",),
 ) -> str:
     """Seed scanned evidence, a guardian grant through its guards, and two reads.
 
@@ -855,7 +900,7 @@ def _seed_delegate_reads(
             [
                 grant,
                 ["care_processing"],
-                ["records"],
+                list(operations),
                 str(uuid4()),
                 staff["organization"],
                 staff["clinic_a"],
@@ -894,6 +939,168 @@ def _seed_delegate_reads(
     return grant
 
 
+@pytest.mark.parametrize("scripted", [False, True], ids=["native", "scripted"])
+def test_switching_portals_never_greets_a_representative_as_the_patient(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+    scripted: bool,
+) -> None:
+    staff = availability_staff
+    represented = _seed(staff, name="Juliana Sintética", operations=ALL_OPERATIONS)
+    delegate = _seed(staff, name="Sol", operations=ALL_OPERATIONS)
+    grant = _seed_delegate_reads(
+        staff, represented, delegate, operations=("records", "enrollment_view")
+    )
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with _context(browser, 375, java_script_enabled=scripted) as context:
+        page = context.new_page()
+        _redeem(page, renewal_base_url, staff["clinic_a"], delegate["code"])
+        switch = page.locator("#portal-switch-grant")
+        submit = page.locator("[data-portal-switch] button")
+        assert assert_seen(page.locator("h1")) == ["Olá, Sol"]
+        switch.select_option(grant)
+        click_to_navigate(submit)
+        # The viewport helpers settle through requestAnimationFrame.
+        if scripted:
+            assert_work_starts(page)
+            assert_reflows(page)
+        marker = page.locator("[data-work-start]")
+        assert_seen(marker.locator("a").first)
+        box = marker.bounding_box()
+        assert box is not None
+        assert box["y"] <= 320
+        assert _no_overflow(page), _overflowing(page)
+        assert assert_seen(page.locator("h1")) == ["Portal de Juliana"]
+        assert_seen(page.locator("h1 + [data-portal-delegate]"))
+        expect(page.locator("#patient-name")).to_have_text("Juliana Sintética")
+        expect(page.locator("main")).not_to_contain_text("Olá,")
+        expect(page.locator("#appointments-link")).to_have_count(0)
+        _capture(page, renewal_artifact_root, f"represented-{scripted}")
+        switch.select_option("")
+        click_to_navigate(submit)
+        assert assert_seen(page.locator("h1")) == ["Olá, Sol"]
+        expect(page.locator("[data-portal-delegate]")).to_have_count(0)
+        assert _destinations(page) == list(DESTINATION_ORDER)
+
+
+def _late_visit_and_expiring_access(
+    staff: dict[str, str], represented: dict[str, str], delegate: dict[str, str]
+) -> str:
+    """Tuesday at the clinic; already Wednesday in UTC and in the browser."""
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant', %s, true)", [staff["organization"]]
+        )
+        slot = [
+            staff["physician_a_id"],
+            "2035-07-04T02:14:00Z",
+            "2035-07-04T02:44:00Z",
+        ]
+        scope = [staff["organization"], staff["clinic_a"]]
+        conn.execute(
+            "INSERT INTO clinic_app.scheduling_availabilityblock "
+            "(id,organization_id,clinic_id,practitioner_id,start_at,end_at,"
+            "idempotency_key,create_fingerprint,created_at,updated_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now(),now())",
+            [uuid4(), *scope, *slot, uuid4(), secrets.token_bytes(32)],
+        )
+        conn.execute(
+            "INSERT INTO clinic_app.scheduling_appointment "
+            "(id,organization_id,clinic_id,patient_id,practitioner_id,start_at,end_at,"
+            "idempotency_key,create_fingerprint,status,created_at,updated_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'scheduled',now(),now())",
+            [
+                uuid4(),
+                *scope,
+                represented["patient"],
+                *slot,
+                uuid4(),
+                secrets.token_bytes(32),
+            ],
+        )
+        deadline = conn.execute(
+            "UPDATE clinic_app.intake_patientsession "
+            "SET expires_at=now()+interval '10 minutes' WHERE patient_id=%s "
+            "RETURNING to_char(expires_at AT TIME ZONE 'America/Sao_Paulo','HH24:MI')",
+            [delegate["patient"]],
+        ).fetchone()
+    assert deadline is not None
+    return str(deadline[0])
+
+
+LONG_REPRESENTED_NAME: Final = (
+    "Juliana Maria Carolina de Souza Fernandes Oliveira dos Santos"
+)
+
+
+def test_representative_sees_clinic_day_and_deadline_with_either_font(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    staff = availability_staff
+    represented = _seed(staff, name=LONG_REPRESENTED_NAME, operations=ALL_OPERATIONS)
+    delegate = _seed(staff, name="Sol", operations=ALL_OPERATIONS)
+    grant = _seed_delegate_reads(
+        staff, represented, delegate, operations=("booking", "enrollment_view")
+    )
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with _context(browser, 375) as context:
+        page = context.new_page()
+        _redeem(page, renewal_base_url, staff["clinic_a"], delegate["code"])
+        deadline = _late_visit_and_expiring_access(staff, represented, delegate)
+        page.locator("#portal-switch-grant").select_option(grant)
+        click_to_navigate(page.locator("[data-portal-switch] button"))
+        _check_late_visit(page, deadline, renewal_artifact_root, "standard")
+        with browser.new_context(
+            viewport={"width": 375, "height": 812},
+            timezone_id="Asia/Tokyo",
+            locale="pt-BR",
+            service_workers="block",
+            storage_state=context.storage_state(),
+        ) as fallback:
+            blocked: set[str] = set()
+
+            def block_font(route: Route) -> None:
+                blocked.add(route.request.url)
+                route.abort()
+
+            other = fallback.new_page()
+            other.route("**/*.woff2", block_font)
+            goto_settled(other, renewal_base_url + HOME_PATH)
+            assert len(blocked) == 2
+            _check_late_visit(other, deadline, renewal_artifact_root, "fallback")
+
+
+def _check_late_visit(page: Page, deadline: str, root: Path, font: str) -> None:
+    page.set_viewport_size({"width": 375, "height": 812})
+    _capture(page, root, f"representative-deadline-{font}")
+    assert_work_starts(page, budget=316)
+    assert_reflows(page)
+    visit = page.locator("[data-work-start][data-portal-next]")
+    expect(visit.locator("time")).to_have_attribute("datetime", "2035-07-03T23:14")
+    notice = page.locator("h1 + [data-portal-delegate]")
+    for width, height in ((375, 812), (390, 844), (1280, 900)):
+        page.set_viewport_size({"width": width, "height": height})
+        assert assert_seen(page.locator("h1")) == ["Portal de Juliana"]
+        assert_seen(notice)
+        assert notice.evaluate("el => parseFloat(getComputedStyle(el).fontSize)") >= 16
+        assert assert_seen(page.locator("#patient-name")) == [LONG_REPRESENTED_NAME]
+        assert_seen(page.locator("[data-portal-switch] button"))
+        expect(page.locator("#portal-switch-grant")).to_be_in_viewport(ratio=1)
+        box = visit.bounding_box()
+        assert box is not None
+        assert box["y"] <= 316, (width, font, box)
+        assert_seen(visit, "Terça, 3 de julho")
+        assert assert_seen(visit.locator("time")) == ["23:14"]
+        assert_seen(page.locator("main"), f"Seu acesso termina às {deadline}")
+
+
 @pytest.mark.parametrize("width", ACCESS_LOG_WIDTHS)
 def test_access_log_lists_delegate_reads_without_emergency_review(
     renewal_page: Page,
@@ -920,7 +1127,11 @@ def test_access_log_lists_delegate_reads_without_emergency_review(
         page = context.new_page()
         errors = _watch_errors(page)
         _redeem(page, renewal_base_url, staff["clinic_a"], represented["code"])
-        goto_settled(page, renewal_base_url + ACCESS_LOG_PATH)
+        click_to_navigate(page.locator("#preferences-link"))
+        log = page.get_by_role("link", name=gettext("Your emergency access log"))
+        expect(log).to_have_attribute("href", ACCESS_LOG_PATH)
+        click_to_navigate(log)
+        assert page.url == renewal_base_url + ACCESS_LOG_PATH
         expect(page.locator("h1")).to_have_text(gettext("Your emergency access log"))
         expect(page.locator(".lede")).to_contain_text(
             gettext("Reads by a delegate acting for you are listed too.")
