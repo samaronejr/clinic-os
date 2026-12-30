@@ -1544,9 +1544,19 @@ def test_the_guard_covers_every_field_for_text(
             page.add_init_script(UNNAMED_EDITS_ARE_TRUSTED_JS)
             goto_settled(page, signed_in.url)
             undone = browser.browser_type.name == "firefox"
-            fields = page.locator('main [autocomplete="off"]:not(form):visible')
+            covered = page.locator('main [autocomplete="off"]:not(form):visible')
+            fields = covered.and_(page.locator(":not(select)"))
+            lists = covered.and_(page.locator("select:enabled"))
             names = {field.get_attribute("name") for field in fields.all()}
             assert names >= {*FIELDS, "title"}
+            # A choice in a list never names the kind of edit, so the guard cannot
+            # judge it: it has to leave what a person chooses.
+            assert "kind" in {field.get_attribute("name") for field in lists.all()}
+            for field in lists.all():
+                before = field.evaluate("field => field.selectedIndex")
+                field.press("ArrowDown")
+                # A list that the guard empties is at -1.
+                assert field.evaluate("field => field.selectedIndex") == before + 1
             for field in fields.all():
                 own = field.input_value()
                 field.evaluate(UNNAMED_EDIT_JS, ONLY_TYPED)
