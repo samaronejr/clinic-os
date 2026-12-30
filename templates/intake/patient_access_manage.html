@@ -29,7 +29,7 @@
         <h2>{% trans "Invitation code" %}</h2>
         <p>{% trans "Share this code with the patient now. It is shown only once, works a single time and expires in 24 hours." %}</p>
         {% timezone issued_zone %}
-        <p id="patient-message" tabindex="0">{% trans "Hello! Open your patient portal:" %} {{ portal_address }}
+        <p id="patient-message" tabindex="0">{% trans "Hello! Open your patient portal:" %} <code translate="no">{{ portal_address }}</code>
 {% trans "Enter this single-use code:" %} <code class="access-code" id="issued-code">{{ issued_code }}</code>
 {% blocktrans with expiry=issued_expiry|date:"d/m/Y H:i" zone=issued_zone|zone_label %}Valid until {{ expiry }}. {{ zone }}. Do not share this code.{% endblocktrans %}{% if contact.phone %}
 {% blocktrans with phone=contact.phone_label %}Questions? Call {{ phone }}.{% endblocktrans %}{% endif %}</p>
