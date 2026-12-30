@@ -22,6 +22,7 @@
     </li>
     {% endfor %}
   </ol>
+  {% if contact_missing %}<p role="note" data-contact-missing>{% trans "Your patients do not see whom to call yet. Enter a phone number or an e-mail in the contact settings." %}</p>{% endif %}
   <p>{% trans "Prepare your clinic, protect your account and open your first agenda. Your progress stays on the server." %}</p>
   <div class="actions">
     <form method="post">{% csrf_token %}<button class="button button--secondary" type="submit">{% trans "Refresh progress" %}</button></form>

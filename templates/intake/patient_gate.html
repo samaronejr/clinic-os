@@ -33,6 +33,6 @@
       <p data-gate-drafts>{% trans "If your session ended while you were answering a form, the answers you saved as a draft stay with the clinic. Sign in again with a new code to continue." %}</p>
     </div>
   {% endif %}
-{% if portal_v2 %}  {% include "intake/partials/portal_help.html" only %}
+{% if portal_v2 %}  {% include "intake/partials/portal_help.html" with contact=contact only %}
 {% endif %}</section>
 {% endblock %}

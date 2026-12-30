@@ -71,9 +71,11 @@ receipts; managers see aggregate score counts only on the CRM page.
 `/book/` has one fixed URL. Selecting a clinic code, service, time or booking
 token happens only in POST bodies. The clinic code is saved server-side.
 `crm_public_profile` projects published clinic name and factual introduction
-only. An anonymous user must verify an existing private patient invitation at
-`/book/access/`, which calls the existing invitation redemption service without
-putting a clinic selector into its URL. Booking then reuses `patient_session_context`,
+only. `/book/access/` adds the chosen clinic's own phone and e-mail through
+`clinic_app.clinic_public_contact`, which answers for a named clinic only while
+its profile here is active. An anonymous user must verify an existing private
+patient invitation at `/book/access/`, which calls the existing invitation
+redemption service without putting a clinic selector into its URL. Booking then reuses `patient_session_context`,
 `patient_services`, `patient_slots` and `book_patient_slot`; staff cookies never
 grant patient authority and a session from another clinic is refused.
 No prospect is silently registered as a patient. No fictitious services,

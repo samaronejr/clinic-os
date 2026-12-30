@@ -32,7 +32,9 @@ defaults exactly.
   issued for another clinic fails identically to an unknown code.
 - Every redemption failure — unknown code, expired, consumed, revoked,
   wrong clinic — returns the same generic message. The endpoint never
-  enumerates which invitations exist or why one failed.
+  enumerates which invitations exist or why one failed. It shows the clinic's
+  phone and e-mail only while that clinic's public booking page is active;
+  unknown, unpublished and contactless clinics give the same page.
 
 ## Patient sessions (`intake_patientsession`)
 

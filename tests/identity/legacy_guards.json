@@ -5264,6 +5264,18 @@
       "reason": "Task-18 human-session, role, scope and native-response oracles execute this boundary through the cut1 census."
     },
     {
+      "symbol": "apps.intake.clinic_contact.clinic_contact",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "direct",
+      "reason": "The patient probe observes clinic_app.clinic_public_contact under a bound session. The portal SQL oracles also check publication and withdrawal.",
+      "observe": true,
+      "probes": [
+        "apps.intake.clinic_contact.clinic_contact#observed"
+      ]
+    },
+    {
       "symbol": "apps.intake.contacts._actor_label",
       "signals": [
         "actor",
@@ -11637,6 +11649,7 @@
     "apps.intake.alias_access.require_survivor#cut1",
     "apps.intake.alias_access.review_actor#cut1",
     "apps.intake.alias_access.verified_review_session#cut1",
+    "apps.intake.clinic_contact.clinic_contact#observed",
     "apps.intake.contacts._actor_label",
     "apps.intake.data_request_views._patient_names#cut1",
     "apps.intake.data_request_views.staff_data_requests#cut1",
@@ -15768,6 +15781,7 @@
           "clinic_app.ai_front_desk_verify",
           "clinic_app.billing_patient_charge",
           "clinic_app.billing_patient_charges",
+          "clinic_app.clinic_public_contact",
           "clinic_app.comms_message_guard_v1",
           "clinic_app.comms_patient_audit_scope",
           "clinic_app.comms_patient_conversations",
@@ -24606,6 +24620,29 @@
         "signatures": [
           {
             "arguments": "requested_version uuid",
+            "returns": "record",
+            "security_definer": true,
+            "set_returning": true
+          }
+        ]
+      }
+    },
+    "clinic_app.clinic_public_contact": {
+      "kind": "domain_protocol",
+      "reason": "Todo 38 public contact: phone and e-mail of the live patient session's clinic, or of a named clinic only while its public booking page is active; staff, ended sessions and nobody see none.",
+      "probes": [
+        "test_contact_belongs_to_the_live_sessions_clinic_only",
+        "test_only_the_newest_contact_counts_and_a_withdrawn_one_is_gone"
+      ],
+      "discovery": {
+        "migrations": [
+          "apps/intake/migrations/_clinic_contact_sql.py"
+        ],
+        "policies": [],
+        "resolvers": [],
+        "signatures": [
+          {
+            "arguments": "requested_clinic uuid",
             "returns": "record",
             "security_definer": true,
             "set_returning": true

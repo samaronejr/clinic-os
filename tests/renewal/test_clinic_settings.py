@@ -403,7 +403,9 @@ def test_settings_http_prg_csrf_unknown_fields_timezone_and_logo(
         "reminder_hours": "12",
     }
     with staff_client(actor.pk) as client:
-        assert client.get(url).status_code == 200
+        blank = client.get(url)
+        assert blank.status_code == 200
+        assert b"data-contact-missing" in blank.content
         for field in (
             "timezone",
             "owner_database_url",
@@ -555,6 +557,9 @@ def test_closed_forms_say_what_is_set_and_a_refused_one_opens(
         assert len(captured) == SETTINGS_QUERIES
         forms = _forms_on_page(page)
         assert [name for name, (is_open, _) in forms.items() if is_open] == []
+        # Staff read who sees the two fields; a clinic with a contact needs no hint.
+        assert "Pacientes veem este telefone e este e-mail no portal." in page
+        assert "data-contact-missing" not in page
         in_use = {name: says for name, (_, says) in forms.items()}
         assert in_use["settings"].endswith("Versão 1")
         # Two series, three versions: what is in use, not what was ever published.

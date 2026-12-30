@@ -12232,3 +12232,27 @@ msgstr "Ver no portal"
 
 msgid "The appointment changed. Check your appointments before trying again."
 msgstr "A consulta mudou. Confira suas consultas antes de tentar novamente."
+
+msgid "This portal never answers clinical questions on its own. For anything about your care, contact the clinic team."
+msgstr "Este portal nunca responde dúvidas clínicas sozinho. Para qualquer assunto sobre o seu cuidado, fale com a equipe da clínica."
+
+#, python-format
+msgid "Call %(phone)s"
+msgstr "Ligar para %(phone)s"
+
+#, python-format
+msgid "Write to %(email)s"
+msgstr "Escrever para %(email)s"
+
+msgid "Need a new code? Talk to the clinic."
+msgstr "Precisa de um novo código? Fale com a clínica."
+
+#, python-format
+msgid "Questions? Call %(phone)s."
+msgstr "Dúvidas? Ligue para %(phone)s."
+
+msgid "Patients see this phone number and this e-mail in the portal. On the portal sign-in page they appear only while the public booking page is published."
+msgstr "Pacientes veem este telefone e este e-mail no portal. Na entrada do portal, eles só aparecem enquanto a página pública de agendamento estiver publicada."
+
+msgid "Your patients do not see whom to call yet. Enter a phone number or an e-mail in the contact settings."
+msgstr "Seus pacientes ainda não veem para quem ligar. Informe um telefone ou um e-mail nas configurações de contato da clínica."

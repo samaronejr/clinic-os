@@ -588,4 +588,7 @@ def test_the_page_costs_the_reads_it_had(rbac_graph: RbacGraph) -> None:
         ask = client.post if choice else client.get
         with runtime_role(), CaptureQueriesContext(connection) as queries:
             assert ask(URL, {**day, **choice}).status_code == 200
-        assert len(queries) == expected
+        # Booking scope has the clinic name and zone, not its phone or e-mail.
+        contacts = sum("clinic_app.clinic_public_contact(" in q["sql"] for q in queries)
+        assert contacts == 1
+        assert len(queries) - contacts == expected

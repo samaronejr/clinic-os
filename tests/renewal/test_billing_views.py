@@ -45,6 +45,7 @@ from auth.stepup_test_support import create_role_actor
 from otp_test_support import create_totp_device, fixed_otp_time, token_for
 from otp_test_support import runtime_role as http_runtime_role
 from rbac_fixtures import RBAC_RAW_CREDENTIAL
+from renewal.test_clinic_settings import configuration
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -545,6 +546,31 @@ def test_unverified_payment_event_shows_verification_never_paid(
     assert "Pago" not in patient_page
     with scenario.scope():
         assert not Receipt.objects.exists()
+
+
+def test_an_expired_code_tells_the_patient_whom_to_call(
+    rbac_graph: RbacGraph,
+) -> None:
+    scenario = Scenario(rbac_graph)
+    invoice = scenario.issued_charge(released=True)
+    _expired_code(scenario, invoice)
+    patient = patient_client(scenario.session_for())
+    address = f"/patient/charges/{invoice.pk}/status/?attempt=0"
+    status, page = _get(patient, address)
+    assert status == OK
+    assert "Peça um novo código à clínica" in page
+    assert "pix-contact" not in page
+
+    actor = create_role_actor(rbac_graph, UserClinicRole.Role.CLINIC_ADMIN)
+    with http_runtime_role(), tenant_context(actor.pk, rbac_graph.organization_a):
+        configuration(rbac_graph.clinic_a)
+    status, page = _get(patient, address)
+    assert status == OK
+    assert 'href="tel:+5511999990000" id="pix-contact-phone"' in page
+    assert 'href="mailto:contato@example.invalid" id="pix-contact-email"' in page
+    with staff_client(scenario.manager.pk) as client:
+        _status, staff_page = _get(client, scenario.status_url(invoice.pk))
+    assert "pix-contact" not in staff_page
 
 
 def test_patient_sees_own_instructions_and_receipt_only(
