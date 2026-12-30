@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Final
 from uuid import uuid4
 
 import pytest
+from apps.identity.models import UserClinicRole
 from apps.scheduling.access import AvailabilityAccessDeniedError
 from apps.scheduling.agenda_board import AgendaFilters, view_agenda_board
 from apps.scheduling.agenda_board_views import NO_PATIENT_MESSAGE
@@ -21,6 +22,7 @@ from apps.scheduling.models import Appointment
 from apps.tenancy.db import tenant_context
 from django.utils.translation import gettext
 
+from auth.stepup_test_support import create_role_actor
 from core.test_ui_api import ApiSession, _error, _signed_in
 from otp_test_support import OTP_RAW_CREDENTIAL, runtime_role
 from patient_http_support import audit_event_types
@@ -36,6 +38,7 @@ from scheduling.test_agenda_board import (
     _transition,
     _world,
 )
+from scheduling.test_resource_role_matrix import _verified_client
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse
@@ -145,6 +148,27 @@ def test_every_board_refusal_is_the_unknown_clinic_404_with_no_side_effect(
     assert audit_event_types(rbac_graph, receptionist.pk) == before_events
     current = _reload(setup, booked.pk)
     assert (current.status, current.revision) == (booked.status, booked.revision)
+
+
+def test_a_nurse_choosing_the_columns_gets_the_unknown_clinic_404(
+    rbac_graph: RbacGraph,
+) -> None:
+    """She may read visits, which opens the page's gate; the board refuses her."""
+    nurse = create_role_actor(rbac_graph, UserClinicRole.Role.NURSE)
+    client = _verified_client(nurse)
+    lanes = {"intent": "lanes", "lanes": "rooms"}
+    with runtime_role():
+        # The first request after sign-in may rotate the session; refuse after it.
+        client.get("/auth/protected/")
+        baseline = client.post(_grid(uuid4()), lanes)
+        before_events = audit_event_types(rbac_graph, nurse.pk)
+        refused = client.post(_grid(rbac_graph.clinic_a), lanes)
+    assert baseline.status_code == 404
+    assert refused.status_code == 404
+    assert _refusal_body(refused) == _refusal_body(baseline)
+    assert "sessionid" not in refused.cookies
+    assert not refused.wsgi_request.session.modified
+    assert audit_event_types(rbac_graph, nurse.pk) == before_events
 
 
 def test_a_hold_without_a_patient_in_context_writes_nothing(
