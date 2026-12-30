@@ -44,6 +44,7 @@ from renewal.browser._page_wait import (
 from renewal.browser._protected import encrypt, kek
 from renewal.browser._totp_devices import reset_totp_device, seed_totp_device
 from renewal.browser.engines import (
+    compose_without_committing,
     focus_reveal,
     focuses_dialogs_and_scrollers,
     full_page_screenshot,
@@ -1005,6 +1006,99 @@ def test_physician_reaches_the_agenda_by_keyboard(
         )
     finally:
         context.close()
+
+
+def _hold_palette_search(page: Page, endpoint: str) -> list[Route]:
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        held.append(route)
+
+    page.route(endpoint, hold)
+    return held
+
+
+def test_palette_searches_while_composition_is_open(
+    nav_browser: Browser, renewal_base_url: str, nav_staff: dict[str, str]
+) -> None:
+    with nav_browser.new_context(locale="pt-BR", service_workers="block") as context:
+        page = context.new_page()
+        _sign_in(page, renewal_base_url, nav_staff, "receptionist")
+        page.keyboard.press("Control+k")
+        query = page.locator("#command-palette-input")
+        expect(query).to_be_focused()
+        query.fill("agenda")
+        expect(page.locator("#command-palette [role=option]").first).to_be_visible()
+        query.select_text()
+        evaluate_js(
+            query,
+            """field => {
+              window.composing = false;
+              field.addEventListener("input", e => window.composing = e.isComposing);
+              field.addEventListener("compositionend", () => window.composing = false);
+            }""",
+        )
+        name = nav_staff["patient_name"]
+        endpoint = f"{renewal_base_url}/api/ui/v1/command/search/"
+        held = _hold_palette_search(page, endpoint)
+        with page.expect_request(endpoint):
+            compose_without_committing(query, name)
+        expect(page.locator("#command-palette [role=option]")).to_have_count(0)
+        assert evaluate_js(page, "window.composing") is True
+        with page.expect_response(_is_options(name)):
+            held.pop().continue_()
+        patient = page.locator("#command-palette [data-kind=patient]")
+        expect(patient).to_contain_text(name)
+        assert evaluate_js(page, "window.composing") is True
+        click_to_navigate(patient)
+        expect(page.locator("[data-patient-banner]")).to_contain_text(name)
+
+
+def test_editing_a_search_cannot_pin_the_previous_patient(
+    nav_browser: Browser, renewal_base_url: str, nav_staff: dict[str, str]
+) -> None:
+    with nav_browser.new_context(locale="pt-BR", service_workers="block") as context:
+        page = context.new_page()
+        _sign_in(page, renewal_base_url, nav_staff, "receptionist")
+        start = page.url
+        page.keyboard.press("Control+k")
+        query = page.locator("#command-palette-input")
+        query.fill(nav_staff["patient_name"])
+        patient = page.locator("#command-palette [data-kind=patient]")
+        expect(patient).to_be_visible()
+        page.keyboard.press("ArrowDown")
+        expect(patient).to_have_attribute("aria-selected", "true")
+
+        endpoint = f"{renewal_base_url}/api/ui/v1/command/search/"
+        held = _hold_palette_search(page, endpoint)
+        with page.expect_request(endpoint):
+            query.fill("agenda")
+        # Only the second Enter, after a successful retry, may navigate.
+        with expect_document(page):
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+            other = context.new_page()
+            goto_settled(other, start)
+            expect(other.locator("[data-patient-banner]")).to_have_count(0)
+            expect(query).to_have_value("agenda")
+            assert query.get_attribute("aria-activedescendant") is None
+            options = page.locator("#command-palette [role=option]")
+            expect(options).to_have_count(0)
+            status = page.locator("#command-palette-input-status")
+            expect(status).to_have_text(gettext("Searching…"))
+            held.pop().abort()
+            expect(status).to_have_text(gettext("Search failed. Try again."))
+            page.keyboard.press("ArrowDown")
+            expect(options).to_have_count(0)
+            page.unroute(endpoint)
+            query.fill("Agenda")
+            expect(options.first).to_contain_text(gettext("Agenda"))
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+        expect(page.locator('[data-module="agenda"]')).to_have_attribute(
+            "aria-current", "page"
+        )
+        expect(page.locator("[data-patient-banner]")).to_have_count(0)
 
 
 def test_reception_pins_a_patient_from_the_palette_at_every_width(

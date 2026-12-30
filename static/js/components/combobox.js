@@ -67,18 +67,21 @@
 
   Combobox.prototype.cancelSearch = function () {
     window.clearTimeout(this.timer);
+    this.timer = null;
     if (this.request) {
       this.request.abort();
       this.request = null;
-      this.root.removeAttribute("aria-busy");
-      if (this.status) {
-        this.status.textContent = "";
-      }
     }
   };
 
   Combobox.prototype.close = function () {
     this.cancelSearch();
+    if (this.listbox.hasAttribute("aria-busy")) {
+      this.listbox.removeAttribute("aria-busy");
+      if (this.status) {
+        this.status.textContent = "";
+      }
+    }
     this.listbox.hidden = true;
     this.input.setAttribute("aria-expanded", "false");
     this.setActive(null);
@@ -179,14 +182,15 @@
     }
   };
 
-  Combobox.prototype.search = function () {
+  Combobox.prototype.search = function (query) {
     var self = this;
+    self.timer = null;
     var request = new AbortController();
     self.request = request;
     var jsonApi = self.endpoint.indexOf("/api/ui/") === 0;
     var context = self.root.getAttribute("data-combobox-context");
     var body = new URLSearchParams();
-    body.set("q", self.input.value);
+    body.set("q", query);
     if (context) {
       body.set("context", context);
     }
@@ -194,11 +198,7 @@
     if (jsonApi) {
       headers["Content-Type"] = "application/json";
       headers.Accept = "application/json";
-      body = JSON.stringify({q: self.input.value, page_path: context || "/"});
-    }
-    self.root.setAttribute("aria-busy", "true");
-    if (self.status) {
-      self.status.textContent = self.text("loading", 0);
+      body = JSON.stringify({q: query, page_path: context || "/"});
     }
     fetch(self.endpoint, {
       method: "POST",
@@ -218,8 +218,12 @@
       if (request !== self.request) {
         return;
       }
+      if (query !== self.input.value) {
+        self.close();
+        return;
+      }
       self.request = null;
-      self.root.removeAttribute("aria-busy");
+      self.listbox.removeAttribute("aria-busy");
       self.listbox.innerHTML = html;
       self.report(self.options().length);
     }).catch(function (error) {
@@ -227,7 +231,6 @@
         return;
       }
       self.request = null;
-      self.root.removeAttribute("aria-busy");
       self.close();
       if (self.status) {
         self.status.textContent = self.text("error", 0);
@@ -237,17 +240,35 @@
 
   Combobox.prototype.bind = function () {
     var self = this;
-    self.input.addEventListener("input", function () {
+    function edited() {
       self.setActive(null);
       self.invalidate();
       if (self.endpoint) {
         self.cancelSearch();
-        self.timer = window.setTimeout(function () { self.search(); }, DEBOUNCE_MS);
+        /* Keep an open popup dismissible, but retire its rows before debounce.
+           Only the list is busy: the live status must still be announced. */
+        self.listbox.replaceChildren();
+        if (!self.listbox.hasAttribute("aria-busy")) {
+          self.listbox.setAttribute("aria-busy", "true");
+          if (self.status) {
+            self.status.textContent = self.text("loading", 0);
+          }
+        }
+        var query = self.input.value;
+        self.timer = window.setTimeout(function () { self.search(query); }, DEBOUNCE_MS);
       } else {
         self.filter();
       }
-    });
+    }
+    self.input.addEventListener("input", edited);
     self.input.addEventListener("keydown", function (event) {
+      if (event.isComposing) {
+        return;
+      }
+      if (event.key === "Enter" && self.listbox.hasAttribute("aria-busy")) {
+        event.preventDefault();
+        return;
+      }
       if (event.key === "ArrowDown") {
         event.preventDefault();
         if (event.altKey) {
