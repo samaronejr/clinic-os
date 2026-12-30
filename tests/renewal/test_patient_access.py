@@ -503,7 +503,9 @@ def test_access_services_deny_foreign_and_unassigned_clinics(
 def _assert_message(content: str, secret: str, clinic: UUID) -> None:
     assert content.count(secret) == 1
     assert secret not in content.split("</title>", 1)[0]
-    assert f"http://testserver/patient/access/{clinic}/" in content
+    address = f"http://testserver/patient/access/{clinic}/"
+    greeting = gettext("Hello! Open your patient portal:")
+    assert f'{greeting} <code translate="no">{address}</code>' in content
     assert "Copiar mensagem para o paciente" in content
     assert "Válido até" in content
 
