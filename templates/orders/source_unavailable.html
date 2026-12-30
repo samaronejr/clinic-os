@@ -1,0 +1,12 @@
+{% extends "base_refusal.html" %}
+{% load i18n %}
+{% block title %}{% trans "The report could not be opened." %} · Clinic Ops{% endblock %}
+{% block content %}
+<section class="entry">
+  <h1>{% trans "The report could not be opened." %}</h1>
+  <div class="panel">
+    <p>{% trans "Try again in Orders and results. If the problem continues, ask reception for a new copy before confirming the review." %}</p>
+    <a class="button" href="{% url 'orders:results' clinic_id %}">{% trans "Orders and results" %}</a>
+  </div>
+</section>
+{% endblock %}

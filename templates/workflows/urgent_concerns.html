@@ -7,6 +7,12 @@
   <h1 id="urgent-title">{% trans "Urgent concerns" %}</h1>
   <p class="lede">{% trans "Patient messages the portal flagged as possibly urgent. A person on the responsible roles answers each one in its conversation; nothing replies automatically." %}</p>
   <div class="feedback" role="note" data-urgent-coverage>
+    {% if not coverage_published %}
+    <p>{% trans "No urgent message coverage has been published. A clinic administrator or manager can publish it in Settings." %}</p>
+    <p>{% trans "Until then, the clinic manager handles this queue. Urgent messages can still appear in the Clinical Inbox." %}</p>
+    {% if workspace.can_publish_coverage %}<a class="button button--secondary" href="{% url 'workflows:urgent-coverage' clinic.id %}">{% trans "Urgent message coverage" %}</a>{% endif %}
+    {% for link in workspace.links %}{% if link.key == "messages" %}<a class="button button--secondary" href="{{ link.url }}">{% trans "Check messages you can access" %}</a>{% endif %}{% endfor %}
+    {% endif %}
     <p>{% trans "What patients see:" %}</p>
     {% for line in coverage %}<p>{{ line }}</p>{% endfor %}
   </div>
@@ -52,8 +58,8 @@
     </li>
     {% endfor %}
   </ol>
-  {% else %}
-  <p role="status" data-urgent-empty>{% trans "No urgent concerns are waiting." %}</p>
+  {% elif coverage_published %}
+  <p role="status" data-urgent-empty>{% trans "No urgent concerns are waiting for your answer. Each message stays with the roles that were responsible when it arrived; before any coverage was published, with the clinic manager." %}</p>
   {% endif %}
 </section>
 {% endblock %}

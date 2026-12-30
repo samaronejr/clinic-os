@@ -34,6 +34,7 @@
     <p>{% trans "Date of birth" %}: {{ row.match.order.enrollment.patient.birth_date|date:"d/m/Y" }} · {% trans "Source version" %} {{ row.match.version.number }}</p>
     {% if row.match.version.critical %}<p class="feedback" role="status">{% trans "Critical flag from source. An urgent task is assigned to the ordering clinician." %}</p>{% endif %}
     <p>{% if row.patient_released %}{% trans "Released to patient" %}{% elif row.acknowledged %}{% trans "Acknowledged; not released to patient" %}{% else %}{% trans "Not yet acknowledged or released" %}{% endif %}</p>
+    {% if row.report_available %}
     <form method="post" action="{% url 'orders:source' clinic.id %}">
       {% csrf_token %}<input type="hidden" name="version_id" value="{{ row.match.version.id }}">
       <button class="button--secondary" type="submit">{% trans "Download original source" %}</button>
@@ -44,12 +45,16 @@
       <button class="button--secondary" type="submit">{% trans "Review extraction candidates" %}</button>
     </form>
     {% endif %}
+    {% endif %}
+    {% if not row.acknowledged and not row.reviewable %}
+    <p class="feedback">{% trans "No value or report is available. Ask reception to obtain the report or upload a corrected source in Orders and results." %}</p>
+    {% else %}
     {% if not row.acknowledged %}
-    <form method="post" novalidate data-auth-form hx-post="{% url 'orders:results' clinic.id %}">
+    <form method="post" novalidate data-auth-form hx-post="{% url 'orders:results' clinic.id %}" autocomplete="off">
       {% csrf_token %}<input type="hidden" name="action" value="acknowledge"><input type="hidden" name="version_id" value="{{ row.match.version.id }}">
       <div class="field">
         <label for="disposition-{{ row.match.version.id }}">{% trans "Clinical disposition" %}</label>
-        <select id="disposition-{{ row.match.version.id }}" name="disposition" required {% if not row.can_acknowledge %}disabled{% endif %}>
+        <select id="disposition-{{ row.match.version.id }}" name="disposition" required {% if not row.can_acknowledge %}disabled{% endif %} autocomplete="off">
           <option value="">{% trans "Choose after reviewing the source" %}</option>
           <option value="no_action">{% trans "No further action" %}</option>
           <option value="follow_up">{% trans "Follow-up required" %}</option>
@@ -67,12 +72,13 @@
       <button type="submit" {% if not row.can_release or not release_notice %}disabled aria-describedby="{% if not row.can_release %}permission-{{ row.match.id }}{% else %}notice-{{ row.match.id }}{% endif %}"{% else %}aria-describedby="notice-{{ row.match.id }}"{% endif %}>{% trans "Release this version to patient" %}</button>
     </form>
     {% endif %}
+    {% endif %}
     {% if not row.can_acknowledge or not row.can_release %}<p id="permission-{{ row.match.id }}" class="hint">{% trans "Clinical acknowledgment and release require the corresponding clinician permission." %}</p>{% endif %}
     {% if correction_form %}
     <details>
       <summary>{% trans "Upload a corrected source" %}</summary>
       <p>{% trans "A correction requires the exact predecessor and new identity verification; previous acknowledgment and release do not carry forward." %}</p>
-      <form method="post" enctype="multipart/form-data" novalidate data-auth-form hx-post="{% url 'orders:results' clinic.id %}" hx-encoding="multipart/form-data">
+      <form method="post" enctype="multipart/form-data" novalidate data-auth-form hx-post="{% url 'orders:results' clinic.id %}" hx-encoding="multipart/form-data" autocomplete="off">
         {% csrf_token %}<input type="hidden" name="action" value="upload">
         {% include "orders/partials/upload_fields.html" with form=correction_form only %}
         <button type="submit">{% trans "Upload corrected source" %}</button>
@@ -108,9 +114,9 @@
       <dt>{% trans "Date of birth on the result" %}</dt><dd>{{ item.version.identity.birth_date|source_birth_date }}</dd>
       {% if item.version.identity.identifier %}<dt>{% trans "Identifier on the result" %}</dt><dd>{{ item.version.identity.identifier }}</dd>{% endif %}
     </dl>
-    <form method="post" novalidate data-auth-form hx-post="{% url 'orders:results' clinic.id %}">
+    <form method="post" novalidate data-auth-form hx-post="{% url 'orders:results' clinic.id %}" autocomplete="off">
       {% csrf_token %}<input type="hidden" name="action" value="match"><input type="hidden" name="version_id" value="{{ item.version.id }}">
-      <div class="field"><label for="match-order-{{ item.id }}">{% trans "Verified order" %}</label><select id="match-order-{{ item.id }}" name="order_id" required><option value="">{% trans "Choose a verified order" %}</option>{% for order, form in uploads %}<option value="{{ order.id }}">{{ order.enrollment.patient.full_name }} · {{ order.enrollment.patient.birth_date|date:"d/m/Y" }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="match-order-{{ item.id }}">{% trans "Verified order" %}</label><select id="match-order-{{ item.id }}" name="order_id" required autocomplete="off"><option value="">{% trans "Choose a verified order" %}</option>{% for order, form in uploads %}<option value="{{ order.id }}">{{ order.enrollment.patient.full_name }} · {{ order.enrollment.patient.birth_date|date:"d/m/Y" }}</option>{% endfor %}</select></div>
       <button type="submit" {% if not uploads %}disabled{% endif %}>{% trans "Verify exact source identity" %}</button>
     </form>
     <form method="post" data-auth-form hx-post="{% url 'orders:results' clinic.id %}">
@@ -129,7 +135,7 @@
   <details class="panel orders-source" {% if form.is_bound %}open{% endif %}>
     <summary><strong>{{ order.enrollment.patient.full_name }}</strong> · {{ order.enrollment.patient.birth_date|date:"d/m/Y" }} · {% trans "Upload original result" %}</summary>
     <p>{% for item in order.items.all %}{{ item.exam_code|examination_label }}{% if not forloop.last %} · {% endif %}{% endfor %}</p>
-    <form method="post" enctype="multipart/form-data" novalidate data-auth-form hx-post="{% url 'orders:results' clinic.id %}" hx-encoding="multipart/form-data">
+    <form method="post" enctype="multipart/form-data" novalidate data-auth-form hx-post="{% url 'orders:results' clinic.id %}" hx-encoding="multipart/form-data" autocomplete="off">
       {% csrf_token %}<input type="hidden" name="action" value="upload">
       {% include "orders/partials/upload_fields.html" with form=form only %}
       <div class="actions"><button type="submit">{% trans "Upload original result" %}<span class="visually-hidden"> · {{ order.enrollment.patient.full_name }}</span></button></div>
@@ -140,7 +146,7 @@
 {% if patients_available %}
 <section class="panel" aria-labelledby="place-heading">
   <h2 id="place-heading">{% trans "Place an order" %}</h2>
-  <form method="post" novalidate data-auth-form hx-post="{% url 'orders:results' clinic.id %}">
+  <form method="post" novalidate data-auth-form hx-post="{% url 'orders:results' clinic.id %}" autocomplete="off">
     {% csrf_token %}<input type="hidden" name="action" value="place">
     {% for field in order_form.hidden_fields %}{{ field }}{% endfor %}
     {% for field in order_form.visible_fields %}{% include "includes/field.html" with field=field only %}{% endfor %}

@@ -323,6 +323,7 @@ def _open_contacts(page: Page, base_url: str, staff: dict[str, str], name: str) 
     assert received.value.status == OK
     wait_for_js(page, SETTLED_JS)
     row = page.locator(".intake-table tbody tr", has_text=name)
+    row.locator("summary", has_text=gettext("More actions")).click()
     click_to_navigate(row.get_by_role("button", name=re.compile(r"^Contatos")))
     expect(page.locator("h1")).to_have_text(gettext(CONTACTS_TITLE))
 

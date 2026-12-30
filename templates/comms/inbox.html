@@ -43,7 +43,7 @@
       {% for row in rows %}
       {% with label=row.label c=row.conversation %}
       <tr role="row" data-conversation="{{ c.pk }}"{% if forloop.first %} data-work-start{% endif %}{% if c.needs_clinician %} class="table-row--error"{% endif %}>
-        <th scope="row" role="rowheader">{{ label }}{% if c.needs_clinician %} <span class="badge badge--error">{% include "includes/components/icon.html" with name="alert" only %}{% trans "Clinical question" %}</span>{% endif %}</th>
+        <th scope="row" role="rowheader">{{ label }}{% if c.needs_clinician %} <span class="badge badge--error">{% include "includes/components/icon.html" with name="alert" only %}{% if c.triage_category == "urgent" %}{% trans "Urgent" %} · {% endif %}{% trans "Clinical question" %}</span>{% endif %}</th>
         <td role="cell">{% if c.channel == "portal" %}{% include "includes/components/icon.html" with name="user" only %}{% elif c.channel == "email" %}{% include "includes/components/icon.html" with name="messages" only %}{% else %}{% include "includes/components/icon.html" with name="phone" only %}{% endif %} {{ row.channel_label }}</td>
         <td role="cell">{{ row.purpose_label }}</td>
         <td role="cell">{{ row.state_label }}</td>
@@ -70,7 +70,7 @@
     {% endfor %}
     {% if choice_notice %}<p role="alert" class="feedback feedback--error" tabindex="-1" data-focus-error autofocus><a href="#start-query">{{ choice_notice }}</a></p>{% endif %}
     <p class="hint">{% trans "Find the patient first. A conversation starts only with a patient contact that is verified for the chosen channel." %}</p>
-    <form method="post" action="{{ request.path }}" novalidate>{% csrf_token %}<input type="hidden" name="action" value="find_patient"><input type="hidden" name="state" value="{{ state }}">{% if mine %}<input type="hidden" name="mine" value="1">{% endif %}{% if clinician_only %}<input type="hidden" name="clinician" value="1">{% endif %}
+    <form method="post" action="{{ request.path }}" novalidate autocomplete="off">{% csrf_token %}<input type="hidden" name="action" value="find_patient"><input type="hidden" name="state" value="{{ state }}">{% if mine %}<input type="hidden" name="mine" value="1">{% endif %}{% if clinician_only %}<input type="hidden" name="clinician" value="1">{% endif %}
       <div class="field"><label for="start-query">{% if clinician %}{% trans "Filter your care-team patients by name (optional)" %}{% else %}{% trans "Patient full name" %}{% endif %}</label><input id="start-query" name="q" type="text" maxlength="100" autocomplete="off"{% if not clinician %} required{% endif %}></div>
       <button class="button--secondary" type="submit">{% if clinician %}{% trans "Show my patients" %}{% else %}{% trans "Search patients" %}{% endif %}</button>
     </form>
@@ -80,11 +80,11 @@
       {% for choice in choices %}
       <li class="candidate">
         <strong>{{ choice.label }}</strong>
-        <form method="post" action="{{ request.path }}" class="actions">{% csrf_token %}<input type="hidden" name="action" value="open"><input type="hidden" name="enrollment_id" value="{{ choice.enrollment_id }}">
+        <form method="post" action="{{ request.path }}" class="actions" autocomplete="off">{% csrf_token %}<input type="hidden" name="action" value="open"><input type="hidden" name="enrollment_id" value="{{ choice.enrollment_id }}">
           <div class="field"><label for="channel-{{ choice.enrollment_id }}">{% trans "Channel" %}</label>
-            <select id="channel-{{ choice.enrollment_id }}" name="channel">{% for value, label in open_channels %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+            <select id="channel-{{ choice.enrollment_id }}" name="channel" autocomplete="off">{% for value, label in open_channels %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
           <div class="field"><label for="purpose-{{ choice.enrollment_id }}">{% trans "Purpose" %}</label>
-            <select id="purpose-{{ choice.enrollment_id }}" name="purpose">{% for value, label in open_purposes %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+            <select id="purpose-{{ choice.enrollment_id }}" name="purpose" autocomplete="off">{% for value, label in open_purposes %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
           <button type="submit">{% trans "Start conversation" %}<span class="visually-hidden"> {{ choice.label }}</span></button>
         </form>
       </li>

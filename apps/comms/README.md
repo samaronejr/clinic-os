@@ -346,12 +346,13 @@ above and the patient page `/patient/messages/` (`comms:patient-messages`,
   template send sets `comms_refused_<command UUID in hex>=1` on this clinic's
   inbox path. Separate cookies let two tabs remember both refusals. Each is
   HttpOnly, uses the session cookie's Secure, SameSite and maximum age, and
-  contains no person, thread or message data. Each new refusal trims the
-  markers it sees to make room within 20, in browser-supplied order. Concurrent
-  responses can temporarily exceed that limit. Signing out need not clear
-  them: they can only block the same random command, never authorize a send
-  or recover a draft. Expiry, eviction or deletion removes that reload guard,
-  not the service's access or idempotency checks.
+  contains no person, thread or message data. A command that already has its
+  message in the opened conversation gets none, so sending it again still answers
+  as accepted. Each new refusal trims the markers it sees to make room within 20,
+  in browser-supplied order. Concurrent responses can temporarily exceed that
+  limit. Signing out need not clear them: they can only block the same random
+  command, never authorize a send or recover a draft. Expiry, eviction or deletion
+  removes that reload guard, not the service's access or idempotency checks.
 - **Realtime.** Both pages declare `data-realtime-topic="clinic:<id>:messages"`
   and refetch their own region on `rt:messages` and `rt:poll` (HTMX `hx-select`).
   The element that carries the trigger stays in the page and only its children are

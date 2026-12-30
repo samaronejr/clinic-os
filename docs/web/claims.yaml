@@ -49,6 +49,13 @@ claims:
     evidence_ref: apps/scribe/README.md
     evidence_quote:
       - "separately consented synthetic transcription"
+  - id: clinical-record
+    claim: "A longitudinal record with the origin and review of each item."
+    evidence_ref: apps/ehr/README.md
+    evidence_quote:
+      - "The keyword-only public commands in `apps.ehr.longitudinal`"
+      - "immutable `origin` survives explicit confirmation"
+      - "Creation never confirms reported, observed, imported or AI-drafted information."
   - id: ai-boundary
     claim: "AI never diagnoses, prescribes, finalizes a note or sends a clinical message on its own."
     evidence_ref: PRODUCT.md
@@ -216,31 +223,20 @@ claims:
     evidence_quote:
       - "All demonstration content is synthetic and labeled as such."
   - id: hero
-    claim: "Scheduling, reception, records and an AI scribe in one workspace. AI prepares; you decide."
+    claim: "Scheduling, reception and records for your clinic, in one place."
     evidence_ref: PRODUCT.md
     evidence_quote:
-      - "One workspace runs the whole outpatient day"
-      - "AI prepares, drafts and proposes; a person approves anything clinical or financial."
+      - "One workspace runs the whole outpatient day: scheduling professionals, rooms and equipment; arrivals and queues; a longitudinal chart"
   - id: clinic-day
     claim: "One workspace follows the clinic day, from the first booking to the follow-up."
     evidence_ref: PRODUCT.md
     evidence_quote:
       - "One workspace runs the whole outpatient day"
-  - id: ai-heading
-    claim: "AI prepares. You decide."
-    evidence_ref: PRODUCT.md
-    evidence_quote:
-      - "AI prepares, drafts and proposes; a person approves anything clinical or financial."
   - id: review-still-draft
     claim: "The note is still a draft. Finalizing it is a separate step."
     evidence_ref: templates/scribe/review.html
     evidence_quote:
       - "The note is still a draft; finalization is a separate action."
-  - id: security-structural
-    claim: "Security is structure, not a feature."
-    evidence_ref: PRODUCT.md
-    evidence_quote:
-      - "Security and compliance are structural, not features"
   - id: isolation-heading
     claim: "Each clinic isolated in the database"
     evidence_ref: docs/SECURITY.md
@@ -465,9 +461,10 @@ claims:
   - id: g-find-summary
     claim: "Search the clinic registry by name or exact document, and register the patient when there is no match."
     surface: guides
-    evidence_ref: templates/intake/patient_list.html
+    evidence_ref: tests/renewal/browser/test_staff_intake.py
     evidence_quote:
-      - "Search this clinic by name, with an optional birth date, or by an exact document number."
+      - "def test_receptionist_registers_and_finds_a_patient_across_pagination_and_reload"
+      - "A person with a social name is found by CPF and shown with both names."
   - id: g-search-private
     claim: "The search never goes into the address bar, so it does not stay in the browser history."
     surface: guides
@@ -483,7 +480,7 @@ claims:
   - id: g-booking-summary
     claim: "Start from the patient, choose the physician and the exact time inside an offered window."
     surface: guides
-    evidence_ref: templates/scheduling/appointment_book.html
+    evidence_ref: templates/scheduling/partials/booking_panel.html
     evidence_quote:
       - "Choose any start and end inside a window the physician offers."
   - id: g-booking-availability
@@ -557,7 +554,7 @@ claims:
   - id: g-time-freed
     claim: "The time becomes free again and the record keeps its history."
     surface: guides
-    evidence_ref: templates/scheduling/appointment_transition.html
+    evidence_ref: templates/scheduling/partials/transition_panel.html
     evidence_quote:
       - "The window opens again and the record keeps its history."
   - id: g-ai-summary
@@ -622,7 +619,7 @@ claims:
     evidence_quote:
       - "With JavaScript on, the draft is saved to the server while you type"
   - id: status-manual
-    claim: "Incidents on this page are posted by hand. Automated monitoring alerts are not connected yet, so a problem can appear here late."
+    claim: "Our team posts incidents here by hand, so a problem can take a while to appear."
     evidence_ref: docs/RUNBOOK.md
     evidence_quote:
       - "Incidents are posted by hand"
@@ -761,6 +758,8 @@ non_claims:
     reason: navigation
   - text: "Sign in"
     reason: navigation
+  - text: "Accessibility"
+    reason: navigation
   - text: "The operating system for modern clinics."
     reason: brand
   - text: "Website footer"
@@ -871,6 +870,8 @@ non_claims:
     reason: heading
   - text: "The team has not published a contact address for this site yet."
     reason: state
+  - text: "Found a barrier on this site? Tell our team."
+    reason: instruction
   - text: "Before you write"
     reason: heading
   - text: "Never send patient data, exam results or screenshots that show patient information."
@@ -917,53 +918,19 @@ non_claims:
     reason: navigation
   - text: "See the product"
     reason: navigation
-  - text: "Today's agenda"
-    reason: illustration
-  - text: "Room 2 · Dr. Marina T."
-    reason: illustration
-  - text: "08:30"
-    reason: illustration
-  - text: "Helena P."
-    reason: illustration
-  - text: "Follow-up visit"
-    reason: illustration
-  - text: "Arrived"
-    reason: illustration
-  - text: "09:00"
-    reason: illustration
-  - text: "Caio M."
-    reason: illustration
-  - text: "First visit"
-    reason: illustration
-  - text: "Care in progress"
-    reason: illustration
-  - text: "09:30"
-    reason: illustration
-  - text: "Lívia A."
-    reason: illustration
-  - text: "Note waiting for review"
-    reason: illustration
   - text: "AI draft"
     reason: illustration
-  - text: "10:15"
+  - text: "Fictional data"
     reason: illustration
-  - text: "Otávio R."
+  - text: "Tela da recepção, com o resumo do dia, a data e a fila de pacientes, com o botão para chamar para a sala."
     reason: illustration
-  - text: "Video visit"
+  - text: "Agenda de um dia em lista, com o horário, o paciente, o profissional e a situação de cada consulta."
     reason: illustration
-  - text: "Confirmed"
+  - text: "Fila de pacientes com a sala e o botão para chamar, acima da lista do dia com o botão Registrar chegada."
     reason: illustration
-  - text: "Preview built with the product's own status vocabulary and fictional data."
+  - text: "Resumo do prontuário com a pressão arterial, a origem de cada medida e o gráfico da evolução."
     reason: illustration
-  - text: "More time for what matters."
-    reason: heading
-  - text: "Organizes"
-    reason: heading
-  - text: "Automates"
-    reason: heading
-  - text: "Connects"
-    reason: heading
-  - text: "Frees up time"
+  - text: "Clinical record"
     reason: heading
   - text: "How a suggestion reaches the note"
     reason: illustration
@@ -985,12 +952,8 @@ non_claims:
     reason: navigation
   - text: "What we don't do yet."
     reason: heading
-  - text: "Learn at your own pace."
-    reason: heading
   - text: "Open the help center"
     reason: navigation
-  - text: "Ready to see it with your team?"
-    reason: heading
   - text: "What Clinic Ops does for reception, clinicians, managers and patients, and which parts still run on simulated providers."
     reason: intro
   - text: "One workspace for the whole clinic day."
@@ -1253,10 +1216,8 @@ non_claims:
     reason: instruction
   - text: "Show available times"
     reason: label
-  - text: "Pick a time and press {control}."
+  - text: "Choose a time in your clinic's agenda, with verified patient access."
     reason: instruction
-  - text: "Book this time"
-    reason: label
   - text: "Service status"
     reason: heading
   - text: "Incidents and planned maintenance posted for Clinic Ops services."

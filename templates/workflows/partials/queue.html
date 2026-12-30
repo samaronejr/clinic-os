@@ -23,10 +23,10 @@
     <button type="submit" class="button button--secondary" name="action" value="filter">{% trans "Filter tasks" %}</button>
   </form>
   {% if manager %}
-  <form id="bulk-reassign" class="task-filters" method="post" action="{{ request.path }}" hx-post="{{ request.path }}" hx-target="#tasks-panel" hx-swap="outerHTML">
+  <form id="bulk-reassign" class="task-filters" method="post" action="{{ request.path }}" hx-post="{{ request.path }}" hx-target="#tasks-panel" hx-swap="outerHTML" autocomplete="off">
     {% csrf_token %}
     <div class="field"><label for="bulk-owner">{% trans "New owner" %}</label>
-    <select id="bulk-owner" name="owner">
+    <select id="bulk-owner" name="owner" autocomplete="off">
       {% for id,label in staff %}<option value="user:{{ id }}">{{ label }}</option>{% endfor %}
       {% for value,label in roles %}<option value="role:{{ value }}">{% trans "Role" %}: {{ label }}</option>{% endfor %}
     </select></div>
@@ -39,7 +39,7 @@
       <header><h2>{{ row.kind }}</h2><span class="badge">{{ row.state }}</span></header>
       <dl class="task-facts"><div><dt>{% trans "Owner" context "task owner" %}</dt><dd>{{ row.owner }}</dd></div><div><dt>{% trans "Due" %}</dt><dd>{% timezone clinic.timezone %}{{ task.due_at|date:"d/m/Y H:i" }}{% endtimezone %}</dd></div><div><dt>{% trans "Priority" %}</dt><dd>{{ row.priority }}</dd></div></dl>
       {% if task.escalated_at %}<p class="feedback feedback--muted">{% trans "Escalated for manager review" %}</p>{% endif %}
-      {% if manager and row.active %}<label class="task-select"><input type="checkbox" name="task_ids" value="{{ task.pk }}" form="bulk-reassign">{% trans "Select for reassignment" %}</label>{% endif %}
+      {% if manager and row.active %}<label class="task-select"><input type="checkbox" name="task_ids" value="{{ task.pk }}" form="bulk-reassign" autocomplete="off">{% trans "Select for reassignment" %}</label>{% endif %}
       {% if task.state == 'open' and can_assign %}
       <form method="post" action="{{ request.path }}" hx-post="{{ request.path }}" hx-target="#tasks-panel" hx-swap="outerHTML">
         {% csrf_token %}<input type="hidden" name="task_id" value="{{ task.pk }}"><input type="hidden" name="expected_revision" value="{{ task.revision }}"><input type="hidden" name="owner" value="me">
@@ -51,15 +51,15 @@
         <button type="submit" class="button" name="action" value="start">{% trans "Start task" %}</button>
       </form>
       {% elif task.state == 'in_progress' and row.owned and can_complete %}
-      <form class="task-completion" method="post" action="{{ request.path }}" hx-post="{{ request.path }}" hx-target="#tasks-panel" hx-swap="outerHTML">
+      <form class="task-completion" method="post" action="{{ request.path }}" hx-post="{{ request.path }}" hx-target="#tasks-panel" hx-swap="outerHTML" autocomplete="off">
         {% csrf_token %}<input type="hidden" name="task_id" value="{{ task.pk }}"><input type="hidden" name="expected_revision" value="{{ task.revision }}">
         {% if task.kind == 'checklist' %}
-        <label class="task-select"><input type="checkbox" name="checked" required>{% trans "I checked the task requirements." %}</label>
+        <label class="task-select"><input type="checkbox" name="checked" required autocomplete="off">{% trans "I checked the task requirements." %}</label>
         {% else %}
         <input type="hidden" name="evidence_kind" value="reference">
-        <label for="record-kind-{{ task.pk }}">{% trans "Evidence type" %}</label><select id="record-kind-{{ task.pk }}" name="record_kind">{% for value,label in references %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
-        <label for="record-id-{{ task.pk }}">{% trans "Evidence reference" %}</label><input id="record-id-{{ task.pk }}" name="record_id" required>
-        <label for="outcome-{{ task.pk }}">{% trans "Outcome" %}</label><select id="outcome-{{ task.pk }}" name="outcome"><option value="reviewed">{% trans "Reviewed" %}</option><option value="resolved">{% trans "Resolved" %}</option><option value="escalated">{% trans "Escalated" %}</option></select>
+        <label for="record-kind-{{ task.pk }}">{% trans "Evidence type" %}</label><select id="record-kind-{{ task.pk }}" name="record_kind" autocomplete="off">{% for value,label in references %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
+        <label for="record-id-{{ task.pk }}">{% trans "Evidence reference" %}</label><input id="record-id-{{ task.pk }}" name="record_id" required autocomplete="off">
+        <label for="outcome-{{ task.pk }}">{% trans "Outcome" %}</label><select id="outcome-{{ task.pk }}" name="outcome" autocomplete="off"><option value="reviewed">{% trans "Reviewed" %}</option><option value="resolved">{% trans "Resolved" %}</option><option value="escalated">{% trans "Escalated" %}</option></select>
         {% endif %}
         <button type="submit" class="button" name="action" value="complete">{% trans "Complete with evidence" %}</button>
       </form>
@@ -75,13 +75,13 @@
         {% for comment in row.comments %}
         <p>{{ comment.body }} <time datetime="{{ comment.created_at|date:'c' }}">{% timezone clinic.timezone %}{{ comment.created_at|date:"d/m/Y H:i" }}{% endtimezone %}</time></p>
         {% empty %}<p>{% trans "No comments yet." %}</p>{% endfor %}
-        <form method="post" action="{{ request.path }}" hx-post="{{ request.path }}" hx-target="#tasks-panel" hx-swap="outerHTML">
+        <form method="post" action="{{ request.path }}" hx-post="{{ request.path }}" hx-target="#tasks-panel" hx-swap="outerHTML" autocomplete="off">
           {% csrf_token %}
           <input type="hidden" name="task_id" value="{{ task.pk }}">
           <input type="hidden" name="expected_revision" value="{{ task.revision }}">
           <input type="hidden" name="idempotency_key" value="{{ row.comment_key }}">
           <label for="comment-{{ task.pk }}">{% trans "Operational comment" %}</label>
-          <textarea id="comment-{{ task.pk }}" name="body" maxlength="2000" required aria-describedby="comment-hint-{{ task.pk }}"></textarea>
+          <textarea id="comment-{{ task.pk }}" name="body" maxlength="2000" required aria-describedby="comment-hint-{{ task.pk }}" autocomplete="off"></textarea>
           <p class="field-hint" id="comment-hint-{{ task.pk }}">{% trans "Do not include clinical information." %}</p>
           <button class="button button--secondary" type="submit" name="action" value="comment">{% trans "Add comment" %}</button>
         </form>
@@ -97,7 +97,7 @@
   {% elif can_assign %}
   <section class="task-create"><h2>{% trans "Create task" %}</h2>
     <p>{% trans "Use references only. Do not enter clinical information here." %}</p>
-    <form id="create-task" method="post" action="{{ request.path }}" hx-post="{{ request.path }}" hx-target="#tasks-panel" hx-swap="outerHTML" novalidate data-auth-form>
+    <form id="create-task" method="post" action="{{ request.path }}" hx-post="{{ request.path }}" hx-target="#tasks-panel" hx-swap="outerHTML" novalidate data-auth-form autocomplete="off">
       {% csrf_token %}
       {{ create_form.non_field_errors }}
       {% for field in create_form %}

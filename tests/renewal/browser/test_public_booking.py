@@ -10,6 +10,11 @@ import pytest
 from playwright.sync_api import expect
 
 from renewal.browser import a11y_support
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+)
 from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
@@ -17,7 +22,13 @@ from renewal.browser._navigation import (
 )
 from renewal.browser.engines import full_page_screenshot
 from renewal.browser.test_availability import availability_staff
-from renewal.browser.test_self_booking import _seed
+from renewal.browser.test_self_booking import (
+    HOLD_ANIMATIONS_JS,
+    UNDER_A_FINGER_JS,
+    _body,
+    _end_pause,
+    _seed,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -27,6 +38,7 @@ if TYPE_CHECKING:
 __all__ = ("availability_staff",)
 PATH = "/book/"
 CODE = "synthetic-public-booking"
+FIRST_TIME = "08:00\N{EN DASH}08:30"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -132,7 +144,7 @@ def test_public_desktop_mobile_keyboard_and_reflow(
             page.get_by_role("link", name="Verificar acesso do paciente")
         ).to_be_visible()
         assert page.locator("[name=slot]").count() == 0
-        targets = page.locator("button, .button, input")
+        targets = page.locator("button, .button, input, .entry-access")
         for index in range(targets.count()):
             box = targets.nth(index).bounding_box()
             if box:
@@ -192,12 +204,30 @@ def test_native_patient_booking_reuses_existing_service(
         goto_settled(page, renewal_base_url + PATH)
         page.locator("#booking-day").fill(data["day"])
         click_to_navigate(page.get_by_role("button", name="Ver horários disponíveis"))
-        expect(page.locator(".crm-slot")).to_have_count(8)
+        expect(page.locator("[data-slot]")).to_have_count(8)
+        expect(page.get_by_role("heading", name="Horários de")).to_contain_text(
+            "terça, 12 de agosto de 2031"
+        )
         assert data["patient"] not in page.url
         assert data["enrollment"] not in page.url
-        click_to_navigate(page.get_by_role("button", name="Agendar este horário").first)
+        # A person reads "08:00"; the name says the whole range and with whom.
+        chosen = page.get_by_role(
+            "button", name=f"{FIRST_TIME} {booking_profile['physician_a']}", exact=True
+        )
+        assert chosen.inner_text().split()[0] == "08:00"
+        again: dict[str, str | float | bool] = {
+            **_body(page.locator("[data-slot]").first),
+            "action": "book",
+        }
+        _end_pause(page)
+        click_to_navigate(chosen)
         expect(page.get_by_role("status")).to_contain_text("Agendamento registrado")
+        expect(page.get_by_role("status")).to_be_focused()
         assert page.url == renewal_base_url + PATH
+        # What a reload, Back or a second tap sends: the same booking, not another.
+        repeated = page.request.post(renewal_base_url + PATH, form=again)
+        assert repeated.status == 200
+        assert "Agendamento registrado" in repeated.text()
         screenshot = _capture(page, renewal_artifact_root, "native-booked")
         with psycopg.connect(booking_profile["dsn"]) as conn:
             conn.execute("SET ROLE clinic_app")
@@ -226,6 +256,177 @@ def test_native_patient_booking_reuses_existing_service(
         )
     finally:
         context.close()
+
+
+def _verified(page: Page, base_url: str, data: dict[str, str]) -> None:
+    """Choose the clinic, redeem the invitation and ask for the seeded day."""
+    _select(page, base_url)
+    click_to_navigate(page.get_by_role("link", name="Verificar acesso do paciente"))
+    page.locator("[name=code]").fill(data["code"])
+    click_to_navigate(page.get_by_role("button", name="Verificar acesso do paciente"))
+    page.locator("#booking-day").fill(data["day"])
+    click_to_navigate(page.get_by_role("button", name="Ver horários disponíveis"))
+
+
+@pytest.mark.parametrize("scripted", [True, False])
+def test_a_refusal_keeps_the_fields_and_takes_the_focus_every_time(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    booking_profile: dict[str, str],
+    *,
+    scripted: bool,
+) -> None:
+    """Twice in a row, although the link to the field was followed in between."""
+    day = "2031-08-13" if scripted else "2031-08-14"
+    data = _seed(booking_profile, day)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = browser.new_context(
+        locale="pt-BR",
+        viewport={"width": 375, "height": 812},
+        reduced_motion="reduce",
+        java_script_enabled=scripted,
+    )
+    page = context.new_page()
+
+    def refused(field: str, value: str) -> None:
+        summary = page.get_by_role("alert")
+        expect(summary).to_be_focused()
+        assert_seen(summary)
+        assert page.evaluate("scrollY") == 0
+        control = page.locator(field)
+        expect(control).to_have_value(value)
+        summary.get_by_role("link").click()
+        assert page.url.endswith(field)
+        if field == "#booking-day" and browser.browser_type.name == "firefox":
+            # Firefox stops in front of a date field; the next Tab enters it.
+            expect(control).to_be_in_viewport(ratio=1)
+            page.keyboard.press("Tab")
+        expect(control).to_be_focused()
+
+    try:
+        goto_settled(page, renewal_base_url + PATH)
+        for code in ("clinica-errada", "outra-errada"):
+            page.locator("#clinic-code").fill(code)
+            click_to_navigate(page.get_by_role("button", name="Ver página da clínica"))
+            refused("#clinic-code", code)
+            if scripted:
+                assert_reflows(page)
+        _capture(page, renewal_artifact_root, f"refused-code-{scripted}")
+
+        _verified(page, renewal_base_url, data)
+        for _ in range(2):
+            # What another person or an old page can cause: a time that is gone.
+            page.locator("[data-slot] [name=slot]").first.evaluate(
+                "field => { field.value = 'gone'; }"
+            )
+            _end_pause(page)
+            click_to_navigate(page.locator("[data-slot] button").first)
+            refused("#booking-day", day)
+            expect(page.locator("[data-slot]")).to_have_count(0)
+            expect(page.get_by_text("Não há horários disponíveis")).to_have_count(0)
+            click_to_navigate(
+                page.get_by_role("button", name="Ver horários disponíveis")
+            )
+        expect(page.locator("[data-slot]")).to_have_count(8)
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("font", ["standard", "fallback"])
+def test_the_first_field_is_in_reach_and_a_second_tap_books_nothing(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    booking_profile: dict[str, str],
+    font: str,
+) -> None:
+    day = "2031-08-15" if font == "standard" else "2031-08-18"
+    data = _seed(booking_profile, day)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = browser.new_context(
+        locale="pt-BR",
+        timezone_id="Asia/Tokyo",
+        viewport={"width": 390, "height": 844},
+        reduced_motion="reduce",
+        service_workers="block",
+    )
+    page = context.new_page()
+
+    def in_reach(field: str) -> None:
+        for width, height in ((390, 844), (375, 812)):
+            page.set_viewport_size({"width": width, "height": height})
+            box = page.locator(field).bounding_box()
+            assert box is not None
+            assert box["y"] <= 316, (field, width, font, box)
+        assert_work_starts(page, budget=316)
+        assert_reflows(page)
+
+    try:
+        if font == "fallback":
+            page.route("**/*.woff2", lambda route: route.abort())
+        goto_settled(page, renewal_base_url + PATH)
+        in_reach("#clinic-code")
+        _select(page, renewal_base_url)
+        assert_work_starts(page)
+        click_to_navigate(page.get_by_role("link", name="Verificar acesso do paciente"))
+        in_reach("[name=code]")
+        page.locator("[name=code]").fill(data["code"])
+        click_to_navigate(
+            page.get_by_role("button", name="Verificar acesso do paciente")
+        )
+        in_reach("#booking-day")
+        page.add_init_script(HOLD_ANIMATIONS_JS)
+        page.locator("#booking-day").fill(day)
+        click_to_navigate(page.get_by_role("button", name="Ver horários disponíveis"))
+        time = page.get_by_role("button", name=FIRST_TIME)
+        # The second tap of a pair does not find a time on the page that opens.
+        time.scroll_into_view_if_needed()
+        assert not time.evaluate(UNDER_A_FINGER_JS)
+        _end_pause(page)
+        assert time.evaluate(UNDER_A_FINGER_JS)
+        with expect_document(page):
+            time.dblclick()
+        expect(page.get_by_role("status")).to_contain_text("Agendamento registrado")
+        in_reach("#booking-day")
+        later = page.locator("[data-slot] button").first
+        later.scroll_into_view_if_needed()
+        assert not later.evaluate(UNDER_A_FINGER_JS)
+        _capture(page, renewal_artifact_root, f"booked-phone-{font}")
+        click_to_navigate(page.get_by_role("status").get_by_role("link"))
+        assert page.url == renewal_base_url + "/patient/"
+        with psycopg.connect(booking_profile["dsn"]) as conn:
+            conn.execute(
+                "SELECT set_config('app.current_tenant',%s,true)",
+                [booking_profile["organization"]],
+            )
+            assert conn.execute(
+                "SELECT count(*) FROM clinic_app.scheduling_appointment "
+                "WHERE patient_id=%s",
+                [data["patient"]],
+            ).fetchone() == (1,)
+    finally:
+        context.close()
+
+
+def test_the_accessibility_link_is_in_the_bar_and_leads_to_its_block(
+    renewal_page: Page, renewal_base_url: str
+) -> None:
+    for width in (320, 390, 1280):
+        renewal_page.set_viewport_size({"width": width, "height": 800})
+        goto_settled(renewal_page, renewal_base_url + PATH)
+        link = renewal_page.get_by_role("link", name="Acessibilidade")
+        assert_seen(link)
+        box, bar = link.bounding_box(), renewal_page.locator("header").bounding_box()
+        assert box is not None
+        assert bar is not None
+        assert box["y"] >= 0
+        assert box["y"] + box["height"] <= bar["y"] + bar["height"]
+    click_to_navigate(link)
+    assert renewal_page.url == renewal_base_url + "/contact/#accessibility"
+    expect(renewal_page.locator("#accessibility")).to_be_in_viewport()
 
 
 def test_unknown_clinic_and_get_selectors_do_not_resolve(

@@ -40,6 +40,11 @@ the lifecycle guard keeps refusing patient service rows (they would be born
 offers no service. Rescheduling keeps the practitioner slots; a service token
 is never accepted there.
 
+A refused time answers 409 with fresh times for the same choice: a refused move
+stays a move of the same visit and a refused service booking keeps its type of
+visit, read back from the signed token (`patient_slot_choice`). A move that came
+back as a plain booking would book a second visit.
+
 ## Waitlists and offers
 
 `waitlist.py` records an enrolled patient's requested practitioner and UTC window.

@@ -1,6 +1,7 @@
 {% load i18n %}{% comment %}
 Appointment dialog of the agenda board (variant A): opened by
-static/js/agenda-grid.js from an appointment (click, Enter or M). The move form
+static/js/agenda-grid.js from an appointment (click, Enter or M), with the focus
+on the patient and the time, never on a button that writes. The move form
 comes first (start time, Cancel, Move) and posts the revision the board
 rendered; the slot finder asks the server for the professional's free times on
 another day; the action section offers only the lifecycle actions the board
@@ -12,18 +13,18 @@ formmethod="dialog" submitter would never reach the browser.
 {% endcomment %}<dialog class="dialog agenda-move-dialog" id="agenda-move-dialog" aria-labelledby="agenda-move-title" aria-describedby="agenda-move-summary" data-dialog data-move-dialog data-text-offline="{% trans "Nothing was sent. Reconnect, then try again." %}" data-text-move-title="{% trans "Move appointment" %}" data-text-actions-title="{% trans "Appointment actions" %}" data-text-found="{% trans "__N__ free times on that day." %}" data-text-none="{% trans "No free time on that day. Try another day." %}">
   <div class="dialog-form">
     <h2 class="dialog-title" id="agenda-move-title">{% trans "Move appointment" %}</h2>
-    <p class="dialog-body" id="agenda-move-summary" data-move-summary></p>
+    <p class="dialog-body" id="agenda-move-summary" data-move-summary tabindex="-1" autofocus></p>
     <p class="agenda-move-conflict" data-move-conflict role="alert" hidden>{% trans "Someone else changed this appointment while this dialog was open. Close it and select the appointment again." %}</p>
-  <form class="agenda-move-controls" method="post" action="{{ move_url }}" hx-post="{{ move_url }}" hx-target="#agenda-grid-results" hx-select="#agenda-grid-results" hx-select-oob="#agenda-grid-announce" hx-swap="outerHTML settle:0ms" data-move-form>
+  <form class="agenda-move-controls" method="post" action="{{ move_url }}" hx-post="{{ move_url }}" hx-target="#agenda-grid-results" hx-select="#agenda-grid-results" hx-select-oob="#agenda-grid-announce" hx-swap="outerHTML settle:0ms" data-move-form autocomplete="off">
     {% csrf_token %}
-    <input type="hidden" name="appointment_id" value="">
-    <input type="hidden" name="expected_revision" value="">
-    <input type="hidden" name="day" value="{{ board.anchor|date:'Y-m-d' }}">
+    <input type="hidden" name="appointment_id" value="" autocomplete="off">
+    <input type="hidden" name="expected_revision" value="" autocomplete="off">
+    <input type="hidden" name="day" value="{{ board.anchor|date:'Y-m-d' }}" autocomplete="off">
     <input type="hidden" name="view" value="{{ board.view }}">
-    <input type="hidden" name="duration" value="">
+    <input type="hidden" name="duration" value="" autocomplete="off">
     <div class="field" data-move-field>
       <label for="agenda-move-start">{% trans "New start time" %}</label>
-      <select id="agenda-move-start" name="start" aria-describedby="agenda-move-start-hint" data-move-start></select>
+      <select id="agenda-move-start" name="start" aria-describedby="agenda-move-start-hint" data-move-start autocomplete="off"></select>
       <p class="hint" id="agenda-move-start-hint">{% trans "Only this practitioner's free times are listed. The room is checked when you confirm." %}</p>
     </div>
     <p class="field-progress" data-move-progress role="status" hidden>{% trans "Moving…" %}</p>
@@ -32,26 +33,30 @@ formmethod="dialog" submitter would never reach the browser.
       <button type="submit" data-move-confirm>{% trans "Move" %}</button>
     </div>
   </form>
+  {% if "physician" in workspace.clinic.roles %}<div class="dialog-actions" data-visit-actions hidden>
+    <button type="button" class="button--quiet" data-dialog-close>{% trans "Close" %}</button>
+    <button type="submit" data-visit-submit>{% trans "View encounter" %}</button>
+  </div>{% endif %}
   </div>
-  <form class="agenda-move-find" method="post" action="{{ action_url }}" hx-post="{{ action_url }}" hx-target="#agenda-move-start" hx-swap="innerHTML" data-move-find>
+  <form class="agenda-move-find" method="post" action="{{ action_url }}" hx-post="{{ action_url }}" hx-target="#agenda-move-start" hx-swap="innerHTML" data-move-find autocomplete="off">
     {% csrf_token %}
     <input type="hidden" name="intent" value="find">
     <input type="hidden" name="view" value="{{ board.view }}">
-    <input type="hidden" name="appointment_id" value="">
+    <input type="hidden" name="appointment_id" value="" autocomplete="off">
     <div class="field">
       <label for="agenda-move-find-day">{% trans "Find free times on another day" %}</label>
-      <input id="agenda-move-find-day" name="day" type="date" value="{{ board.anchor|date:'Y-m-d' }}" required aria-describedby="agenda-move-find-status">
+      <input id="agenda-move-find-day" name="day" type="date" value="{{ board.anchor|date:'Y-m-d' }}" required aria-describedby="agenda-move-find-status" autocomplete="off">
     </div>
     <button type="submit" class="button--secondary">{% trans "Find free times" %}</button>
     <p class="hint" id="agenda-move-find-status" data-move-find-status role="status"></p>
   </form>
-  {% if board.can_transition %}<form class="agenda-move-lifecycle" method="post" action="{{ action_url }}" hx-post="{{ action_url }}" hx-target="#agenda-grid-results" hx-select="#agenda-grid-results" hx-select-oob="#agenda-grid-announce" hx-swap="outerHTML settle:0ms" data-move-lifecycle hidden>
+  {% if board.can_transition %}<form class="agenda-move-lifecycle" method="post" action="{{ action_url }}" hx-post="{{ action_url }}" hx-target="#agenda-grid-results" hx-select="#agenda-grid-results" hx-select-oob="#agenda-grid-announce" hx-swap="outerHTML settle:0ms" data-move-lifecycle hidden autocomplete="off">
     {% csrf_token %}
     <input type="hidden" name="view" value="{{ board.view }}">
-    <input type="hidden" name="day" value="{{ board.anchor|date:'Y-m-d' }}">
-    <input type="hidden" name="appointment_id" value="">
-    <input type="hidden" name="expected_revision" value="">
-    <input type="hidden" name="command_id" value="">
+    <input type="hidden" name="day" value="{{ board.anchor|date:'Y-m-d' }}" autocomplete="off">
+    <input type="hidden" name="appointment_id" value="" autocomplete="off">
+    <input type="hidden" name="expected_revision" value="" autocomplete="off">
+    <input type="hidden" name="command_id" value="" autocomplete="off">
     <h3 class="agenda-move-lifecycle-title">{% trans "Other actions" %}</h3>
     <div class="agenda-action-group">
       <button type="submit" name="intent" value="confirm" data-lifecycle="confirm" hidden>{% trans "Confirm booking" %}</button>

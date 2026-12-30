@@ -35,6 +35,7 @@ from apps.orders.models import (
     ResultVersion,
 )
 from apps.orders.review import acknowledge_result
+from apps.orders.storage import result_storage
 from apps.orders.values import CATALOG, OrdersConflictError
 from apps.workflows.inbox import (
     InboxInputError,
@@ -68,7 +69,7 @@ def _may_acknowledge(clinic_id: UUID, enrollment_id: UUID) -> bool:
     return True
 
 
-def _pending(scope: InboxScope) -> Iterable[ResultMatch]:
+def _pending(scope: InboxScope) -> Iterable[tuple[ResultMatch, bool]]:
     pending = (
         ResultMatch.objects.filter(
             clinic_id=scope.clinic_id, version__resultacknowledgment__isnull=True
@@ -98,11 +99,20 @@ def _pending(scope: InboxScope) -> Iterable[ResultMatch]:
     cutoff = due_before(scope)
     if cutoff is not None:
         matches = matches.filter(version__created_at__lt=cutoff)
-    return (
+    rows = (
         matches.select_related("version", "order__enrollment__patient")
+        .annotate(
+            report_read=RawSQL(
+                "clinic_app.has_permission(%s, orders_order.clinic_id, "
+                "orders_order.enrollment_id)",
+                ("result.read",),
+                output_field=BooleanField(),
+            )
+        )
         .prefetch_related("order__items", "version__observations")
         .order_by("-version__critical", "version__created_at", "pk")[: scope.limit]
     )
+    return ((row, row.report_read) for row in rows)
 
 
 def _observations(version: ResultVersion) -> tuple[InboxObservation, ...]:
@@ -129,7 +139,7 @@ def bulk_eligible(
     return (
         not version.critical
         and bool(observations)
-        and all(row.flag == "normal" for row in observations)
+        and all(row.flag == "normal" and row.value.strip() for row in observations)
     )
 
 
@@ -142,9 +152,12 @@ def result_items(scope: InboxScope) -> tuple[InboxItem, ...]:
     Critical results come first so the page bound never hides them.
     """
     items = []
-    for match in _pending(scope):
+    storage = result_storage()
+    for match, can_read in _pending(scope):
         version = match.version
         observations = _observations(version)
+        report = can_read and storage.available(version.storage_key)
+        reviewable = report or any(row.value.strip() for row in observations)
         exams = ", ".join(
             str(CATALOG[item.exam_code])
             for item in sorted(match.order.items.all(), key=lambda row: row.exam_code)
@@ -161,7 +174,8 @@ def result_items(scope: InboxScope) -> tuple[InboxItem, ...]:
                 due_at=version.created_at,
                 priority="urgent" if version.critical else "normal",
                 critical=version.critical,
-                action="acknowledge",
+                action="acknowledge" if reviewable else "missing_report",
+                report_available=report,
                 bulk_eligible=bulk_eligible(version, observations),
                 preview=observations,
             )

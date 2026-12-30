@@ -27,7 +27,7 @@
   <section class="panel" aria-labelledby="disclose-ai-title">
     <h2 id="disclose-ai-title">{% translate "Record an AI-use disclosure" %}</h2>
     <p>{% translate "Only an authorized clinician can record this encounter-specific disclosure. It never substitutes for the patient's consent." %}</p>
-    <form method="post" novalidate>
+    <form method="post" novalidate autocomplete="off">
       {% csrf_token %}{{ disclosure_form.non_field_errors }}{% include "includes/field.html" with field=disclosure_form.encounter_id %}
       <div class="consent-choice">{{ disclosure_form.informed }}<label for="{{ disclosure_form.informed.id_for_label }}">{{ disclosure_form.informed.label }}</label></div>
       <div class="consent-choice">{{ disclosure_form.refused }}<label for="{{ disclosure_form.refused.id_for_label }}">{{ disclosure_form.refused.label }}</label></div>
@@ -37,16 +37,16 @@
   <section class="panel" aria-labelledby="participant-title">
     <h2 id="participant-title">{% translate "Record a participant acknowledgment" %}</h2>
     <p>{% translate "Notify caregivers, companions, and interpreters without creating a patient or recording their name. This does not authorize recording or AI assistance." %}</p>
-    <form method="post" novalidate>
+    <form method="post" novalidate autocomplete="off">
       {% csrf_token %}{{ participant_form.non_field_errors }}{% include "includes/field.html" with field=participant_form.session_id %}{% include "includes/field.html" with field=participant_form.participant_kind %}
       <button class="button button--primary" type="submit" name="action" value="acknowledge">{% translate "Record acknowledgment" %}</button>
     </form>
   </section>
   <section class="panel" aria-labelledby="lookup-title">
     <h2 id="lookup-title">{% translate "Look up receipts" %}</h2>
-    <form method="post">
+    <form method="post" autocomplete="off">
       {% csrf_token %}
-      <div class="field"><label for="enrollment-id">{% translate "Clinic enrollment identifier" %}</label><input id="enrollment-id" name="enrollment_id" required></div>
+      <div class="field"><label for="enrollment-id">{% translate "Clinic enrollment identifier" %}</label><input id="enrollment-id" name="enrollment_id" required autocomplete="off"></div>
       <button class="button button--secondary" name="action" value="receipts" type="submit">{% translate "Look up receipts" %}</button>
     </form>
   </section>

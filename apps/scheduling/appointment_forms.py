@@ -14,9 +14,11 @@ from uuid import UUID
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
+from apps.core.forms import PatientBoundField
 from apps.scheduling.appointment_values import AppointmentLocalRange
 from apps.scheduling.forms import (
     BLANK_CHOICE,
+    BLANK_SERVICE_CHOICE,
     bind_error_descriptions,
     describe_fields,
 )
@@ -103,12 +105,16 @@ class AppointmentPrepareForm(forms.Form):
 class AppointmentCreateForm(forms.Form):
     """Collect one idempotent explicit clinic-local booking from the body."""
 
+    bound_field_class = PatientBoundField
+
     rule_code = ""
     has_service_types = False
     service_type_id = forms.UUIDField(
         label=_("Service type (optional)"), required=False, widget=forms.Select()
     )
-    resource_ids = forms.MultipleChoiceField(label=_("Resources"), required=False)
+    resource_ids = forms.MultipleChoiceField(
+        label=_("Resources"), required=False, widget=forms.CheckboxSelectMultiple
+    )
     enrollment_id = forms.UUIDField(widget=forms.HiddenInput())
     practitioner = forms.ChoiceField(label=_("Physician"))
     start_local = LocalMinuteField(label=_("Starts (clinic local)"))
@@ -139,7 +145,7 @@ class AppointmentCreateForm(forms.Form):
         self.has_service_types = bool(services)
         service_widget = self.fields["service_type_id"].widget
         if isinstance(service_widget, forms.Select):
-            service_widget.choices = [BLANK_CHOICE, *services]
+            service_widget.choices = [BLANK_SERVICE_CHOICE, *services]
         resource_field = self.fields["resource_ids"]
         if isinstance(resource_field, forms.MultipleChoiceField):
             resource_field.choices = resources

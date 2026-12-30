@@ -27,7 +27,6 @@ from apps.scheduling.agenda_presenter import (
     DAY_VIEW,
     agenda_screen,
     agenda_url,
-    booking_window_rows,
 )
 from apps.scheduling.appointment_creation import (
     ServiceBooking,
@@ -127,7 +126,6 @@ def _booking_context(
         "practitioners": preparation.practitioners,
         "timezone_key": agenda_screen(clinic_id).timezone_key,
         "window_count": sum(len(entry.windows) for entry in preparation.practitioners),
-        "windows": booking_window_rows(preparation.practitioners),
     }
 
 

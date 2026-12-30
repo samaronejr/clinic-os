@@ -11,6 +11,7 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.consent.models import ConsentPurpose, NoticeTopic, ParticipantKind
 from apps.consent.services import MAX_TEXT
+from apps.core.forms import PatientBoundField
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -45,6 +46,8 @@ class _ChoiceCheckbox(forms.CheckboxInput):
 
 
 class _ExplicitChoiceForm(forms.Form):
+    bound_field_class = PatientBoundField
+
     def clean(self) -> dict[str, object]:
         super().clean()
         for name, field in self.fields.items():
@@ -114,6 +117,8 @@ class DisclosureForm(_ExplicitChoiceForm):
 
 class ParticipantForm(forms.Form):
     """A non-patient voice notice without collecting or inventing an identity."""
+
+    bound_field_class = PatientBoundField
 
     session_id = forms.UUIDField(label=_("Encounter"))
     participant_kind = forms.ChoiceField(

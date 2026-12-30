@@ -14,6 +14,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
+from apps.core.forms import PatientBoundField
 from apps.core.patient_context import bind_patient_context
 from apps.identity.current_context import CurrentActorError
 from apps.identity.otp import privileged_totp_required
@@ -43,6 +44,8 @@ if TYPE_CHECKING:
 
 class ResponseForm(forms.Form):
     """Build controls exclusively from the retained immutable schema."""
+
+    bound_field_class = PatientBoundField
 
     response_id = forms.UUIDField(widget=forms.HiddenInput)
     revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)

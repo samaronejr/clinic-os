@@ -74,6 +74,12 @@ urlpatterns: list[URLPattern] = [
         name="appointment-lifecycle",
     ),
     path(
+        "scheduling/clinics/<uuid:clinic_id>/my-patients/",
+        agenda_views.agenda_view,
+        {"view": "week"},
+        name="my-patients",
+    ),
+    path(
         "scheduling/clinics/<uuid:clinic_id>/agenda/",
         agenda_views.agenda_view,
         name="agenda",

@@ -187,6 +187,14 @@ DESTINATIONS: Final[tuple[Destination, ...]] = (
         ),
         entries=(
             Destination(
+                "my-patients",
+                gettext_noop("My patients"),
+                "scheduling:my-patients",
+                ("appointment.read_own",),
+                route_roles=frozenset({_ROLE.PHYSICIAN}),
+                views=frozenset({"scheduling:my-patients"}),
+            ),
+            Destination(
                 "consent",
                 gettext_noop("Consent"),
                 "consent:staff",
@@ -620,8 +628,10 @@ def build_navigation(
 
     A destination links to its first open place: an actor who may not open
     the section's own page still reaches the entries they may open (a
-    physician's Patients leads to Consent). The section row lists the open
-    places only when there is more than one.
+    physician's Patients leads to their own week). The link keeps the
+    section's short name, because the phone's bottom bar has no room for a
+    page title. The section row lists the open places only when there is
+    more than one.
     """
     links: list[NavLink] = []
     section: tuple[NavLink, ...] = ()

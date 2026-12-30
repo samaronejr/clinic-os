@@ -10,7 +10,7 @@ import subprocess
 import sys
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -18,9 +18,15 @@ from django.utils.translation import gettext
 from PIL import Image
 from playwright.sync_api import expect
 
+from renewal.browser._disclosure import open_form
 from renewal.browser._error_summary import (
     assert_links_reach_fields,
     assert_summary_leads_on,
+)
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
 )
 from renewal.browser._fixture_secrets import lock_dsn
 from renewal.browser._navigation import (
@@ -29,7 +35,7 @@ from renewal.browser._navigation import (
     goto_settled,
     reload_settled,
 )
-from renewal.browser._page_wait import evaluate_js, wait_for_js
+from renewal.browser._page_wait import evaluate_all_js, evaluate_js, wait_for_js
 from renewal.browser.a11y_support import check_page
 from renewal.browser.engines import (
     browser_zoom_200,
@@ -44,7 +50,11 @@ from renewal.browser.engines import (
 )
 from renewal.browser.evaluation_journeys import blinded_journey
 from renewal.browser.support_managers import seed_ai_admin, seed_settings_manager
-from renewal.browser.test_availability import _sign_in_physician, availability_staff
+from renewal.browser.test_availability import (
+    _sign_in_physician,
+    _sign_in_receptionist,
+    availability_staff,
+)
 from renewal.browser.test_primitives import (
     CYAN,
     FOCUS_JS,
@@ -73,6 +83,8 @@ AI_PRESENTATIONS: Final = (
     (375, "dark"),
 )
 MAX_TAB_STOPS: Final = 200
+TITLE_PX: Final = 112
+CLOSED_PAGE_PX: Final = 2400
 # A 1280x900 window at 400% zoom lays out a 320x225 CSS viewport (WCAG 1.4.10).
 ZOOM_400_VIEWPORT: Final = {"width": 320, "height": 225}
 ZOOM_400_SCALE: Final = 4
@@ -188,6 +200,21 @@ MOTION_JS: Final = """() => {
     transitions, animations, running: document.getAnimations().length,
   };
 }"""
+# The words of an element that stand on more than one line, a piece on each.
+SPLIT_WORDS_JS: Final = """(elements) => elements.flatMap((element) => {
+  const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const split = [];
+  while (texts.nextNode()) {
+    for (const {0: word, index} of texts.currentNode.data.matchAll(/\\S+/g)) {
+      const range = document.createRange();
+      range.setStart(texts.currentNode, index);
+      range.setEnd(texts.currentNode, index + word.length);
+      const lines = Array.from(range.getClientRects(), ({top}) => Math.round(top));
+      if (new Set(lines).size > 1) split.push(word);
+    }
+  }
+  return split;
+})"""
 # The same rule set as a11y_support.check_page, for the results axe-core
 # cannot decide alone ("needs review"): kept as evidence, never asserted.
 AXE_REVIEW_JS: Final = """async () => (await axe.run(document, {
@@ -231,20 +258,23 @@ def contrast(page: Page) -> float:
 
 
 def publish_overlays(page: Page, width: int) -> None:
-    form = page.locator('[data-settings-form="specialty"]')
+    form = open_form(page.locator('[data-settings-form="specialty"]'))
     form.locator("#id_key").fill(f"sintetico-{width}")
     form.locator("#id_title").fill("Modelo sintético")
     for field in ("subjective", "objective", "assessment", "plan"):
         form.locator(f"#id_{field}").fill("Orientação sintética")
     submit(page, "specialty")
+    open_form(form)
     expect(
         page.locator('[data-specialty-version="1"]').filter(
             has_text=f"sintetico-{width}"
         )
     ).to_be_visible()
+    consent = open_form(page.locator('[data-settings-form="consent"]'))
     page.locator("#id_purpose").select_option("teleconsultation")
     page.locator("#id_text").fill("Texto sintético de consentimento.")
     submit(page, "consent")
+    open_form(consent)
     expect(page.locator("[data-consent-version]").first).to_be_visible()
 
 
@@ -263,6 +293,7 @@ def rejected_changes(page: Page, url: str, version: int) -> None:
         {"display_name": "<script>alert(1)</script>"},
     ):
         assert post_action(page, url, {**values, **extra}) == 400
+    open_form(page.locator('[data-settings-form="settings"]'))
     page.locator("#id_display_name").fill("body {display:none}")
     with page.expect_response(lambda r: r.request.method == "POST") as rejected:
         submit(page, "settings")
@@ -272,6 +303,7 @@ def rejected_changes(page: Page, url: str, version: int) -> None:
 
 def publish_brand(page: Page, width: int) -> int:
     version = int(page.locator("#id_expected_version").input_value())
+    open_form(page.locator('[data-settings-form="settings"]'))
     page.locator("#id_display_name").fill(f"Marca Sintética {width}")
     page.locator("#id_contact_email").fill("contato@example.invalid")
     page.locator("#id_contact_phone").fill("+5511999990000")
@@ -283,7 +315,10 @@ def publish_brand(page: Page, width: int) -> int:
         {"name": "logo.png", "mimeType": "image/png", "buffer": image.getvalue()}
     )
     submit(page, "settings")
-    expect(page.locator("[data-configuration-version]")).to_have_text(str(version + 1))
+    now = page.locator("[data-configuration-version]")
+    expect(now).to_have_attribute("data-configuration-version", str(version + 1))
+    expect(now).to_have_text(str(version + 1))
+    expect(now).to_be_visible()
     # The letterhead only prints. On screen the clinic's logo sits in the rail,
     # which starts at 64rem.
     letterhead = page.locator("[data-clinic-brand]")
@@ -346,6 +381,203 @@ def test_pressing_a_tall_summary_keeps_the_page_still(
         context.close()
 
 
+def _expect_unpublished(page: Page) -> None:
+    now = page.locator("[data-configuration-version]")
+    expect(now).to_have_attribute("data-configuration-version", "0")
+    expect(now).to_have_text("Nenhuma versão publicada")
+
+
+def _open_disclosures(page: Page) -> list[str]:
+    """Name the forms that stand open, by the id of their heading."""
+    names: list[str] = evaluate_js(
+        page,
+        """() => Array.from(document.querySelectorAll('.settings-form[open]'),
+          (form) => form.querySelector('summary [id]').id)""",
+    )
+    return names
+
+
+def _assert_short_page(page: Page, *, scripts: bool) -> None:
+    """With every form closed the page is short and its title starts high."""
+    assert _open_disclosures(page) == []
+    if scripts:  # Both helpers wait for frames, which a page without them lacks.
+        assert_work_starts(page)
+        assert_reflows(page)
+    for width in (1440, 1280, 1024):
+        page.set_viewport_size({"width": width, "height": 900})
+        top = evaluate_js(page.locator("main h1"), "h => h.getBoundingClientRect().top")
+        assert top <= TITLE_PX, (width, top)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    height = evaluate_js(page, "document.documentElement.scrollHeight")
+    assert height <= CLOSED_PAGE_PX
+
+
+@pytest.mark.parametrize("scripts", [True, False], ids=["scripts", "no-scripts"])
+def test_a_refused_form_is_open_and_the_others_say_what_is_set(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    *,
+    scripts: bool,
+) -> None:
+    staff = availability_staff
+    manager = seed_settings_manager(staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = new_context(
+        browser, java_script_enabled=scripts, viewport={"width": 1280, "height": 900}
+    )
+    try:
+        page = context.new_page()
+        sign_in_manager(page, renewal_base_url, staff, manager)
+        url = f"{renewal_base_url}/clinics/{staff['clinic_b']}/settings/"
+        goto_settled(page, url)
+        _assert_short_page(page, scripts=scripts)
+        # What a publication does not mean is in sight before anything is open.
+        limit = page.locator("#consent-limit")
+        limit.scroll_into_view_if_needed()
+        assert "não constitui aprovação jurídica" in assert_seen(limit)[0]
+
+        form = open_form(page.locator('[data-settings-form="questionnaire"]'))
+        form.locator("#questionnaire_title").fill("Título que fica")
+        refused = ["questionnaire_key", "questionnaire_q1_label"]
+        for _attempt in range(2):
+            submit(page, "questionnaire")
+            assert _open_disclosures(page) == ["questionnaire-title"]
+            expect(form.locator("#questionnaire_title")).to_have_value(
+                "Título que fica"
+            )
+            assert_summary_leads_on(page, refused, page.locator(f"#{refused[0]}"))
+            # The link leaves its fragment in the address before the next attempt.
+            assert_links_reach_fields(page, refused)
+            assert page.url.endswith(f"#{refused[0]}")
+
+        form.locator("#questionnaire_key").fill("recusado-antes")
+        form.locator("#questionnaire_q1_label").fill("Pergunta sintética")
+        submit(page, "questionnaire")
+        _assert_short_page(page, scripts=scripts)
+        summary = page.locator("summary", has=page.locator("#questionnaire-title"))
+        expect(summary.locator(".settings-now")).to_have_text("1 publicado")
+    finally:
+        context.close()
+
+
+def test_a_link_and_paper_reach_what_a_closed_form_holds(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    staff = availability_staff
+    manager = seed_settings_manager(staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = new_context(browser, viewport={"width": 1280, "height": 900})
+    try:
+        page = context.new_page()
+        sign_in_manager(page, renewal_base_url, staff, manager)
+        url = f"{renewal_base_url}/clinics/{staff['clinic_b']}/settings/"
+        goto_settled(page, f"{url}#consent-form")
+        assert _open_disclosures(page) == ["consent-title"]
+        expect(page.locator("#consent-form")).to_be_in_viewport()
+        page.emulate_media(media="print")
+        for form in page.locator("[data-settings-form]").all():
+            assert evaluate_js(
+                form, "f => f.checkVisibility() && f.getBoundingClientRect().height"
+            )
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("scripts", [True, False], ids=["scripts", "no-scripts"])
+def test_booking_stays_open_above_the_scheduling_definitions(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    *,
+    scripts: bool,
+) -> None:
+    """A receptionist publishes, is refused, books and retires on one page."""
+    staff = availability_staff
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = new_context(
+        browser, java_script_enabled=scripts, viewport={"width": 1280, "height": 900}
+    )
+    name = f"Sala {uuid4().hex[:8]}"
+    try:
+        page = context.new_page()
+        _sign_in_receptionist(page, renewal_base_url, staff)
+        url = f"{renewal_base_url}/scheduling/clinics/{staff['clinic_a']}/settings/"
+        goto_settled(page, url)
+        _assert_short_page(page, scripts=scripts)
+        room = page.locator('[data-resource-form="resource"]')
+        open_form(room).locator("#id_resource-name").fill(name)
+        room.locator("#id_resource-capacity").fill("0")
+        for _attempt in range(2):
+            submit(page, "resource")
+            assert _open_disclosures(page) == ["resource-title"]
+            expect(room.locator("#id_resource-name")).to_have_value(name)
+            capacity = ["id_resource-capacity"]
+            assert_summary_leads_on(page, capacity, room.locator("#id_resource-name"))
+            assert_links_reach_fields(page, capacity)
+        room.locator("#id_resource-capacity").fill("1")
+        submit(page, "resource")
+        saved = page.locator('main [role="status"]')
+        expect(saved).to_have_text(gettext("Scheduling settings saved."))
+        expect(saved).to_be_focused()
+
+        service = open_form(page.locator('[data-resource-form="service"]'))
+        service.locator("#id_service-name").fill("Consulta sintética")
+        service.locator("#id_service-duration_min").fill("30")
+        submit(page, "service")
+        _assert_short_page(page, scripts=scripts)
+        # The first thing a scheduler uses, with nothing to press before it.
+        entry = page.locator("[data-service-booking-entry]")
+        expect(entry.locator("[data-work-start] select")).to_be_visible()
+        expect(entry.get_by_label(name)).to_be_visible()
+
+        open_form(room)
+        row = page.locator("[data-definition-kind=resource]", has_text=name)
+        retire = row.get_by_role("button", name=f"{gettext('Retire')} {name}")
+        click_to_navigate(retire)
+        open_form(room)
+        expect(row).to_be_hidden()
+        retired = page.locator(".settings-form[open] details")
+        retired.locator("summary").click()
+        expect(row).to_be_visible()
+        expect(row.locator("button")).to_have_count(0)
+    finally:
+        context.close()
+
+
+def test_first_steps_keep_their_names_whole_in_large_text(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    staff = availability_staff
+    manager = seed_settings_manager(staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = new_context(browser, viewport={"width": 375, "height": 812})
+    try:
+        page = context.new_page()
+        sign_in_manager(page, renewal_base_url, staff, manager)
+        goto_settled(
+            page, f"{renewal_base_url}/clinics/{staff['clinic_a']}/settings/onboarding/"
+        )
+        names = page.locator("[data-onboarding-step] h2")
+        expect(names).to_have_count(6)
+        expect(names).to_contain_text([gettext("Urgent message coverage")])
+        for style in ("", "font-size: 200%", "zoom: 2"):
+            evaluate_js(
+                page, "(s) => { document.documentElement.style.cssText = s }", style
+            )
+            assert evaluate_all_js(names, SPLIT_WORDS_JS) == [], style or "as it is"
+    finally:
+        context.close()
+
+
 @pytest.mark.parametrize("width", [1280, 768, 375])
 def test_settings_native_publication_isolation_and_rejection(
     renewal_page: Page,
@@ -367,7 +599,7 @@ def test_settings_native_publication_isolation_and_rejection(
     other = f"{renewal_base_url}/clinics/{staff['clinic_b']}/settings/"
     goto_settled(page, other)
     other_name = page.locator("#id_display_name").input_value()
-    expect(page.locator("[data-configuration-version]")).to_have_text("0")
+    _expect_unpublished(page)
     goto_settled(page, url)
     version = publish_brand(page, width)
     capture(page, renewal_artifact_root, "published", width)
@@ -379,7 +611,7 @@ def test_settings_native_publication_isolation_and_rejection(
     capture(page, renewal_artifact_root, "rejected", width)
     goto_settled(page, other)
     expect(page.locator("#id_display_name")).to_have_value(other_name)
-    expect(page.locator("[data-configuration-version]")).to_have_text("0")
+    _expect_unpublished(page)
     expect(page.locator("[data-clinic-brand]")).to_have_count(0)
     capture(page, renewal_artifact_root, "other-clinic-unchanged", width)
     goto_settled(page, url)
@@ -432,6 +664,7 @@ def test_ai_organization_controls_are_native_scoped_and_readable(
         sign_in_manager(page, renewal_base_url, staff, manager)
         settings_url = f"{renewal_base_url}/clinics/{staff['clinic_a']}/settings/"
         goto_settled(page, settings_url)
+        open_form(page.locator('[data-settings-form="settings"]'))
         page.locator("#id_display_name").fill("Clínica sintética de IA")
         submit(page, "settings")
         ai_url = f"{settings_url}ai/"
@@ -916,6 +1149,7 @@ def test_ai_settings_form_meets_the_accessibility_matrix(
         page = context.new_page()
         sign_in_manager(page, renewal_base_url, staff, manager)
         goto_settled(page, settings_url)
+        open_form(page.locator('[data-settings-form="settings"]'))
         page.locator("#id_display_name").fill("Clínica sintética acessível")
         submit(page, "settings")
         goto_settled(page, scene.url)

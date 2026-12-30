@@ -9,6 +9,7 @@ import secrets
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -22,7 +23,12 @@ from playwright.sync_api import expect
 from psycopg.types.json import Jsonb
 
 from renewal.browser._fixture_secrets import lock_dsn, new_totp_key
-from renewal.browser._navigation import click_to_navigate, goto_settled, reload_settled
+from renewal.browser._navigation import (
+    click_to_navigate,
+    go_back_settled,
+    goto_settled,
+    reload_settled,
+)
 from renewal.browser._page_wait import evaluate_js
 from renewal.browser._protected import decrypt, encrypt
 from renewal.browser._totp_devices import seed_totp_device
@@ -37,6 +43,7 @@ from renewal.browser.test_availability import (
 from renewal.browser.test_questionnaires import _seed as seed_patient
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from playwright.sync_api import Browser, Locator, Page, Response, Route
@@ -850,6 +857,10 @@ def compare_and_merge(
     expect(second.locator("#conflict-panel")).to_be_visible()
     expect(second.locator("#conflict-plan")).to_be_visible()
     expect(second.locator("#conflict-assessment")).to_be_visible()
+    # The saved text is there to be taken back, not for the browser to keep.
+    for key in ("plan", "assessment"):
+        theirs = second.locator(f'[data-theirs="{key}"]')
+        expect(theirs).to_have_attribute("autocomplete", "off")
     assert stored_soap(scene.staff, scene.version) == stored_before
     capture(second, scene.root, "autosave-conflict-compare", 1280)
     # The compare ehr-autosave.js built from the 409, on the same document.
@@ -1210,3 +1221,349 @@ def test_unscheduled_start_and_episode_states_pass_axe_and_target_checks(
     finally:
         for context in contexts:
             context.close()
+
+
+# ---------------------------------------------------------------------------
+# Every note has the same address, so Back brings the note that was opened last.
+# ---------------------------------------------------------------------------
+
+FIRST_NOTE = {field: f"Primeira nota: {field}" for field in FIELDS}
+SECOND_NOTE = {field: f"Segunda nota: {field}" for field in FIELDS}
+ONLY_TYPED = "Plano digitado e não salvo"
+
+
+@contextmanager
+def note_window(browser: Browser, signed_in: Page, *, script: bool) -> Iterator[Page]:
+    """A window of the same session, where the test can also stop the saves."""
+    context = browser.new_context(
+        locale="pt-BR",
+        viewport={"width": 1280, "height": 900},
+        java_script_enabled=script,
+        service_workers="block",
+        storage_state=signed_in.context.storage_state(),
+    )
+    try:
+        yield context.new_page()
+    finally:
+        context.close()
+
+
+def open_visit(page: Page, base: str, staff: dict[str, str], day: str) -> None:
+    goto_settled(
+        page, f"{base}/scheduling/clinics/{staff['clinic_a']}/agenda/day/{day}/1/"
+    )
+    press(page, "open")
+
+
+def new_note(
+    page: Page, base: str, staff: dict[str, str], day: str, words: dict[str, str]
+) -> str:
+    data = seed(staff, day)
+    open_visit(page, base, staff, day)
+    page.locator("#template-id").select_option(data["specialty"])
+    press(page, "template")
+    version = page.locator("[data-version]").get_attribute("data-version")
+    assert version is not None
+    save_words(page, words)
+    return version
+
+
+def save_words(page: Page, words: dict[str, str]) -> None:
+    for field, text in words.items():
+        page.locator(f"#id_{field}").fill(text)
+    press(page, "save")
+
+
+def note_page(*, kept: bool) -> Callable[[Route], None]:
+    """Serve the note as it is, or (``kept``) as it was when a browser kept its text.
+
+    Both go through the same interception, so only the attributes differ.
+    """
+
+    def answer(route: Route) -> None:
+        if route.request.method != "GET":
+            route.continue_()
+            return
+        page = route.fetch()
+        body = page.text()
+        assert 'autocomplete="off"' in body
+        if kept:
+            body = body.replace(' autocomplete="off"', "")
+        route.fulfill(response=page, body=body)
+
+    return answer
+
+
+# Firefox puts the words it kept of a closed tab back with an input event of its own
+# that names no kind of edit. WebKit sends dictated words with the same one. A script
+# cannot send a trusted event, so here the page's listeners are told that this one is.
+UNNAMED_EDITS_ARE_TRUSTED_JS = """(() => {
+  const add = EventTarget.prototype.addEventListener;
+  const trusted = (event) => new Proxy(event, {get: (target, name) => {
+    if (name === "isTrusted") return true;
+    const value = target[name];
+    return typeof value === "function" ? value.bind(target) : value;
+  }});
+  EventTarget.prototype.addEventListener = function (type, listener, options) {
+    const heard = type !== "input" ? listener : function (event) {
+      listener.call(this, event.inputType === "" ? trusted(event) : event);
+    };
+    add.call(this, type, heard, options);
+  };
+})()"""
+UNNAMED_EDIT_JS = """(field, words) => {
+  field.value = words;
+  field.dispatchEvent(new InputEvent("input", {bubbles: true}));
+}"""
+
+
+def refuse_saves(page: Page) -> list[str]:
+    """Let no autosave reach the server; return the ones the page tries."""
+    tried: list[str] = []
+
+    def refuse(route: Route) -> None:
+        tried.append(route.request.url)
+        route.abort()
+
+    page.route(f"**{AUTOSAVE}", refuse)
+    return tried
+
+
+def shown(page: Page) -> dict[str, str]:
+    return {field: page.locator(f"#id_{field}").input_value() for field in FIELDS}
+
+
+@pytest.mark.parametrize("script", [True, False], ids=["scripted", "native"])
+def test_back_never_shows_or_saves_the_words_of_another_note(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    *,
+    script: bool,
+) -> None:
+    base, staff = renewal_base_url, availability_staff
+    browser = renewal_page.context.browser
+    assert browser is not None
+    days = (f"2035-07-{10 + script}", f"2035-07-{12 + script}")
+    signed_in = browser.new_context(locale="pt-BR", service_workers="block").new_page()
+    try:
+        _sign_in_physician(signed_in, base, staff)
+        first = new_note(signed_in, base, staff, days[0], FIRST_NOTE)
+        note = signed_in.url
+        second = new_note(signed_in, base, staff, days[1], SECOND_NOTE)
+        for kept in (True, False):
+            with note_window(browser, signed_in, script=script) as page:
+                page.route("**/ehr/clinics/*/encounter/", note_page(kept=kept))
+                open_visit(signed_in, base, staff, days[0])
+                goto_settled(page, note)
+                expect(page.locator("[data-version]")).to_have_attribute(
+                    "data-version", first
+                )
+                saves = refuse_saves(page)
+                page.locator("#id_plan").fill(ONLY_TYPED)
+                click_to_navigate(
+                    page.get_by_role("link", name="Voltar à agenda", exact=True)
+                )
+                open_visit(signed_in, base, staff, days[1])
+                saves.clear()
+                if script:
+                    page.clock.install()
+                go_back_settled(page)
+                expect(page.locator("[data-version]")).to_have_attribute(
+                    "data-version", second
+                )
+                if kept:
+                    # What the attributes prevent: the first note's words in the second.
+                    assert shown(page) == {**SECOND_NOTE, "plan": ONLY_TYPED}
+                    continue
+                assert shown(page) == SECOND_NOTE
+                state = page.locator("#save-state")
+                expect(state).to_have_attribute("data-state", "saved")
+                if script:
+                    page.clock.run_for(5_000)
+                assert saves == []
+                own = {**SECOND_NOTE, "plan": "Segunda nota, completa"}
+                save_words(page, own)
+                press_in_view(page, "finalize")
+                expect(page.locator("[data-version]")).to_have_attribute(
+                    "data-state", "finalized"
+                )
+        assert stored_soap(staff, first) == (2, FIRST_NOTE)
+        assert stored_soap(staff, second) == (3, own)
+    finally:
+        signed_in.context.close()
+
+
+def test_back_shows_the_newest_text_of_the_same_note(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    base, staff = renewal_base_url, availability_staff
+    browser = renewal_page.context.browser
+    assert browser is not None
+    signed_in = browser.new_context(locale="pt-BR", service_workers="block").new_page()
+    try:
+        _sign_in_physician(signed_in, base, staff)
+        version = new_note(signed_in, base, staff, "2035-07-14", FIRST_NOTE)
+        with note_window(browser, signed_in, script=True) as page:
+            goto_settled(page, signed_in.url)
+            saves = refuse_saves(page)
+            page.locator("#id_plan").fill(ONLY_TYPED)
+            click_to_navigate(
+                page.get_by_role("link", name="Voltar à agenda", exact=True)
+            )
+            newest = {**FIRST_NOTE, "plan": "Plano salvo em outra aba"}
+            save_words(signed_in, newest)
+            saves.clear()
+            page.clock.install()
+            go_back_settled(page)
+            assert shown(page) == newest
+            expect(page.locator("#save-state")).to_have_attribute("data-state", "saved")
+            page.clock.run_for(5_000)
+            assert saves == []
+        assert stored_soap(staff, version) == (3, newest)
+    finally:
+        signed_in.context.close()
+
+
+def test_words_typed_before_the_script_ran_are_saved(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    base, staff = renewal_base_url, availability_staff
+    browser = renewal_page.context.browser
+    assert browser is not None
+    signed_in = browser.new_context(locale="pt-BR", service_workers="block").new_page()
+    try:
+        _sign_in_physician(signed_in, base, staff)
+        version = new_note(signed_in, base, staff, "2035-07-15", FIRST_NOTE)
+        with note_window(browser, signed_in, script=True) as page:
+            held: list[Route] = []
+            script = "**/js/ehr-autosave.js*"
+            page.route(script, lambda route: held.extend([route]))
+            with page.expect_request(script):
+                goto_settled(page, signed_in.url, wait_until="commit")
+            page.locator("#id_plan").fill(ONLY_TYPED)
+            state = page.locator("#save-state")
+            expect(state).to_have_attribute("data-state", "saved")
+            held[0].continue_()
+            expect(state).to_have_text(SAVED_TEXT)
+        saved = {**FIRST_NOTE, "plan": ONLY_TYPED}
+        assert stored_soap(staff, version) == (3, saved)
+    finally:
+        signed_in.context.close()
+
+
+def test_only_firefox_undoes_an_edit_that_names_no_kind(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    """In Firefox these are words of a closed tab; elsewhere a person dictated them."""
+    base, staff = renewal_base_url, availability_staff
+    browser = renewal_page.context.browser
+    assert browser is not None
+    signed_in = browser.new_context(locale="pt-BR", service_workers="block").new_page()
+    try:
+        _sign_in_physician(signed_in, base, staff)
+        version = new_note(signed_in, base, staff, "2035-07-16", FIRST_NOTE)
+        with note_window(browser, signed_in, script=True) as page:
+            page.add_init_script(UNNAMED_EDITS_ARE_TRUSTED_JS)
+            goto_settled(page, signed_in.url)
+            plan, state = page.locator("#id_plan"), page.locator("#save-state")
+            plan.evaluate(UNNAMED_EDIT_JS, ONLY_TYPED)
+            words = ONLY_TYPED
+            if browser.browser_type.name == "firefox":
+                assert shown(page) == FIRST_NOTE
+                expect(state).to_have_attribute("data-state", "saved")
+                words = "Plano que a pessoa digitou"
+                plan.fill(words)
+                plan.evaluate(UNNAMED_EDIT_JS, ONLY_TYPED)
+            assert shown(page) == {**FIRST_NOTE, "plan": words}
+            expect(state).to_have_text(SAVED_TEXT)
+            assert stored_soap(staff, version) == (3, {**FIRST_NOTE, "plan": words})
+            # A comparison holds the saved text, and that text can come back too.
+            goto_settled(signed_in, signed_in.url)
+            save_words(signed_in, {"plan": "Plano salvo em outra aba"})
+            plan.fill("Plano desta aba")
+            expect(state).to_have_attribute("data-state", "conflict")
+            theirs = page.locator('[data-theirs="plan"]')
+            theirs.evaluate(UNNAMED_EDIT_JS, ONLY_TYPED)
+            undone = browser.browser_type.name == "firefox"
+            saved = "Plano salvo em outra aba" if undone else ONLY_TYPED
+            assert theirs.input_value() == saved
+    finally:
+        signed_in.context.close()
+
+
+def test_the_saved_text_someone_chose_is_what_is_stored(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    """On a slow page, words of a closed tab can come back after the choice."""
+    base, staff = renewal_base_url, availability_staff
+    browser = renewal_page.context.browser
+    assert browser is not None
+    signed_in = browser.new_context(locale="pt-BR", service_workers="block").new_page()
+    try:
+        _sign_in_physician(signed_in, base, staff)
+        # The section starts empty: what is lost here is lost without a trace.
+        words = {**FIRST_NOTE, "subjective": ""}
+        version = new_note(signed_in, base, staff, "2035-07-17", words)
+        with note_window(browser, signed_in, script=True) as page:
+            page.add_init_script(UNNAMED_EDITS_ARE_TRUSTED_JS)
+            goto_settled(page, signed_in.url)
+            chosen = "Relato salvo em outra aba"
+            save_words(signed_in, {"subjective": chosen})
+            page.locator("#id_plan").fill("Plano desta aba")
+            state = page.locator("#save-state")
+            expect(state).to_have_attribute("data-state", "conflict")
+            page.locator('[data-use-saved="subjective"]').click()
+            subjective = page.locator("#id_subjective")
+            expect(subjective).to_have_value(chosen)
+            subjective.evaluate(UNNAMED_EDIT_JS, ONLY_TYPED)
+            undone = browser.browser_type.name == "firefox"
+            page.locator("[data-merge]").click()
+            expect(state).to_have_text(SAVED_TEXT)
+        saved = {"subjective": chosen if undone else ONLY_TYPED}
+        assert stored_soap(staff, version) == (
+            4,
+            {**FIRST_NOTE, "plan": "Plano desta aba", **saved},
+        )
+    finally:
+        signed_in.context.close()
+
+
+def test_the_guard_covers_every_field_for_text(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    base, staff = renewal_base_url, registered_physician(availability_staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    signed_in = browser.new_context(locale="pt-BR", service_workers="block").new_page()
+    try:
+        _sign_in_physician(signed_in, base, staff)
+        new_note(signed_in, base, staff, "2035-07-18", FIRST_NOTE)
+        with note_window(browser, signed_in, script=True) as page:
+            refuse_saves(page)
+            page.add_init_script(UNNAMED_EDITS_ARE_TRUSTED_JS)
+            goto_settled(page, signed_in.url)
+            undone = browser.browser_type.name == "firefox"
+            covered = page.locator('main [autocomplete="off"]:not(form):visible')
+            fields = covered.and_(page.locator(":not(select)"))
+            lists = covered.and_(page.locator("select:enabled"))
+            names = {field.get_attribute("name") for field in fields.all()}
+            assert names >= {*FIELDS, "title"}
+            # A choice in a list never names the kind of edit, so the guard cannot
+            # judge it: it has to leave what a person chooses.
+            assert "kind" in {field.get_attribute("name") for field in lists.all()}
+            for field in lists.all():
+                before = field.evaluate("field => field.selectedIndex")
+                field.press("ArrowDown")
+                # A list that the guard empties is at -1.
+                assert field.evaluate("field => field.selectedIndex") == before + 1
+            for field in fields.all():
+                own = field.input_value()
+                field.evaluate(UNNAMED_EDIT_JS, ONLY_TYPED)
+                expect(field).to_have_value(own if undone else ONLY_TYPED)
+                field.fill("Digitado nesta página")
+                field.evaluate(UNNAMED_EDIT_JS, ONLY_TYPED)
+                kept = "Digitado nesta página" if undone else ONLY_TYPED
+                expect(field).to_have_value(kept)
+    finally:
+        signed_in.context.close()

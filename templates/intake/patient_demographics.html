@@ -14,7 +14,7 @@
   {% if rejected_form %}
   <div class="panel">
     <div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error><h2>{% trans "Check the entered values and try again." %}</h2></div>
-    <form method="post" action="{{ manage_url }}">{% csrf_token %}
+    <form method="post" action="{{ manage_url }}" autocomplete="off">{% csrf_token %}
       <input type="hidden" name="action" value="{{ rejected_action }}">
       {% include "intake/partials/demographic_fields.html" with form=rejected_form %}
       <button type="submit">{% trans "Try again" %}</button>
@@ -23,7 +23,7 @@
   {% endif %}
   <section class="panel" aria-labelledby="demographic-fields-title">
     <h2 id="demographic-fields-title">{% trans "Demographics" %}</h2>
-    <form method="post" action="{{ manage_url }}">{% csrf_token %}
+    <form method="post" action="{{ manage_url }}" autocomplete="off">{% csrf_token %}
       <input type="hidden" name="action" value="save">
       {% include "intake/partials/demographic_fields.html" with form=demographics_form %}
       <button type="submit">{% trans "Save correction" %}</button>
@@ -41,7 +41,7 @@
       <button class="button button--quiet" type="submit">{% trans "Remove document" %}</button>
     </form>
     {% empty %}<p class="hint">{% trans "No documents recorded." %}</p>{% endfor %}
-    <form method="post" action="{{ manage_url }}">{% csrf_token %}
+    <form method="post" action="{{ manage_url }}" autocomplete="off">{% csrf_token %}
       <input type="hidden" name="action" value="add_identifier">
       {% include "intake/partials/demographic_fields.html" with form=identifier_form %}
       <button type="submit">{% trans "Add document" %}</button>
@@ -51,7 +51,7 @@
     <h2 id="addresses-title">{% trans "Addresses" %}</h2>
     {% for row in addresses %}
     <h3>{{ row.label }}</h3>
-    <form method="post" action="{{ manage_url }}">{% csrf_token %}
+    <form method="post" action="{{ manage_url }}" autocomplete="off">{% csrf_token %}
       {% include "intake/partials/demographic_fields.html" with form=row.form %}
       <div class="actions">
         <button type="submit" name="action" value="save_address">{% trans "Save address" %}</button>
@@ -61,7 +61,7 @@
     {% endfor %}
     {% if profile.free_address_kinds %}
     <h3>{% trans "New address" %}</h3>
-    <form method="post" action="{{ manage_url }}">{% csrf_token %}
+    <form method="post" action="{{ manage_url }}" autocomplete="off">{% csrf_token %}
       <input type="hidden" name="action" value="save_address"><input type="hidden" name="slot" value="new">
       {% include "intake/partials/demographic_fields.html" with form=new_address %}
       <button type="submit">{% trans "Add address" %}</button>
@@ -71,7 +71,7 @@
   <section class="panel" aria-labelledby="emergency-contacts-title">
     <h2 id="emergency-contacts-title">{% trans "Emergency contacts" %}</h2>
     {% for row in contacts %}
-    <form method="post" action="{{ manage_url }}">{% csrf_token %}
+    <form method="post" action="{{ manage_url }}" autocomplete="off">{% csrf_token %}
       {% include "intake/partials/demographic_fields.html" with form=row.form %}
       <div class="actions">
         <button type="submit" name="action" value="save_contact">{% trans "Save contact" %}</button>
@@ -81,7 +81,7 @@
     {% endfor %}
     {% if profile.free_contact_slots %}
     <h3>{% trans "New emergency contact" %}</h3>
-    <form method="post" action="{{ manage_url }}">{% csrf_token %}
+    <form method="post" action="{{ manage_url }}" autocomplete="off">{% csrf_token %}
       <input type="hidden" name="action" value="save_contact"><input type="hidden" name="slot" value="new">
       {% include "intake/partials/demographic_fields.html" with form=new_contact %}
       <button type="submit">{% trans "Add contact" %}</button>
@@ -91,7 +91,7 @@
   <section class="panel" aria-labelledby="memberships-title">
     <h2 id="memberships-title">{% trans "Insurance memberships" %}</h2>
     {% for row in memberships %}
-    <form method="post" action="{{ manage_url }}">{% csrf_token %}
+    <form method="post" action="{{ manage_url }}" autocomplete="off">{% csrf_token %}
       {% include "intake/partials/demographic_fields.html" with form=row.form %}
       <div class="actions">
         <button type="submit" name="action" value="save_membership">{% trans "Save membership" %}</button>
@@ -101,7 +101,7 @@
     {% endfor %}
     {% if profile.free_membership_slots %}
     <h3>{% trans "New insurance membership" %}</h3>
-    <form method="post" action="{{ manage_url }}">{% csrf_token %}
+    <form method="post" action="{{ manage_url }}" autocomplete="off">{% csrf_token %}
       <input type="hidden" name="action" value="save_membership"><input type="hidden" name="slot" value="new">
       {% include "intake/partials/demographic_fields.html" with form=new_membership %}
       <button type="submit">{% trans "Add membership" %}</button>

@@ -9,14 +9,18 @@ from uuid import uuid4
 import pytest
 from apps.orders import callback_views
 from apps.orders.models import ResultVersion
+from apps.orders.services import ingest_result
+from apps.orders.storage import result_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory
+from django.utils.translation import gettext
 
 from auth.stepup_test_support import logged_in_client, seed_freshness
 from ehr.test_autosave import as_actor
-from orders.support import SOURCE, laboratory, ordered
+from orders.support import SOURCE, laboratory, ordered, submission
 from otp_test_support import create_totp_device
 from patient_service_support import runtime_role
+from renewal.test_encounters import physician_client
 
 if TYPE_CHECKING:
     from pytest_django.fixtures import SettingsWrapper
@@ -25,6 +29,33 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.django_db(transaction=True)
 NOTICE = "Seu resultado está disponível no portal da clínica."
+
+
+@pytest.mark.parametrize("damage", ["missing", "corrupt"])
+def test_unreadable_report_has_a_private_actionable_refusal(
+    rbac_graph: RbacGraph, damage: str
+) -> None:
+    graph = rbac_graph
+    world = ordered(graph)
+    with as_actor(graph, graph.physician):
+        receipt = ingest_result(clinic_id=graph.clinic_a, submission=submission(world))
+        version = ResultVersion.objects.get(pk=receipt.version_id)
+        if damage == "missing":
+            result_storage().delete(version.storage_key)
+        else:
+            result_storage().replace(version.storage_key, b"broken envelope")
+    results = f"/clinics/{graph.clinic_a}/results/"
+    with physician_client(graph) as client:
+        response = client.post(results + "source/", {"version_id": str(version.pk)})
+    assert response.status_code == 403
+    assert "no-store" in response["Cache-Control"]
+    assert "Content-Disposition" not in response
+    html = response.content.decode()
+    assert gettext("The report could not be opened.") in html
+    assert f'href="{results}"' in html
+    assert version.storage_key not in html
+    assert str(version.pk) not in html
+    assert "broken envelope" not in html
 
 
 def test_native_result_lifecycle_downloads_only_the_exact_authorized_source(

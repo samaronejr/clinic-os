@@ -1,14 +1,22 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from apps.identity.models import User, UserClinicRole
-from apps.identity.templatetags.clinic_locale import clinic_minute
+from apps.identity.templatetags.clinic_locale import clinic_minute, day_words
+from apps.scheduling import appointment_view
 from apps.scheduling.appointment_forms import TERMINAL_MESSAGE
 from apps.scheduling.models import Appointment
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from django.utils.html import strip_tags
 from django.utils.translation import gettext
 
 from otp_test_support import OTP_RAW_CREDENTIAL, login, runtime_role
@@ -33,6 +41,7 @@ from scheduling.appointment_http_support import (
     appointment_create_url,
     cancel_url,
     create_payload,
+    prepare_payload,
     reload_appointment,
     reschedule_payload,
     reschedule_url,
@@ -62,7 +71,7 @@ def _scheduled(graph: RbacGraph) -> tuple[Client, BookingContext, UUID, UUID]:
 
 
 def test_reschedule_get_audits_the_read_and_offers_only_a_new_window(
-    rbac_graph: RbacGraph,
+    rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, context, appointment_id, _enrollment = _scheduled(rbac_graph)
 
@@ -72,7 +81,9 @@ def test_reschedule_get_audits_the_read_and_offers_only_a_new_window(
     body = response.content
     assert response.status_code == 200
     assert SYNTHETIC_PATIENT.encode() in body
-    assert clinic_minute(INSIDE_START).encode() in body
+    assert day_words(INSIDE_START).encode() in body
+    assert f'<time datetime="{INSIDE_START}">'.encode() in body
+    assert clinic_minute(INSIDE_START) in strip_tags(body.decode())
     assert gettext("Brasília time").encode() in body
     assert b"America/Sao_Paulo" not in body
     assert b'name="practitioner"' not in body
@@ -80,6 +91,44 @@ def test_reschedule_get_audits_the_read_and_offers_only_a_new_window(
     assert b"1988-04-05" not in body
     events = audit_event_types(rbac_graph, context.actor)
     assert events.count(APPOINTMENT_VIEWED_EVENT) == 1
+    _check_query_counts(client, context, appointment_id, _enrollment)
+    _check_late_visit(client, appointment_id, monkeypatch)
+
+
+def _check_late_visit(
+    client: Client, appointment_id: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = datetime.fromisoformat(INSIDE_START).replace(
+        tzinfo=ZoneInfo("America/Sao_Paulo")
+    )
+    clock = SimpleNamespace(**vars(timezone))
+    clock.now = lambda: start + timedelta(minutes=35)
+    monkeypatch.setattr(appointment_view, "timezone", clock)
+    with runtime_role():
+        for url in (cancel_url(appointment_id), reschedule_url(appointment_id)):
+            body = client.get(url).content.decode()
+            assert day_words(INSIDE_START) in body
+            assert "visit-state--missed" in body
+            assert "Atrasada" in body
+    assert body.index("transition-summary") < body.index('id="id_start_local"')
+
+
+def _check_query_counts(
+    client: Client, context: BookingContext, appointment_id: UUID, enrollment_id: UUID
+) -> None:
+    book = appointment_create_url(context.clinic_id)
+    move = reschedule_url(appointment_id)
+    with runtime_role():
+        client.post(book, prepare_payload(enrollment_id))
+        client.get(move)
+        with CaptureQueriesContext(connection) as booking:
+            response = client.post(book, prepare_payload(enrollment_id))
+        with CaptureQueriesContext(connection) as transition:
+            assert client.get(move).status_code == 200
+    assert (len(booking), len(transition)) == (76, 56)
+    assert response.content.index(b"id_service_type_id") < response.content.index(
+        b"booking-windows-caption"
+    )
 
 
 def test_reschedule_post_moves_the_window_and_returns_to_the_same_object(
@@ -147,6 +196,7 @@ def test_cancel_offers_only_the_closed_reason_vocabulary(
     body = response.content
     assert response.status_code == 200
     assert body.count(b"<option") == len(Appointment.CancellationReason.choices)
+    assert body.index(b'id="id_reason"') < body.index(b"button--danger")
     # The page content offers no free text; the shell's command palette
     # search field (todo 13, on every workspace page) sits outside <main>.
     page = body.split(b"<main", 1)[1].split(b"</main>", 1)[0]

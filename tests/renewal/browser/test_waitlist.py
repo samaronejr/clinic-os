@@ -12,7 +12,11 @@ from playwright.sync_api import expect
 
 from renewal.browser._navigation import click_to_navigate, expect_document, goto_settled
 from renewal.browser._page_wait import evaluate_all_js, evaluate_js, wait_for_js
-from renewal.browser.engines import full_page_screenshot
+from renewal.browser.engines import (
+    full_page_screenshot,
+    unexpected_errors,
+    watch_cancelled_streams,
+)
 from renewal.browser.test_availability import _sign_in_receptionist, availability_staff
 from renewal.browser.test_patient_access import _redeem
 from renewal.browser.test_self_booking import _choose_day, _seed
@@ -177,6 +181,8 @@ def test_waitlist_journey(
     patient, other, manager = [context.new_page() for context in contexts]
     errors: list[str] = []
     console_errors: list[str] = []
+    # Leaving reception, where sign-in ends, cancels its live stream.
+    cancelled = watch_cancelled_streams(manager, renewal_base_url)
     for page in (patient, other, manager):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on(
@@ -215,14 +221,18 @@ def test_waitlist_journey(
         _capture(manager, renewal_artifact_root, "queue-advanced", width)
         _expire_and_deny(other, case, saved)
         _stale_and_decline((patient, other, manager), case)
-        _report(patient, case, errors, console_errors)
+        _report(patient, case, errors, console_errors, cancelled)
     finally:
         for context in contexts:
             context.close()
 
 
 def _report(
-    patient: Page, case: _Case, errors: list[str], console_errors: list[str]
+    patient: Page,
+    case: _Case,
+    errors: list[str],
+    console_errors: list[str],
+    cancelled: list[str],
 ) -> None:
     patient.set_viewport_size({"width": 320, "height": 900})
     patient.emulate_media(forced_colors="active", reduced_motion="reduce")
@@ -238,12 +248,14 @@ def _report(
             [case.first["patient"]],
         ).fetchone() == (1,)
     assert not errors
-    assert all("403" in message or "409" in message for message in console_errors)
+    # Read only now, so that an error during the last capture counts too.
+    logged = unexpected_errors(console_errors, cancelled)
+    assert all("403" in message or "409" in message for message in logged), logged
     (case.root / "waitlist" / f"accessibility-console-{case.width}.json").write_text(
         json.dumps(
             {
                 "page_errors": errors,
-                "console_expected_http_errors": console_errors,
+                "console_expected_http_errors": logged,
                 "keyboard_acceptance": True,
                 "button_targets_44px": True,
                 "reflow_320": True,

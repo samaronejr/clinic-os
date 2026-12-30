@@ -280,6 +280,159 @@ main:has(.portal-switch) {
   width: 100%;
 }
 
+/* Appointments: what an older patient reads or taps is body size. The head is
+   tight, so the first thing to do is in reach on a phone. */
+
+.portal-appointments .portal-back {
+  column-gap: var(--space-1);
+  margin-bottom: var(--space-1);
+}
+
+/* With a wide substitute font the words wrap, not the row. */
+.portal-appointments .portal-back-link:first-child {
+  flex: 1 1 6.5rem;
+}
+
+.portal-appointments .page-head {
+  margin-bottom: var(--space-2);
+  gap: var(--space-1) var(--space-4);
+}
+
+.portal-appointments .panel {
+  padding: var(--space-4);
+}
+
+.portal-visit > :is(h2, h3) {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-body);
+  line-height: var(--leading-label);
+}
+
+.portal-visit > p {
+  margin-bottom: var(--space-2);
+}
+
+.portal-visit-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+}
+
+.portal-visit time {
+  font-size: var(--text-title);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-title);
+}
+
+.portal-visit .visit-state,
+.portal-day :is(label, .hint) {
+  font-size: var(--text-body);
+}
+
+/* At twice the text size the glyph and the word share no line at 320px. */
+.portal-visit .visit-state {
+  flex-wrap: wrap;
+}
+
+/* One tap books, moves, cancels or answers an offer. The second tap of a double
+   tap can reach the page that the first one opened, so a finger does not find
+   these buttons for 960 ms, longer than a slow pair of taps on a page that opens
+   at once; the keyboard does. Nothing moves, so it holds with reduced motion. */
+@keyframes portal-visit-settle {
+  from,
+  to {
+    pointer-events: none;
+  }
+}
+
+.portal-page
+  :is(.portal-visit-cancel, .portal-times, .portal-visit .actions)
+  .button {
+  animation: portal-visit-settle calc(4 * var(--duration-3)) !important;
+}
+
+/* The act that cannot be undone stands apart from the one people come for. */
+.portal-visit-cancel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--space-4);
+  margin-top: var(--space-4);
+  border-top: var(--line-1) solid var(--color-line);
+  padding-top: var(--space-3);
+}
+
+.portal-visit-cancel p {
+  margin: 0;
+}
+
+.portal-page .portal-visit-cancel .button {
+  width: auto;
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  color: var(--color-error);
+  text-decoration: underline;
+}
+
+.portal-visits-past .portal-visit {
+  border-top: var(--line-1) solid var(--color-line);
+  padding-block: var(--space-3);
+}
+
+.portal-visits-past .portal-visit time {
+  font-size: inherit;
+}
+
+.portal-day {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+.portal-day .field {
+  flex: 1 1 10rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.portal-day .field:has(select) {
+  flex-basis: 100%;
+}
+
+.portal-page .portal-day .button {
+  width: auto;
+}
+
+.portal-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(5.5rem, 100%), 1fr));
+  gap: var(--space-2);
+  margin-block: var(--space-2) var(--space-5);
+}
+
+:last-child > .portal-times {
+  margin-bottom: 0;
+}
+
+.portal-times form {
+  margin: 0;
+}
+
+.portal-page .portal-times .button {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-appointments > .portal-destination-list {
+  margin-bottom: var(--density-stack);
+}
+
 /* Requests, results and preferences: one ruled list, full-size choices. */
 
 .portal-request-list {

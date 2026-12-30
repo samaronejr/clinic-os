@@ -40,7 +40,7 @@ from apps.comms.inbox_services import (
     InboxConflictError,
     InboxRefusedError,
 )
-from apps.comms.models import QuickReply, TemplateVersion
+from apps.comms.models import Message, QuickReply, TemplateVersion
 from apps.identity.current_context import CurrentActorError, current_actor_id
 from apps.intake.access import PatientAccessDeniedError
 from apps.intake.patient_search import PatientSearchInputError
@@ -490,10 +490,17 @@ def _quick_reply_text(
     return "" if reply is None else str(reply.body)
 
 
-def _spend_send(request: HttpRequest, response: HttpResponse) -> None:
+def _spend_send(
+    request: HttpRequest, response: HttpResponse, conversation_id: UUID
+) -> None:
     """Separate cookies keep overlapping answers from replacing each other."""
     command_id = parse_uuid(request.POST.get("command_id"))
     if command_id is None:
+        return
+    # A command that has its message in this conversation goes on answering with it.
+    if Message.objects.filter(
+        conversation_id=conversation_id, command_id=command_id
+    ).exists():
         return
     name = f"{REFUSED_SEND_PREFIX}{command_id.hex}"
     if name in request.COOKIES:
@@ -540,7 +547,7 @@ def _refused_page(
             k[1:]: v for k, v in post.items() if k.startswith("p") and k[1:].isdecimal()
         }
     response = _page(request, clinic_id, view, extra)
-    _spend_send(request, response)
+    _spend_send(request, response, view.conversation.pk)
     return response
 
 

@@ -558,6 +558,10 @@ NAVIGATION_EXEMPTIONS: dict[Path, dict[str, str]] = {
             "records the keyboard-only board move; its one Enter submits the"
             " hx-post move form, which swaps the board; no document"
         ),
+        "_hold": (
+            "holds a key on a grid cell or on the dialog's Close, which open and"
+            " close the dialog; no document"
+        ),
     },
     BROWSER_SUITES / "test_billing.py": {
         "test_preferences_keyboard_and_reflow_hold_on_the_payment_screen": (

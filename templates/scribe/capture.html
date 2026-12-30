@@ -29,15 +29,15 @@
   {% if capture.available %}
   <p class="help-text">{% trans "Synthetic capture. Recording consent does not authorize transcription or AI processing. Unconfirmed audio stays only in memory for at most 60 seconds; it is never saved on this device." %}</p>
   <p class="feedback" role="status" aria-live="polite" data-capture-status>{% if capture.recording %}{% trans "A previous capture needs recovery. This browser is not recording. Recover, then resume explicitly." %}{% else %}{% trans "Microphone off. Start only when everyone is ready." %}{% endif %}</p>
-  <form method="post" action="{% url 'scribe:control' clinic_id %}" data-capture-form novalidate>
+  <form method="post" action="{% url 'scribe:control' clinic_id %}" data-capture-form novalidate autocomplete="off">
     {% csrf_token %}
     <input type="hidden" name="encounter_token" value="{{ capture.token }}">
-    <input type="hidden" name="command_id" value="{{ capture.command_id }}">
-    <input type="hidden" name="expected_epoch" value="{{ capture.epoch_token }}">
-    <input type="hidden" name="session_id" value="{% if capture.recording %}{{ capture.recording.pk }}{% endif %}">
+    <input type="hidden" name="command_id" value="{{ capture.command_id }}" autocomplete="off">
+    <input type="hidden" name="expected_epoch" value="{{ capture.epoch_token }}" autocomplete="off">
+    <input type="hidden" name="session_id" value="{% if capture.recording %}{{ capture.recording.pk }}{% endif %}" autocomplete="off">
     <div class="field">
       <label for="scribe-device">{% trans "Microphone" %}</label>
-      <select id="scribe-device" data-capture-device disabled><option value="">{% trans "Default microphone" %}</option></select>
+      <select id="scribe-device" data-capture-device disabled autocomplete="off"><option value="">{% trans "Default microphone" %}</option></select>
     </div>
     <div class="scribe-meter">
       <label for="scribe-level">{% trans "Microphone level" %}</label>

@@ -32,14 +32,14 @@ Context: device_url, device_session, device_role ("patient" or "physician").
   <div class="actions" data-device-extra-actions hidden>
     <button class="button button--quiet" type="button" data-speaker-test>{% trans "Play test sound" %}</button>
   </div>
-  <form method="post" action="{{ device_url }}" class="tele-device-form" data-device-form>
+  <form method="post" action="{{ device_url }}" class="tele-device-form" data-device-form autocomplete="off">
     {% csrf_token %}<input type="hidden" name="session_id" value="{{ device_session.pk }}"><input type="hidden" name="action" value="device_check">
     <fieldset class="tele-device-manual" data-device-manual>
       <legend>{% trans "Report how your devices worked" %}</legend>
       {% for field, label in device_fields %}
       <div class="field">
         <label for="device-{{ device_role }}-{{ field }}">{{ label }}</label>
-        <select id="device-{{ device_role }}-{{ field }}" name="{{ field }}">
+        <select id="device-{{ device_role }}-{{ field }}" name="{{ field }}" autocomplete="off">
           {% if field == "network" %}
           <option value="not_checked">{% trans "Not tested" %}</option>
           <option value="good">{% trans "Good" %}</option>

@@ -1,5 +1,5 @@
 {% load i18n %}
-{# id, kind register/login/step_up, label, next, clinic_id, registration_form #}
+{# id, kind register/login/step_up, label, next, clinic_id, registration_form; secondary when the page leads with another way #}
 <form id="{{ id }}" data-passkey="{{ kind }}"
       data-begin="{% if kind == 'register' %}{% url 'identity:passkey-register-begin' %}{% else %}{% url 'identity:passkey-assert-begin' %}{% endif %}"
       data-finish="{% if kind == 'register' %}{% url 'identity:passkey-register-finish' %}{% else %}{% url 'identity:passkey-assert-finish' %}{% endif %}"
@@ -17,7 +17,7 @@
     </div>
   {% endif %}
   <div class="actions">
-    <button type="button" data-passkey-start hidden>{{ label }}</button>
+    <button type="button"{% if secondary %} class="button button--secondary"{% endif %} data-passkey-start hidden>{{ label }}</button>
     <button type="button" class="button button--quiet" data-passkey-cancel hidden>{% trans "Cancel verification" %}</button>
   </div>
   <p class="hint" data-passkey-unavailable>{% trans "Without a compatible device or JavaScript, use your password and authenticator code." %}</p>

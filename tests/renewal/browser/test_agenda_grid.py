@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 import psycopg
@@ -29,6 +30,11 @@ from django.contrib.auth.hashers import make_password
 from django.utils.translation import gettext
 from playwright.sync_api import expect
 
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+)
 from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
@@ -38,9 +44,15 @@ from renewal.browser._navigation import (
 from renewal.browser._page_wait import evaluate_js, wait_for_js
 from renewal.browser._protected import encrypt, kek
 from renewal.browser.a11y_support import AXE_RUN_JS, AXE_URL
-from renewal.browser.engines import full_page_screenshot, new_context, selected_engine
+from renewal.browser.engines import (
+    full_page_screenshot,
+    launch_with_scrollbars,
+    new_context,
+    selected_engine,
+)
 from renewal.browser.test_agenda import (
     SETTLED_JS,
+    _enrol,
     _sign_in,
     _sign_in_receptionist,
     _utc,
@@ -54,6 +66,7 @@ from renewal.browser.test_agenda_slice import (
     TARGETS_JS,
     SliceDay,
     SliceWorld,
+    open_times,
 )
 
 if TYPE_CHECKING:
@@ -65,6 +78,7 @@ if TYPE_CHECKING:
         BrowserContext,
         Locator,
         Page,
+        Request,
         Response,
         StorageState,
         ViewportSize,
@@ -167,9 +181,49 @@ class GridWorld(SliceWorld):
             )
         return enrollment
 
+    def quiet_day(self) -> str:
+        """A day with everyone available and nobody booked, so every row is short."""
+        day = self.next_day.isoformat()
+        self.next_day += timedelta(days=1)
+        with self._owner() as connection:
+            for subject in self.physicians:
+                self._block(connection, day, subject, room=False)
+            for room in self.rooms:
+                self._block(connection, day, room, room=True)
+        return day
+
+    def short_visits(self) -> tuple[str, list[str]]:
+        """Two visits of a quarter of an hour in the half hour from 10:00."""
+        day = self.quiet_day()
+        visits = []
+        with self._owner() as connection:
+            for start, end in (("10:00", "10:15"), ("10:15", "10:30")):
+                enrollment = _enrol(
+                    connection, self.staff, f"Sintético Curto {start}", "clinic_a"
+                )
+                visits.append(str(uuid4()))
+                connection.execute(
+                    "INSERT INTO clinic_app.scheduling_appointment (id,"
+                    " organization_id, clinic_id, patient_id, practitioner_id,"
+                    " start_at, end_at, idempotency_key, create_fingerprint, status,"
+                    " created_at, updated_at) SELECT %s, organization_id, clinic_id,"
+                    " patient_id, %s, %s, %s, %s, %s, 'scheduled', now(), now()"
+                    " FROM clinic_app.intake_patientclinicenrollment WHERE id = %s",
+                    [
+                        visits[-1],
+                        self.physicians[0],
+                        _utc(day, start),
+                        _utc(day, end),
+                        str(uuid4()),
+                        secrets.token_bytes(32),
+                        enrollment,
+                    ],
+                )
+        return day, visits
+
     def second_receptionist(self) -> str:
         """A second reception desk login in clinic A (same synthetic password)."""
-        username = f"recepcao-b-{uuid4().hex[:4]}"
+        username = f"recepcao-b-{uuid4().hex[:8]}"
         user_id = str(uuid4())
         with self._owner() as connection:
             connection.execute(
@@ -413,8 +467,406 @@ def _open_native(page: Page, base_url: str, path: str) -> None:
     expect(page.locator("#agenda-grid-results")).to_have_count(1)
 
 
+def test_default_grid_draws_each_visit_once_and_fits_a_phone_lane(board: Board) -> None:
+    seeded = board.world.seed_day()
+    with board.browser.new_context(locale="pt-BR") as context:
+        page = context.new_page()
+        _sign_in_receptionist(page, board.base_url, board.world.staff)
+        _open(page, board.base_url, _url(board.world, "day", seeded.day))
+        expect(page.locator("#agenda-grid .resource-slot")).to_have_count(
+            sum(map(len, seeded.by_physician.values()))
+        )
+        expect(page.locator(".agenda-grid-head--room")).to_have_count(0)
+        assert_work_starts(page)
+        assert_reflows(page)
+        page.set_viewport_size({"width": 390, "height": 844})
+        names = page.locator("#agenda-grid [role=columnheader]")
+        axis, lane = names.nth(0).bounding_box(), names.nth(1).bounding_box()
+        assert axis
+        assert lane
+        assert axis["x"] + axis["width"] == pytest.approx(lane["x"], abs=0.5)
+        assert lane["x"] + lane["width"] <= 390
+        scroll = page.locator(".resource-grid-scroll")
+        assert axis["width"] + lane["width"] == pytest.approx(
+            scroll.evaluate("el => el.clientWidth"), abs=0.5
+        )
+        await_scroll(page, round(lane["width"] * 0.86), 0)
+        second = names.nth(2).bounding_box()
+        assert second
+        assert second["x"] == pytest.approx(lane["x"], abs=0.5)
+        assert second["width"] == pytest.approx(lane["width"], abs=0.5)
+
+
+def await_scroll(page: Page, dx: int, dy: int) -> None:
+    """Wait for actual wheel motion and the end of the browser's snap."""
+    scroll = page.locator("#agenda-grid-scroll")
+    if dx:
+        scroll.hover()
+    before = scroll.evaluate("el => [el.scrollLeft, el.scrollTop]")
+    page.mouse.wheel(dx, dy)
+    wait_for_js(
+        page,
+        """([x,y]) => {
+          const el = document.querySelector('#agenda-grid-scroll');
+          return el.scrollLeft !== x || el.scrollTop !== y;
+        }""",
+        arg=before,
+    )
+    evaluate_js(
+        page,
+        """() => new Promise(resolve => {
+          const el = document.querySelector('#agenda-grid-scroll');
+          let last, stable = 0;
+          function sample() {
+            const position = [el.scrollLeft, el.scrollTop].join();
+            stable = position === last ? stable + 1 : 0;
+            last = position;
+            if (stable >= 5) resolve(); else requestAnimationFrame(sample);
+          }
+          sample();
+        })""",
+    )
+
+
+def _whole_columns(page: Page, choice: str, width: int) -> list[float]:
+    page.set_viewport_size({"width": width, "height": 900})
+    edges: list[float] = page.locator("#agenda-grid-scroll").evaluate(
+        """el => {
+          const right = el.getBoundingClientRect().left
+            + el.clientLeft + el.clientWidth;
+          return [...el.querySelectorAll('[role=columnheader]')]
+            .slice(1).map(h => h.getBoundingClientRect().right - right);
+        }"""
+    )
+    assert min(map(abs, edges)) <= 0.5, (choice, width, edges)
+    return edges
+
+
+def test_desktop_shows_only_whole_day_columns(board: Board) -> None:
+    seeded = board.world.seed_day()
+    with board.browser.new_context(locale="pt-BR") as context:
+        page = context.new_page()
+        _sign_in_receptionist(page, board.base_url, board.world.staff)
+        _open(page, board.base_url, _url(board.world, "day", seeded.day))
+        for choice in ("people", "rooms", "all"):
+            with expect_document(page):
+                page.locator(f'.agenda-lanes [value="{choice}"]').click()
+            _connected(page)
+            for width in (1024, 1100, 1152, 1280, 1366, 1440):
+                _whole_columns(page, choice, width)
+
+
+# Chromium's normal headless launch hides scrollbars. Exercise a real gutter
+# in a separate process, keeping the runner browser for the overlay case. The
+# switch that shows them is Chromium's own, so other engines do not collect this.
+if selected_engine() == "chromium":
+
+    def test_day_columns_fit_with_visible_scrollbars(board: Board) -> None:
+        seeded = board.world.seed_day()
+        browser = launch_with_scrollbars(board.browser)
+        try:
+            page = browser.new_page(locale="pt-BR")
+            _sign_in_receptionist(page, board.base_url, board.world.staff)
+            _open(page, board.base_url, _url(board.world, "day", seeded.day))
+            scroll = page.locator("#agenda-grid-scroll")
+            for choice in ("people", "rooms", "all"):
+                with expect_document(page):
+                    page.locator(f'.agenda-lanes [value="{choice}"]').click()
+                _connected(page)
+                for width in (1280, 1024, 1440, 390):
+                    edges = _whole_columns(page, choice, width)
+                    assert scroll.evaluate(
+                        "el => el.offsetWidth - 2 * el.clientLeft > el.clientWidth"
+                    )
+                    assert evaluate_js(page, NO_OVERFLOW_JS)
+                    if width >= 1280:
+                        # Three professionals and two rooms fit together.
+                        assert abs(edges[-1]) <= 0.5
+                        assert scroll.evaluate(
+                            "el => el.scrollWidth === el.clientWidth"
+                        )
+                    if width == 390:
+                        assert abs(edges[0]) <= 0.5
+        finally:
+            browser.close()
+
+
+def test_wheel_while_holding_a_visit_never_moves_it(board: Board) -> None:
+    seeded = board.world.seed_day()
+    physician = board.world.physicians[0]
+    appointment = seeded.by_physician[physician][0]
+    before = board.world.stored(appointment)
+    with board.browser.new_context(locale="pt-BR") as context:
+        page = context.new_page()
+        _sign_in_receptionist(page, board.base_url, board.world.staff)
+        _open(page, board.base_url, _url(board.world, "day", seeded.day))
+        source = _slot(page, appointment)
+        target = page.locator(
+            f'[data-column="{physician}"][data-slot="07:30"][data-free]'
+        )
+        source.hover()
+        start, end = source.bounding_box(), target.bounding_box()
+        assert start
+        assert end
+        posts: list[str] = []
+        page.on(
+            "request",
+            lambda request: (
+                posts.append(request.method)
+                if request.url.endswith(_move_url(board.world))
+                else None
+            ),
+        )
+        page.mouse.down()
+        await_scroll(page, 0, round(end["y"] - start["y"]))
+        target.hover(position={"x": 25, "y": 25})
+        page.mouse.up()
+        wait_for_js(page, SETTLED_JS)
+        assert not posts
+        assert board.world.stored(appointment) == before
+
+
+def _painted_position(cell: Locator) -> float:
+    result = cell.evaluate(
+        """el => {
+          const r = el.getBoundingClientRect();
+          return {top: r.top, visible: el.checkVisibility({
+            checkOpacity: true, checkVisibilityCSS: true
+          }) && [r.left+4, r.right-4].every(x => [r.top+4, r.bottom-4]
+            .every(y => el.contains(document.elementFromPoint(x,y))))};
+        }"""
+    )
+    assert result["visible"], result
+    return float(result["top"])
+
+
+@pytest.mark.parametrize(
+    ("empty_row", "focused", "size"),
+    [
+        (False, True, (390, 844)),
+        (True, True, (390, 844)),
+        (True, True, (1280, 900)),
+        (True, False, (1280, 900)),
+    ],
+    ids=("busy-row-phone", "empty-row-phone", "empty-row-desk", "no-focus-desk"),
+)
+def test_remote_hold_keeps_the_focused_time_in_view(
+    board: Board, empty_row: bool, focused: bool, size: tuple[int, int]
+) -> None:
+    """A hold adds a panel above the grid and makes an empty row above taller."""
+    day = board.world.quiet_day() if empty_row else board.world.seed_day().day
+    name = f"Sintética Recepção {_letters().title()}"
+    board.world.patient(name)
+    with (
+        board.browser.new_context(locale="pt-BR") as writer,
+        board.browser.new_context(
+            locale="pt-BR", viewport={"width": size[0], "height": size[1]}
+        ) as observer,
+    ):
+        a, b = writer.new_page(), observer.new_page()
+        _sign_in(
+            a,
+            board.base_url,
+            board.world.second_receptionist(),
+            board.world.staff["password"],
+        )
+        wait_for_signed_in(a)
+        _open_room_for_patient(a, board, day, name)
+        _sign_in_receptionist(b, board.base_url, board.world.staff)
+        _open(b, board.base_url, _url(board.world, "day", day))
+        room = board.world.rooms[0]
+        a.locator(f'[data-lane="{room}"][data-slot="09:30"]').click()
+        a.locator("#agenda-book-professional").select_option(board.world.physicians[0])
+        a.locator("#agenda-book-service").select_option(board.world.services["room"])
+        cell = b.locator('[data-grid-cell][data-slot="16:00"]').last
+        if focused:
+            cell.focus()
+        cell.evaluate("el=>el.scrollIntoView({block:'end',inline:'end'})")
+        before = _painted_position(cell)
+        rows = b.locator("#agenda-grid")
+        short = rows.evaluate("el => el.scrollHeight")
+        with b.expect_response(_is_refetch(day)) as fetched:
+            a.locator("[data-book-confirm]").click()
+        assert fetched.value.status == OK
+        expect(b.locator(".agenda-holds")).to_contain_text(name)
+        wait_for_js(b, SETTLED_JS)
+        if empty_row:
+            assert rows.evaluate("el => el.scrollHeight") > short
+        assert _painted_position(cell) == pytest.approx(before, abs=1)
+        with b.expect_response(_is_refetch(day)):
+            a.locator('.agenda-holds button[value="cancel"]').click()
+        expect(b.locator(".agenda-holds")).to_have_count(0)
+        wait_for_js(b, SETTLED_JS)
+        assert _painted_position(cell) == pytest.approx(before, abs=1)
+        if focused:
+            expect(cell).to_be_focused()
+
+
+TWO_FRAMES_JS: Final = """() => new Promise(done =>
+  requestAnimationFrame(() => requestAnimationFrame(done)))"""
+BELOW_HEADING_JS: Final = """el => el.getBoundingClientRect().top - el
+  .closest("[role=grid]").querySelector(".resource-grid-head")
+  .getBoundingClientRect().bottom"""
+
+
+@pytest.mark.parametrize("change", ["turn", "print"])
+def test_turning_a_tablet_or_printing_keeps_the_time_in_view(
+    board: Board, change: str
+) -> None:
+    """Narrower lanes wrap more words, so the rows above grow when a tablet turns.
+
+    WebKit also lays a new query container out empty first, which loses the place.
+    """
+    seeded = board.world.seed_day()
+    with board.browser.new_context(
+        locale="pt-BR", viewport={"width": 820, "height": 1180}
+    ) as context:
+        page = context.new_page()
+        _sign_in_receptionist(page, board.base_url, board.world.staff)
+        _open(page, board.base_url, _url(board.world, "day", seeded.day))
+        with expect_document(page):
+            page.locator('.agenda-lanes [value="all"]').click()
+        _connected(page)
+        scroll = page.locator("#agenda-grid-scroll")
+        cell = page.locator('[data-grid-cell][data-slot="14:00"]').last
+        cell.focus()
+        # At the top of the grid: the turned window is shorter.
+        cell.evaluate("el => el.scrollIntoView({block: 'start', inline: 'end'})")
+        _painted_position(cell)
+        assert scroll.evaluate("el => el.scrollTop") > 0
+        below = cell.evaluate(BELOW_HEADING_JS)
+        if change == "turn":
+            page.set_viewport_size({"width": 1180, "height": 820})
+        else:
+            page.emulate_media(media="print")
+            evaluate_js(page, TWO_FRAMES_JS)
+            page.emulate_media(media="screen")
+        evaluate_js(page, TWO_FRAMES_JS)
+        assert cell.evaluate(BELOW_HEADING_JS) == pytest.approx(below, abs=1)
+        _painted_position(cell)
+        expect(cell).to_be_focused()
+
+
 def _move_url(world: GridWorld) -> str:
     return f"/scheduling/clinics/{world.staff['clinic_a']}/agenda/grid/move/"
+
+
+def test_an_unsent_move_keeps_the_visit_and_shows_the_offline_message(
+    board: Board,
+) -> None:
+    seeded = board.world.seed_day()
+    physician = board.world.physicians[0]
+    appointment = seeded.by_physician[physician][0]
+    before = board.world.stored(appointment)
+    with board.browser.new_context(
+        locale="pt-BR",
+        storage_state=board.state,
+        service_workers="block",
+        viewport={"width": 390, "height": 844},
+    ) as context:
+        page = context.new_page()
+        _open(page, board.base_url, _url(board.world, "day", seeded.day))
+        _slot(page, appointment).click()
+        box = page.locator("[data-move-dialog]")
+        box.locator("[data-move-start]").select_option(seeded.free[physician][0])
+        move = board.base_url + _move_url(board.world)
+        page.route(move, lambda route: route.abort("internetdisconnected"))
+        with page.expect_event(
+            "requestfailed", predicate=lambda r: r.url == move and r.method == "POST"
+        ):
+            box.locator("[data-move-confirm]").click()
+        notice = box.locator("[data-move-progress]")
+        message = gettext("Nothing was sent. Reconnect, then try again.")
+        expect(notice).to_have_text(message)
+        assert assert_seen(notice) == [message]
+        expect(box).to_have_attribute("open", "")
+        assert board.world.stored(appointment) == before
+
+
+@pytest.mark.parametrize("moves_focused_visit", [False, True])
+def test_an_applied_filter_keeps_live_updates_and_the_scrolled_cell(
+    board: Board,
+    moves_focused_visit: bool,
+) -> None:
+    seeded = board.world.seed_day()
+    url = _url(board.world, "day", seeded.day)
+    physician = board.world.physicians[0]
+    appointment = seeded.by_physician[physician][0]
+    target = seeded.free[physician][0]
+    with (
+        board.browser.new_context(locale="pt-BR", storage_state=board.state) as writer,
+        board.browser.new_context(
+            locale="pt-BR", viewport={"width": 390, "height": 844}
+        ) as observer,
+    ):
+        a, b = writer.new_page(), observer.new_page()
+        _sign_in_receptionist(b, board.base_url, board.world.staff)
+        for page in (a, b):
+            _open(page, board.base_url, url)
+        b.locator(".agenda-filter-disclosure > summary").click()
+        b.locator("#agenda-filter-status").select_option("scheduled")
+        with expect_document(b):
+            b.locator(".agenda-filters [value=filter]").click()
+        _connected(b)
+        expect(b.locator(".agenda-filter-disclosure")).to_have_attribute("open", "")
+        summary = b.locator(".agenda-filter-disclosure > summary")
+        label = b.locator("#agenda-filter-status option:checked").inner_text()
+        assert label in assert_seen(summary)[0]
+        if moves_focused_visit:
+            summary.click()
+            assert label in assert_seen(summary)[0]
+        cell = b.locator('[data-grid-cell][data-slot="16:00"]').last
+        if moves_focused_visit:
+            lane = cell.get_attribute("data-column")
+            assert lane is not None
+            cell = b.locator(
+                f'[data-grid-cell][data-column="{lane}"]:has([data-move])'
+            ).last
+            selected = cell.locator("[data-move]").first.get_attribute(
+                "data-appointment"
+            )
+            assert selected is not None
+            appointment, target = selected, seeded.free[lane][0]
+        cell.focus()
+        cell.evaluate("el=>el.scrollIntoView({block:'center', inline:'end'})")
+        place = """() => [document.activeElement.id, scrollY,
+            document.querySelector('#agenda-grid-scroll').scrollTop,
+            document.querySelector('#agenda-grid-scroll').scrollLeft]"""
+        before = evaluate_js(b, place)
+        assert min(before[2:]) > 0
+        revision = board.world.stored(appointment)[1]
+        with b.expect_response(_is_refetch(seeded.day)) as fetched:
+            status = evaluate_js(
+                a,
+                REMOTE_MOVE_JS,
+                [
+                    _move_url(board.world),
+                    {
+                        "appointment_id": appointment,
+                        "expected_revision": str(revision),
+                        "day": seeded.day,
+                        "start": target,
+                        "duration": "30",
+                    },
+                ],
+            )
+        assert status == fetched.value.status == OK
+        expect(_slot(b, appointment)).to_have_attribute("data-start", target)
+        wait_for_js(b, SETTLED_JS)
+        assert evaluate_js(b, place) == before
+        expect(b.locator("#agenda-filter-status")).to_have_value("scheduled")
+        summary.scroll_into_view_if_needed()
+        assert label in assert_seen(summary)[0]
+
+
+def _open_room_for_patient(page: Page, board: Board, day: str, name: str) -> None:
+    url = _url(board.world, "day", day)
+    _open(page, board.base_url, url)
+    _pin(page, name)
+    _open(page, board.base_url, url)
+    with expect_document(page):
+        page.get_by_role("button", name=gettext("All columns")).click()
+    _connected(page)
 
 
 def _connected(page: Page) -> None:
@@ -672,7 +1124,7 @@ def test_board_zoom_reflow_and_reduced_motion(
                             page.keyboard.press("m")
                             box = page.locator("[data-move-dialog]")
                             expect(box).to_have_attribute("open", "")
-                            expect(box.locator("[data-move-start]")).to_be_focused()
+                            expect(box.locator("[data-move-summary]")).to_be_focused()
                             assert evaluate_js(page, MOTION_JS) == [], name
                             dialog_captures = _dialog_captures(
                                 board, page, f"{name}-dialog"
@@ -758,9 +1210,7 @@ def test_keyboard_reschedule_on_the_board(board: Board) -> None:
         appointment = evaluate_js(page, FOCUSED_APPOINTMENT_JS)
         assert appointment is not None
         before = board.world.stored(appointment)
-        press(page, "m")
-        expect(page.locator("[data-move-dialog]")).to_have_attribute("open", "")
-        assert evaluate_js(page, "document.activeElement.matches('[data-move-start]')")
+        open_times(page, press)
         press(page, "ArrowDown")
         chosen = evaluate_js(page, "document.activeElement.value")
         press(page, "Tab")
@@ -985,6 +1435,248 @@ def test_action_only_dialog_shows_remote_conflict(
     }
 
 
+NOTE_JS: Final = "document.querySelector('[data-remote-change] .state-note')"
+
+
+def _hold(page: Page, key: str) -> None:
+    """Press a key and keep it down until it has repeated."""
+    for _ in range(4):
+        page.keyboard.down(key)
+    page.keyboard.up(key)
+
+
+def _posts(page: Page) -> list[Request]:
+    """Every command that this page sends from now on."""
+    sent: list[Request] = []
+    page.on(
+        "request",
+        lambda request: sent.append(request) if request.method == "POST" else None,
+    )
+    return sent
+
+
+def _command(page: Page, world: GridWorld, route: str, **fields: str) -> None:
+    """One change of a visit, sent from this desk."""
+    appointment = fields["appointment_id"]
+    status = evaluate_js(
+        page,
+        REMOTE_MOVE_JS,
+        [
+            f"/scheduling/clinics/{world.staff['clinic_a']}/agenda/grid/{route}/",
+            {**fields, "expected_revision": str(world.stored(appointment)[1])},
+        ],
+    )
+    assert status == OK
+
+
+def _cancel_from_the_dialog(page: Page, appointment: str, sent: list[Request]) -> None:
+    """Go to the button on purpose; what is submitted names this visit."""
+    button = page.locator('[data-lifecycle="cancel"]')
+    for _ in range(12):
+        page.keyboard.press("Tab")
+        if button.evaluate("(node) => node === document.activeElement"):
+            break
+    expect(button).to_be_focused()
+    assert sent == []
+    with page.expect_response(_is_post("/agenda/grid/action/")) as answered:
+        page.keyboard.press("Space")
+    assert answered.value.status == OK
+    (command,) = sent
+    fields = parse_qs(command.post_data or "")
+    assert fields["appointment_id"] == [appointment]
+    assert fields["intent"] == ["cancel"]
+
+
+def _only_says_so(page: Page, cell: Locator, key: str, sent: list[Request]) -> None:
+    """A key, however long it is held, repeats the page's words and does no more."""
+    wait_for_js(page, SETTLED_JS)
+    expect(cell).to_be_focused()
+    note = page.locator("[data-remote-change] .state-note")
+    expect(note).to_have_count(1)
+    evaluate_js(page, f"() => {{ window.told = {NOTE_JS}; }}")
+    _hold(page, key)
+    assert [request.post_data for request in sent] == []
+    expect(page.locator("[data-move-dialog]")).not_to_have_attribute("open", "")
+    wait_for_js(page, f"() => {NOTE_JS} && {NOTE_JS} !== window.told")
+    expect(note).to_have_count(1)
+    expect(cell).to_be_focused()
+
+
+def _opens_on(page: Page, key: str, *words: str) -> None:
+    """A key opens the dialog on the patient and the time, and no further."""
+    _hold(page, key)
+    expect(page.locator("[data-move-dialog]")).to_have_attribute("open", "")
+    summary = page.locator("[data-move-summary]")
+    expect(summary).to_be_focused()
+    assert_seen(summary)
+    for each in words:
+        expect(summary).to_contain_text(each)
+
+
+@pytest.mark.parametrize("size", [(1280, 900), (320, 200)], ids=["desk", "low"])
+@pytest.mark.parametrize(
+    ("key", "arrived", "rooms"),
+    [
+        ("Enter", True, False),
+        ("Space", True, False),
+        ("m", False, False),
+        ("Enter", False, True),
+    ],
+    ids=["enter", "space", "m", "room"],
+)
+def test_a_key_never_acts_on_a_visit_that_took_the_place(
+    board: Board, key: str, size: tuple[int, int], *, arrived: bool, rooms: bool
+) -> None:
+    world = board.world
+    seeded = world.seed_day()
+    physician = world.physicians[0]
+    first, second = seeded.by_physician[physician][3:5]
+    time = world.stored(first)[0]
+    with (
+        board.browser.new_context(
+            locale="pt-BR", viewport={"width": size[0], "height": size[1]}
+        ) as context,
+        board.browser.new_context(locale="pt-BR") as other,
+    ):
+        page, desk = context.new_page(), other.new_page()
+        for each in (page, desk):
+            login = world.second_receptionist()
+            _sign_in(each, board.base_url, login, world.staff["password"])
+            wait_for_signed_in(each)
+            _open(each, board.base_url, _url(world, "day", seeded.day))
+        if rooms:
+            with expect_document(page):
+                page.get_by_role("button", name=gettext("Rooms and equipment")).click()
+            _connected(page)
+        # Given: the focus is on the time of a visit.
+        identity = page.locator(
+            f'[data-grid-cell]:has(.resource-slot[value="{first}"])'
+        ).get_attribute("id")
+        cell = page.locator(f'[id="{identity}"]')
+        cell.focus()
+        sent = _posts(page)
+
+        # When: the other desk moves it away and puts another visit in its place.
+        moves = {"day": seeded.day, "duration": "30"}
+        late = seeded.free[physician][8]
+        _command(desk, world, "move", appointment_id=first, start=late, **moves)
+        _command(desk, world, "move", appointment_id=second, start=time, **moves)
+        if arrived:
+            _command(
+                desk,
+                world,
+                "action",
+                intent="arrive",
+                view="day",
+                day=seeded.day,
+                appointment_id=second,
+                command_id=str(uuid4()),
+            )
+        attribute = "data-actions-for" if arrived else "value"
+        taken = cell.locator(f'.resource-slot[{attribute}="{second}"]')
+        expect(taken).to_have_count(1)
+        name = taken.locator("strong").text_content()
+        assert name
+
+        # Then: the first key only says so, and the next one opens that visit.
+        _only_says_so(page, cell, key, sent)
+        if rooms:
+            with expect_document(page):
+                page.keyboard.press("Enter")
+            (command,) = sent
+            fields = parse_qs(command.post_data or "")
+            assert fields["appointment_id"] == [second]
+            expect(page.locator("main")).to_contain_text(name)
+        else:
+            _opens_on(page, key, name, time)
+            _cancel_from_the_dialog(page, second, sent)
+    assert world.status(second) == ("scheduled" if rooms else "cancelled")
+    assert world.stored(second)[0] == time
+    assert world.status(first) == "scheduled"
+
+
+def test_a_key_after_the_visit_in_hand_left_never_opens_its_neighbour(
+    board: Board,
+) -> None:
+    world = board.world
+    day, (stays, leaves) = world.short_visits()
+    with (
+        board.browser.new_context(locale="pt-BR", storage_state=board.state) as context,
+        board.browser.new_context(locale="pt-BR") as other,
+    ):
+        page, desk = context.new_page(), other.new_page()
+        colleague = world.second_receptionist()
+        _sign_in(desk, board.base_url, colleague, world.staff["password"])
+        wait_for_signed_in(desk)
+        for each in (page, desk):
+            _open(each, board.base_url, _url(world, "day", day))
+        # Given: two visits share a half hour, and the focus is on the second.
+        cell = page.locator(f'[data-grid-cell]:has([data-appointment="{stays}"])')
+        _slot(page, leaves).focus()
+        sent = _posts(page)
+        # When: the other desk cancels that one.
+        _command(
+            desk,
+            world,
+            "action",
+            intent="cancel",
+            view="day",
+            day=day,
+            appointment_id=leaves,
+            command_id=str(uuid4()),
+        )
+        expect(_slot(page, leaves)).to_have_count(0)
+        # Then: the visit that is left is announced before a key opens it.
+        _only_says_so(page, cell, "Enter", sent)
+        _opens_on(page, "Enter", "Sintético Curto 10:00", "10:15")
+        assert sent == []
+
+
+def test_a_held_key_opens_and_closes_a_dialog_once(board: Board) -> None:
+    world = board.world
+    seeded = world.seed_day()
+    visit = seeded.by_physician[world.physicians[0]][3]
+    with board.browser.new_context(
+        locale="pt-BR",
+        storage_state=board.state,
+        viewport={"width": 320, "height": 200},
+    ) as context:
+        page = context.new_page()
+        _open(page, board.base_url, _url(world, "day", seeded.day))
+        _command(
+            page,
+            world,
+            "action",
+            intent="arrive",
+            view="day",
+            day=seeded.day,
+            appointment_id=visit,
+            command_id=str(uuid4()),
+        )
+        opener = page.locator(f'[data-actions-for="{visit}"]')
+        expect(opener).to_have_count(1)
+        wait_for_js(page, SETTLED_JS)
+        sent = _posts(page)
+        dialog = page.locator("[data-move-dialog]")
+        summary = dialog.locator("[data-move-summary]")
+        for _ in range(2):
+            opener.focus()
+            _hold(page, "Enter")
+            expect(dialog).to_have_attribute("open", "")
+            expect(summary).to_be_focused()
+            assert_seen(summary)
+            dialog.locator("[data-move-close]").focus()
+            _hold(page, "Enter")
+            expect(dialog).not_to_have_attribute("open", "")
+            expect(
+                page.locator(f'[data-grid-cell]:has([data-actions-for="{visit}"])')
+            ).to_be_focused()
+        opener.focus()
+        page.keyboard.press("Space")
+        _cancel_from_the_dialog(page, visit, sent)
+    assert world.status(visit) == "cancelled"
+
+
 def test_two_receptionists_racing_the_last_room_slot_hold_it_once(
     board: Board,
 ) -> None:
@@ -1025,14 +1717,12 @@ def test_two_receptionists_racing_the_last_room_slot_hold_it_once(
         ):
             # Search runs in the clinic the shell last showed; a desk holding
             # roles in two clinics would otherwise search its first clinic.
-            _open(page, board.base_url, _url(board.world, "day", seeded.day))
-            _pin(page, name)
-            _open(page, board.base_url, _url(board.world, "day", seeded.day))
-            _connected(page)
+            _open_room_for_patient(page, board, seeded.day, name)
             page.locator(
                 f'[data-grid-cell][data-book][data-lane="{room}"][data-slot="{slot}"]'
             ).click()
             expect(page.locator("[data-book-dialog]")).to_have_attribute("open", "")
+            expect(page.locator("#agenda-book-patient")).to_be_focused()
             expect(
                 page.locator(f'[data-book-resource][value="{room}"]')
             ).to_be_checked()

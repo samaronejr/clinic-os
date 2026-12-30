@@ -21,6 +21,7 @@
           <img class="site-brand-logo" src="{% static 'brand/clinic-ops-logo-compact-dark.svg' %}" alt="" width="144" height="32">
           <span class="site-brand-name">Clinic Ops</span>
         </a>
+        <a class="site-access" href="{% url 'website:contact' %}#accessibility">{% include "includes/components/icon.html" with name="accessibility" only %}{% trans "Accessibility" %}</a>
         <ul class="site-nav-list">
           <li><a class="site-nav-link" href="{% url 'website:product' %}"{% if page == "product" %} aria-current="page"{% endif %}>{% trans "Product" %}</a></li>
           <li><a class="site-nav-link" href="{% url 'website:security' %}"{% if page == "security" %} aria-current="page"{% endif %}>{% trans "Security" %}</a></li>

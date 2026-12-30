@@ -48,7 +48,7 @@
     <h2 id="new-charge-title">Nova cobrança</h2>
     {% if repeat %}<p class="feedback feedback--muted" role="status" data-repeat-of="{{ repeat.charge.invoice_id }}">Esta será uma segunda cobrança, separada e igual à de {{ repeat.patient_name }} no valor de {{ repeat.charge.amount|brl }}. Confira os dados antes de criar.</p>{% endif %}
     {# The address never carries the fragment, so a second refusal cannot focus an old field. #}
-    <form method="post" id="charge-form" action="{{ request.get_full_path }}" novalidate>
+    <form method="post" id="charge-form" action="{{ request.get_full_path }}" novalidate autocomplete="off">
       {% csrf_token %}
       {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>{{ form.non_field_errors }}{{ form.repeat_of.errors }}{% include "includes/error_links.html" with form=form only %}</div>{% endif %}
       <div class="billing-fields">

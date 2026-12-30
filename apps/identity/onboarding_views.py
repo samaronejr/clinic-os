@@ -1,4 +1,4 @@
-"""Five-step server checklist, with no provider activation authority."""
+"""Permission-filtered server checklist, with no provider activation authority."""
 
 from __future__ import annotations
 
@@ -48,6 +48,7 @@ def onboarding_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
         "recovery_enrollment": _("Save your recovery codes"),
         "provider_connections": _("Review provider status"),
         "opening_agenda": _("Open your first agenda"),
+        "urgent_coverage": _("Urgent message coverage"),
     }
     destinations = {
         "organization_unit": reverse(
@@ -58,6 +59,7 @@ def onboarding_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
             "identity:recovery", kwargs={"clinic_id": clinic_id}
         ),
         "opening_agenda": reverse("scheduling:agenda", kwargs={"clinic_id": clinic_id}),
+        "urgent_coverage": reverse("workflows:urgent-coverage", args=(clinic_id,)),
     }
     items = tuple(
         OnboardingItem(

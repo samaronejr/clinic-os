@@ -66,3 +66,13 @@ def test_a_page_with_a_linked_summary_names_the_address_of_each_form() -> None:
         for tag in re.findall(r"<form\b[^>]*>", html)
         if not re.search(r"\saction=", tag)
     ] == []
+
+
+def test_an_error_link_adds_no_colon_to_a_label_that_is_a_sentence() -> None:
+    form = _ContactForm(data={})
+    form.fields["full_name"].label = "I read the terms."
+
+    html = render_to_string("includes/error_links.html", {"form": form})
+
+    assert ">I read the terms. Este campo é obrigatório.</a>" in html
+    assert ">Channel: Este campo é obrigatório.</a>" in html

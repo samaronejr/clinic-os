@@ -24,7 +24,11 @@ from django.views.decorators.http import require_http_methods
 from apps.identity.otp import privileged_totp_required
 from apps.scheduling.agenda_board import BOARD_VIEWS
 from apps.scheduling.agenda_board_presenter import board_url
-from apps.scheduling.agenda_board_views import apply_board_preferences, render_board
+from apps.scheduling.agenda_board_views import (
+    apply_board_preferences,
+    choose_lanes,
+    render_board,
+)
 from apps.scheduling.agenda_grid import authorize_grid_move
 from apps.scheduling.appointment_forms import (
     BOOKING_PRACTITIONER_MESSAGE,
@@ -102,6 +106,8 @@ def agenda_grid_view(
 ) -> HttpResponseBase:
     """Render one authorized board view; a POST changes filters or saved views."""
     if request.method == "POST":
+        if request.POST.get("intent") == "lanes":
+            return choose_lanes(request, clinic_id, view, day)
         return apply_board_preferences(request, clinic_id, view, day)
     return render_board(request, clinic_id, view, day)
 

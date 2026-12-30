@@ -1,4 +1,4 @@
-{% load i18n clinic_locale inbox_labels ai_chart tz %}
+{% load i18n clinic_locale inbox_labels ai_chart tz ehr_ui %}
 <div id="today-board" class="today-layout" data-today-day="{{ screen.day|date:'Y-m-d' }}">
   <p class="page-head-status" data-refreshed-at>{% timezone screen.clinic.timezone %}{% now "H:i" as time %}{% endtimezone %}{% blocktrans %}Updated at {{ time }}{% endblocktrans %}</p>
   <section class="panel today-next" aria-labelledby="today-next-title" data-today-next="{% if screen.next_patient %}{{ screen.next_patient.status }}{% else %}none{% endif %}" data-work-start>
@@ -11,7 +11,7 @@
     </div>
     <form method="post" action="{% url 'ehr:encounter' clinic_id %}" hx-boost="false">
       {% csrf_token %}<input type="hidden" name="action" value="open"><input type="hidden" name="appointment_id" value="{{ next.appointment_id }}">
-      <button type="submit" id="today-next-start"{% if not next.can_start %} disabled aria-describedby="today-next-hint"{% endif %}>{% if next.encounter_open %}{% trans "Continue encounter" %}{% else %}{% trans "Start encounter" %}{% endif %}</button>
+      <button type="submit" id="today-next-start-{{ next.appointment_id }}"{% if not next.can_start %} disabled aria-describedby="today-next-hint"{% endif %}>{% if next.encounter_open %}{% trans "Continue encounter" %}{% else %}{% trans "Start encounter" %}{% endif %}</button>
       {% if not next.can_start %}<p class="hint" id="today-next-hint">{% trans "Available after reception registers the arrival." %}</p>{% endif %}
     </form>
     {% elif screen.appointments %}
@@ -36,6 +36,7 @@
       <h2 id="today-day-title">{% blocktrans count count=screen.appointments|length %}{{ count }} appointment today{% plural %}{{ count }} appointments today{% endblocktrans %}</h2>
       {% if screen.limited %}<p class="feedback feedback--warning" role="status">{% trans "This day exceeds the list limit. Use the agenda to review every appointment." %}</p>{% endif %}
       <ol class="worklist-items" aria-labelledby="today-day-title" aria-describedby="today-keys">
+        {% finished_encounters clinic_id screen.appointments as records %}
         {% for row in screen.appointments %}
         <li class="worklist-item today-appointment today-appointment--{{ row.status }}" id="today-visit-{{ row.appointment_id }}" data-worklist-item data-today-status="{{ row.status }}" tabindex="-1" aria-labelledby="today-row-{{ forloop.counter }}">
           <h3 id="today-row-{{ forloop.counter }}"><time>{{ row.start_local }}–{{ row.end_local }}</time><span class="visually-hidden"> · </span><span class="worklist-patient">{{ row.patient_label }}</span></h3>
@@ -45,6 +46,8 @@
             {% csrf_token %}<input type="hidden" name="action" value="open"><input type="hidden" name="appointment_id" value="{{ row.appointment_id }}">
             <button type="submit" class="button--secondary" id="today-start-{{ row.appointment_id }}" data-worklist-primary>{% if row.encounter_open %}{% trans "Continue encounter" %}{% else %}{% trans "Start encounter" %}{% endif %}<span class="visually-hidden"> · {{ row.patient_label }}</span></button>
           </form>
+          {% elif row.status == "completed" %}
+          {% include "ehr/view_visit.html" with record=records|visit_record:row.appointment_id pk=row.appointment_id patient=row.patient_label prefix="today" %}
           {% endif %}
         </li>
         {% endfor %}

@@ -1,0 +1,20 @@
+{% comment %}
+One field of the document search. An HTMX answer never carries the control: hx-preserve
+puts the one on the page back in its place, with what a person has typed by then, and
+nothing that was sent comes back in the markup. As the control keeps its attributes, the
+errors of an answer stand in the text that describes it.
+
+Context:
+  field    BoundField (required).
+  help_id  The id that the form names in aria-describedby (required).
+  hint     Supporting text, or an empty string (required).
+  swap, in_use  As in patient_search_document.html.
+{% endcomment %}<div class="field{% if field.errors %} field--error{% endif %}" id="{{ field.auto_id }}_field"{% if swap and not in_use %} hx-swap-oob="true"{% endif %}>
+  <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+  {% if swap %}<div id="{{ field.auto_id }}" hx-preserve></div>{% else %}{{ field }}{% endif %}
+  <div id="{{ help_id }}">
+    {% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
+    {% if swap %}{% include "includes/field_errors.html" with field=field only %}{% endif %}
+  </div>
+  {% if not swap %}{% include "includes/field_errors.html" with field=field only %}{% endif %}
+</div>

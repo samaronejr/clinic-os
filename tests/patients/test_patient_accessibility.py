@@ -3,30 +3,44 @@ from __future__ import annotations
 import re
 from datetime import date
 from typing import TYPE_CHECKING, Final
+from uuid import uuid4
 
 import pytest
+from apps.identity.models import UserClinicRole
+from apps.intake.demographics import DEMOGRAPHICS_FIELD_VALUES
+from apps.intake.forms import PatientCreateForm
 from apps.intake.models import Patient, PatientClinicEnrollment
+from apps.intake.services import register_patient
 from apps.tenancy.db import tenant_context
 from django.contrib.staticfiles import finders
+from django.db import connection
 from django.middleware.csrf import (
     CSRF_ALLOWED_CHARS,
     CSRF_SECRET_LENGTH,
     CSRF_TOKEN_LENGTH,
 )
+from django.template.loader import render_to_string
+from django.test.utils import CaptureQueriesContext
 from django.utils.formats import date_format
 from django.utils.translation import gettext
 
 from accessible_document import Document
+from ehr.test_autosave import care_team, registration
+from identity.permission_support import owner_context
 from otp_test_support import runtime_role
 from patient_http_support import (
     patient_create_url,
     patient_list_url,
     receptionist_client,
     seed_patients,
+    verified_physician_client,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from uuid import UUID
+
+    from django.test import Client
 
     from rbac_fixtures import RbacGraph
 
@@ -41,6 +55,13 @@ EXPECTED_SEEDED_BIRTH_DATES: Final = frozenset(
 )
 CSRF_TOKEN_PATTERN: Final = re.compile(r'name="csrfmiddlewaretoken" value="([^"]+)"')
 ENROLLMENT_INPUT_PATTERN: Final = re.compile(r'name="enrollment_id" value="([^"]+)"')
+VALID_CPF: Final = "52998224725"
+ROW: Final = re.compile(r'<tr role="row">(\s*<th scope="row".*?)</tr>', re.DOTALL)
+MORE: Final = re.compile(r"<details[^>]*>(.*?)</details>", re.DOTALL)
+FORM_TARGET: Final = re.compile(r'<form method="post" action="([^"]*)"')
+SUBMIT: Final = re.compile(r'<button[^>]*type="submit"')
+# What the search service and the permission check of one row cost.
+QUERIES_PER_ROW: Final = 17
 
 
 def _unmask_csrf_token(token: str) -> str:
@@ -123,8 +144,9 @@ def test_search_results_expose_an_accessible_table_and_pagination(
     document.assert_every_form_is_post_with_csrf()
     caption = gettext("Registry matches in this clinic")
     assert (
-        f'<caption id="patient-results-caption">{caption}</caption>'.encode() in content
-    )
+        f'<caption class="visually-hidden" id="patient-results-caption">{caption}'
+        "</caption>"
+    ).encode() in content
     region = [
         attributes
         for attributes in document.tagged("div")
@@ -256,6 +278,266 @@ def test_search_results_expose_an_accessible_table_and_pagination(
     ]
 
 
+def _search(
+    client: Client, graph: RbacGraph, data: dict[str, str], *, htmx: bool = False
+) -> str:
+    with runtime_role():
+        response = client.post(
+            patient_list_url(graph.clinic_a),
+            data,
+            headers={"hx-request": "true"} if htmx else {},
+        )
+    assert response.status_code == 200
+    return response.content.decode()
+
+
+def _document_part(html: str) -> list[dict[str, str | None]]:
+    return [
+        attributes
+        for attributes in Document(html.encode()).tagged("details")
+        if attributes.get("id") == "patient-search-document"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("data", "is_open"),
+    [
+        ({"q": "Marina"}, False),
+        ({"identifier_kind": "cpf", "identifier_value": VALID_CPF}, True),
+        ({"identifier_kind": "cpf", "identifier_value": ""}, True),
+        ({"identifier_kind": "", "identifier_value": VALID_CPF}, True),
+        ({"q": "Marina", "identifier_kind": "cpf", "identifier_value": "1"}, True),
+    ],
+    ids=["name-only", "document", "number-missing", "kind-missing", "conflict"],
+)
+@pytest.mark.parametrize("htmx", [False, True], ids=["page", "htmx"])
+def test_document_search_is_open_while_it_holds_a_value_or_an_error(
+    rbac_graph: RbacGraph, data: dict[str, str], *, is_open: bool, htmx: bool
+) -> None:
+    client, _ = receptionist_client(rbac_graph)
+    sent = {"q": "", "birth_date": "", "identifier_kind": "", "identifier_value": ""}
+
+    html = _search(client, rbac_graph, sent | data | {"page": "1"}, htmx=htmx)
+
+    # An HTMX answer opens the part, also one that a person closed over its filter. A
+    # search that does not use it leaves it as it stands.
+    parts = _document_part(html)
+    assert len(parts) == (is_open or not htmx)
+    assert all(("open" in part) is is_open for part in parts)
+    assert all(("hx-swap-oob" in part) is htmx for part in parts)
+    Document(html.encode()).assert_unique_identifiers()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"identifier_value": VALID_CPF},
+        {"identifier_value": "98765"},
+        {"identifier_kind": "", "identifier_value": VALID_CPF},
+        {"q": "Zoraide", "birth_date": "1951-07-23", "identifier_value": VALID_CPF},
+        {"q": "Zoraide", "birth_date": "1951-07-23", "identifier_value": ""},
+    ],
+    ids=["valid", "refused", "kind-missing", "conflict", "conflict-number-missing"],
+)
+def test_an_answer_to_a_document_search_repeats_nothing_that_was_typed(
+    rbac_graph: RbacGraph, data: dict[str, str]
+) -> None:
+    client, _ = receptionist_client(rbac_graph)
+    sent = {"q": "", "birth_date": "", "identifier_kind": "cpf", "page": "1"}
+
+    html = _search(client, rbac_graph, sent | data, htmx=True)
+
+    typed = [value for value in data.values() if value]
+    assert [value for value in typed if value in html] == []
+    # The live controls stay on the page: the answer only says where they go.
+    document = Document(html.encode())
+    for control in ("id_identifier_kind", "id_identifier_value"):
+        assert set(document.attributes_for(control)) == {"id", "hx-preserve"}
+
+
+def test_the_next_search_takes_the_errors_of_the_document_part_away(
+    rbac_graph: RbacGraph,
+) -> None:
+    client, _ = receptionist_client(rbac_graph)
+    sent = {"q": "", "identifier_kind": "cpf", "identifier_value": "1", "page": "1"}
+    fields = {"id_identifier_kind_field", "id_identifier_value_field"}
+
+    refused = _search(client, rbac_graph, sent, htmx=True)
+    cleared = {"q": "Marina", "identifier_kind": "", "identifier_value": ""}
+    html = _search(client, rbac_graph, sent | cleared, htmx=True)
+
+    assert 'id="id_identifier_value_error"' in refused
+    assert "field--error" in refused
+    assert _document_part(html) == []
+    assert fields == {
+        attributes["id"]
+        for attributes in Document(html.encode()).tagged("div")
+        if "hx-swap-oob" in attributes
+    }
+    assert "_error" not in html
+    assert "field--error" not in html
+
+
+def test_the_blank_search_closes_the_document_part(rbac_graph: RbacGraph) -> None:
+    client, _ = receptionist_client(rbac_graph)
+    with runtime_role():
+        blank = client.get(patient_list_url(rbac_graph.clinic_a)).content.decode()
+
+    (part,) = _document_part(blank)
+    assert "open" not in part
+    assert "hx-swap-oob" not in part
+
+
+def _assert_row_actions(row: str, name: str, actions: list[str]) -> None:
+    """The first action is a button, the others are folded in this order."""
+    (more,) = MORE.findall(row)
+    assert FORM_TARGET.findall(row) == actions
+    assert FORM_TARGET.findall(more) == actions[1:]
+    assert row.index("<form") < row.index("<details")
+    (folded,) = Document(row.encode()).tagged("details")
+    assert "open" not in folded
+    # Each control names its patient, also the one that opens the others.
+    summary = row[row.index("<summary") : row.index("</summary>")]
+    assert gettext("More actions") in summary
+    assert name in summary
+    assert row.count(name) == 1 + 1 + len(actions)
+
+
+def _desk_actions(clinic: UUID) -> list[str]:
+    return [
+        f"/scheduling/clinics/{clinic}/appointments/new/",
+        f"/intake/clinics/{clinic}/patients/demographics/",
+        f"/intake/clinics/{clinic}/contacts/",
+        f"/intake/clinics/{clinic}/access/",
+        f"/intake/clinics/{clinic}/questionnaires/",
+        f"/intake/clinics/{clinic}/patients/timeline/",
+    ]
+
+
+def test_a_row_shows_booking_and_folds_the_other_actions_in_their_order(
+    rbac_graph: RbacGraph,
+) -> None:
+    client, receptionist = receptionist_client(rbac_graph)
+    seed_patients(rbac_graph, receptionist.pk, rbac_graph.clinic_a, SEEDED[:1])
+
+    html = _search(client, rbac_graph, {"q": "Marina", "page": "1"})
+
+    (row,) = ROW.findall(html)
+    _assert_row_actions(row, SEEDED[0], _desk_actions(rbac_graph.clinic_a))
+
+
+def test_a_physician_at_the_desk_opens_the_record_first_for_their_own_patient(
+    rbac_graph: RbacGraph,
+) -> None:
+    clinic = rbac_graph.clinic_a
+    with owner_context(rbac_graph.organization_a):
+        UserClinicRole.objects.create(
+            user_id=rbac_graph.physician,
+            organization_id=rbac_graph.organization_a,
+            clinic_id=clinic,
+            role=UserClinicRole.Role.RECEPTIONIST,
+        )
+    registration(rbac_graph, rbac_graph.physician, clinic)
+    seed_patients(rbac_graph, rbac_graph.physician, clinic, SEEDED[:2])
+    with owner_context(rbac_graph.organization_a):
+        own = PatientClinicEnrollment.objects.select_related("patient").order_by(
+            "created_at"
+        )[0]
+    care_team(rbac_graph, rbac_graph.physician, own.pk)
+
+    html = _search(
+        verified_physician_client(rbac_graph), rbac_graph, {"q": "Marina", "page": "1"}
+    )
+
+    record = f"/ehr/clinics/{clinic}/patient-workspace/"
+    rows = ROW.findall(html)
+    names = [name for name in SEEDED[:2] if name != own.patient.full_name]
+    assert len(rows) == 2
+    for row in rows:
+        if own.patient.full_name in row:
+            _assert_row_actions(
+                row, own.patient.full_name, [record, *_desk_actions(clinic)]
+            )
+        else:
+            _assert_row_actions(row, names[0], _desk_actions(clinic))
+
+
+def test_a_row_shows_both_names_and_says_when_the_birth_date_is_missing(
+    rbac_graph: RbacGraph,
+) -> None:
+    client, receptionist = receptionist_client(rbac_graph)
+    with runtime_role(), tenant_context(receptionist.pk, rbac_graph.organization_a):
+        for legal, social in (("Marina Civil", "Marina Social"), ("Marina Só", "")):
+            register_patient(
+                clinic_id=rbac_graph.clinic_a,
+                legal_name=legal,
+                social_name=social,
+                birth_date=None,
+                idempotency_key=uuid4(),
+            )
+
+    html = _search(client, rbac_graph, {"q": "Marina", "page": "1"})
+
+    names = [
+        " ".join(re.sub(r"<[^>]+>", " ", cell).split())
+        for cell in re.findall(r'<th scope="row"[^>]*>(.*?)</th>', html, re.DOTALL)
+    ]
+    assert sorted(names) == [
+        f"Marina Social {gettext('Legal name:')} Marina Civil",
+        "Marina Só",
+    ]
+    # The narrow list has no column headings, so it reads the label from the cell.
+    label = f'data-label="{gettext("Birth date")}" data-missing'
+    assert html.count(f"{label}>{gettext('Not recorded')}</td>") == len(names)
+
+
+def test_each_page_has_one_submit_and_it_is_the_first(rbac_graph: RbacGraph) -> None:
+    client, _ = receptionist_client(rbac_graph)
+    with runtime_role():
+        search = client.get(patient_list_url(rbac_graph.clinic_a)).content.decode()
+        create = client.get(patient_create_url(rbac_graph.clinic_a)).content.decode()
+
+    for html, form in ((search, 'id="patient-search-form"'), (create, "hx-select=")):
+        main = html[html.index("<main") : html.index("</main>")]
+        assert len(SUBMIT.findall(main)) == 1
+        assert main.index(form) < main.index('type="submit"')
+
+
+def test_every_htmx_form_posts_to_its_own_action(rbac_graph: RbacGraph) -> None:
+    client, receptionist = receptionist_client(rbac_graph)
+    names = tuple(f"Marina P{index:03d}" for index in range(30))
+    seed_patients(rbac_graph, receptionist.pk, rbac_graph.clinic_a, names)
+    clinic = rbac_graph.clinic_a
+    with runtime_role():
+        create = client.get(patient_create_url(clinic)).content
+    found = _search(client, rbac_graph, {"q": "Marina", "page": "1"}).encode()
+
+    for html, address, count in (
+        (found, patient_list_url(clinic), 2),
+        (create, patient_create_url(clinic), 1),
+    ):
+        forms = [form for form in Document(html).tagged("form") if "hx-post" in form]
+        assert [(form["action"], form["hx-post"]) for form in forms] == [
+            (address, address)
+        ] * count
+
+
+def test_a_longer_result_costs_the_same_queries_for_each_row(
+    rbac_graph: RbacGraph,
+) -> None:
+    client, receptionist = receptionist_client(rbac_graph)
+    seed_patients(rbac_graph, receptionist.pk, rbac_graph.clinic_a, SEEDED[:3])
+    counts = []
+    for query in ("Nobody", SEEDED[0], "Marina"):
+        with CaptureQueriesContext(connection) as captured:
+            _search(client, rbac_graph, {"q": query, "page": "1"}, htmx=True)
+        counts.append(len(captured))
+
+    none, one, three = counts
+    assert one - none == QUERIES_PER_ROW
+    assert three - one == 2 * QUERIES_PER_ROW
+
+
 def test_bound_search_errors_are_described_and_announced(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -376,6 +658,49 @@ def test_create_screen_meets_the_dom_accessibility_contract(
     )
     assert document.attributes_for("id_birth_date")["aria-describedby"] == (
         "patient-create-birth-date-help"
+    )
+
+
+@pytest.mark.parametrize(
+    "required", [(), DEMOGRAPHICS_FIELD_VALUES], ids=["basics", "policy"]
+)
+def test_registration_shows_each_field_once_under_the_heading_of_its_group(
+    required: tuple[str, ...],
+) -> None:
+    form = PatientCreateForm(required_fields=required)
+    html = render_to_string("intake/patient_create.html", {"form": form})
+
+    groups = [
+        (
+            re.findall(r"<legend>\s*<h2>(.*?)</h2>\s*</legend>", group),
+            re.findall(r'<(?:input|select|textarea)\b[^>]*? name="([^"]+)"', group),
+        )
+        for group in re.findall(r"<fieldset.*?</fieldset>", html, re.DOTALL)
+    ]
+    extra = [
+        bound.name
+        for pair in form.field_groups()
+        for bound in pair
+        if bound is not None
+    ]
+    expected = [
+        (
+            [gettext("Patient identity")],
+            [
+                "full_name",
+                "birth_date",
+                "social_name",
+                "full_name_status",
+                "birth_date_status",
+            ],
+        ),
+        ([gettext("Documents")], ["identifier_kind", "identifier_value"]),
+    ]
+    if required:
+        expected.append(([gettext("Demographics")], extra))
+    assert groups == expected
+    assert sorted(name for _, names in groups for name in names) == sorted(
+        field.name for field in form.visible_fields()
     )
 
 

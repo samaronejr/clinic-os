@@ -47,6 +47,11 @@ OK = 200
 BAD_REQUEST = 400
 FORBIDDEN = 403
 CONFLICTED = 409
+EMPTY_QUEUE = (
+    "No urgent concerns are waiting for your answer. Each message stays with the "
+    "roles that were responsible when it arrived; before any coverage was published, "
+    "with the clinic manager."
+)
 
 
 def _url(graph: RbacGraph, name: str) -> str:
@@ -67,6 +72,57 @@ def _post(
 def _html(response: _MonkeyPatchedWSGIResponse, status: int = OK) -> str:
     assert response.status_code == status
     return response.content.decode()
+
+
+@pytest.mark.parametrize(
+    "role", ["physician", "receptionist", "clinic_admin", "clinic_manager"]
+)
+def test_unpublished_coverage_never_promises_an_empty_queue(
+    rbac_graph: RbacGraph, role: str
+) -> None:
+    world = urgent_world(rbac_graph, coverage=False)
+    patient_reply(world, URGENT)
+    client, _user = _client_for(rbac_graph, role)
+    html = _html(_get(client, _url(rbac_graph, "urgent-concerns")))
+    assert gettext(EMPTY_QUEUE) not in html
+    assert "data-urgent-empty" not in html
+    notice = gettext(
+        "No urgent message coverage has been published. "
+        "A clinic administrator or manager can publish it in Settings."
+    )
+    assert notice in html
+    assert URGENT not in html
+    assert ("data-urgent-concern=" in html) == (role == "clinic_manager")
+    assert (_url(rbac_graph, "urgent-coverage") in html) == (
+        role in {"clinic_admin", "clinic_manager"}
+    )
+    messages = reverse("comms:inbox", args=(rbac_graph.clinic_a,))
+    assert f'href="{messages}"' in html
+    assert gettext("Urgent") in _html(_get(client, messages))
+    thread = _post(
+        client, messages, {"action": "show", "conversation_id": str(world.conversation)}
+    )
+    assert gettext("Urgent") in _html(thread)
+    assert URGENT in _html(thread)
+
+    # New coverage never reassigns a concern already waiting for the manager.
+    manager = manager_of(rbac_graph)
+    with runtime_role(), tenant_context(manager, rbac_graph.organization_a):
+        set_urgent_coverage(
+            clinic_id=rbac_graph.clinic_a,
+            expected_version=0,
+            weekdays=(0, 1, 2, 3, 4),
+            opens_at=time(8),
+            closes_at=time(18),
+            response_hours=4,
+            responsible_roles=("physician",),
+        )
+    after = _html(_get(client, _url(rbac_graph, "urgent-concerns")))
+    assert notice not in after
+    assert URGENT not in after
+    assert ("data-urgent-concern=" in after) == (role == "clinic_manager")
+    assert (gettext(EMPTY_QUEUE) in after) == (role != "clinic_manager")
+    assert "Nenhuma preocupação urgente aguardando." not in after
 
 
 def test_urgent_queue_page_decides_by_post_body_and_never_shows_the_text(
@@ -107,7 +163,7 @@ def test_urgent_queue_page_decides_by_post_body_and_never_shows_the_text(
     assert gettext(CONFLICT) in _html(stale, CONFLICTED)
     resolved = _post(nurse, url, {**selector, "action": "resolve", "revision": "2"})
     assert gettext("Concern resolved.") in _html(resolved)
-    assert gettext("No urgent concerns are waiting.") in resolved.content.decode()
+    assert gettext(EMPTY_QUEUE) in resolved.content.decode()
     finance, _user = _client_for(graph, "finance")
     assert _get(finance, url).status_code == FORBIDDEN
     assert _post(

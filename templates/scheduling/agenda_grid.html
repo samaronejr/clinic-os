@@ -4,6 +4,7 @@
 {% block meta_description %}{% trans "See the clinic-local day, week or month by professional, room and equipment, and book or move appointments without exposing patient identifiers in the address bar." %}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
 <link rel="stylesheet" href="{% static 'css/clinic-os-agenda.css' %}">
+{% if board.view == "day" or board.view == "week" %}<link rel="stylesheet" href="{% static 'css/clinic-os-agenda-grid.css' %}">{% endif %}
 <script src="{% static 'js/realtime.js' %}" defer></script>
 <script src="{% static 'js/components/resource-grid.js' %}" defer></script>
 <script src="{% static 'js/components/dialog.js' %}" defer></script>
@@ -41,9 +42,16 @@ only in POST bodies.
     </div>
   </header>
   {% for message in messages %}{% if "scheduling.appointment.moved" in message.tags %}{% include "includes/components/state.html" with state="success" message=message id="agenda-grid-moved" only %}{% elif "scheduling.board.outcome" in message.tags %}{% if message.level_tag == "warning" %}{% include "includes/components/state.html" with state="conflict" message=message only %}{% else %}{% include "includes/components/state.html" with state="success" message=message only %}{% endif %}{% endif %}{% endfor %}
-  <div class="agenda-remote-change" id="agenda-remote-change" aria-live="polite" data-remote-change></div>
+  {% if board.view != "day" %}<div class="agenda-remote-change" id="agenda-remote-change" aria-live="polite" data-remote-change></div>{% endif %}
   <template id="agenda-remote-change-note">{% trans "Agenda updated" as remote_title %}{% trans "Someone else changed this agenda. It now shows their change." as remote_message %}{% trans "Dismiss" as remote_action %}{% include "includes/components/state.html" with state="stale" title=remote_title message=remote_message action_label=remote_action only %}</template>
-  <div class="agenda-toolbar">
+  {% if board.view == "day" and not filtered %}{% include "scheduling/partials/agenda_grid.html" %}{% endif %}
+    {% if board.view == "day" and board.resources %}<form class="agenda-lanes" method="post" action="{{ grid_url }}" aria-label="{% trans 'Columns' %}">{% csrf_token %}<input type="hidden" name="intent" value="lanes">
+      <button name="lanes" value="people" aria-pressed="{% if lane_choice == 'people' %}true{% else %}false{% endif %}">{% trans "Professionals" %}</button>
+      <button name="lanes" value="rooms" aria-pressed="{% if lane_choice == 'rooms' %}true{% else %}false{% endif %}">{% trans "Rooms and equipment" %}</button>
+      <button name="lanes" value="all" aria-pressed="{% if lane_choice == 'all' %}true{% else %}false{% endif %}">{% trans "All columns" %}</button>
+    </form>{% endif %}
+  <div class="agenda-toolbar{% if board.view == 'day' %} agenda-day-tools{% endif %}">
+    {% if board.view == "day" %}<details class="disclosure agenda-filter-disclosure"{% if filtered %} open{% endif %}><summary>{% include "includes/components/icon.html" with name="filter" only %}<span>{% trans "Filters" %}{% if filtered %}{% for lane in board.professionals %}{% if lane.lane_id == board.filters.professional_id %} · {{ lane.label|person_label }}{% endif %}{% endfor %}{% for lane in board.resources %}{% if lane.lane_id == board.filters.resource_id %} · {{ lane.label }}{% endif %}{% endfor %}{% for option in board.services %}{% if option.service_type_id == board.filters.service_type_id %} · {{ option.label }}{% endif %}{% endfor %}{% if board.filters.status %} · {{ board.filters.status|appointment_label }}{% endif %}{% endif %}</span></summary>{% endif %}
     <form class="agenda-filters" method="post" action="{{ grid_url }}" aria-labelledby="agenda-filters-title">
       {% csrf_token %}
       <h2 class="visually-hidden" id="agenda-filters-title">{% trans "Agenda filters" %}</h2>
@@ -76,6 +84,7 @@ only in POST bodies.
         <a class="button button--quiet" href="{{ ledger_url }}">{% trans "Classic agenda" %}</a>
       </div>
     </form>
+    {% if board.view == "day" %}</details>{% endif %}
     <details class="agenda-saved">
       <summary class="button button--quiet">{% if saved %}{% blocktrans count total=saved|length %}{{ total }} saved view{% plural %}{{ total }} saved views{% endblocktrans %}{% else %}{% trans "Saved views" %}{% endif %}</summary>
       <div class="agenda-saved-body">
@@ -88,8 +97,10 @@ only in POST bodies.
     </details>
   </div>
   {% if board.can_book %}<noscript><p class="hint agenda-book-fallback">{% trans "To book without scripts, find the patient in the registry and press “Book appointment”." %} <a href="{{ registry_url }}">{% trans "Open the patient registry" %}</a></p></noscript>{% endif %}
-  {% include "scheduling/partials/agenda_grid.html" %}
-  {% if board.can_move or board.can_book %}{% include "scheduling/partials/agenda_move_dialog.html" %}{% endif %}
+  {% if board.view != "day" or filtered %}{% include "scheduling/partials/agenda_grid.html" %}{% endif %}
+  {% if board.view == "day" or board.view == "week" %}{% if board.can_move or board.can_book %}<details class="disclosure agenda-shortcuts"><summary>{% trans "Shortcuts" %}</summary><p class="hint" id="agenda-grid-hint">{% if board.can_move %}{% trans "To move an appointment, drag it to a free time, or select it and press M." %} {% endif %}{% if board.can_book %}{% trans "To book, select a free time and press Enter." %}{% endif %}</p></details>{% endif %}{% endif %}
+  {% if board.view == "day" %}<div class="agenda-remote-change" id="agenda-remote-change" aria-live="polite" data-remote-change></div>{% endif %}
+  {% if board.can_move or board.can_book or board.own_practitioner %}{% include "scheduling/partials/agenda_move_dialog.html" %}{% endif %}
   {% if board.can_book %}{% include "scheduling/partials/agenda_book_dialog.html" %}{% endif %}
 </section>
 {% endblock %}

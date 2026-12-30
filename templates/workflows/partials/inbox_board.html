@@ -89,7 +89,8 @@
               {% if item.bulk_eligible %}<span class="badge worklist-normal">{% trans "All values normal" %}</span>{% endif %}
             </p>
           </div>
-          {% with rows=item|values_to_read %}{% if rows %}<p class="worklist-reading">{% for row in rows %}<span><strong>{{ row.label }} {{ row.value }}</strong> {{ row.unit }}{% if rows|length > 1 or not row.flag %} · {{ row.flag|source_flag_label }}{% endif %}</span>{% endfor %}</p>{% elif item.kind == "result" and not item.preview %}<p class="worklist-reading"><span>{% trans "Value" %} · {{ ""|source_flag_label }}</span></p>{% endif %}{% endwith %}
+          {% with rows=item|values_to_read %}{% if item.action == "missing_report" %}<p class="worklist-reading">{% trans "No value or report is available. Ask reception to obtain the report or upload a corrected source in Orders and results." %}</p>{% elif rows %}<p class="worklist-reading">{% for row in rows %}<span><strong>{{ row.label }} {{ row.value }}</strong> {{ row.unit }}{% if rows|length > 1 or not row.flag %} · {{ row.flag|source_flag_label }}{% endif %}</span>{% endfor %}</p>{% endif %}{% endwith %}
+          {% if item.report_available and not item.preview %}<p class="worklist-reading"><span>{% trans "Value" %} · {{ ""|source_flag_label }}</span></p>{% endif %}
           <dl class="worklist-facts">
             <div><dt>{% trans "Owner" context "task owner" %}</dt><dd>{{ item|inbox_owner }}</dd></div>
             {% if item.due_at %}<div><dt>{% trans "Due" %}</dt><dd>{% timezone clinic.timezone %}<time datetime="{{ item.due_at|date:'c' }}">{{ item.due_at|date:"d/m/Y H:i" }}</time>{% endtimezone %}</dd></div>{% endif %}
@@ -102,18 +103,27 @@
               {% include "workflows/partials/inbox_observations.html" with observations=item.preview caption_id="values-"|add:item.key caption_index=forloop.counter caption_title=item.title %}
             </details>
             {% endif %}
-            {% if item.bulk_eligible %}<label class="worklist-check worklist-select"><input type="checkbox" id="inbox-select-{{ item.key }}" name="version_id" value="{{ item.target_id }}" form="inbox-bulk" data-worklist-select>{% trans "Select for bulk acknowledgment" %}<span class="visually-hidden"> · {{ item.title }}</span></label>{% endif %}
+            {% if item.bulk_eligible %}<label class="worklist-check worklist-select"><input type="checkbox" id="inbox-select-{{ item.key }}" name="version_id" value="{{ item.target_id }}" form="inbox-bulk" data-worklist-select autocomplete="off">{% trans "Select for bulk acknowledgment" %}<span class="visually-hidden"> · {{ item.title }}</span></label>{% endif %}
           </div>
           {% endif %}
         </div>
         <div class="worklist-item-actions">
+          {% if item.report_available %}
+          <form method="post" action="{% url 'orders:source' clinic_id %}" autocomplete="off" hx-boost="false">
+            {% csrf_token %}<input type="hidden" name="version_id" value="{{ item.target_id }}" autocomplete="off">
+            <button class="button--secondary" type="submit" id="inbox-report-{{ item.key }}">{% trans "Open result" %}<span class="visually-hidden"> · {{ item.title }}</span></button>
+          </form>
+          {% endif %}
+          {% if item.action == "missing_report" %}
+          <a class="button button--secondary" id="inbox-open-{{ item.key }}" href="{% url 'orders:results' clinic_id %}" data-worklist-primary>{% trans "Orders and results" %}</a>
+          {% endif %}
           {% if item.action == "acknowledge" %}
-          <form class="worklist-acknowledge" method="post" action="{% url 'workflows:inbox' clinic_id %}" hx-post="{% url 'workflows:inbox' clinic_id %}" hx-target="#inbox-board" hx-select="#inbox-board" hx-swap="outerHTML" novalidate>
+          <form class="worklist-acknowledge" method="post" action="{% url 'workflows:inbox' clinic_id %}" hx-post="{% url 'workflows:inbox' clinic_id %}" hx-target="#inbox-board" hx-select="#inbox-board" hx-swap="outerHTML" novalidate autocomplete="off">
             {% csrf_token %}<input type="hidden" name="action" value="acknowledge"><input type="hidden" name="version_id" value="{{ item.target_id }}">
             {% include "workflows/partials/inbox_filters_state.html" %}
             <div class="field">
               <label for="disposition-{{ item.key }}">{% trans "Clinical disposition" %}</label>
-              <select id="disposition-{{ item.key }}" name="disposition" required>
+              <select id="disposition-{{ item.key }}" name="disposition" required autocomplete="off">
                 <option value="">{% trans "Choose after reviewing the source" %}</option>
                 <option value="no_action">{% trans "No further action" %}</option>
                 <option value="follow_up">{% trans "Follow-up required" %}</option>
@@ -145,7 +155,7 @@
     </ol>
     {% if bulk_available %}
     {# After the list, so the first item keeps its place. #}
-    <form id="inbox-bulk" class="worklist-bulk" method="post" action="{% url 'workflows:inbox' clinic_id %}" hx-post="{% url 'workflows:inbox' clinic_id %}" hx-target="#inbox-board" hx-select="#inbox-board" hx-swap="outerHTML">
+    <form id="inbox-bulk" class="worklist-bulk" method="post" action="{% url 'workflows:inbox' clinic_id %}" hx-post="{% url 'workflows:inbox' clinic_id %}" hx-target="#inbox-board" hx-select="#inbox-board" hx-swap="outerHTML" autocomplete="off">
       {% csrf_token %}<input type="hidden" name="action" value="bulk_preview">
       {% include "workflows/partials/inbox_filters_state.html" %}
       <button type="submit" class="button--secondary" id="inbox-bulk-review" aria-describedby="inbox-bulk-hint">{% trans "Preview selected normal results" %}</button>

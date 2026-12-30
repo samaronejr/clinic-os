@@ -1,0 +1,6 @@
+{% load i18n %}{% if record %}
+<form method="post" action="{% url 'ehr:encounter' clinic_id %}" hx-boost="false" autocomplete="off">
+  {% csrf_token %}<input type="hidden" name="encounter_id" value="{{ record }}" autocomplete="off">
+  <button type="submit" id="{{ prefix }}-view-{{ pk }}" name="action" value="show" class="button button--quiet"{% if prefix == "today" %} data-worklist-primary{% endif %}>{% trans "View encounter" %}<span class="visually-hidden"> · {{ patient }}</span></button>
+</form>
+{% endif %}

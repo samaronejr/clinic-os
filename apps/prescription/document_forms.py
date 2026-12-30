@@ -4,6 +4,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
+from apps.core.forms import PatientBoundField
 from apps.orders.values import CATALOG
 from apps.prescription.documents import (
     MAX_DOCUMENT_BODY,
@@ -20,6 +21,8 @@ class DocumentActionForm(forms.Form):
 
 class DocumentContentForm(DocumentActionForm):
     """Keep bound text verbatim after validation failures and stale saves."""
+
+    bound_field_class = PatientBoundField
 
     body = forms.CharField(
         label=_("Document text"),

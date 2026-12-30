@@ -502,3 +502,135 @@ form[data-once][aria-busy="true"] .rx-once-status {
     text-decoration: underline;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Public document check: the answer first, in words, a glyph and a     */
+/* color of its own, then the facts to hold against the paper.          */
+/* ------------------------------------------------------------------ */
+
+.entry > .verify-sheet {
+  padding: 0;
+  overflow: hidden;
+}
+
+.verify-result {
+  --verify-ink: var(--color-ink);
+  padding: var(--space-4) min(var(--space-4), 5%);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  border-bottom: var(--line-1) solid var(--verify-ink);
+  background: var(--color-surface-sunken);
+}
+
+.verify-result:last-child {
+  border-bottom: 0;
+}
+
+.verify-result > .icon {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
+  color: var(--verify-ink);
+}
+
+/* With very large text the words go under the glyph instead of breaking. */
+.verify-result > div {
+  min-width: 0;
+  flex: 1 1 11rem;
+}
+
+.verify-result h1 {
+  margin-bottom: var(--space-1);
+  color: var(--verify-ink);
+}
+
+.verify-result > div > :last-child {
+  margin-bottom: 0;
+}
+
+.verify-result--issued {
+  --verify-ink: var(--color-success);
+  background: var(--color-success-tint);
+}
+
+.verify-result--rehearsal_complete {
+  --verify-ink: var(--color-info);
+  background: var(--color-info-tint);
+}
+
+.verify-result--superseded {
+  --verify-ink: var(--color-warning);
+  background: var(--color-warning-tint);
+}
+
+:is(.verify-result--revoked, .verify-result--invalid) {
+  --verify-ink: var(--color-error);
+  background: var(--color-error-tint);
+}
+
+.verify-facts {
+  margin: 0;
+  padding-inline: var(--space-4);
+}
+
+.verify-facts > div {
+  padding-block: var(--space-3);
+}
+
+.verify-facts > div + div,
+.verify-codes {
+  border-top: var(--line-1) solid var(--color-line);
+}
+
+.verify-facts dt {
+  color: var(--color-ink-soft);
+}
+
+.verify-facts dd {
+  margin: 0;
+  font-weight: var(--weight-label);
+}
+
+.verify-codes > summary {
+  margin-inline: var(--space-4);
+}
+
+/* One tap selects a whole code, to copy it. */
+.verify-codes code {
+  font-weight: 400;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+@media (min-width: 48rem) {
+  .verify-result {
+    padding: var(--space-5);
+  }
+
+  .verify-facts {
+    padding-inline: var(--space-5);
+  }
+
+  .verify-facts > div {
+    display: grid;
+    grid-template-columns: 11rem minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .verify-codes > summary {
+    margin-inline: var(--space-5);
+  }
+}
+
+/* Paper cannot be opened, so it shows the codes too. */
+@media print {
+  .verify-codes::details-content {
+    content-visibility: visible;
+    block-size: auto;
+  }
+
+  .verify-sheet {
+    break-inside: avoid;
+  }
+}

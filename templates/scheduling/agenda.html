@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% load i18n clinic_locale static workspace %}
-{% block title %}{% trans "Clinic agenda · Clinic OS" %}{% endblock %}
+{% load i18n clinic_locale static workspace ehr_ui %}
+{% block title %}{% if my_patients %}{% trans "My patients" %} · Clinic Ops{% else %}{% trans "Clinic agenda · Clinic OS" %}{% endif %}{% endblock %}
 {% block meta_description %}{% trans "Review the clinic-local day or week agenda without exposing patient identifiers in the address bar." %}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
 <link rel="stylesheet" href="{% static 'css/clinic-os-agenda.css' %}">
@@ -9,7 +9,7 @@
 <section class="agenda-shell" id="agenda-shell" aria-labelledby="agenda-title" data-realtime-topic="clinic:{{ clinic_id }}:agenda" data-realtime-enabled="{{ realtime_enabled|yesno:'true,false' }}" data-realtime-polling="{{ realtime_polling|yesno:'true,false' }}">
   {% csrf_token %}
   <header class="page-head agenda-head">
-    <h1 id="agenda-title">{% trans "Clinic agenda" %}</h1>
+    <h1 id="agenda-title">{% if my_patients %}{% trans "My patients" %}{% else %}{% trans "Clinic agenda" %}{% endif %}</h1>
     <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
     {% if agenda %}
     <nav class="agenda-nav" aria-label="{% trans "Agenda navigation" %}">
@@ -24,6 +24,13 @@
       {% if is_today %}<span class="badge badge--success">{% trans "today" %}</span>{% endif %}
     </h2>
     <div class="page-head-tools">
+      {% if my_patients %}
+      <form class="actions" method="get" action="{% url 'scheduling:my-patients' clinic_id %}" autocomplete="off">
+        <label for="patients-day">{% trans "Date of the visit" %}</label>
+        <input id="patients-day" name="day" type="date" value="{{ agenda.date|date:'Y-m-d' }}" autocomplete="off" required>
+        <button class="button button--secondary" type="submit">{% trans "Show week" %}</button>
+      </form>
+      {% endif %}
       {% if can_manage %}<a class="button" href="{{ patient_list_url }}">{% trans "Book appointment" %}</a>{% endif %}
       <nav aria-label="{% trans "Agenda view" %}">
         <ul class="agenda-views segmented-options">
@@ -58,7 +65,7 @@
       <li><a class="button button--quiet" href="{% url 'scheduling:reminders' clinic_id %}">Lembretes de consulta</a></li>
     </ul>{% endif %}
   {% if agenda %}
-  <div id="agenda-results" class="agenda-results" hx-get="{{ request.path }}" hx-trigger="rt:agenda from:body, rt:poll from:body" hx-target="this" hx-select="#agenda-results" hx-swap="outerHTML" hx-sync="this:replace">
+  <div id="agenda-results" class="agenda-results" hx-get="{{ refresh_url|default:request.path }}" hx-trigger="rt:agenda from:body, rt:poll from:body" hx-target="this" hx-select="#agenda-results" hx-swap="outerHTML" hx-sync="this:replace">
     <p class="page-head-status" data-refreshed-at>{% now "H:i" as time %}{% blocktrans %}Updated at {{ time }}{% endblocktrans %}</p>
     <p class="agenda-status" id="agenda-status" role="status">
       {% if agenda.view == 'day' %}{% blocktrans count total=agenda.total %}{{ total }} appointment on this day.{% plural %}{{ total }} appointments on this day.{% endblocktrans %}{% else %}{% blocktrans count total=agenda.total %}{{ total }} appointment in this week.{% plural %}{{ total }} appointments in this week.{% endblocktrans %}{% endif %}
@@ -77,6 +84,7 @@
           <th scope="col" role="columnheader"><span class="visually-hidden">{% trans "Actions" %}</span></th>
         </tr>
       </thead>
+      {% finished_encounters clinic_id agenda.items as records %}
       {% for day in days %}
       <tbody class="agenda-day" role="rowgroup">
         {% if agenda.view == 'week' %}
@@ -96,6 +104,7 @@
             <a class="button button--quiet" id="agenda-cancel-{{ pk }}" href="{{ row.cancel_url }}">{% trans "Cancel" %}<span class="visually-hidden"> {% blocktrans with patient=row.item.patient_display_name start=row.start_time %}{{ patient }} at {{ start }}{% endblocktrans %}</span></a>
             {% endif %}
             {% if own == request.user.pk %}
+            {% if row.item.status == "completed" %}{% include "ehr/view_visit.html" with record=records|visit_record:pk patient=row.item.patient_display_name prefix="agenda" %}{% endif %}
             <form method="post" action="{% url 'intake:questionnaire-staff' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ pk }}"><button class="button button--quiet" id="agenda-questionnaires-{{ pk }}" type="submit" name="action" value="appointment">Questionários<span class="visually-hidden"> de {{ row.item.patient_display_name }}</span></button></form>
             {% if row.can_open_encounter %}<form method="post" action="{% url 'ehr:encounter' clinic_id %}">{% csrf_token %}<input type="hidden" name="appointment_id" value="{{ pk }}"><button class="button button--quiet" id="agenda-open-{{ pk }}" type="submit" name="action" value="open">Abrir atendimento<span class="visually-hidden"> de {{ row.item.patient_display_name }}</span></button></form>{% endif %}
             {% endif %}
@@ -116,6 +125,7 @@
         </div>
       {% else %}
         {% if agenda.view == 'day' %}{% trans "You have no appointment on this day." %}{% else %}{% trans "You have no appointment in this week." %}{% endif %}
+        {% if my_patients %}<p>{% trans "To see earlier patients, use Previous week or Month." %}</p>{% endif %}
       {% endif %}
     </div>
     {% endif %}

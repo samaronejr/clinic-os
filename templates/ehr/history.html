@@ -15,7 +15,7 @@
     <h2 id="edit-title">Registrar ou corrigir</h2>
     <p>Escolha “Nenhum registro documentado” somente após avaliação explícita. Nesse caso, deixe a descrição vazia e selecione “Sem registro individual”.</p>
     <p role="status" data-save-state="{% if unsaved %}unsaved{% else %}editing{% endif %}">{% if unsaved %}Alterações não salvas.{% else %}As alterações só serão guardadas ao salvar.{% endif %}</p>
-    <form method="post" action="{{ request.get_full_path }}" id="history-form">{% csrf_token %}
+    <form method="post" action="{{ request.get_full_path }}" id="history-form" autocomplete="off">{% csrf_token %}
       {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
       {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden.errors }}{% endfor %}{% include "includes/error_links.html" with form=form only %}</div>{% endif %}
       {% for field in form.visible_fields %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}

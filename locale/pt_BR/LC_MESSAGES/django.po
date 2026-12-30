@@ -3869,7 +3869,7 @@ msgid "Several patients share this name. Use the patient registry to tell them a
 msgstr "Vários pacientes têm este nome. Use o cadastro de pacientes para distingui-los."
 
 msgid "Find a destination or action you can use in this clinic. To find a patient, type their full name."
-msgstr "Encontre um destino ou uma ação disponível para você nesta clínica. Para encontrar um paciente, digite o nome completo."
+msgstr "Encontre um destino ou uma ação disponível para você nesta clínica."
 
 msgid "This search could not run"
 msgstr "Não foi possível fazer esta busca"
@@ -9392,8 +9392,8 @@ msgstr "Sem política de cobertura: sem prazo"
 msgid "Escalated to you as a manager; a responsible role acknowledges it."
 msgstr "Escalada para você como gestor; uma função responsável a assume."
 
-msgid "No urgent concerns are waiting."
-msgstr "Nenhuma preocupação urgente aguardando."
+msgid "No urgent concerns are waiting for your answer. Each message stays with the roles that were responsible when it arrived; before any coverage was published, with the clinic manager."
+msgstr "Nenhuma preocupação urgente aguarda a sua resposta. Cada mensagem continua com as funções responsáveis quando ela chegou; antes da publicação da cobertura, com o gestor da clínica."
 
 msgid "Urgent message coverage"
 msgstr "Cobertura de mensagens urgentes"
@@ -12118,3 +12118,45 @@ msgstr "Seminegrito para títulos e rótulos"
 
 msgid "Clinic time"
 msgstr "Horário da clínica"
+
+msgid "View encounter"
+msgstr "Ver atendimento"
+
+msgid "My patients"
+msgstr "Meus pacientes da semana"
+
+msgid "Show week"
+msgstr "Ver semana"
+
+msgid "To see earlier patients, use Previous week or Month."
+msgstr "Para ver quem você atendeu antes, use Semana anterior ou Mês."
+
+msgid "Your role cannot search for patients. Open Patients to see your visits."
+msgstr "Seu perfil não permite buscar pacientes por nome. Abra Pacientes para ver suas consultas."
+
+msgid "Your role cannot search for patients. Ask reception for help."
+msgstr "Seu perfil não permite buscar pacientes por nome. Peça ajuda à recepção."
+
+msgid "Open result"
+msgstr "Abrir resultado"
+
+msgid "The report could not be opened."
+msgstr "O laudo não pôde ser aberto."
+
+msgid "Try again in Orders and results. If the problem continues, ask reception for a new copy before confirming the review."
+msgstr "Tente novamente em Solicitações e resultados. Se o problema continuar, peça uma nova cópia à recepção antes de confirmar a revisão."
+
+msgid "No value or report is available. Ask reception to obtain the report or upload a corrected source in Orders and results."
+msgstr "Sem valor e sem laudo disponível. Peça o laudo à recepção ou anexe uma versão corrigida em Solicitações e resultados."
+
+msgid "No urgent message coverage has been published. A clinic administrator or manager can publish it in Settings."
+msgstr "A cobertura de mensagens urgentes ainda não foi publicada. O administrador ou o gestor da clínica pode publicá-la em Configurações."
+
+msgid "Until then, the clinic manager handles this queue. Urgent messages can still appear in the Clinical Inbox."
+msgstr "Até lá, o gestor da clínica responde por esta fila. Mensagens urgentes também podem aparecer na Caixa clínica."
+
+msgid "Check messages you can access"
+msgstr "Ver mensagens disponíveis para você"
+
+msgid "A clinic administrator requested a reset of your authenticator. The reset can be performed only after a full 24 hours following delivery of this notification. Contact your clinic administrator if you did not request this change."
+msgstr "Um administrador da clínica solicitou a redefinição do seu aplicativo autenticador. A redefinição só pode ser feita depois de 24 horas completas, contadas da entrega desta notificação. Se você não pediu esta mudança, procure o administrador da clínica."

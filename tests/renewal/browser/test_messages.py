@@ -77,7 +77,7 @@ from renewal.browser.test_portal import (
     _small_targets,
 )
 from renewal.browser.test_retention import sign_in_manager
-from renewal.browser.test_staff_intake import REGISTER, SEARCH_FORM
+from renewal.browser.test_staff_intake import REGISTER, REGISTER_LINK
 from renewal.front_desk_fixture import seed_environment
 
 if TYPE_CHECKING:
@@ -88,6 +88,7 @@ if TYPE_CHECKING:
 
 __all__ = ("availability_staff",)
 OK = 200
+FOUND = 302
 FORBIDDEN = 403
 NOT_FOUND = 404
 CONFLICT = 409
@@ -493,7 +494,7 @@ def _register_patient(page: Page, base: str, staff: dict[str, str], name: str) -
     """Register a patient through the real form and return the new enrollment."""
     patients = f"/intake/clinics/{staff['clinic_a']}/patients/"
     goto_settled(page, f"{base}{patients}")
-    click_to_navigate(page.locator(f"{SEARCH_FORM} a.button--secondary"))
+    click_to_navigate(page.locator(REGISTER_LINK))
     expect(page.locator("h1")).to_have_text(gettext("Register a patient"))
     page.locator("#id_full_name").fill(name)
     page.locator("#id_birth_date").fill("1990-05-17")
@@ -954,7 +955,9 @@ def test_reloading_a_refusal_cannot_send_a_reply_after_a_peer_reopens(
         ) as deliberate:
             click_to_navigate(submit)
         assert count(provider, "comms_message", "direction='out'") == 1
-        assert page.request.fetch(deliberate.value).ok
+        # Accepted again with the first answer; a refusal would answer 200.
+        replayed = page.request.fetch(deliberate.value, max_redirects=0)
+        assert replayed.status == FOUND
         assert count(provider, "comms_message", "direction='out'") == 1
 
 

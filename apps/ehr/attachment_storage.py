@@ -116,6 +116,14 @@ class FilesystemAttachmentStorage:
             raise AttachmentStorageError
         return self._root / key
 
+    def available(self, key: str) -> bool:
+        """Check presence for a listing without reading every encrypted object."""
+        try:
+            path = self._path(key)
+            return path.is_file() and 0 < path.stat().st_size <= MAX_OBJECT_BYTES
+        except (AttachmentStorageError, OSError):
+            return False
+
     def put(self, key: str, data: bytes) -> None:
         """Write once with exclusive create; a collision is a storage failure."""
         path = self._path(key)

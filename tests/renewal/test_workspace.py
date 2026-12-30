@@ -198,7 +198,7 @@ def test_physician_never_sees_the_registry_and_the_route_still_denies(
         True,
     )
     assert _modules(allowed.content)["patients"] == (
-        f"/clinics/{rbac_graph.clinic_a}/consent/",
+        f"/scheduling/clinics/{rbac_graph.clinic_a}/my-patients/",
         False,
     )
     assert (
@@ -297,7 +297,7 @@ def test_revoked_role_drops_the_remembered_clinic_and_denies_its_routes(
     assert b"Todo 8 Clinic B" not in denied.content
 
 
-def test_workspace_home_opens_todays_agenda_or_explains_the_missing_clinic(
+def test_workspace_home_opens_the_reception_or_explains_the_missing_clinic(
     rbac_graph: RbacGraph,
 ) -> None:
     client, receptionist = receptionist_client(rbac_graph)
@@ -306,7 +306,7 @@ def test_workspace_home_opens_todays_agenda_or_explains_the_missing_clinic(
         opened = client.get("/workspace/")
     assert opened.status_code == FOUND
     assert opened.headers["Location"] == (
-        f"/scheduling/clinics/{rbac_graph.clinic_a}/agenda/"
+        f"/scheduling/clinics/{rbac_graph.clinic_a}/reception/"
     )
 
     # Losing the last role also loses tenant membership: the tenant boundary

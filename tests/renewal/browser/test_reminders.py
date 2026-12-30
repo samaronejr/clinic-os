@@ -226,6 +226,7 @@ def _open_contacts(page: Page, base: str, staff: dict[str, str], name: str) -> N
         page.locator("#patient-search-form button[type=submit]").click()
     assert response.value.status == 200
     row = page.locator(".intake-table tbody tr", has_text=name)
+    row.locator("summary", has_text="Mais ações").click()
     click_to_navigate(row.get_by_role("button", name=re.compile(r"^Contatos")))
     expect(page.locator(".contacts-purpose")).to_have_count(3)
 

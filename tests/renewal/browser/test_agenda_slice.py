@@ -57,7 +57,7 @@ from renewal.browser.test_agenda import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from playwright.sync_api import (
         Browser,
@@ -169,6 +169,15 @@ FOCUSED_APPOINTMENT_JS: Final = """() => {
   const link = cell && cell.querySelector('[data-appointment]');
   return link ? link.getAttribute('data-appointment') : null;
 }"""
+
+
+def open_times(page: Page, press: Callable[[Page, str], None]) -> None:
+    """M opens the dialog on the patient and the time; the times are one Tab on."""
+    press(page, "m")
+    expect(page.locator("[data-move-dialog]")).to_have_attribute("open", "")
+    expect(page.locator("[data-move-summary]")).to_be_focused()
+    press(page, "Tab")
+    expect(page.locator("[data-move-start]")).to_be_focused()
 
 
 def _variants() -> list[str]:
@@ -546,6 +555,7 @@ def _interactions(
     # a. open the move dialog, pick the next time by keyboard, confirm.
     _slot_link(page, a0).click()
     expect(page.locator("[data-move-dialog]")).to_have_attribute("open", "")
+    page.keyboard.press("Tab")
     page.keyboard.press("ArrowDown")
     with _own_move(page, variant, seeded.day):
         page.locator("[data-move-confirm]").click()
@@ -795,6 +805,15 @@ def test_keyboard_only_reschedule(variant: str, scene: Scene) -> None:
         page = context.new_page()
         _open(page, scene.base_url, _path(scene.world, variant, seeded.day), variant)
         _connected(page)
+        choice = page.get_by_role("button", name=gettext("All columns"))
+        for _ in range(80):
+            press(page, "Tab")
+            if choice.evaluate("button => button === document.activeElement"):
+                break
+        expect(choice).to_be_focused()
+        with expect_document(page):
+            press(page, "Enter")
+        _connected(page)
         for _ in range(80):
             press(page, "Tab")
             if evaluate_js(
@@ -812,9 +831,7 @@ def test_keyboard_only_reschedule(variant: str, scene: Scene) -> None:
         appointment = evaluate_js(page, FOCUSED_APPOINTMENT_JS)
         assert appointment is not None
         before = scene.world.stored(appointment)
-        press(page, "m")
-        expect(page.locator("[data-move-dialog]")).to_have_attribute("open", "")
-        assert evaluate_js(page, "document.activeElement.matches('[data-move-start]')")
+        open_times(page, press)
         press(page, "ArrowDown")
         chosen = evaluate_js(page, "document.activeElement.value")
         press(page, "Tab")
@@ -833,6 +850,8 @@ def test_keyboard_only_reschedule(variant: str, scene: Scene) -> None:
             arg=appointment,
         )
         after = scene.world.stored(appointment)
+        expect(choice).to_have_attribute("aria-pressed", "true")
+        expect(page.locator(".agenda-grid-head--room").first).to_be_attached()
         # Before any capture: WebKit's screenshotter injects a style the CSP
         # refuses (conftest.py), which is not the page's own violation.
         csp = evaluate_js(page, "window.__slice.csp")
@@ -1058,6 +1077,14 @@ def test_js_off_grid_keeps_the_native_path(
         )
         assert response is not None
         assert response.status == 200
+        choice = page.locator(
+            '.agenda-lanes [value="all"]'
+            if room_column
+            else '.agenda-lanes [value="people"]'
+        )
+        with expect_document(page):
+            choice.click()
+        expect(choice).to_have_attribute("aria-pressed", "true")
         rendered = page.locator("[data-appointment]").count()
         button = (
             page.locator(
@@ -1087,6 +1114,7 @@ def test_js_off_grid_keeps_the_native_path(
         with page.expect_response(_is_move(variant)) as moved, expect_document(page):
             form.locator('button[type="submit"]').click()
         assert moved.value.status == 303
+        expect(choice).to_have_attribute("aria-pressed", "true")
         reached = urlsplit(page.url).path
         after = scene.world.stored(appointment)
         appointment_ids = [

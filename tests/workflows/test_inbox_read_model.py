@@ -23,6 +23,7 @@ from apps.orders.models import (
     ResultAcknowledgment,
     ResultMatch,
     ResultRelease,
+    ResultVersion,
     ResultWorkItem,
 )
 from apps.orders.services import (
@@ -33,6 +34,7 @@ from apps.orders.services import (
     ingest_result,
     place_order,
 )
+from apps.orders.storage import result_storage
 from apps.realtime import transport
 from apps.workflows import inbox as inbox_module
 from apps.workflows import today as today_module
@@ -1215,6 +1217,39 @@ def test_a_result_without_values_or_flags_never_reads_as_normal(
         assert gettext("All values normal") not in row
         assert "worklist-normal" not in row
         assert "data-worklist-select" not in row
+
+
+def test_report_only_result_stays_pending_when_the_file_disappears(
+    rbac_graph: RbacGraph,
+) -> None:
+    world = ordered(rbac_graph)
+    receipt = result(rbac_graph, world, observed=False)
+    url = _inbox_url(rbac_graph)
+    version = receipt.version_id
+    with owner_context(rbac_graph.organization_a):
+        key = ResultVersion.objects.get(pk=version).storage_key
+    with physician_client(rbac_graph) as client:
+        shown = _main(client.get(url))
+        assert gettext("Open result") in shown
+        assert gettext("No further action") in shown
+        result_storage().delete(key)
+        stale = client.post(
+            url,
+            {
+                "action": "acknowledge",
+                "version_id": str(version),
+                "disposition": "no_action",
+            },
+        )
+        assert stale.status_code == 409
+        body = _main(stale)
+        assert f'data-inbox-key="result:{version}"' in body
+        assert gettext("No further action") not in body
+        assert gettext("Open result") not in body
+        assert gettext("Orders and results") in body
+        assert 'name="disposition"' not in body
+    with owner_context(rbac_graph.organization_a):
+        assert not ResultAcknowledgment.objects.filter(version_id=version).exists()
 
 
 def test_inbox_hint_is_published_only_after_commit(

@@ -47,19 +47,19 @@
   </section>
   <section class="crm-section"><h2>{% trans "Prospects, separate from patients" %}</h2>
     <p>{% trans "Recording a prospect does not create a patient or authorize outreach. Contact data is redacted after ninety days." %}</p>
-    <form method="post" class="crm-form" novalidate>{% csrf_token %}<input type="hidden" name="action" value="lead">
+    <form method="post" class="crm-form" novalidate autocomplete="off">{% csrf_token %}<input type="hidden" name="action" value="lead">
       <label for="lead-name">{% trans "Name" %}</label><input id="lead-name" name="name" maxlength="160" required autocomplete="off">
       <label for="lead-email">{% trans "Email" %}</label><input id="lead-email" name="email" type="email" maxlength="254" required autocomplete="off">
-      <label for="lead-source">{% trans "Referral source" %}</label><select id="lead-source" name="source_id"><option value="">{% trans "Not informed" %}</option>{% for source in sources %}<option value="{{ source.id }}">{{ source.name }}</option>{% endfor %}</select>
+      <label for="lead-source">{% trans "Referral source" %}</label><select id="lead-source" name="source_id" autocomplete="off"><option value="">{% trans "Not informed" %}</option>{% for source in sources %}<option value="{{ source.id }}">{{ source.name }}</option>{% endfor %}</select>
       <button type="submit">{% trans "Record prospect" %}</button>
     </form>
     <h3>{% trans "Record a verified conversion" %}</h3>
     <p>{% trans "Select records only after verifying identity. A shared contact never proves identity." %}</p>
-    <form method="post" class="crm-form" novalidate>{% csrf_token %}<input type="hidden" name="action" value="convert">
+    <form method="post" class="crm-form" novalidate autocomplete="off">{% csrf_token %}<input type="hidden" name="action" value="convert">
       <label for="conversion-lead">{% trans "Prospect record" %}</label>
-      <select id="conversion-lead" name="lead_id" required><option value="">{% trans "Choose a prospect" %}</option>{% for lead in leads %}<option value="{{ lead.id }}">{{ lead.name }}</option>{% endfor %}</select>
+      <select id="conversion-lead" name="lead_id" required autocomplete="off"><option value="">{% trans "Choose a prospect" %}</option>{% for lead in leads %}<option value="{{ lead.id }}">{{ lead.name }}</option>{% endfor %}</select>
       <label for="conversion-patient">{% trans "Verified enrollment record" %}</label>
-      <select id="conversion-patient" name="enrollment_id" required><option value="">{% trans "Choose a patient" %}</option>{% for enrollment in enrollments %}<option value="{{ enrollment.id }}">{{ enrollment.patient.full_name }} &middot; {{ enrollment.patient.birth_date|date:"d/m/Y" }}</option>{% endfor %}</select>
+      <select id="conversion-patient" name="enrollment_id" required autocomplete="off"><option value="">{% trans "Choose a patient" %}</option>{% for enrollment in enrollments %}<option value="{{ enrollment.id }}">{{ enrollment.patient.full_name }} &middot; {{ enrollment.patient.birth_date|date:"d/m/Y" }}</option>{% endfor %}</select>
       <p class="help-text">{% trans "Showing up to 200 recent records in this clinic. Verify identity before recording the conversion." %}</p>
       <button type="submit">{% trans "Record conversion" %}</button>
     </form>

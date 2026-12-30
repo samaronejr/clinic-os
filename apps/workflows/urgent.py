@@ -34,6 +34,7 @@ from apps.identity.current_context import (
     require_permission,
 )
 from apps.identity.models import Clinic, UserClinicRole
+from apps.identity.onboarding_registry import register_onboarding_step
 from apps.workflows.access import WorkflowAccessDeniedError
 from apps.workflows.inbox import InboxItem, register_inbox_feed
 from apps.workflows.urgent_models import (
@@ -468,8 +469,15 @@ def urgent_items(scope: InboxScope) -> tuple[InboxItem, ...]:
     )
 
 
+def _coverage_published(*, clinic_id: UUID) -> bool:
+    return coverage_settings(clinic_id=clinic_id) is not None
+
+
 def register_urgent_feed() -> None:
-    """Register the urgent-concern feed in the Clinical Inbox."""
+    """Register the urgent-concern feed and its coverage setup step."""
+    register_onboarding_step(
+        "urgent_coverage", "configuration.clinic", _coverage_published
+    )
     register_inbox_feed(
         FEED, urgent_items, label=gettext_noop("Urgent concerns"), position=5
     )

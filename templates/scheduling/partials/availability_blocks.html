@@ -17,16 +17,20 @@
   <div class="feedback feedback--error" id="scheduling-retire-error" role="alert" tabindex="-1" data-focus-error autofocus>
     <h2>{% trans "We could not retire that window" %}</h2>
     <p>{{ banner }}</p>
+    {% for group in groups %}{% for day in group.days %}{% for window in day.windows %}{% if window.availability_id == retire_failed_id %}
+    {% blocktrans asvar period with start=window.start|time:"H:i" end=window.end|time:"H:i" day=day.date|date:"SHORT_DATE_FORMAT" practitioner=group.practitioner_label|person_label %}from {{ start }} to {{ end }} on {{ day }}, {{ practitioner }}{% endblocktrans %}
+    <p><a href="#availability-retire-refused">{{ period|capfirst }}</a></p>
+    {% endif %}{% endfor %}{% endfor %}{% endfor %}
   </div>
   {% endif %}
-  <p class="availability-status" id="availability-status" role="status">
+  <p class="availability-status" id="availability-status" role="status"{% if not can_manage %} data-work-start{% endif %}>
     {% if total %}{% blocktrans count total=total %}{{ total }} active availability period.{% plural %}{{ total }} active availability periods.{% endblocktrans %}{% else %}{% trans "No active availability windows for this clinic." %}{% endif %}
   </p>
   {% for group in groups %}
   <div class="table-scroll availability-practitioner" role="region" aria-labelledby="availability-caption-{{ forloop.counter }}" tabindex="0">
     <table class="table availability-table" role="table" aria-labelledby="availability-caption-{{ forloop.counter }}">
       <caption id="availability-caption-{{ forloop.counter }}">{{ group.practitioner_label|person_label }} <span class="badge">{% blocktrans count total=group.total %}{{ total }} period{% plural %}{{ total }} periods{% endblocktrans %}</span></caption>
-      <thead role="rowgroup">
+      <thead role="rowgroup" class="visually-hidden">
         <tr role="row">
           <th scope="col" role="columnheader">{% trans "Starts" %}</th>
           <th scope="col" role="columnheader">{% trans "Ends" %}</th>
@@ -48,7 +52,7 @@
                   hx-post="{% url 'scheduling:availability-retire' clinic_id window.availability_id %}"
                   hx-target="#availability-blocks" hx-swap="outerHTML" data-auth-form>
               {% csrf_token %}
-              <button class="button button--secondary" type="submit">{% trans "Retire period" %}<span class="visually-hidden"> {% blocktrans with start=window.start|time:"H:i" end=window.end|time:"H:i" day=day.date|date:"SHORT_DATE_FORMAT" practitioner=group.practitioner_label|person_label %}from {{ start }} to {{ end }} on {{ day }}, {{ practitioner }}{% endblocktrans %}</span></button>
+              <button class="button button--secondary" type="submit"{% if window.availability_id == retire_failed_id %} id="availability-retire-refused"{% endif %}>{% trans "Retire period" %}<span class="visually-hidden"> {% blocktrans with start=window.start|time:"H:i" end=window.end|time:"H:i" day=day.date|date:"SHORT_DATE_FORMAT" practitioner=group.practitioner_label|person_label %}from {{ start }} to {{ end }} on {{ day }}, {{ practitioner }}{% endblocktrans %}</span></button>
               <span class="htmx-indicator" role="status">{% trans "Retiring…" %}</span>
               {% if window.availability_id == retire_failed_id %}<span class="badge badge--error">{% trans "Has appointments" %}</span>{% endif %}
             </form>

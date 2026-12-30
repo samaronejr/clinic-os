@@ -126,7 +126,13 @@ def _context(
     draft = next((v for v in versions if v.state == "draft"), None)
     current = next((v for v in versions if v.state == "finalized"), None)
     review = None
-    selected = request.session.get(f"ehr.review.{clinic_id}")
+    # A direct show reads just the posted encounter, not a previous review
+    # selected in this or another tab (it would append a second read audit).
+    selected = (
+        None
+        if request.POST.get("action") == "show"
+        else request.session.get(f"ehr.review.{clinic_id}")
+    )
     if selected:
         try:
             candidate = view_version(clinic_id=clinic_id, version_id=UUID(selected))

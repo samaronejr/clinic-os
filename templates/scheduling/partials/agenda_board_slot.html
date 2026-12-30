@@ -1,7 +1,22 @@
-{% load i18n clinic_locale workspace %}{% comment %}
-One appointment block of the day or week grid. Movable bookings are native
-POST selectors (JS off: the move form page; JS on: the move dialog). A booking
-with only lifecycle actions opens the same dialog's action section and is
-inert without JavaScript, where the list view and the holds panel carry those
-actions as native forms.
-{% endcomment %}{% if item.movable %}<form class="agenda-grid-select" method="post" action="{{ move_url }}">{% csrf_token %}<input type="hidden" name="select" value="1"><input type="hidden" name="expected_revision" value="{{ item.revision }}"><input type="hidden" name="day" value="{{ item.day }}"><input type="hidden" name="view" value="{{ board.view }}"><input type="hidden" name="start" value="{{ item.start_time }}"><input type="hidden" name="duration" value="{{ item.duration_minutes }}"><button type="submit" name="appointment_id" value="{{ item.appointment_id }}" class="resource-slot resource-slot--{{ item.appearance }}"{% if cell.column %} draggable="false" data-move data-appointment="{{ item.appointment_id }}" data-revision="{{ item.revision }}" data-start="{{ item.start_time }}" data-duration="{{ item.duration_minutes }}" data-actions="{{ item.actions|join:' ' }}"{% endif %}>{% elif item.actions and cell.column %}<button type="button" class="resource-slot resource-slot--{{ item.appearance }} agenda-slot-actions" data-actions-for="{{ item.appointment_id }}" data-revision="{{ item.revision }}" data-start="{{ item.start_time }}" data-duration="{{ item.duration_minutes }}" data-actions="{{ item.actions|join:' ' }}">{% else %}<span class="resource-slot resource-slot--{{ item.appearance }}">{% endif %}<strong>{{ item.patient_display_name }}</strong><span class="resource-slot-meta">{{ item.start_time }}–{{ item.end_time }}{% if cell.lane.kind != "practitioner" %} · {% for pk, label in names.items %}{% if pk == item.practitioner_id %}{{ label|person_label }}{% endif %}{% endfor %}{% endif %}{% if item.status != "scheduled" %} · {{ item.status|appointment_label }}{% endif %}{% if item.hold_until %} · {% blocktrans with time=item.hold_until %}held until {{ time }}{% endblocktrans %}{% endif %}</span>{% if item.hold_expiring %}<span class="badge badge--warning agenda-hold-badge">{% trans "Hold expiring" %}</span>{% endif %}{% if item.movable %}</button></form>{% elif item.actions and cell.column %}</button>{% else %}</span>{% endif %}
+{% load i18n clinic_locale workspace ehr_ui %}{% visit_state item.status late=item.late as state %}
+{% with record=records|visit_record:item.appointment_id %}
+{% if item.movable %}<form class="agenda-grid-select" method="post" action="{{ move_url }}">
+  {% csrf_token %}
+  <input type="hidden" name="select" value="1">
+  <input type="hidden" name="expected_revision" value="{{ item.revision }}">
+  <input type="hidden" name="day" value="{{ item.day }}">
+  <input type="hidden" name="view" value="{{ board.view }}">
+  <input type="hidden" name="start" value="{{ item.start_time }}">
+  <input type="hidden" name="duration" value="{{ item.duration_minutes }}">
+  <button type="submit" name="appointment_id" value="{{ item.appointment_id }}" id="agenda-slot-{{ item.appointment_id }}-{{ cell.lane.lane_id|default:'outside' }}" class="resource-slot resource-slot--{{ item.appearance }} visit-state--{{ state.tone }}"{% if cell.column %} draggable="false" data-move data-appointment="{{ item.appointment_id }}" data-revision="{{ item.revision }}" data-start="{{ item.start_time }}" data-duration="{{ item.duration_minutes }}" data-actions="{{ item.actions|join:' ' }}"{% endif %}>
+{% elif item.actions and cell.column %}<button type="button" id="agenda-slot-{{ item.appointment_id }}-{{ cell.lane.lane_id }}" class="resource-slot resource-slot--{{ item.appearance }} visit-state--{{ state.tone }} agenda-slot-actions" data-actions-for="{{ item.appointment_id }}" data-revision="{{ item.revision }}" data-start="{{ item.start_time }}" data-duration="{{ item.duration_minutes }}" data-actions="{{ item.actions|join:' ' }}">
+{% elif record %}<form class="agenda-grid-select" method="post" action="{% url 'ehr:encounter' clinic_id %}" autocomplete="off" hx-boost="false" id="visit-form-{{ item.appointment_id }}-{{ cell.lane.lane_id|default:'outside' }}">
+  {% csrf_token %}<input type="hidden" name="encounter_id" value="{{ record }}" autocomplete="off"><input type="hidden" name="action" value="show">
+  <button type="submit" class="resource-slot resource-slot--{{ item.appearance }} visit-state--{{ state.tone }} agenda-slot-actions" id="agenda-slot-{{ item.appointment_id }}-{{ cell.lane.lane_id|default:'outside' }}" data-actions-for="{{ item.appointment_id }}" data-revision="{{ item.revision }}" data-view-visit><span class="visually-hidden">{% trans "View encounter" %} · </span>
+{% else %}<span class="resource-slot resource-slot--{{ item.appearance }} visit-state--{{ state.tone }}">{% endif %}
+  <strong>{{ item.patient_display_name }}</strong>
+  <span class="resource-slot-meta">{{ item.start_time }}–{{ item.end_time }}{% if cell.lane.kind != "practitioner" %}{% for pk, label in names.items %}{% if pk == item.practitioner_id %} · {{ label|person_label }}{% endif %}{% endfor %}{% endif %}{% if item.hold_until %} · {% blocktrans with time=item.hold_until %}held until {{ time }}{% endblocktrans %}{% endif %}</span>
+  <span class="agenda-slot-state" data-visit-state="{{ item.status }}">{% include "includes/components/icon.html" with name=state.glyph only %}{{ state.word }}</span>
+  {% if item.hold_expiring %}<span class="badge badge--warning agenda-hold-badge">{% trans "Hold expiring" %}</span>{% endif %}
+{% if item.movable or record %}</button></form>{% elif item.actions and cell.column %}</button>{% else %}</span>{% endif %}
+{% endwith %}

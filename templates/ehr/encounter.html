@@ -26,7 +26,7 @@
       {% if encounter.state == "open" %}<a class="button button--secondary" href="{% url 'teleconsult:staff' clinic_id %}" data-teleconsult-link>{% trans "Teleconsultation" %}</a>{% endif %}{% endif %}
     </div>
     {% if encounter.appointment_id %}
-    {% if encounter.state == "open" %}<form method="post" action="{% url 'prescription:clinical-documents' clinic_id %}">{% csrf_token %}<input type="hidden" name="encounter_id" value="{{ encounter.pk }}"><div class="field"><label for="clinical-document-kind">{% trans "Clinical document kind" %}</label><select id="clinical-document-kind" name="kind"><option value="certificate">{% trans "Medical certificate" %}</option><option value="attestation">{% trans "Attendance attestation" %}</option><option value="referral">{% trans "Referral" %}</option><option value="exam_request">{% trans "Exam request" %}</option><option value="instruction">{% trans "Patient instructions" %}</option></select></div><div class="actions actions--stack"><button class="button button--secondary" type="submit" name="action" value="open">{% trans "Open clinical document" %}</button></div></form>{% endif %}
+    {% if encounter.state == "open" %}<form method="post" action="{% url 'prescription:clinical-documents' clinic_id %}" autocomplete="off">{% csrf_token %}<input type="hidden" name="encounter_id" value="{{ encounter.pk }}"><div class="field"><label for="clinical-document-kind">{% trans "Clinical document kind" %}</label><select id="clinical-document-kind" name="kind" autocomplete="off"><option value="certificate">{% trans "Medical certificate" %}</option><option value="attestation">{% trans "Attendance attestation" %}</option><option value="referral">{% trans "Referral" %}</option><option value="exam_request">{% trans "Exam request" %}</option><option value="instruction">{% trans "Patient instructions" %}</option></select></div><div class="actions actions--stack"><button class="button button--secondary" type="submit" name="action" value="open">{% trans "Open clinical document" %}</button></div></form>{% endif %}
     <p>Consulta de {{ encounter.appointment.start_at|date:"d/m/Y H:i" }} · Horário da clínica</p>
     {% else %}
     <p data-unscheduled-reason="{{ encounter.unscheduled_reason }}">{% trans "Encounter without an appointment" %} · {% trans encounter.get_unscheduled_reason_display %}</p>
@@ -45,14 +45,14 @@
       <div class="actions" id="lock-panel" hidden><button class="button button--secondary" type="button" data-request-handover>{% trans "Request editing in this tab" %}</button></div>
       {% include "ehr/partials/conflict.html" %}
       {% for message in messages %}{% if 'ehr.saved' in message.tags %}<p class="feedback feedback--success" role="status">{{ message }}</p>{% endif %}{% endfor %}
-      <form method="post" id="soap-form" data-autosave="{% url 'ui_api:ehr-autosave' %}" data-clinic="{{ clinic_id }}">{% csrf_token %}
+      <form method="post" id="soap-form" autocomplete="off" data-autosave="{% url 'ui_api:ehr-autosave' %}" data-clinic="{{ clinic_id }}">{% csrf_token %}
         {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}<input type="hidden" name="editor_session" value="{{ editor_session }}">
         {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden.errors }}{% endfor %}<p>Alterações não salvas. Revise os campos abaixo.</p></div>{% endif %}
         {% for field in form.visible_fields %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{% if field.help_text %}<p id="{{ field.auto_id }}_helptext" class="help-text">{{ field.help_text }}</p>{% endif %}{{ field }}{{ field.errors }}</div>{% endfor %}
         <div class="actions"><button class="button" name="action" value="save" type="submit">Salvar rascunho</button><a class="button button--secondary" href="{% url 'ehr:encounter' clinic_id %}">Reabrir versão salva</a></div>
         <p class="help-text">{% trans "The draft is not a finalized document. Nothing is kept in this browser: without a server confirmation the text is not saved." %}</p>
       </form>
-      <form method="post" id="finalize-form">{% csrf_token %}
+      <form method="post" id="finalize-form" autocomplete="off">{% csrf_token %}
         <input type="hidden" name="version_id" value="{{ version.pk }}"><input type="hidden" name="revision" value="{{ version.revision }}">
         <div class="actions"><button class="button" name="action" value="finalize" type="submit">Finalizar documento</button><button class="button button--secondary" name="action" value="discard" type="submit">Descartar rascunho</button></div>
         <p class="help-text">Finalizar torna o conteúdo imutável e exige verificação recente do seu autenticador. A finalização local não é uma assinatura digital.</p>
@@ -83,7 +83,7 @@
       </dl>
       <p class="help-text">Código de integridade: <code>{{ version.content_digest }}</code></p>
       {% if amend_form %}
-      <form method="post" id="amend-form">{% csrf_token %}
+      <form method="post" id="amend-form" autocomplete="off">{% csrf_token %}
         {% for hidden in amend_form.hidden_fields %}{{ hidden }}{% endfor %}
         {% if amend_form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ amend_form.non_field_errors }}{% for hidden in amend_form.hidden_fields %}{{ hidden.errors }}{% endfor %}{% for field in amend_form.visible_fields %}{{ field.errors }}{% endfor %}</div>{% endif %}
         {% for field in amend_form.visible_fields %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}</div>{% endfor %}
@@ -94,10 +94,10 @@
       {% endif %}
     </section>
     {% elif encounter.state == "open" %}
-    <form method="post" class="panel">{% csrf_token %}
+    <form method="post" class="panel" autocomplete="off">{% csrf_token %}
       <h2>Escolha um modelo de especialidade</h2>
       <p>O modelo orienta o preenchimento sem sugerir condutas. Esta versão ficará vinculada ao documento.</p>
-      {% if templates %}<div class="field"><label for="template-id">Modelo de especialidade</label><select name="template_id" id="template-id" required><option value="">Selecione</option>{% for template in templates %}<option value="{{ template.pk }}">{{ template.title }} · versão {{ template.version }}</option>{% endfor %}</select></div><button class="button" type="submit" name="action" value="template">Criar rascunho</button>{% else %}<p>Nenhum modelo disponível. Solicite a configuração à administração da clínica.</p>{% endif %}
+      {% if templates %}<div class="field"><label for="template-id">Modelo de especialidade</label><select name="template_id" id="template-id" required autocomplete="off"><option value="">Selecione</option>{% for template in templates %}<option value="{{ template.pk }}">{{ template.title }} · versão {{ template.version }}</option>{% endfor %}</select></div><button class="button" type="submit" name="action" value="template">Criar rascunho</button>{% else %}<p>Nenhum modelo disponível. Solicite a configuração à administração da clínica.</p>{% endif %}
     </form>
     {% endif %}
     {% if encounter.state == "open" and not draft %}

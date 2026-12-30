@@ -1,10 +1,322 @@
-/* Authentication screens: the narrow single-task measure plus the enrollment
-   QR panel. Fields, actions, notices and panels come from clinic-os.css. */
+/* Authentication screens: the narrow single-task measure, the layout that the
+   way in and out shares, and the enrollment QR panel. Fields, actions, notices
+   and panels come from clinic-os.css. */
 
 .auth-shell {
   width: min(var(--measure-narrow), 100%);
   min-width: 0;
   margin-inline: auto;
+}
+
+/* ------------------------------------------------------------------ */
+/* Pages that need no sign-in                                          */
+/* ------------------------------------------------------------------ */
+
+/* Public booking, the access code, the document check and the refusals: one
+   narrow column at the top of the page, with one white sheet. */
+.entry {
+  width: min(var(--measure-narrow), 100%);
+  min-width: 0;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+/* The type sizes of the patient portal. Labels and hints are body size too. */
+body:not(.has-rail) .entry {
+  --text-body: 1.0625rem;
+  --text-small: var(--text-body);
+  font-size: var(--text-body);
+}
+
+body:not(.has-rail) main:has(> .entry) {
+  padding-top: var(--space-5);
+}
+
+.entry > h1,
+.entry > h1 + p {
+  margin-bottom: var(--space-3);
+}
+
+.entry .field {
+  margin-bottom: var(--space-4);
+}
+
+.entry .feedback a {
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+}
+
+@media (max-width: 47.999rem) {
+  .entry > .panel {
+    padding: var(--space-4);
+  }
+
+  .entry > .panel > .button,
+  .entry > .panel > form > button {
+    width: 100%;
+  }
+}
+
+/* The accessibility link of the public site. Where the logo leaves it room it
+   stands in the navy bar; with very large text, or beside the rail, it has a
+   line of its own under it. */
+.entry-access {
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-1);
+  color: var(--color-primary-strong);
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+  text-decoration: none;
+}
+
+.entry-access:hover {
+  color: var(--color-primary-strong);
+  text-decoration: underline;
+}
+
+.entry-bar {
+  --entry-gutter: min(var(--space-4), 5%);
+  container-type: inline-size;
+  position: relative;
+  text-align: end;
+}
+
+.entry-bar > .entry-access {
+  margin-inline: var(--entry-gutter);
+}
+
+@container (min-width: 19rem) {
+  body:not(.has-rail) .entry-bar > .entry-access {
+    --color-focus: var(--color-focus-on-dark);
+    position: absolute;
+    inset: auto 0 calc(100% + var(--space-2)) auto;
+    color: var(--color-ink-on-dark);
+  }
+}
+
+@media (min-width: 48rem) {
+  .entry-bar {
+    --entry-gutter: var(--space-5);
+  }
+}
+
+@media (min-width: 80rem) {
+  .entry-bar {
+    --entry-gutter: var(--space-7);
+  }
+}
+
+/* WebKit matches this query without forcing a color, and the bar turns Canvas. */
+@media (forced-colors: active) {
+  body:not(.has-rail) .entry-bar > .entry-access {
+    color: LinkText;
+  }
+}
+
+/* Paper drops the navy that the white logo stands on; the footer names it. */
+@media print {
+  body:not(.has-rail):has(.entry) > .site-header,
+  .entry-access {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* The way in and out                                                  */
+/* ------------------------------------------------------------------ */
+
+/* Sign-in, the code, enrollment, recovery and sign-out: one column of at most
+   24rem, straight on the page, with every action as wide as the fields. */
+.auth-shell--split {
+  --auth-gap: var(--space-4);
+  width: min(24rem, 100%);
+}
+
+.auth-shell--split > :is(.auth-card, .panel) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/* What explains a title stands close to it, and on a phone the gaps narrow, so
+   the first control of every step starts within 20rem of the top. */
+.auth-shell--split > .lede,
+.auth-shell--split > .auth-card > :is(p, ol) {
+  margin-bottom: var(--auth-gap);
+}
+
+.auth-shell--split > h1 + .lede,
+.auth-shell--split > .auth-card > h2 + :is(p, ol) {
+  margin-top: calc(-1 * var(--space-2));
+}
+
+@media (max-width: 47.999rem) {
+  .auth-shell--split {
+    --auth-gap: var(--space-3);
+  }
+}
+
+/* Recovery holds two tasks, and a rule parts them. */
+.auth-shell--split > .panel + .panel {
+  margin-top: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: var(--line-1) solid var(--color-line);
+}
+
+.auth-shell--split > .panel > form + p {
+  margin: var(--space-3) 0 0;
+}
+
+.auth-shell--split .actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* "Entrando…" has its line from the start, so nothing jumps while it shows. */
+:where(.auth-shell--split) .htmx-indicator {
+  display: inline-flex;
+  visibility: hidden;
+}
+
+/* The words of a quiet link at the foot of the column keep its left edge. */
+.auth-shell--split > p > .button--quiet {
+  margin-inline-start: calc(-1 * var(--space-3));
+}
+
+/* The tiles are decoration for the pages before the workspace. This sheet alone
+   draws them, so nobody has to listen to them or wait for them, and they stay
+   off paper and out of forced colors. Their navy shows until the drawing
+   arrives, or without it. Recovery opens beside the rail, which is navy
+   already: there the column keeps the left edge of every other page. */
+.auth-motto {
+  display: none;
+}
+
+@media screen and (forced-colors: none) {
+  body:not(.has-rail) {
+    --auth-tiles: 4.5rem;
+  }
+
+  /* A strip over the title, from edge to edge. */
+  body:not(.has-rail) .auth-shell--split {
+    --auth-above: var(--space-7);
+    padding-top: calc(var(--auth-tiles) + var(--auth-gap) - var(--auth-above));
+  }
+
+  body:not(.has-rail) .auth-shell--split::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    height: var(--auth-tiles);
+    margin-top: calc(-1 * (var(--auth-tiles) + var(--auth-gap)));
+    /* Whole tiles stand on the edge toward the form; the window cuts the rest. */
+    background: var(--color-surface-dark) url("../brand/clinic-ops-tiles.svg") right
+      bottom;
+  }
+}
+
+/* The room main leaves above its content, which the strip takes over. */
+@media screen and (min-width: 48rem) and (forced-colors: none) {
+  body:not(.has-rail) .auth-shell--split {
+    --auth-above: var(--space-8);
+  }
+}
+
+/* With a scroll padding, a control that Tab reaches comes into the window whole
+   (auth-ui.js). The bars of a signed-in page bring their own. */
+@media screen and (max-width: 63.999rem) {
+  html:has(body:not(.has-rail) .auth-shell--split) {
+    scroll-padding-block-end: var(--space-5);
+  }
+}
+
+/* The logo stands on solid navy over the tiles, so they start at the top of the
+   page. A browser without :has() keeps the header above a strip at any width. */
+@supports selector(:has(a)) {
+  @media screen and (forced-colors: none) {
+    body:not(.has-rail):has(.auth-shell--split) > .site-header {
+      position: absolute;
+      z-index: 1;
+      inset: 0 auto auto 0;
+      max-width: 100%;
+    }
+
+    body:not(.has-rail):has(.auth-shell--split) > .site-header > .nav {
+      min-height: var(--auth-tiles);
+    }
+  }
+
+  /* A share of the window, because this bar is only as wide as the logo. */
+  @media screen and (max-width: 47.999rem) and (forced-colors: none) {
+    body:not(.has-rail):has(.auth-shell--split) > .site-header > .nav {
+      padding-inline: min(var(--space-4), 5vw);
+    }
+  }
+
+  /* From 64rem the tiles stand still on the left, with the motto too, and the
+     page scrolls beside them. */
+  @media screen and (min-width: 64rem) and (forced-colors: none) {
+    body:not(.has-rail):has(.auth-shell--split) {
+      --auth-art: 44%;
+    }
+
+    body:not(.has-rail):has(.auth-shell--split) > .shell-content {
+      padding-inline-start: var(--auth-art);
+    }
+
+    body:not(.has-rail):has(.auth-shell--split) > .skip-link {
+      --color-focus: var(--color-focus-on-dark);
+    }
+
+    body:not(.has-rail):has(.auth-shell--split) > .site-header {
+      position: fixed;
+      inset: var(--space-7) auto auto var(--space-7);
+    }
+
+    body:not(.has-rail):has(.auth-shell--split) > .site-header > .nav {
+      min-height: 0;
+      padding: var(--space-1) var(--space-4);
+      border-radius: var(--radius-1);
+    }
+
+    /* The way in fits a small laptop without scrolling. */
+    body:not(.has-rail):has(.auth-shell--split) main {
+      padding-bottom: var(--space-5);
+    }
+
+    /* One height for the title of every step, 6rem from the top. */
+    body:not(.has-rail) .auth-shell--split {
+      padding-top: var(--space-8);
+    }
+
+    body:not(.has-rail) .auth-shell--split::before {
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: var(--auth-art);
+      height: auto;
+      margin: 0;
+    }
+
+    body:not(.has-rail) .auth-motto {
+      position: fixed;
+      inset: auto auto var(--space-7) var(--space-7);
+      max-width: min(14.5rem, var(--auth-art) - 2 * var(--space-7));
+      margin: 0;
+      padding: var(--space-3) var(--space-4);
+      display: block;
+      border-radius: var(--radius-1);
+      background: var(--color-surface-dark);
+      color: var(--color-ink-on-dark);
+      font-size: var(--text-title);
+      font-weight: var(--weight-title);
+      line-height: var(--leading-title);
+    }
+  }
 }
 
 /* Step-up context: the fixed subject of the action being confirmed, read
@@ -67,13 +379,9 @@
   }
 }
 
-.setup-list {
-  margin: 0 0 var(--space-5);
-  padding-left: var(--space-5);
-}
-
-.setup-list li + li {
-  margin-top: var(--space-2);
+/* Room for "10." inside the left edge of the page. */
+.recovery-codes {
+  padding-left: var(--space-6);
 }
 
 .recovery-codes code {
@@ -81,13 +389,14 @@
   white-space: normal;
 }
 
+/* A white sheet, as the camera needs it; the image brings its own margin. */
 .qr-panel {
   min-width: 0;
   margin-bottom: var(--space-5);
-  padding: var(--space-4);
+  overflow: hidden;
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-1);
-  text-align: center;
+  background: var(--paper-raised);
 }
 
 .qr-image {

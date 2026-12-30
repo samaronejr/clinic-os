@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from django.http import QueryDict
 
 BLANK_CHOICE: Final = ("", _("Select a physician"))
+BLANK_SERVICE_CHOICE: Final = ("", _("No set type"))
 INVALID_CREATE_MESSAGE: Final = _(
     "Enter a future clinic-local window that ends after it starts."
 )

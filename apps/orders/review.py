@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from apps.audit.services import record_phase1_event
+from apps.ehr.attachment_storage import AttachmentStorageError
 from apps.identity.current_context import CurrentActorError, require_permission
 from apps.orders.access import current_version, require_version
 from apps.orders.ingestion import verify_match
@@ -17,6 +18,7 @@ from apps.orders.models import (
     ResultRejection,
     ResultRelease,
 )
+from apps.orders.storage import source_bytes
 from apps.orders.values import (
     DISPOSITIONS,
     INVALID,
@@ -24,6 +26,7 @@ from apps.orders.values import (
     OrdersAccessDeniedError,
     OrdersConflictError,
 )
+from apps.tenancy.envelope import EnvelopeError
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -104,6 +107,17 @@ def acknowledge_result(
     if receipt.disposition != disposition:
         raise OrdersConflictError
     if created:
+        # Ingestion requires a file, but the object may have disappeared.
+        # Verify it under the series fence before committing a report-only
+        # decision. An idempotent replay does not need the object again.
+        if not any(item.source["value"].strip() for item in row.observations.all()):
+            require_version(
+                clinic_id=clinic_id, version_id=version_id, permission="result.read"
+            )
+            try:
+                source_bytes(row)
+            except (AttachmentStorageError, EnvelopeError, ValidationError) as error:
+                raise OrdersConflictError from error
         record_phase1_event(
             "orders.result.acknowledged", clinic_id=clinic_id, affected_record_id=row.pk
         )
