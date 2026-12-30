@@ -14,6 +14,21 @@
     var notice = root.querySelector("[data-realtime-unavailable]");
     var kinds = ["agenda", "inbox", "queue", "messages", "ai_job", "teleconsult"];
 
+    // Keep a visible editor in place, not a reader who scrolled away from it.
+    var thread = root.querySelector("#thread-region");
+    if (thread) thread.addEventListener("htmx:beforeSwap", function (event) {
+      var field = document.activeElement;
+      if (!event.detail.shouldSwap || event.detail.target !== thread ||
+          !root.contains(field) || !field.matches("textarea, input, select")) return;
+      var box = field.getBoundingClientRect();
+      if (box.bottom <= 0 || box.top >= window.innerHeight) return;
+      thread.addEventListener("htmx:afterSwap", function () {
+        if (field === document.activeElement) {
+          window.scrollBy(0, field.getBoundingClientRect().top - box.top);
+        }
+      }, { once: true });
+    });
+
     function dispatch(kind) {
       document.body.dispatchEvent(new CustomEvent("rt:" + kind));
     }

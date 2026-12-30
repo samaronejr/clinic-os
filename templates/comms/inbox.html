@@ -11,15 +11,14 @@
   data-realtime-enabled="{{ realtime_enabled|yesno:'true,false' }}"
   data-realtime-polling="{{ realtime_polling|yesno:'true,false' }}">
   {% csrf_token %}
-  <header>
+  <header class="page-head">
     <h1 id="messages-title">{% trans "Messages" %}</h1>
-    <p class="lede">{% trans "WhatsApp, email, SMS and portal in one inbox, each conversation with a fixed purpose." %}</p>
+    <details class="chip-disclosure">
+      <summary><span class="badge badge--info">{% trans "Simulation" %}{% include "includes/components/icon.html" with name="chevron-right" only %}</span></summary>
+      <p data-synthetic-disclosure>{% trans "Synthetic integration: messages are simulated and never reach a real provider. Sent, delivered and read states here come from simulated acknowledgements, not from real delivery." %}</p>
+    </details>
+    <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
   </header>
-  <p class="feedback" data-synthetic-disclosure>{% trans "Synthetic integration: messages are simulated and never reach a real provider. Sent, delivered and read states here come from simulated acknowledgements, not from real delivery." %}</p>
-  <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
-  {% if messages %}{% for message in messages %}
-  <p class="feedback{% if message.tags == 'error' %} feedback--error" role="alert"{% else %} feedback--success" role="status"{% endif %}>{{ message }}</p>
-  {% endfor %}{% endif %}
   {# The listed folder is current; under a narrowing filter it stays marked ("true") while the filter link is the page. #}
   <nav class="actions messages-filters" aria-label="{% trans 'Filter conversations' %}">
     <a class="button button--secondary" href="?state=open"{% if state == 'open' %} aria-current="{% if mine or clinician_only %}true{% else %}page{% endif %}"{% endif %}>{% trans "Open" context "inbox filter" %}</a>
@@ -30,40 +29,58 @@
   </nav>
   <div id="conversation-list" class="table-scroll" role="region" aria-labelledby="messages-caption" tabindex="0" hx-get="{{ refresh_url }}" hx-trigger="rt:messages from:body, rt:poll from:body" hx-target="this" hx-select="#conversation-list &gt; *" hx-swap="innerHTML" hx-sync="this:replace">
     <p class="page-head-status" data-refreshed-at>{% now "H:i" as time %}{% blocktrans %}Updated at {{ time }}{% endblocktrans %}</p>
-    <table class="table">
-      <caption id="messages-caption">{% trans "Conversations · up to the 100 most recent" %}</caption>
-      <thead><tr><th scope="col">{% trans "Contact" %}</th><th scope="col">{% trans "Channel" %}</th><th scope="col">{% trans "Purpose" %}</th><th scope="col">{% trans "Status" %}</th><th scope="col">{% trans "Assignee" context "inbox" %}</th><th scope="col"><span class="visually-hidden">{% trans "Action" %}</span></th></tr></thead>
-      <tbody>
+    <table class="table table--records" role="table">
+      <caption id="messages-caption" class="visually-hidden">{% trans "Conversations · up to the 100 most recent" %}</caption>
+      <thead role="rowgroup"><tr role="row">
+        <th scope="col" role="columnheader">{% trans "Contact" %}</th>
+        <th scope="col" role="columnheader">{% trans "Channel" %}</th>
+        <th scope="col" role="columnheader">{% trans "Purpose" %}</th>
+        <th scope="col" role="columnheader">{% trans "Status" %}</th>
+        <th scope="col" role="columnheader">{% trans "Assignee" context "inbox" %}</th>
+        <th scope="col" role="columnheader"><span class="visually-hidden">{% trans "Action" %}</span></th>
+      </tr></thead>
+      <tbody role="rowgroup">
       {% for row in rows %}
-      <tr data-conversation="{{ row.conversation.pk }}"{% if row.conversation.needs_clinician %} class="table-row--selected"{% endif %}>
-        <th scope="row">{{ row.label }}{% if row.conversation.needs_clinician %} <span class="badge badge--error">{% trans "Clinical question" %}</span>{% endif %}</th>
-        <td>{{ row.channel_label }}</td>
-        <td>{{ row.purpose_label }}</td>
-        <td>{{ row.state_label }}</td>
-        <td>{% if row.conversation.assignee_id %}{% trans "Assigned" %}{% else %}{% trans "Unassigned" %}{% endif %}</td>
-        <td><form method="post" action="{% url 'comms:inbox' clinic_id %}" hx-boost="false">{% csrf_token %}<input type="hidden" name="action" value="show"><input type="hidden" name="conversation_id" value="{{ row.conversation.pk }}"><button type="submit" class="button button--secondary">{% trans "Open" context "inbox action" %}<span class="visually-hidden"> {% blocktrans with label=row.label %}conversation with {{ label }}{% endblocktrans %}</span></button></form></td>
+      {% with label=row.label c=row.conversation %}
+      <tr role="row" data-conversation="{{ c.pk }}"{% if forloop.first %} data-work-start{% endif %}{% if c.needs_clinician %} class="table-row--error"{% endif %}>
+        <th scope="row" role="rowheader">{{ label }}{% if c.needs_clinician %} <span class="badge badge--error">{% include "includes/components/icon.html" with name="alert" only %}{% trans "Clinical question" %}</span>{% endif %}</th>
+        <td role="cell">{% if c.channel == "portal" %}{% include "includes/components/icon.html" with name="user" only %}{% elif c.channel == "email" %}{% include "includes/components/icon.html" with name="messages" only %}{% else %}{% include "includes/components/icon.html" with name="phone" only %}{% endif %} {{ row.channel_label }}</td>
+        <td role="cell">{{ row.purpose_label }}</td>
+        <td role="cell">{{ row.state_label }}</td>
+        <td role="cell">{% if c.assignee_id %}{% trans "Assigned" %}{% else %}<strong>{% trans "Unassigned" %}</strong>{% endif %}</td>
+        <td role="cell"><form method="post" action="{% url 'comms:inbox' clinic_id %}" hx-boost="false">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="show">
+          <input type="hidden" name="conversation_id" value="{{ c.pk }}">
+          <button id="open-{{ c.pk }}" type="submit" class="button button--secondary">{% trans "Open" context "inbox action" %}<span class="visually-hidden"> {% blocktrans %}conversation with {{ label }}{% endblocktrans %}</span></button>
+        </form></td>
       </tr>
+      {% endwith %}
       {% empty %}
-      <tr><td colspan="6" class="table-empty">{% trans "No conversation in this filter. Messages received through authorized channels appear here." %}</td></tr>
+      <tr role="row"><td role="cell" colspan="6" class="table-empty" data-work-start>{% trans "No conversation in this filter. Messages received through authorized channels appear here." %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
   {% if open_purposes %}
-  <section class="panel" aria-labelledby="start-title" data-start-panel>
-    <h2 id="start-title">{% trans "Start a conversation" %}</h2>
+  <details class="disclosure" data-start-panel{% if choice_notice or messages %} open{% endif %}>
+    <summary id="start-title">{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "Start a conversation" %}</summary>
+    {% for message in messages %}
+    <p class="feedback{% if message.tags == 'error' %} feedback--error" role="alert" data-focus-error{% else %} feedback--success" role="status"{% endif %} tabindex="-1" autofocus>{{ message }}</p>
+    {% endfor %}
+    {% if choice_notice %}<p role="alert" class="feedback feedback--error" tabindex="-1" data-focus-error autofocus><a href="#start-query">{{ choice_notice }}</a></p>{% endif %}
     <p class="hint">{% trans "Find the patient first. A conversation starts only with a patient contact that is verified for the chosen channel." %}</p>
-    <form method="post" novalidate>{% csrf_token %}<input type="hidden" name="action" value="find_patient">
+    <form method="post" action="{{ request.path }}" novalidate>{% csrf_token %}<input type="hidden" name="action" value="find_patient"><input type="hidden" name="state" value="{{ state }}">{% if mine %}<input type="hidden" name="mine" value="1">{% endif %}{% if clinician_only %}<input type="hidden" name="clinician" value="1">{% endif %}
       <div class="field"><label for="start-query">{% if clinician %}{% trans "Filter your care-team patients by name (optional)" %}{% else %}{% trans "Patient full name" %}{% endif %}</label><input id="start-query" name="q" type="text" maxlength="100" autocomplete="off"{% if not clinician %} required{% endif %}></div>
       <button class="button--secondary" type="submit">{% if clinician %}{% trans "Show my patients" %}{% else %}{% trans "Search patients" %}{% endif %}</button>
     </form>
-    {% if choice_notice %}<p role="status" class="feedback">{{ choice_notice }}</p>{% endif %}
+  </details>
     {% if choices %}
-    <ul class="candidates">
+    <ul class="candidates" tabindex="-1" autofocus>
       {% for choice in choices %}
       <li class="candidate">
         <strong>{{ choice.label }}</strong>
-        <form method="post" class="actions">{% csrf_token %}<input type="hidden" name="action" value="open"><input type="hidden" name="enrollment_id" value="{{ choice.enrollment_id }}">
+        <form method="post" action="{{ request.path }}" class="actions">{% csrf_token %}<input type="hidden" name="action" value="open"><input type="hidden" name="enrollment_id" value="{{ choice.enrollment_id }}">
           <div class="field"><label for="channel-{{ choice.enrollment_id }}">{% trans "Channel" %}</label>
             <select id="channel-{{ choice.enrollment_id }}" name="channel">{% for value, label in open_channels %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
           <div class="field"><label for="purpose-{{ choice.enrollment_id }}">{% trans "Purpose" %}</label>
@@ -74,7 +91,6 @@
       {% endfor %}
     </ul>
     {% endif %}
-  </section>
   {% endif %}
 </section>
 {% endblock %}

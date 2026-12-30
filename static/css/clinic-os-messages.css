@@ -1,16 +1,59 @@
 /* Staff inbox layout. Every value is a token from clinic-os.css, so both themes hold. */
 .messages-shell {
   display: grid;
-  gap: var(--density-stack);
-  max-width: var(--measure-wide);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
   min-width: 0;
+  overflow-wrap: anywhere;
+  /* A replacement above the composer must not move the page's scroll offset. */
+  overflow-anchor: none;
 }
 
-/* The listed folder and any narrowing filter read as current: Selection Tint
-   with navy ink, the agenda view switch's treatment (DESIGN.md date bar); forced
-   colors drop the tint, so the current item is underlined there. */
-.messages-filters [aria-current] {
-  background: var(--color-selection);
+.messages-shell .page-head {
+  align-items: center;
+  margin: 0;
+  gap: var(--space-1) var(--space-3);
+}
+
+/* On a short desktop WebKit reveals only the caret line. Like the phone
+   shell, leave room for auth-ui to bring the whole focused field into view. */
+@media (min-width: 64rem) {
+  html:has(.messages-shell) {
+    scroll-padding-block-end: 1em;
+  }
+}
+
+.messages-shell [data-refreshed-at] {
+  margin: 0 0 var(--space-2);
+}
+
+.messages-shell .messages-filters {
+  flex-flow: row nowrap;
+  gap: var(--space-2);
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: var(--space-1);
+  border-radius: var(--radius-2);
+  background: var(--color-surface-sunken);
+}
+
+.messages-filters .button {
+  flex: none;
+  font-size: var(--text-small);
+  padding-inline: var(--space-2);
+  border-color: transparent;
+  background: transparent;
+}
+
+.messages-filters .button:hover {
+  text-decoration: underline;
+}
+
+/* A raised segment marks both the current folder and a narrowing filter. */
+.messages-filters .button[aria-current] {
+  background: var(--color-surface-raised);
+  border-color: var(--color-primary);
   color: var(--color-ink);
 }
 
@@ -21,24 +64,182 @@
   }
 }
 
-/* The list keeps the shared scroll region at phone widths. Positioning it makes
-   it the containing block of the row actions' visually hidden names, which are
-   absolutely positioned: otherwise they escape the region's clipping and widen
-   the page itself at 375px (the billing ledger needed the same rule). */
 .messages-shell .table-scroll {
-  position: relative;
+  margin: 0 0 var(--space-2);
+}
+
+.messages-shell .table {
+  background: var(--color-surface-raised);
+}
+
+.messages-shell tbody th {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.messages-shell td .icon {
+  vertical-align: text-bottom;
+  color: var(--color-ink-soft);
+}
+
+.messages-shell :is(.candidate, form, .field, .panel, fieldset) {
+  min-width: 0;
+}
+
+.messages-shell [data-focus-error] a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+}
+
+@media (max-width: 47.99rem) {
+  .messages-shell .table--records tbody tr {
+    padding-inline: var(--space-2);
+  }
+}
+
+.messages-shell .disclosure > form {
+  max-width: var(--measure-copy);
+}
+
+.messages-shell > .feedback {
+  margin-bottom: 0;
+}
+
+.messages-shell .page-head-tools {
+  margin-inline-start: auto;
+}
+
+.messages-shell .page-head-tools .button {
+  padding-inline: var(--space-2);
+  font-size: var(--text-small);
+}
+
+.thread-layout, .thread-main, .thread-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--density-stack);
+  min-width: 0;
+}
+
+.thread-layout {
+  align-items: start;
+}
+
+.thread-layout :is(.panel, .feedback, .field, .thread-window) {
+  margin: 0;
+}
+
+.thread-layout .panel {
+  padding: var(--space-4);
+}
+
+.thread-layout form > button, .thread-layout form + form {
+  margin-block-start: var(--space-2);
+}
+
+.thread-tools .actions + .actions {
+  border-top: var(--line-1) solid var(--color-line);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+}
+
+@media (min-width: 80rem) {
+  .messages-shell {
+    container-type: inline-size;
+  }
+  @container (min-width: 55rem) {
+    .thread-layout {
+      grid-template-columns: minmax(0, 1fr) 22rem;
+    }
+    .thread-tools .actions {
+      display: grid;
+      gap: var(--space-2);
+    }
+  }
+}
+
+/* The full name remains keyboard-scrollable even when a very long word
+   would otherwise displace the thread. */
+#thread-title[tabindex] {
+  max-height: 2lh;
+  overflow: auto;
+  text-wrap: wrap;
+}
+
+@media (max-width: 63.99rem) {
+  .messages-shell[data-purpose] .page-head {
+    gap: 0 var(--space-2);
+  }
+
+  .messages-shell .page-head-tools {
+    margin-inline-start: 0;
+  }
+
+  #thread-title {
+    font-size: var(--text-heading);
+  }
+}
+
+.messages-shell .page-head-context, .thread-window {
+  font-size: var(--text-small);
+}
+
+@media (max-width: 47.99rem) {
+  .messages-shell .page-head-context, .messages-shell > .feedback {
+    font-size: var(--text-meta);
+  }
+}
+
+.thread-status {
+  display: flex;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+}
+
+.thread-status [data-refreshed-at] {
+  margin: 0;
+}
+
+.thread-status .badge + [data-refreshed-at] {
+  margin-inline-start: auto;
+}
+
+#thread-region > .hint {
+  margin: var(--space-3) 0 var(--space-1);
+}
+
+/* Assignment updates must not rewrap the verification notice above a draft. */
+.thread-ownership {
+  display: block;
+  color: var(--color-ink);
+}
+
+/* The live region can change while someone is composing. Keep the draft
+   readable but retire the actions that no longer apply. */
+.thread-main:has(#reply-title) #refresh-reply,
+#thread-region:has(#clinical-flag, [data-thread-state="closed"], [data-window="closed"])
+  ~ .panel :is(.suggest-reply, [data-quick-replies], [data-suggestion]),
+#thread-region:has([data-thread-state="closed"]) ~ .panel button,
+#thread-region:has([data-window="closed"]) ~ .panel .free-reply button {
+  display: none;
 }
 
 .thread {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
-  margin: 0;
+  margin: 0 0 var(--space-4);
   padding: 0;
   list-style: none;
 }
 
 .thread__item {
-  max-width: var(--measure-prose);
+  min-width: 0;
+  max-width: min(92%, var(--measure-copy));
   padding: var(--space-3) var(--space-4);
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-2);
@@ -52,7 +253,16 @@
 
 .thread__item--out {
   justify-self: end;
-  background: var(--color-surface-sunken);
+  background: var(--color-selection);
+}
+
+.thread__item p:last-child, .thread__body + p {
+  margin-bottom: 0;
+}
+
+.thread__item .badge {
+  margin-top: var(--space-2);
+  white-space: normal;
 }
 
 .thread__meta {
@@ -66,13 +276,6 @@
   margin: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-
-@media (max-width: 48rem) {
-  .thread__item {
-    max-width: none;
-    justify-self: stretch;
-  }
 }
 
 .candidates {
