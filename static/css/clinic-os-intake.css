@@ -101,6 +101,14 @@
   scroll-margin-bottom: 10rem;
 }
 
+/* Where the shell has its bars a row is narrower, and a long name or two names take
+   more lines, more still in a wider substitute font. */
+@media screen and (max-width: 63.999rem) {
+  #patient-results .intake-status {
+    scroll-margin-bottom: 12rem;
+  }
+}
+
 .intake-results > .table-scroll {
   border: var(--line-1) solid var(--color-line);
   border-radius: var(--radius-2);
