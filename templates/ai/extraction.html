@@ -14,12 +14,12 @@
   {% if error %}<p class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ error }}</p>{% endif %}
   {% if saved %}<p class="feedback feedback--success" role="status">{% trans "Extraction decision saved." %}</p>{% endif %}
   {% if job %}
-  <form method="post" class="extraction-toolbar">
+  <form method="post" class="extraction-toolbar" autocomplete="off">
     {% csrf_token %}<input type="hidden" name="action" value="refresh"><input type="hidden" name="job_id" value="{{ job.id }}">
     <label for="extraction-page">{% trans "Document page" %}</label>
-    <select id="extraction-page" name="page">{% for number in pages %}<option value="{{ number }}"{% if number == page %} selected{% endif %}>{{ number }}</option>{% endfor %}</select>
+    <select id="extraction-page" name="page" autocomplete="off">{% for number in pages %}<option value="{{ number }}"{% if number == page %} selected{% endif %}>{{ number }}</option>{% endfor %}</select>
     <label for="extraction-zoom">{% trans "Zoom in" %}</label>
-    <select id="extraction-zoom" name="zoom">{% for number in zooms %}<option value="{{ number }}"{% if number == zoom %} selected{% endif %}>{{ number }}%</option>{% endfor %}</select>
+    <select id="extraction-zoom" name="zoom" autocomplete="off">{% for number in zooms %}<option value="{{ number }}"{% if number == zoom %} selected{% endif %}>{{ number }}%</option>{% endfor %}</select>
     <button type="submit" class="button--secondary">{% trans "Refresh extraction" %}</button>
   </form>
   <div class="extraction-layout">
@@ -44,12 +44,12 @@
         <p>{% trans "Rejected" %}</p>
         {% else %}
         {% if row.candidate.status == "ambiguous" or row.record.status == "ambiguous" %}<p class="feedback">{% trans "Ambiguous. No value will be filed." %}</p>{% endif %}
-        <form method="post">
+        <form method="post" autocomplete="off">
           {% csrf_token %}<input type="hidden" name="job_id" value="{{ job.id }}"><input type="hidden" name="candidate_id" value="{{ row.record.id }}"><input type="hidden" name="page" value="{{ page }}"><input type="hidden" name="zoom" value="{{ zoom }}">
           {% if job.result_version_id %}<input type="hidden" name="result_version_id" value="{{ job.result_version_id }}">
           {% else %}
           <label for="target-{{ row.record.position }}">{% trans "Identity-verified result version" %}</label>
-          <select id="target-{{ row.record.position }}" name="result_version_id"><option value="">{% trans "Choose a verified source" %}</option>{% for target in targets %}<option value="{{ target.version_id }}">{{ target.version.number }}</option>{% endfor %}</select>
+          <select id="target-{{ row.record.position }}" name="result_version_id" autocomplete="off"><option value="">{% trans "Choose a verified source" %}</option>{% for target in targets %}<option value="{{ target.version_id }}">{{ target.version.number }}</option>{% endfor %}</select>
           <p>{% trans "The same source bytes must pass result identity verification before filing." %}</p>
           {% endif %}
             {% if row.candidate.manual_unit_required and row.candidate.status == "candidate" and row.record.status == "candidate" %}

@@ -20,6 +20,10 @@ pytestmark = pytest.mark.django_db(transaction=True)
     [
         "https://attacker.invalid/steal",
         "//attacker.invalid/steal",
+        "///attacker.invalid/steal",
+        "/%2Fattacker.invalid/steal",
+        "%2F%2Fattacker.invalid%2Fsteal",
+        "https%3A%2F%2Fattacker.invalid%2Fsteal",
         "javascript:alert(1)",
         "\\attacker.invalid\\steal",
         "/%61uth/login/",
@@ -52,7 +56,7 @@ def test_login_rejects_hostile_next_urls(
         )
 
     assert response.status_code == 302
-    assert response.headers["Location"] == "/auth/protected/"
+    assert response.headers["Location"] == "/workspace/"
 
 
 def test_login_preserves_a_valid_local_next_path(rbac_graph: RbacGraph) -> None:

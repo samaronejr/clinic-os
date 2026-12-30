@@ -2,6 +2,18 @@
   display: none;
 }
 
+/* What the device answered stands clear of the button that asked it. */
+[data-passkey-status] {
+  margin-block-start: var(--space-3);
+}
+
+/* While the device is asked, the pointer still rests on the disabled button. */
+[data-passkey-start]:disabled:hover {
+  border-color: var(--color-line);
+  background: var(--color-surface-sunken);
+  color: var(--color-ink-soft);
+}
+
 .passkey-list {
   list-style: none;
   margin: 0;

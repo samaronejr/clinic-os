@@ -53,7 +53,7 @@ class DraftForm(forms.Form):
                 required=False,
                 strip=False,
                 max_length=MAX_CONTENT,
-                widget=forms.Textarea(attrs={"rows": 4}),
+                widget=forms.Textarea(attrs={"rows": 4, "autocomplete": "off"}),
                 help_text=version.template.prompts.get(key, ""),
             )
 
@@ -69,5 +69,5 @@ class AmendmentForm(forms.Form):
     reason = forms.CharField(
         label="Motivo da retificação",
         max_length=255,
-        widget=forms.Textarea(attrs={"rows": 2}),
+        widget=forms.Textarea(attrs={"rows": 2, "autocomplete": "off"}),
     )

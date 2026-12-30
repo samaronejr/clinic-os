@@ -12,6 +12,7 @@ from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 
+from apps.core.forms import PatientBoundField
 from apps.intake.demographics import DEMOGRAPHICS_FIELD_VALUES, STATUS_FIELDS
 from apps.intake.models import (
     ADDRESS_KIND_VALUES,
@@ -145,6 +146,8 @@ def _bind_error_descriptions(form: forms.Form, descriptions: dict[str, str]) -> 
 class PatientSearchForm(forms.Form):
     """Collect one deterministic registry selection from the POST body."""
 
+    bound_field_class = PatientBoundField
+
     q = forms.CharField(
         label=_("Patient name"),
         min_length=MIN_QUERY_LENGTH,
@@ -230,6 +233,8 @@ class PatientSearchForm(forms.Form):
 
 class EnrollmentForm(forms.Form):
     """Bind one clinic enrollment carried in the POST body."""
+
+    bound_field_class = PatientBoundField
 
     enrollment_id = forms.UUIDField(widget=forms.HiddenInput())
 
@@ -386,6 +391,8 @@ def _value_field(field: str) -> forms.Field:
 
 class DemographicFieldsMixin(forms.Form):
     """Pair demographic inputs with their deliberate-non-answer selects."""
+
+    bound_field_class = PatientBoundField
 
     demographic_fields: tuple[str, ...] = ()
 

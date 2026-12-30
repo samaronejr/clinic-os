@@ -15,21 +15,69 @@
   overflow-wrap: anywhere;
 }
 
-/* Search panel: name and birth date share a row from 48rem, stack below. */
-.intake-search-fields {
-  display: grid;
-  gap: var(--space-5);
-  margin-bottom: var(--space-5);
+/* The panels lay their fields out by their own width, not the window's. */
+.intake-search,
+.intake-registration > .panel,
+.intake-results {
+  container-type: inline-size;
 }
 
-.intake-search-fields .field {
+.intake-search-fields,
+.intake-document-fields,
+.intake-pair {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.intake-search-fields {
+  margin-bottom: var(--space-3);
+}
+
+:is(.intake-search-fields, .intake-document-fields, .intake-pair) .field {
   margin-bottom: 0;
+}
+
+.intake-document .hint {
+  max-width: none;
+}
+
+@container (min-width: 30rem) {
+  .intake-document-fields {
+    grid-template-columns: minmax(14rem, 3fr) minmax(0, 5fr);
+  }
+
+  .intake-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Name, birth date and the button in one row. Labels, controls, hints and errors
+   have a line each, so the controls stay level whatever a label or a hint takes.
+   The words of a running search stand under the button, on the line of the hints:
+   nothing moves. */
+@container (min-width: 40rem) {
+  .intake-search-fields {
+    grid-template: repeat(4, auto) / minmax(0, 5fr) minmax(14rem, 3fr) auto;
+    row-gap: 0;
+  }
+
+  .intake-search-fields > .field {
+    grid-row: 1 / -1;
+    display: grid;
+    grid-template-rows: subgrid;
+  }
+
+  .intake-search-fields > .actions {
+    grid-row: 2 / -1;
+    align-items: stretch;
+    flex-flow: column;
+    gap: var(--space-2);
+  }
 }
 
 /* Results: a Small status line the search moves focus to, then the table. */
 .intake-results {
   min-width: 0;
-  margin-top: var(--space-6);
 }
 
 .intake-status {
@@ -45,20 +93,164 @@
   outline-offset: var(--space-1);
 }
 
-.intake-table tbody {
+/* The focus after a search brings the first row into sight with it. Under the phone's
+   bars the shell takes the room below every autofocus target away, so that a tall
+   notice shows its start (clinic-os-shell.css). The id outweighs that rule: this
+   line is short, and what it announces stands under it. */
+#patient-results .intake-status {
+  scroll-margin-bottom: 10rem;
+}
+
+.intake-results > .table-scroll {
+  border: var(--line-1) solid var(--color-line);
+  border-radius: var(--radius-2);
   background: var(--color-surface-raised);
 }
 
+.intake-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+/* Only a word longer than its line breaks, or it would push the buttons out. */
 .intake-table tbody th {
-  font-weight: var(--weight-label);
+  overflow-wrap: anywhere;
 }
 
-.intake-table td[data-label] {
-  white-space: nowrap;
+.intake-legal-name {
+  display: block;
+  color: var(--color-ink-soft);
+  font-size: var(--text-meta);
+  font-weight: 400;
+  line-height: var(--leading-small);
 }
 
-.intake-table .intake-book {
-  width: 1%;
+/* The button of a row and "Mais ações". The other actions open inside the row, so
+   they cover nothing, and in the width kept for them, so no column moves. */
+.intake-actions,
+.intake-more-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.intake-more-actions {
+  padding-top: var(--space-2);
+}
+
+.intake-table .intake-actions .button {
+  overflow-wrap: normal;
+  white-space: normal;
+}
+
+/* A row goes by the width of the list, not of the window: a zoomed page has half
+   the room in a wide one. From 44rem it is one line of the table, and the other
+   actions run under its two controls. */
+@container (min-width: 44rem) {
+  /* First lines stand level with the button by its height, not on a shared
+     baseline: Firefox leaves a second line out of the height of such a row. */
+  .intake-table tbody > tr > * {
+    vertical-align: top;
+  }
+
+  .intake-table tbody > tr > :not(:last-child) {
+    padding-top: calc(
+      var(--density-cell-block) + (var(--control-height) - 1lh) / 2
+    );
+  }
+
+  .intake-actions {
+    justify-content: flex-end;
+  }
+
+  .intake-actions > form .button {
+    width: 10.5rem;
+  }
+
+  .intake-more {
+    width: 8rem;
+  }
+
+  .intake-more-actions {
+    flex-wrap: wrap;
+    margin-inline-start: calc(-10.5rem - var(--space-2));
+  }
+}
+
+/* Narrower, the birth date stands right under the name and "Mais ações" under the
+   button. The markup spells out the ARIA table roles, because an element that
+   changes display can lose its own. */
+@container (max-width: 43.99rem) {
+  .intake-table,
+  .intake-table tbody {
+    display: block;
+  }
+
+  .intake-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .intake-table tbody tr {
+    padding: var(--density-cell-block) var(--space-3);
+    display: grid;
+    column-gap: var(--space-2);
+  }
+
+  .intake-table tbody tr:not(:last-child) {
+    border-bottom: var(--line-1) solid var(--color-line);
+  }
+
+  .intake-table tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+
+  .intake-table td[data-label] {
+    color: var(--color-ink-soft);
+    font-size: var(--text-meta);
+  }
+
+  /* A date speaks for itself; a missing one needs its heading back. */
+  .intake-table td[data-missing]::before {
+    content: attr(data-label) ": ";
+  }
+
+  .intake-actions,
+  .intake-more-actions {
+    flex-direction: column;
+  }
+
+  .intake-table .intake-actions .button {
+    width: 100%;
+    padding-inline: var(--space-3);
+    font-size: var(--text-small);
+  }
+}
+
+/* The controls stand at the right where the name keeps room for a long word. */
+@container (min-width: 17rem) and (max-width: 43.99rem) {
+  .intake-table tbody tr {
+    grid-template: auto 1fr / minmax(0, 1fr) 7.5rem;
+    align-items: baseline;
+  }
+
+  .intake-table tbody td:last-child {
+    grid-area: 1 / 2 / -1;
+  }
+}
+
+@container (min-width: 22rem) and (max-width: 43.99rem) {
+  .intake-table tbody tr {
+    grid-template-columns: minmax(0, 1fr) 9.25rem;
+  }
+}
+
+@container (max-width: 16.99rem) {
+  .intake-actions {
+    padding-top: var(--space-2);
+  }
 }
 
 /* No-result state: names the term and offers the next step. */
@@ -93,83 +285,40 @@
   margin: 0;
 }
 
-/* Below 48rem every match becomes one block: name, birth date, action. The
-   ARIA table roles in the markup keep the table semantics while the CSS
-   display changes. */
-@media (max-width: 47.99rem) {
-  .intake-results .table-scroll {
-    overflow: visible;
-  }
-
-  .intake-table,
-  .intake-table caption,
-  .intake-table tbody,
-  .intake-table tbody tr,
-  .intake-table tbody th,
-  .intake-table tbody td {
-    display: block;
-  }
-
-  .intake-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
-  }
-
-  .intake-table tbody {
-    border-top: var(--line-2) solid var(--color-line);
-  }
-
-  .intake-table tbody tr {
-    padding: var(--space-3) var(--space-4);
-    border-bottom: var(--line-1) solid var(--color-line);
-  }
-
-  .intake-table tbody th,
-  .intake-table tbody td {
-    padding: 0;
-    border-bottom: 0;
-  }
-
-  .intake-table tbody th {
-    margin-bottom: var(--space-1);
-    /* No column to widen here: an unbreakable name wraps instead of
-       forcing the page sideways. */
-    overflow-wrap: anywhere;
-  }
-
-  .intake-table td[data-label] {
-    margin-bottom: var(--space-3);
-    color: var(--color-ink-soft);
-    font-size: var(--text-small);
-    line-height: var(--leading-small);
-  }
-
-  .intake-table td[data-label]::before {
-    content: attr(data-label) ": ";
-  }
-
-  .intake-table .intake-book {
-    width: auto;
-  }
-
-  .intake-table .intake-book .button {
-    width: 100%;
-    white-space: normal;
-  }
+/* Registration: on the page's left edge, in groups with a heading each. */
+.intake-registration {
+  max-width: 40rem;
 }
 
-@media (min-width: 48rem) {
-  /* The date column keeps room for its one-line label at 768px. */
-  .intake-search-fields {
-    grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
-  }
+.intake-group {
+  min-width: 0;
+  margin: 0 0 var(--space-5);
+  padding: 0;
+  border: 0;
+}
+
+.intake-group > legend {
+  padding: 0 0 var(--space-3);
+}
+
+.intake-group h2 {
+  margin: 0;
+}
+
+.intake-group > .field {
+  margin-bottom: var(--space-4);
+}
+
+.intake-group > .hint {
+  margin-bottom: var(--space-4);
+}
+
+.intake-date input {
+  max-width: 14rem;
+}
+
+.intake-registration .hint + .actions {
+  margin-top: var(--space-4);
 }
 
 /* Contacts: masked destinations, per-purpose channel choices, history. */

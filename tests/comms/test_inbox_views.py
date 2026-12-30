@@ -770,6 +770,46 @@ def test_correcting_a_refused_reply_keeps_send_idempotent(world: InboxWorld) -> 
         assert Message.objects.get(direction="out").body == data["body"]
 
 
+def test_a_sent_reply_stays_sent_after_its_command_is_refused_for_another_text(
+    world: InboxWorld,
+) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Qual o horário?"))
+    _, thread = _thread(graph)
+    client, _ = receptionist_client(graph)
+    first = thread.body(
+        {"action": "send", "body": "Das 8h às 18h.", "command_id": str(uuid4())}
+    )
+    _post(client, thread.url, first, status=FOUND)
+    refused = _post(client, thread.url, {**first, "body": "Outro texto."}, status=OK)
+    assert gettext("This send was already made with different content.") in refused
+    _post(client, thread.url, first, status=FOUND)
+    assert not any(name.startswith("comms_refused_") for name in client.cookies)
+    with owner_context(graph.organization_a):
+        assert Message.objects.get(direction="out").body == first["body"]
+
+
+def test_a_message_of_another_conversation_never_excuses_a_refused_send(
+    world: InboxWorld,
+) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Qual o horário?"))
+    conversation, thread = _thread(graph)
+    world.receive(world.message_body(text="Qual o horário?", sender="5511999990002"))
+    with owner_context(graph.organization_a):
+        other = Conversation.objects.exclude(pk=conversation.pk).get()
+    client, _ = receptionist_client(graph)
+    key = uuid4()
+    sent = thread.body(
+        {"action": "send", "body": "Das 8h às 18h.", "command_id": str(key)}
+    )
+    _post(client, thread.url, sent, status=FOUND)
+    _post(client, thread.url, {**sent, "conversation_id": str(other.pk)}, status=OK)
+    assert client.cookies[f"comms_refused_{key.hex}"].value == "1"
+    with owner_context(graph.organization_a):
+        assert Message.objects.get(direction="out").conversation_id == conversation.pk
+
+
 def test_refused_send_history_is_bounded_and_contains_only_ids(
     world: InboxWorld,
 ) -> None:

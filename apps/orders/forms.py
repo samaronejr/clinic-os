@@ -8,6 +8,7 @@ from uuid import uuid4
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
+from apps.core.forms import PatientBoundField
 from apps.orders.values import CATALOG
 
 if TYPE_CHECKING:
@@ -16,6 +17,8 @@ if TYPE_CHECKING:
 
 class OrderForm(forms.Form):
     """Explicit patient and catalog choices, without clinical finding defaults."""
+
+    bound_field_class = PatientBoundField
 
     enrollment_id = forms.ChoiceField(label=_("Patient"))
     exam_codes = forms.MultipleChoiceField(
@@ -37,6 +40,8 @@ class OrderForm(forms.Form):
 
 class UploadForm(forms.Form):
     """Keep source identity independent of the selected patient's chart."""
+
+    bound_field_class = PatientBoundField
 
     order_id = forms.UUIDField(widget=forms.HiddenInput)
     event_id = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)

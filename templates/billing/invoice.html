@@ -45,7 +45,7 @@
     <section class="panel billing-controls" id="settlement" aria-labelledby="settlement-title">
       <h2 id="settlement-title">Registrar pagamento confirmado</h2>
       <p>Use esta opção somente depois de conferir o pagamento fora deste sistema. O recibo é emitido por esta confirmação, nunca pela geração do código.</p>
-      <form method="post" id="settlement-form" action="{% url 'billing:invoice' clinic_id view.invoice_id %}" novalidate>
+      <form method="post" id="settlement-form" action="{% url 'billing:invoice' clinic_id view.invoice_id %}" novalidate autocomplete="off">
         {% csrf_token %}
         <div class="billing-fields">
           {% include "includes/field.html" with field=settlement_form.confirmation_reference hint=settlement_form.confirmation_reference.help_text %}

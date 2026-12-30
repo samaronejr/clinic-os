@@ -7,6 +7,7 @@ changes, the guide fails here rather than describing a button that is gone.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -14,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 from apps.identity.models import UserClinicRole
+from apps.website import status
 from apps.website.guides import (
     AUDIENCES,
     FIRST_STEPS,
@@ -23,7 +25,7 @@ from apps.website.guides import (
     Step,
     guides_for,
 )
-from django.test import Client
+from django.test import Client, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver, reverse
 from django.urls.converters import (
     IntConverter,
@@ -33,6 +35,7 @@ from django.urls.converters import (
 )
 from django.utils import translation
 from django.utils.html import escape
+from django.utils.translation import gettext
 
 if TYPE_CHECKING:
     from apps.website.guides import Guide
@@ -158,3 +161,131 @@ def test_every_staff_role_is_trained_by_a_published_audience() -> None:
         assert audience in AUDIENCES, role
         assert guides_for(audience), role
     assert {guide.audience for guide in GUIDES} == set(AUDIENCES)
+
+
+PAGES: Final = (
+    "/",
+    "/product/",
+    "/security/",
+    "/contact/",
+    "/brand/",
+    "/help/",
+    "/status/",
+    *(f"/help/{guide.slug}/" for guide in GUIDES),
+)
+BRAND: Final = ROOT / "static" / "brand"
+# The reception and one crop for each of the three rows below it.
+PICTURES: Final = 4
+PICTURE_BYTES: Final = {"wide": 160 * 1024, "phone": 80 * 1024}
+PAGE_IMAGE_BYTES: Final = 300 * 1024
+
+
+def test_home_leads_with_what_the_product_does_beside_its_picture() -> None:
+    body = Client().get("/").content.decode()
+    hero = body[body.index("<h1") : body.index("</figure>")]
+
+    title = gettext("Scheduling, reception and records for your clinic, in one place.")
+    assert title in hero
+    assert 'href="/contact/"' in hero
+    assert "brand/product-reception-1440.webp" in hero
+    assert "brand/product-reception-780.webp" in hero
+    assert gettext("Fictional data") in hero
+    assert 'href="/auth/login/"' in body
+
+
+def test_every_product_picture_says_what_it_shows_and_holds_its_place() -> None:
+    body = Client().get("/").content.decode()
+    figures = re.findall(r'<figure class="shot">.*?</figure>', body, re.DOTALL)
+
+    assert len(figures) == PICTURES
+    for figure in figures:
+        # Both crops give their size, so nothing moves when either arrives.
+        assert len(re.findall(r' width="\d+" height="\d+"', figure)) == 2, figure
+        alt = re.search(r'<img [^>]*alt="([^"]+)"', figure)
+        assert alt is not None, figure
+        assert gettext("Fictional data") in figure
+
+
+@pytest.mark.parametrize("window", ["wide", "phone"])
+def test_the_pictures_of_the_home_page_stay_within_their_weight(window: str) -> None:
+    body = Client().get("/").content.decode()
+    found = re.findall(r"brand/(product-[a-z]+-(\d+)\.webp)", body)
+    phone = {name for name, width in found if width == "780"}
+    names = phone if window == "phone" else {name for name, _ in found} - phone
+    weights = {name: (BRAND / name).stat().st_size for name in names}
+
+    assert len(weights) == PICTURES
+    assert max(weights.values()) <= PICTURE_BYTES[window]
+    assert sum(weights.values()) <= PAGE_IMAGE_BYTES
+    # No picture is shipped that the page does not show.
+    assert {name for name, _ in found} == {p.name for p in BRAND.glob("product-*")}
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_every_page_links_to_the_accessibility_block_from_its_header(path: str) -> None:
+    body = Client().get(path).content.decode()
+    header = body[body.index("<header") : body.index("</header>")]
+    link = re.search(
+        r'<a [^>]*href="/contact/#accessibility"[^>]*>(.*?)</a>', header, re.DOTALL
+    )
+
+    assert link is not None
+    assert "<svg" in link.group(1)
+    assert gettext("Accessibility") in link.group(1)
+
+
+@override_settings(CLINIC_WEBSITE_CONTACT_EMAIL="equipe@clinic-ops.invalid")
+def test_contact_page_offers_the_configured_address() -> None:
+    body = Client().get("/contact/").content.decode()
+
+    # The accessibility block carries the address itself: the header's link
+    # opens the page there.
+    block = body[body.index('id="accessibility"') : body.index("</section>")]
+    assert 'href="mailto:equipe@clinic-ops.invalid"' in block
+
+
+@override_settings(CLINIC_WEBSITE_CONTACT_EMAIL="")
+def test_contact_page_says_when_no_address_is_published() -> None:
+    body = Client().get("/contact/").content.decode()
+
+    block = body[body.index('id="accessibility"') : body.index("</section>")]
+    assert (
+        gettext("The team has not published a contact address for this site yet.")
+        in block
+    )
+
+
+RESOLVED: Final = {
+    "id": "INC-2031-0001",
+    "components": ["agenda"],
+    "impact": "maintenance",
+    "updates": [
+        {"at": "2031-03-01T22:00:00-03:00", "state": "monitoring"},
+        {"at": "2031-03-01T23:00:00-03:00", "state": "resolved"},
+    ],
+}
+
+
+def _write(path: Path, incidents: list[object]) -> Path:
+    path.write_text(json.dumps({"schema_version": 1, "incidents": incidents}))
+    return path
+
+
+def test_page_says_that_people_post_incidents_and_claims_no_monitoring(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        status, "STATUS_FILE", _write(tmp_path / "status.json", [RESOLVED])
+    )
+    body = Client().get(reverse("website:status")).content.decode()
+    before_incidents = body[: body.index("data-status-component")]
+
+    assert 'data-claim="status-manual"' in before_incidents
+    assert (
+        gettext(
+            "Our team posts incidents here by hand, so a problem can take a while"
+            " to appear."
+        )
+        in before_incidents
+    )
+    assert "monitor" not in before_incidents.lower()

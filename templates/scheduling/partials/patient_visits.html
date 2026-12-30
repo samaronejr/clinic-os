@@ -1,0 +1,7 @@
+{% comment %}
+The patient's visits from today on, booked ones first. Context: current, day
+and what patient_visit.html reads; first when nothing stands before them.
+{% endcomment %}<section class="portal-visits" aria-labelledby="appointments-title">
+  <h2 id="appointments-title"{% if first %} class="visually-hidden"{% endif %}>De hoje em diante</h2>
+  {% for appointment in current %}{% include "scheduling/partials/patient_visit.html" with key="visit" card=True %}{% endfor %}
+</section>

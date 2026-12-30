@@ -4,25 +4,28 @@
 {% block meta_description %}{% trans "Manage clinic physician availability without exposing scheduling identifiers in the address bar." %}{% endblock %}
 {% block content %}
 <section class="availability-shell" id="availability-shell" aria-labelledby="scheduling-title">
-  <h1 id="scheduling-title">{% trans "Physician availability" %}</h1>
-  <p class="lede" id="scheduling-lede">{% blocktrans with timezone_key=timezone_key|zone_label %}Hours follow the clinic time zone ({{ timezone_key }}). Retiring a period stops new bookings in it and never cancels an appointment.{% endblocktrans %}</p>
+  <header class="page-head">
+    <h1 id="scheduling-title">{% trans "Physician availability" %}</h1>
+    <p class="page-head-status" id="scheduling-lede">{% blocktrans with timezone_key=timezone_key|zone_label %}Hours follow the clinic time zone ({{ timezone_key }}). Retiring a period stops new bookings in it and never cancels an appointment.{% endblocktrans %}</p>
+  </header>
   {% if can_manage %}
   {# A refused submit re-renders the whole section so no earlier notice survives beside the error. #}
   <form class="panel availability-create" id="scheduling-panel" method="post" action="{{ list_url }}"
         hx-post="{{ list_url }}" hx-target="#availability-shell" hx-select="#availability-shell"
         hx-swap="outerHTML" hx-indicator="#scheduling-progress" data-auth-form>
     {% csrf_token %}
-    <h2 id="scheduling-create-title">{% trans "Add an availability window" %}</h2>
+    <h2 class="visually-hidden" id="scheduling-create-title">{% trans "Add an availability window" %}</h2>
     {% if form.errors %}
       <div class="feedback feedback--error" id="scheduling-errors" role="alert" tabindex="-1" data-focus-error autofocus>
         <h3>{% trans "We could not add that availability" %}</h3>
         {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+        {% if form.non_field_errors %}<p><a href="#id_start_time">{{ form.start_time.label }}</a></p>{% endif %}
         {% include "includes/error_links.html" with form=form only %}
         {% if form.idempotency_key.errors %}<p>{% trans "Reload this page and submit the period again." %}</p>{% endif %}
       </div>
     {% endif %}
     <div class="availability-fields">
-      <div class="field availability-field--practitioner{% if form.practitioner.errors %} field--error{% endif %}">
+      <div class="field availability-field--practitioner{% if form.practitioner.errors %} field--error{% endif %}" data-work-start>
         <label for="{{ form.practitioner.id_for_label }}">{{ form.practitioner.label }}</label>
         {{ form.practitioner }}
         <p class="hint" id="availability-practitioner-help">{% trans "Only active physicians assigned to this clinic are listed." %}</p>

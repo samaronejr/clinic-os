@@ -8,6 +8,8 @@ from uuid import uuid4
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
+from apps.core.forms import PatientBoundField
+
 KIND_CHOICES = (
     ("checklist", _("Checklist")),
     ("review", _("Review")),
@@ -36,6 +38,8 @@ REFERENCE_CHOICES = (
 
 class CreateTaskForm(forms.Form):
     """Create an operational work item without collecting clinical narrative."""
+
+    bound_field_class = PatientBoundField
 
     kind = forms.ChoiceField(label=_("Task kind"), choices=KIND_CHOICES)
     priority = forms.ChoiceField(

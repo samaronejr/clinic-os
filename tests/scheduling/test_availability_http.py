@@ -4,6 +4,8 @@ import re
 from typing import TYPE_CHECKING, Final
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from otp_test_support import runtime_role
 from patient_http_support import (
@@ -69,6 +71,18 @@ def test_manager_get_never_lists_a_foreign_clinic_window(
     assert b'<time datetime="2031-03-04T08:00">08:00</time>' in response.content
     assert b'<time datetime="2031-03-04T09:00">09:00</time></td>' in response.content
     assert response.content.count(b'<th scope="row"') == 1
+
+    seed_block(rbac_graph, actor, rbac_graph.clinic_a, rbac_graph.physician, ADJACENT)
+    relogin(client, actor)
+    with runtime_role():
+        client.get(url)
+        with CaptureQueriesContext(connection) as queries:
+            body = client.get(url).content
+    assert len(queries) == 46
+    assert body.count(b'class="availability-day"') == 1
+    assert body.count(b'class="availability-window"') == 2
+    assert body.count(b'/retire/"') == 4
+    assert body.count(b"data-work-start") == 1
 
 
 def test_physician_sees_only_own_windows_without_management_controls(

@@ -168,8 +168,8 @@ BRAND_READERS: Final = frozenset(
 LANDING: Final = {
     "owner": "scheduling:agenda",
     "clinic_admin": "scheduling:agenda",
-    "receptionist": "scheduling:agenda",
-    "physician": "scheduling:agenda",
+    "receptionist": "scheduling:reception",
+    "physician": "workflows:today",
     "nurse": "scheduling:reception",
     "allied_professional": "orders:results",
     "scheduler": "scheduling:resource-settings",
@@ -203,8 +203,9 @@ TYPED_COMMAND: Final = {
     "finance": ("Reports", "analytics:reports"),
     "org_admin": ("Enterprise governance", "identity:governance"),
 }
-# The roles whose default landing is the Agenda, the bundle permission that
-# opens it, and the next place each lands on once that permission is narrowed.
+# The roles that open the Agenda, the bundle permission that opens it, and where
+# each lands once that permission is narrowed. A physician's day reads the same
+# permission as the Agenda, so it closes too; Recepção does not need it.
 LEGACY_ROLES: Final = ("owner", "clinic_admin", "receptionist", "physician")
 AGENDA_GRANT: Final = {
     "owner": "appointment.read",
@@ -568,6 +569,40 @@ def test_a_fresh_session_lands_every_role_on_authorized_work(
     assert 'data-command-open="command-palette"' in html
 
 
+@pytest.mark.parametrize(
+    ("role", "second", "landing"),
+    [
+        ("owner", "physician", "workflows:today"),
+        ("clinic_admin", "receptionist", "scheduling:reception"),
+        ("physician", "receptionist", "scheduling:reception"),
+        ("clinic_manager", "nurse", "scheduling:reception"),
+        ("owner", "clinic_admin", "scheduling:agenda"),
+    ],
+)
+def test_two_roles_in_one_clinic_land_where_their_first_menu_item_leads(
+    rbac_graph: RbacGraph, role: str, second: str, landing: str
+) -> None:
+    client, user = _client_for(rbac_graph, role)
+    with owner_context(rbac_graph.organization_a):
+        UserClinicRole.objects.create(
+            user_id=user.pk,
+            organization_id=rbac_graph.organization_a,
+            clinic_id=rbac_graph.clinic_a,
+            role=second,
+        )
+    _reauthenticate(client, user.pk, role)
+
+    home = _get(client, "/workspace/")
+
+    assert home.status_code == FOUND
+    assert home["Location"] == reverse(
+        landing, kwargs={"clinic_id": rbac_graph.clinic_a}
+    )
+    page = _get(client, home["Location"])
+    assert page.status_code == OK
+    assert NAV_LINK.findall(page.content.decode())[0][0] == home["Location"]
+
+
 @pytest.mark.parametrize("role", ["finance", "org_admin"])
 def test_a_fresh_session_offers_the_commands_its_grants_open(
     rbac_graph: RbacGraph, role: str
@@ -728,6 +763,7 @@ def test_a_narrowed_agenda_grant_moves_agenda_roles_to_their_next_open_place(
     _reauthenticate(client, user.pk, role)
     landing = reverse(NARROWED_LANDING[role], kwargs={"clinic_id": rbac_graph.clinic_a})
     agenda_b = reverse("scheduling:agenda", kwargs={"clinic_id": rbac_graph.clinic_b})
+    landing_b = reverse(LANDING[role], kwargs={"clinic_id": rbac_graph.clinic_b})
 
     home = _get(client, "/workspace/")
 
@@ -740,7 +776,7 @@ def test_a_narrowed_agenda_grant_moves_agenda_roles_to_their_next_open_place(
     assert f'class="nav-brand" href="{landing}"' in html
     assert "agenda" not in _modules(page)
     assert 'id="command-palette"' in html
-    assert f'<a class="nav-link" href="{agenda_b}">{CLINIC_B_NAME}</a>' in html
+    assert f'<a class="nav-link" href="{landing_b}">{CLINIC_B_NAME}</a>' in html
     rows = _api(client, {"q": ""}).json()
     assert rows
     assert "scheduling:agenda" not in {row["action_url_name"] for row in rows}
@@ -772,12 +808,10 @@ def test_agenda_roles_without_grants_lose_the_clinic_landing_and_commands(
 
     if other_clinic:
         # Only clinic B is listed and selected; clinic A is gone from the shell.
-        agenda_b = reverse(
-            "scheduling:agenda", kwargs={"clinic_id": rbac_graph.clinic_b}
-        )
+        landing_b = reverse(LANDING[role], kwargs={"clinic_id": rbac_graph.clinic_b})
         assert home.status_code == FOUND
-        assert home["Location"] == agenda_b
-        html = _get(client, agenda_b).content.decode()
+        assert home["Location"] == landing_b
+        html = _get(client, landing_b).content.decode()
         assert f'<strong class="nav-clinic">{CLINIC_B_NAME}</strong>' in html
         assert CLINIC_A_NAME not in html
         assert client.session[ACTIVE_CLINIC_SESSION_KEY] == str(rbac_graph.clinic_b)

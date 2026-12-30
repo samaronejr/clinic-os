@@ -7,6 +7,7 @@ the suite. Every wait subscribes to a navigation or response, never a timer.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 from contextlib import contextmanager, nullcontext
@@ -22,6 +23,12 @@ from django_otp.oath import TOTP
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import expect
 
+from renewal.browser._first_viewport import (
+    DESK,
+    PHONE,
+    assert_reflows,
+    assert_work_starts,
+)
 from renewal.browser._fixture_secrets import fixture_dsn, new_password, new_totp_key
 from renewal.browser._navigation import (
     click_to_navigate,
@@ -49,20 +56,30 @@ from renewal.browser.test_retention import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from playwright.sync_api import Browser, BrowserContext, Page
+    from playwright.sync_api import (
+        Browser,
+        BrowserContext,
+        Page,
+        Route,
+        ViewportSize,
+    )
 
 PATIENT = "Helena Sintética da Silva"
 CLINIC_A = "Clínica Vila Mariana"
 CLINIC_B = "Clínica Vila Olímpia"  # sorts after clinic A, so A is the default
 WIDTHS = (1280, 1024, 768, 375, 320)
 OK = 200
+BAD_REQUEST = 400
 NOT_FOUND = 404
 FORBIDDEN = 403
 
 
 @pytest.fixture
 def workspace_staff(renewal_base_url: str) -> dict[str, str]:
-    """Seed a two-clinic receptionist, a TOTP-enrolled physician and clinic B."""
+    """Seed a two-clinic receptionist, two physicians and clinic B.
+
+    One physician has an authenticator; the newcomer has yet to set one up.
+    """
     del renewal_base_url  # The runner fixture rejects use outside its lifecycle.
     values = {
         "clinic_a": os.environ["CLINIC_RENEWAL_CLINIC_ID"],
@@ -72,6 +89,8 @@ def workspace_staff(renewal_base_url: str) -> dict[str, str]:
         "receptionist_id": str(uuid4()),
         "physician": f"medico-{uuid4().hex[:8]}",
         "physician_id": str(uuid4()),
+        "newcomer": f"medica-nova-{uuid4().hex[:8]}",
+        "newcomer_id": str(uuid4()),
         "password": new_password(),
         "totp_key": new_totp_key(),
     }
@@ -93,6 +112,7 @@ def workspace_staff(renewal_base_url: str) -> dict[str, str]:
         for user_id, username in (
             (values["receptionist_id"], values["receptionist"]),
             (values["physician_id"], values["physician"]),
+            (values["newcomer_id"], values["newcomer"]),
         ):
             connection.execute(
                 "INSERT INTO clinic_app.identity_user "
@@ -110,6 +130,7 @@ def workspace_staff(renewal_base_url: str) -> dict[str, str]:
             (values["receptionist_id"], values["clinic_a"], "receptionist"),
             (values["receptionist_id"], values["clinic_b"], "receptionist"),
             (values["physician_id"], values["clinic_a"], "physician"),
+            (values["newcomer_id"], values["clinic_a"], "physician"),
         ):
             connection.execute(
                 "INSERT INTO clinic_app.identity_userclinicrole "
@@ -412,6 +433,348 @@ def _sign_in_receptionist(page: Page, base_url: str, staff: dict[str, str]) -> N
     wait_for_signed_in(page)
 
 
+def _token(page: Page, name: str) -> str:
+    """Read a color token of the page, written as a computed background is."""
+    value: str = evaluate_js(
+        page,
+        "(name) => getComputedStyle(document.documentElement).getPropertyValue(name)",
+        name,
+    )
+    red, green, blue = bytes.fromhex(value.strip().removeprefix("#"))
+    return f"rgb({red}, {green}, {blue})"
+
+
+# What a person can use on the sign-in page, from the top: its words, box and fill.
+WAYS_IN_JS = """() => {
+  const controls = 'main input:not([type=hidden]), main button, main a';
+  return Array.from(document.querySelectorAll(controls)).filter((element) =>
+    element.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
+  ).map((element) => {
+    const box = element.getBoundingClientRect();
+    return {words: element.textContent.trim() || element.name, top: box.top,
+      bottom: box.bottom, left: box.left, right: box.right,
+      fill: getComputedStyle(element).backgroundColor};
+  });
+}"""
+# The tiles are drawn by the page's own sheet, before the section's content.
+TILES_JS = """() => {
+  const section = document.querySelector('.auth-shell--split');
+  const drawn = getComputedStyle(section, '::before');
+  if (drawn.content === 'none') return null;
+  return {width: parseFloat(drawn.width), height: parseFloat(drawn.height),
+    drawing: drawn.backgroundImage.includes('clinic-ops-tiles')};
+}"""
+# Words over the tiles stand on their own solid ground, with room at both sides.
+GROUNDS_JS = """() => ['.site-header > .nav', '.auth-motto'].map((selector) => {
+  const element = document.querySelector(selector);
+  const box = element.getBoundingClientRect();
+  const words = document.createRange();
+  words.selectNodeContents(element.querySelector('.nav-brand') || element);
+  const held = words.getBoundingClientRect();
+  return {shown: element.checkVisibility(), right: box.right,
+    room: Math.min(held.left - box.left, box.right - held.right),
+    ground: getComputedStyle(element).backgroundColor};
+})"""
+# The focused control: painted, whole in the window, under nothing, with its ring.
+FOCUS_JS = """() => {
+  const element = document.activeElement;
+  const box = element.getBoundingClientRect();
+  const hit = document.elementFromPoint(
+    box.left + box.width / 2, box.top + box.height / 2);
+  return {words: element.textContent.trim() || element.name,
+    seen: element.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
+      && element.contains(hit) && box.top >= 0 && box.bottom <= innerHeight
+      && box.left >= 0 && box.right <= innerWidth,
+    ring: getComputedStyle(element).outlineStyle};
+}"""
+
+
+def test_sign_in_leads_with_one_action_beside_the_tiles(
+    desktop: Page, renewal_base_url: str, renewal_artifact_root: Path
+) -> None:
+    page = desktop
+    goto_settled(page, f"{renewal_base_url}/auth/login/")
+    await_autofocus(page.locator("#id_username"))
+
+    primary, navy = (
+        _token(page, "--color-primary"),
+        _token(page, "--color-surface-dark"),
+    )
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 800})
+        ways = evaluate_js(page, WAYS_IN_JS)
+        filled = [way["words"] for way in ways if way["fill"] == primary]
+        assert filled == [gettext("Sign in")]
+        # Every way in stays in reach, and no two of them touch.
+        assert {way["words"] for way in ways} >= {
+            "username",
+            "password",
+            gettext("Register an organization"),
+        }
+        gaps = [b["top"] - a["bottom"] for a, b in itertools.pairwise(ways)]
+        assert min(gaps) >= 8, (width, gaps)
+        tiles = evaluate_js(page, TILES_JS)
+        assert tiles["drawing"], width
+        logo, motto = evaluate_js(page, GROUNDS_JS)
+        assert motto["shown"] == (width >= 1024)
+        for ground in (logo, motto) if motto["shown"] else (logo,):
+            assert ground["shown"]
+            assert ground["ground"] == navy
+            assert ground["room"] >= 14, (width, ground)
+            assert ground["right"] <= tiles["width"]
+        if width >= 1024:
+            assert tiles["width"] == pytest.approx(0.44 * width, abs=0.5)
+            assert min(way["left"] for way in ways) >= tiles["width"]
+            assert max(w["right"] - w["left"] for w in ways) <= 384
+        else:
+            assert (tiles["width"], tiles["height"]) == (width, 72)
+        _capture(page, renewal_artifact_root, f"sign-in-{width}")
+
+    # Decoration stays off paper and out of forced colors, at a desk too.
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.emulate_media(media="print")
+    assert evaluate_js(page, TILES_JS) is None
+    page.emulate_media(media="screen", forced_colors="active")
+    assert evaluate_js(page, TILES_JS) is None
+    assert not evaluate_js(page, GROUNDS_JS)[1]["shown"]
+
+
+# Every step holds these windows to one budget and one height of the title.
+STEP_SIZES: tuple[ViewportSize, ...] = (
+    DESK,
+    {"width": 1440, "height": 900},
+    {"width": 390, "height": 844},
+    PHONE,
+)
+WORK_BUDGET_PX = 320
+BAR_PX = 56
+# The first thing to use, to scan or to write down on a step, and where its title
+# stands. The private codes themselves are never read.
+FIRST_WORK_JS = """() => {
+  const top = (element) => element.getBoundingClientRect().top + scrollY;
+  const first = Array.from(document.querySelectorAll('main input, main select,'
+    + ' main button, main a, main img, main .recovery-codes')).find((element) =>
+    element.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}));
+  return {work: first.id
+      || (first.matches('img, ol') ? first.className : first.textContent.trim()),
+    top: top(first), marked: first.closest('[data-work-start]') !== null,
+    title: top(document.querySelector('main h1')),
+    band: document.querySelector('.site-header').getBoundingClientRect().height};
+}"""
+
+
+def _above_the_page(page: Page) -> float:
+    """What the navigation of a signed-in page takes on a phone past a 56px bar."""
+    page.set_viewport_size(PHONE)
+    height: float = evaluate_js(page, FIRST_WORK_JS)["band"]
+    return height - BAR_PX
+
+
+def _assert_step_starts_high(page: Page, work: str, *, above: float = 0) -> list[float]:
+    """Hold a step to its budget and return the height of its title in each window.
+
+    The marked work is what a person uses first, and that control itself is in
+    reach, not only its label. ``above`` is what stands over a page on a phone
+    beyond the bar that the budget counts on.
+    """
+    assert_work_starts(page, WORK_BUDGET_PX + round(above))
+    assert_reflows(page)
+    titles = []
+    for size in STEP_SIZES:
+        page.set_viewport_size(size)
+        found = evaluate_js(page, FIRST_WORK_JS)
+        extra = above if size["width"] < 1024 else 0
+        assert (found["work"], found["marked"]) == (work, True), (size, found)
+        assert found["top"] - extra <= WORK_BUDGET_PX, (size, found)
+        titles.append(found["title"])
+    page.set_viewport_size({"width": 1280, "height": 800})
+    return titles
+
+
+def _enter_code(page: Page, staff: dict[str, str]) -> None:
+    token = TOTP(bytes.fromhex(staff["totp_key"]), 30, 0, 6, 0).token()
+    page.locator("#id_otp_token").fill(f"{token:06d}")
+    _submit(page, "button[type=submit]")
+    wait_for_signed_in(page)
+
+
+def test_every_step_in_and_out_starts_its_work_at_one_height(
+    desktop: Page, renewal_base_url: str, workspace_staff: dict[str, str]
+) -> None:
+    page, staff = desktop, workspace_staff
+    goto_settled(page, f"{renewal_base_url}/auth/login/")
+    await_autofocus(page.locator("#id_username"))
+    titles = {"sign-in": _assert_step_starts_high(page, "id_username")}
+
+    _sign_in(page, renewal_base_url, staff["newcomer"], staff["password"])
+    page.wait_for_url("**/auth/enroll/**")
+    start = gettext("Show my QR code")
+    titles["enrollment"] = _assert_step_starts_high(page, start)
+    _submit(page, "main button[type=submit]", navigation=False)
+    expect(page.locator(".qr-image")).to_be_visible()
+    titles["QR code"] = _assert_step_starts_high(page, "qr-image")
+
+    goto_settled(page, f"{renewal_base_url}/auth/logout/")
+    titles["sign-out"] = _assert_step_starts_high(page, gettext("Sign out"))
+    _submit(page, "main button[type=submit]")
+
+    _sign_in(page, renewal_base_url, staff["physician"], staff["password"])
+    page.wait_for_url("**/auth/verify/**")
+    titles["code"] = _assert_step_starts_high(page, "id_otp_token")
+    goto_settled(page, f"{renewal_base_url}/auth/step-up/")
+    titles["step-up"] = _assert_step_starts_high(page, "id_otp_token")
+
+    assert all(found == titles["sign-in"] for found in titles.values()), titles
+
+
+def test_recovery_starts_its_work_high_beside_the_navigation(
+    desktop: Page, renewal_base_url: str, workspace_staff: dict[str, str]
+) -> None:
+    page, staff = desktop, workspace_staff
+    _sign_in(page, renewal_base_url, staff["physician"], staff["password"])
+    page.wait_for_url("**/auth/verify/**")
+    _enter_code(page, staff)
+
+    goto_settled(page, f"{renewal_base_url}/auth/protected/")
+    above = _above_the_page(page)
+    titles = [_assert_step_starts_high(page, gettext("Open the day"), above=above)]
+
+    recovery = f"/clinics/{staff['clinic_a']}/account/recovery/"
+    goto_settled(page, f"{renewal_base_url}{recovery}")
+    generate = gettext("Generate recovery codes")
+    titles.append(_assert_step_starts_high(page, generate, above=above))
+    # The codes stand below a warning that nobody can miss.
+    _submit(page, 'form[action$="/recovery/enroll/"] button')
+    titles.append(_assert_step_starts_high(page, "recovery-codes", above=above))
+    # Once the codes exist, the form for a lost phone comes first.
+    click_to_navigate(page.locator(f'main a[href="{recovery}"]'))
+    titles.append(_assert_step_starts_high(page, "id_code", above=above))
+
+    assert all(found == titles[0] for found in titles), titles
+
+
+def test_sign_in_works_by_keyboard_while_the_tiles_never_arrive(
+    desktop: Page, renewal_base_url: str, workspace_staff: dict[str, str]
+) -> None:
+    page = desktop
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        held.append(route)
+
+    page.route("**/clinic-ops-tiles.svg", hold)
+    goto_settled(page, f"{renewal_base_url}/auth/login/", wait_until="domcontentloaded")
+    await_autofocus(page.locator("#id_username"))
+    ways = [way["words"] for way in evaluate_js(page, WAYS_IN_JS)]
+
+    reached = [evaluate_js(page, FOCUS_JS)]
+    for _ in ways[1:]:
+        page.keyboard.press("Tab")
+        reached.append(evaluate_js(page, FOCUS_JS))
+    assert [stop["words"] for stop in reached] == ways
+    assert all(stop["seen"] and stop["ring"] != "none" for stop in reached), reached
+
+    page.locator("#id_username").fill(workspace_staff["receptionist"])
+    page.locator("#id_password").fill(workspace_staff["password"])
+    with expect_document(page):
+        page.keyboard.press("Enter")
+    wait_for_signed_in(page)
+    assert held, "the page never asked for the tiles, so nothing was held"
+
+
+def test_sign_in_without_javascript_offers_only_what_works(
+    workspace_browser: Browser, renewal_base_url: str, workspace_staff: dict[str, str]
+) -> None:
+    context = workspace_browser.new_context(
+        locale="pt-BR",
+        java_script_enabled=False,
+        viewport={"width": 375, "height": 812},
+        service_workers="block",
+    )
+    page = context.new_page()
+    page.set_default_timeout(20_000)
+    try:
+        goto_settled(page, f"{renewal_base_url}/auth/login/")
+        expect(page.locator("[data-passkey-start]")).to_be_hidden()
+        expect(page.locator("[data-passkey-unavailable]")).to_be_visible()
+        page.locator("#id_username").fill(workspace_staff["receptionist"])
+        page.locator("#id_password").fill("senha-errada")
+        click_to_navigate(page.locator("button[type=submit]"))
+        expect(page.locator("#auth-errors")).to_contain_text(
+            gettext("Check your username and password, then try again.")
+        )
+        expect(page.locator("#auth-errors")).to_be_focused()
+        page.locator("#id_password").fill(workspace_staff["password"])
+        click_to_navigate(page.locator("button[type=submit]"))
+        wait_for_signed_in(page)
+    finally:
+        context.close()
+
+
+def test_tab_shows_each_control_below_the_qr_code_whole_on_a_phone(
+    desktop: Page, renewal_base_url: str, workspace_staff: dict[str, str]
+) -> None:
+    """Alone, Firefox leaves a control that shows in part, WebKit one's lower edge."""
+    page = desktop
+    _sign_in(
+        page, renewal_base_url, workspace_staff["newcomer"], workspace_staff["password"]
+    )
+    page.wait_for_url("**/auth/enroll/**")
+    _submit(page, "main button[type=submit]", navigation=False)
+    expect(page.locator(".qr-image")).to_be_visible()
+    for width, height in ((375, 812), (375, 667), (320, 640)):
+        page.set_viewport_size({"width": width, "height": height})
+        page.locator(".nav-brand").focus()
+        for control in ("#id_otp_token", "main button[type=submit]"):
+            page.keyboard.press("Tab")
+            expect(page.locator(control)).to_be_focused()
+            wait_for_js(page, f"() => ({FOCUS_JS})().seen", timeout=5_000)
+
+
+@pytest.mark.parametrize("scripts", [True, False], ids=["scripts", "no-scripts"])
+def test_every_mistyped_recovery_code_leads_back_to_the_message(
+    workspace_browser: Browser,
+    renewal_base_url: str,
+    workspace_staff: dict[str, str],
+    scripts: bool,
+) -> None:
+    """From the message to the field and back, however often a code is refused."""
+    context = workspace_browser.new_context(
+        locale="pt-BR",
+        java_script_enabled=scripts,
+        viewport=PHONE,
+        service_workers="block",
+    )
+    page = context.new_page()
+    page.set_default_timeout(20_000)
+    clinic = workspace_staff["clinic_a"]
+    recovery = f"{renewal_base_url}/clinics/{clinic}/account/recovery/"
+    try:
+        goto_settled(page, f"{renewal_base_url}/auth/login/")
+        await_autofocus(page.locator("#id_username"))
+        page.locator("#id_username").fill(workspace_staff["receptionist"])
+        page.locator("#id_password").fill(workspace_staff["password"])
+        click_to_navigate(page.locator("button[type=submit]"))
+        wait_for_signed_in(page)
+
+        goto_settled(page, recovery)
+        field, summary = page.locator("#id_code"), page.locator("[data-recovery-error]")
+        for code in ("codigo-errado", "", "errado-de-novo"):
+            field.fill(code)
+            refused = click_to_navigate(page.locator("form[novalidate] button"))
+            assert refused is not None
+            assert refused.status == BAD_REQUEST
+            expect(summary).to_be_focused()
+            reached = evaluate_js(page, FOCUS_JS)
+            assert reached["seen"], reached
+            # The "#id_code" of the followed link would take the focus to the field.
+            assert page.url == recovery
+            summary.locator('a[href="#id_code"]').click()
+            expect(field).to_be_focused()
+    finally:
+        context.close()
+
+
 def test_receptionist_reaches_every_module_and_switches_clinic(
     desktop: Page,
     renewal_base_url: str,
@@ -422,10 +785,14 @@ def test_receptionist_reaches_every_module_and_switches_clinic(
     page = desktop
     errors = _watch_errors(page)
     root = renewal_artifact_root
+    reception_a = f"/scheduling/clinics/{workspace_staff['clinic_a']}/reception/"
     agenda_a = f"/scheduling/clinics/{workspace_staff['clinic_a']}/agenda/"
     patients_a = f"/intake/clinics/{workspace_staff['clinic_a']}/patients/"
 
+    # The day starts at the desk: Recepção, where "Hoje" leads too.
     _sign_in_receptionist(page, renewal_base_url, workspace_staff)
+    assert page.url == f"{renewal_base_url}{reception_a}"
+    expect(page.locator("h1")).to_have_text(gettext("Reception Today"))
     expect(page.locator(".nav-clinic")).to_contain_text(CLINIC_A)
     assert _modules(page) == [
         "today",
@@ -439,14 +806,20 @@ def test_receptionist_reaches_every_module_and_switches_clinic(
     ]
     _capture(page, root, "receptionist-landing-1280")
 
-    # Brand link and Agenda entry both land on today's agenda of this clinic.
-    click_to_navigate(page.locator(".nav-brand"))
-    assert page.url.endswith(agenda_a)
+    # The Agenda entry opens today's agenda of this clinic, and the brand link
+    # leads back to the reception.
+    click_to_navigate(page.locator("a[data-module=agenda]"))
+    assert page.url == f"{renewal_base_url}{agenda_a}"
     expect(page.locator("a[data-module=agenda]")).to_have_attribute(
         "aria-current", "page"
     )
     expect(page.locator("a[data-module=agenda] .nav-badge")).to_contain_text("hoje")
     _capture(page, root, "receptionist-agenda-1280")
+    click_to_navigate(page.locator(".nav-brand"))
+    assert page.url == f"{renewal_base_url}{reception_a}"
+    expect(page.locator("a[data-module=today]")).to_have_attribute(
+        "aria-current", "page"
+    )
 
     # Register and find one synthetic patient through the real module.
     click_to_navigate(page.locator("a[data-module=patients]"))
@@ -481,7 +854,7 @@ def test_receptionist_reaches_every_module_and_switches_clinic(
     checks.append(
         {
             "surface": "workspace",
-            "assertion": "receptionist modules, agenda entry, clinic switcher",
+            "assertion": "receptionist lands on reception, modules, clinic switcher",
             "modules": [
                 "today",
                 "agenda",
@@ -746,6 +1119,9 @@ def test_physician_sees_only_clinical_modules_and_registry_stays_denied(
     page.locator("#id_otp_token").fill(f"{token:06d}")
     _submit(page, "button[type=submit]")
     wait_for_signed_in(page)
+    # The code opens the physician's own day, not the clinic's agenda.
+    today_a = f"/clinics/{workspace_staff['clinic_a']}/today/"
+    assert page.url == f"{renewal_base_url}{today_a}"
     assert _modules(page) == [
         "today",
         "agenda",

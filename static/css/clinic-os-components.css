@@ -2200,12 +2200,17 @@ a.citation:hover,
 }
 
 /* The allergy, which the template puts first. Where it stands above the name it stays
-   at the top of the window until the bar has gone, so it never leaves first. */
+   at the top of the window until the bar has gone, so it never leaves first. Its row
+   is opaque from side to side: the name leaves under it whole, never by halves. */
 .patient-banner-flags li:first-child:not(:has(.badge--info)) {
   order: 0;
+  flex-basis: var(--tight-row, auto);
+  margin-block-start: calc(var(--tight, 0) * -1 * var(--space-1));
+  padding-block-start: calc(var(--tight, 0) * var(--space-1));
   position: var(--tight-pin, static);
   z-index: 1;
-  top: var(--space-1);
+  top: 0;
+  background: var(--color-surface-raised);
 }
 
 .patient-banner-flags .badge {

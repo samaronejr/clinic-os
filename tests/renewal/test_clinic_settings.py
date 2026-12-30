@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
@@ -33,6 +34,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError, connection, connections, transaction
 from django.db.models.functions import Now
+from django.test.utils import CaptureQueriesContext
 from PIL import Image
 
 from auth.stepup_test_support import create_role_actor, verified_request
@@ -59,6 +61,8 @@ if TYPE_CHECKING:
     from conftest import RbacGraph
 
 pytestmark = pytest.mark.django_db(transaction=True)
+# As many as before the forms were closed.
+SETTINGS_QUERIES = 41
 
 
 def configuration(clinic_id: UUID, **changes: object) -> ClinicConfiguration:
@@ -514,3 +518,75 @@ def test_questionnaire_publication_uses_fixed_typed_rows(
     client = verified_physician_client(g)
     with http_runtime_role():
         assert client.post(url, values).status_code == 403
+
+
+def _forms_on_page(html: str) -> dict[str, tuple[bool, str]]:
+    """Map each form to whether it is open and what its summary says."""
+    return {
+        name: (" open" in attributes, " ".join(re.sub("<[^>]+>", " ", summary).split()))
+        for attributes, summary, name in re.findall(
+            r'<details class="panel[^"]*"([^>]*)>\s*(?:{#.*?#}\s*)?<summary[^>]*>(.*?)'
+            r'</summary>.*?data-settings-form="(\w+)"',
+            html,
+            re.DOTALL,
+        )
+    }
+
+
+def test_closed_forms_say_what_is_set_and_a_refused_one_opens(
+    rbac_graph: RbacGraph,
+) -> None:
+    g = rbac_graph
+    actor = admin(g)
+    url = f"/clinics/{g.clinic_a}/settings/"
+    with runtime_role(), tenant_context(actor.pk, g.organization_a):
+        configuration(g.clinic_a)
+        for key in ("geral", "geral", "retorno"):
+            publish_template(
+                clinic_id=g.clinic_a,
+                key=key,
+                title="Modelo",
+                prompts=dict.fromkeys(SOAP_FIELDS, "Texto"),
+            )
+        publish_text(clinic_id=g.clinic_a, purpose=PURPOSE, text=TEXT)
+    with staff_client(actor.pk) as client:
+        with CaptureQueriesContext(connection) as captured:
+            page = client.get(url).content.decode()
+        assert len(captured) == SETTINGS_QUERIES
+        forms = _forms_on_page(page)
+        assert [name for name, (is_open, _) in forms.items() if is_open] == []
+        in_use = {name: says for name, (_, says) in forms.items()}
+        assert in_use["settings"].endswith("Versão 1")
+        # Two series, three versions: what is in use, not what was ever published.
+        assert in_use["specialty"].endswith("2 publicados")
+        assert (
+            "1 publicado A publicação não constitui aprovação jurídica."
+            in (in_use["consent"])
+        )
+        assert in_use["questionnaire"].endswith("0 publicado")
+
+        settings = {"action": "settings", "expected_version": "0"}
+        settings |= {"brand_token": "teal", "reminder_hours": "12"}
+        for posted, targets in (
+            ({**settings, "display_name": "Marca nova"}, []),
+            ({**settings, "display_name": ""}, ["id_display_name"]),
+            ({"action": "specialty"}, ["id_key", "id_title"]),
+            ({"action": "consent"}, ["id_purpose", "id_text"]),
+            (
+                {"action": "questionnaire"},
+                [f"questionnaire_{name}" for name in ("key", "title", "q1_label")],
+            ),
+        ):
+            response = client.post(url, posted)
+            assert response.status_code == 400
+            refused = response.content.decode()
+            shown = _forms_on_page(refused)
+            assert [name for name, (is_open, _) in shown.items() if is_open] == [
+                posted["action"]
+            ]
+            # Every line of the refused page still says what is in use.
+            assert {name: says for name, (_, says) in shown.items()} == in_use
+            assert re.findall(r'<a href="#(\w+)">', refused) == targets
+            assert refused.count("data-focus-error autofocus") == 1
+            kept = posted.get("display_name") == "Marca nova"
+            assert ('value="Marca nova"' in refused) == kept

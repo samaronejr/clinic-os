@@ -2,53 +2,57 @@
 {% load i18n clinic_locale %}
 {% block title %}Configurações da clínica · Clinic Ops{% endblock %}
 {% block content %}
-<section class="shell-narrow intake-create" aria-labelledby="settings-title">
-  <h1 id="settings-title">Configurações da clínica</h1>
-  <p class="lede">Alterações valem somente para esta clínica. Documentos finalizados, assinaturas, consentimentos aceitos e lembretes já agendados permanecem inalterados.</p>
-  <div class="actions actions--stack">
-    <a class="button button--secondary" href="{% url 'ehr:specialty-packs' clinic_id=clinic.pk %}">{% trans "Specialty packs" %}</a>
-    <a class="button button--secondary" href="{% url 'scheduling:resource-settings' clinic.pk %}">{% trans "Scheduling settings" %}</a>
-    <a class="button button--secondary" href="{% url 'identity:onboarding' clinic_id=clinic.pk %}">{% trans "First steps" %}</a>
-    <a class="button button--secondary" href="{% url 'identity:staff' clinic_id=clinic.pk %}">{% trans "Staff and account security" %}</a>
-    <a class="button button--secondary" href="{% url 'identity:sessions' %}">{% trans "Your sessions" %}</a>
-  </div>
-  <p role="note">Fuso horário: <strong>{{ clinic.timezone|zone_label }}</strong>. A alteração continua exclusiva da operação controlada pelo titular, em clínica vazia. Esta tela não altera fuso, permissões, alertas ou auditoria.</p>
-  <section class="panel" aria-labelledby="branding-title">
-    <h2 id="branding-title">Contato, identidade e lembretes</h2>
-    <p>Versão atual: <strong data-configuration-version>{{ configuration.version|default:0 }}</strong>. Cores aprovadas mantêm o contraste; logos são decorativos e não substituem avisos.</p>
+<section class="settings-shell" aria-labelledby="settings-title">
+  <header class="page-head"><h1 id="settings-title">Configurações da clínica</h1></header>
+  <nav aria-label="Páginas de configuração">
+    <ul class="settings-pages" data-work-start>
+      <li><a href="{% url 'ehr:specialty-packs' clinic_id=clinic.pk %}">{% trans "Specialty packs" %}</a> <span>Modelos clínicos prontos por especialidade</span></li>
+      <li><a href="{% url 'scheduling:resource-settings' clinic.pk %}">{% trans "Scheduling settings" %}</a> <span>Salas, tipos de atendimento, disponibilidade e feriados</span></li>
+      <li><a href="{% url 'identity:onboarding' clinic_id=clinic.pk %}">{% trans "First steps" %}</a> <span>O que falta para começar a usar a clínica</span></li>
+      <li><a href="{% url 'identity:staff' clinic_id=clinic.pk %}">{% trans "Staff and account security" %}</a> <span>Convites, equipe atual e autenticadores</span></li>
+      <li><a href="{% url 'identity:sessions' %}">{% trans "Your sessions" %}</a> <span>Onde sua conta está aberta</span></li>
+    </ul>
+  </nav>
+  <details class="panel disclosure settings-form"{% if settings_form.errors %} open{% endif %}>
+    <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}<h2 id="branding-title">Contato, identidade e lembretes</h2> <span class="settings-now">{% if configuration %}Versão <span data-configuration-version="{{ configuration.version }}">{{ configuration.version }}</span>{% else %}<span data-configuration-version="0">Nenhuma versão publicada</span>{% endif %}</span></summary>
+    <p>Cores aprovadas mantêm o contraste; logos são decorativos e não substituem avisos.</p>
     <p>O intervalo em horas corridas será usado somente em novas reservas ou reagendamentos. Se o horário do lembrete já passou, ele não será criado. Preferências e destinos verificados continuam obrigatórios.</p>
-    <form method="post" enctype="multipart/form-data" novalidate data-settings-form="settings">
-      {% csrf_token %}{{ settings_form.non_field_errors }}
-      {% for field in settings_form %}{% if field.is_hidden %}{{ field }}{% else %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<p class="hint" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</p>{% endif %}{{ field.errors }}</div>{% endif %}{% endfor %}
+    <form id="branding-form" method="post" action="{{ request.get_full_path }}" enctype="multipart/form-data" novalidate data-settings-form="settings">
+      {% csrf_token %}
+      {% if settings_form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus><p>Esta configuração não foi salva.</p>{{ settings_form.non_field_errors }}{% include "includes/error_links.html" with form=settings_form only %}</div>{% endif %}
+      {% for field in settings_form %}{% if field.is_hidden %}{{ field }}{% elif field.widget_type == "checkbox" %}<div class="field settings-check">{{ field }}<label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field.errors }}</div>{% else %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<p class="hint" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</p>{% endif %}{{ field.errors }}</div>{% endif %}{% endfor %}
       <button class="button" name="action" value="settings" type="submit">Salvar configuração</button>
     </form>
-  </section>
-  <section class="panel" aria-labelledby="specialty-title">
-    <h2 id="specialty-title">Nova versão de modelo de especialidade</h2>
+  </details>
+  <details class="panel disclosure settings-form"{% if specialty_form.errors %} open{% endif %}>
+    <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}<h2 id="specialty-title">Nova versão de modelo de especialidade</h2> <span class="settings-now">{% blocktrans count count=templates|length %}{{ count }} published{% plural %}{{ count }} published{% endblocktrans %}</span></summary>
     <p>Somente orientações em texto simples para os quatro campos SOAP. O código identifica a série; a publicação cria a próxima versão, sem modificar documentos existentes.</p>
     <ul>{% for model in templates %}<li data-specialty-version="{{ model.version }}">{{ model.title }} · {{ model.key }} · versão {{ model.version }}</li>{% empty %}<li>Nenhum modelo publicado.</li>{% endfor %}</ul>
-    <form method="post" novalidate data-settings-form="specialty">
-      {% csrf_token %}{{ specialty_form.non_field_errors }}
+    <form id="specialty-form" method="post" action="{{ request.get_full_path }}" novalidate data-settings-form="specialty">
+      {% csrf_token %}
+      {% if specialty_form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus><p>Este modelo não foi publicado.</p>{{ specialty_form.non_field_errors }}{% include "includes/error_links.html" with form=specialty_form only %}</div>{% endif %}
       {% for field in specialty_form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}
       <button class="button" name="action" value="specialty" type="submit">Publicar modelo</button>
     </form>
-  </section>
-  <section class="panel" aria-labelledby="consent-title">
-    <h2 id="consent-title">Nova versão de texto de consentimento</h2>
-    <p>A publicação não constitui aprovação jurídica. Somente o paciente pode aceitar a nova versão; comprovantes anteriores preservam o texto e a decisão originais.</p>
+  </details>
+  <details class="panel disclosure settings-form"{% if consent_form.errors %} open{% endif %}>
+    {# What publishing does not mean stands in the summary: in sight while the form is closed, and above it once open. #}
+    <summary aria-labelledby="consent-title consent-now" aria-describedby="consent-limit">{% include "includes/components/icon.html" with name="chevron-right" only %}<h2 id="consent-title">Nova versão de texto de consentimento</h2> <span class="settings-now" id="consent-now">{% blocktrans count count=texts|length %}{{ count }} published{% plural %}{{ count }} published{% endblocktrans %}</span> <span class="settings-limit" id="consent-limit">A publicação não constitui aprovação jurídica. Somente o paciente pode aceitar a nova versão; comprovantes anteriores preservam o texto e a decisão originais.</span></summary>
     <ul>{% for text in texts %}<li data-consent-version="{{ text.version }}">{{ text.get_purpose_display }} · versão {{ text.version }}</li>{% empty %}<li>Nenhum texto publicado.</li>{% endfor %}</ul>
-    <form method="post" novalidate data-settings-form="consent">
-      {% csrf_token %}{{ consent_form.non_field_errors }}
+    <form id="consent-form" method="post" action="{{ request.get_full_path }}" novalidate data-settings-form="consent">
+      {% csrf_token %}
+      {% if consent_form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus><p>Este texto não foi publicado.</p>{{ consent_form.non_field_errors }}{% include "includes/error_links.html" with form=consent_form only %}</div>{% endif %}
       {% for field in consent_form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}
       <button class="button" name="action" value="consent" type="submit">Publicar consentimento</button>
     </form>
-  </section>
-  <section class="panel" aria-labelledby="questionnaire-title">
-    <h2 id="questionnaire-title">Nova versão de questionário pré-consulta</h2>
+  </details>
+  <details class="panel disclosure settings-form"{% if questionnaire_form.errors %} open{% endif %}>
+    <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}<h2 id="questionnaire-title">Nova versão de questionário pré-consulta</h2> <span class="settings-now">{% blocktrans count count=questionnaires|length %}{{ count }} published{% plural %}{{ count }} published{% endblocktrans %}</span></summary>
     <p>{% trans "Questions are configuration, not medical advice. Branches use only a previous answer and a fixed comparison; no expressions or calculated answers. Assigned questionnaires retain their original version." %}</p>
     <ul>{% for model in questionnaires %}<li data-questionnaire-version="{{ model.version }}">{{ model.title }} · {{ model.key }} · versão {{ model.version }}</li>{% empty %}<li>Nenhum questionário publicado.</li>{% endfor %}</ul>
-    <form method="post" novalidate data-settings-form="questionnaire">
-      {% csrf_token %}{{ questionnaire_form.non_field_errors }}
+    <form id="questionnaire-form" method="post" action="{{ request.get_full_path }}" novalidate data-settings-form="questionnaire">
+      {% csrf_token %}
+      {% if questionnaire_form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus><p>Este questionário não foi publicado.</p>{{ questionnaire_form.non_field_errors }}{% include "includes/error_links.html" with form=questionnaire_form only %}</div>{% endif %}
       <div class="field"><label for="{{ questionnaire_form.key.id_for_label }}">{{ questionnaire_form.key.label }}</label>{{ questionnaire_form.key }}{{ questionnaire_form.key.errors }}</div>
       <div class="field"><label for="{{ questionnaire_form.title.id_for_label }}">{{ questionnaire_form.title.label }}</label>{{ questionnaire_form.title }}{{ questionnaire_form.title.errors }}</div>
       {% for row in questionnaire_form.question_rows %}
@@ -59,6 +63,10 @@
       {% endfor %}
       <button class="button" name="action" value="questionnaire" type="submit">Publicar questionário</button>
     </form>
-  </section>
+  </details>
+  <div class="settings-notes">
+    <p role="note">Fuso horário: <strong>{{ clinic.timezone|zone_label }}</strong>. A alteração continua exclusiva da operação controlada pelo titular, em clínica vazia. Esta tela não altera fuso, permissões, alertas ou auditoria.</p>
+    <p>Alterações valem somente para esta clínica. Documentos finalizados, assinaturas, consentimentos aceitos e lembretes já agendados permanecem inalterados.</p>
+  </div>
 </section>
 {% endblock %}

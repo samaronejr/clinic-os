@@ -25,7 +25,7 @@
   {% if panel.transcript.incomplete_acknowledged %}<p class="feedback">{% trans "Finalized with clinician-acknowledged incomplete coverage." %} {% trans "Missing audio was not reconstructed." %}</p>{% endif %}
   {% ai_enabled "scribe_draft" as drafting_enabled %}
   <nav class="review-jumps" aria-label="{% trans 'Review sections' %}"><a href="#review-sources">{% trans "Sources" %}</a><a href="#review-note">{% trans "Your note" %}</a><a href="#review-suggestions">{% trans "Suggestions" %}</a></nav>
-  <form method="post" action="{% url 'scribe:review' clinic_id %}" id="note-review-form" novalidate>
+  <form method="post" action="{% url 'scribe:review' clinic_id %}" id="note-review-form" novalidate autocomplete="off">
     {% csrf_token %}
     {% for field in form.hidden_fields %}{{ field }}{% endfor %}
     <div class="actions">

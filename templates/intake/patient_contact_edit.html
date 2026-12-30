@@ -15,7 +15,7 @@
         {% for field in form.hidden_fields %}{% for field_error in field.errors %}<p>{{ field.label }}: {{ field_error }}</p>{% endfor %}{% endfor %}
       </div>
     {% endif %}
-    <form method="post" action="{{ contacts_url }}" data-auth-form>
+    <form method="post" action="{{ contacts_url }}" data-auth-form autocomplete="off">
       {% csrf_token %}
       <input type="hidden" name="action" value="save">
       {{ form.enrollment_id }}

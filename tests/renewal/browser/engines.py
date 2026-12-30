@@ -43,6 +43,12 @@ Playwright 1.61.0, so this module owns the one place each differs:
   ("Fetch API cannot load <url> due to access control checks."), even when
   the page handles the rejection. ``watch_page_errors`` drops exactly that
   WebKit report for same-origin URLs and records everything else.
+* Cancelled live streams. Sign-in ends on a page that opens a live stream
+  (static/js/realtime.js). Leaving it cancels the stream while it opens or once
+  it is open, and only Firefox logs that, as a console error. It words a refused
+  or broken stream alike; only the request failure tells them apart.
+  ``watch_cancelled_streams`` collects the two messages for each stream the
+  browser itself cancelled, and ``unexpected_errors`` leaves out exactly those.
 * Console. Chromium and WebKit log a failed HTTP response as "Failed to
   load resource: the server responded with a status of N (...)"; Firefox
   logs nothing (``logs_failed_responses``). A request refused by
@@ -237,6 +243,7 @@ if TYPE_CHECKING:
         Locator,
         Page,
         Playwright,
+        Request,
     )
 
 ENGINES: Final = ("chromium", "firefox", "webkit")
@@ -556,6 +563,20 @@ def launch_selected(driver: Playwright, *, media: bool = False) -> Browser:
     )
 
 
+def launch_with_scrollbars(browser: Browser) -> Browser:
+    """Start a second Chromium whose scrollbars take room, as they do on Windows.
+
+    Playwright starts headless Chromium with ``--hide-scrollbars``. The switch is
+    Chromium's own, so only a Chromium run may call this.
+    """
+    assert browser.browser_type.name == "chromium"
+    return browser.browser_type.launch(
+        executable_path=os.environ["CLINIC_RENEWAL_BROWSER_EXECUTABLE"],
+        args=list(CHROMIUM_ARGS),
+        ignore_default_args=["--hide-scrollbars"],
+    )
+
+
 def _engine_of(context: BrowserContext) -> str:
     browser = context.browser
     assert browser is not None
@@ -799,6 +820,47 @@ def watch_page_errors(page: Page, sink: list[str]) -> None:
         sink.append(str(error))
 
     page.on("pageerror", record)
+
+
+CANCELLED_STREAM: Final = (
+    "Firefox can\N{RIGHT SINGLE QUOTATION MARK}t establish a connection to the "
+    "server at {}.",
+    "The connection to {} was interrupted while the page was loading.",
+)
+
+
+def watch_cancelled_streams(page: Page, base: str) -> list[str]:
+    """Collect what Firefox may log for the live streams ``page`` cancels itself.
+
+    The list grows while the page lives; see Cancelled live streams above.
+    """
+    cancelled: list[str] = []
+
+    def record(request: Request) -> None:
+        if (
+            request.url.startswith(base + "/rt/stream?t=")
+            and request.failure == "NS_BINDING_ABORTED"
+        ):
+            cancelled.extend(
+                f'[JavaScript Error: "{text.format(request.url)}" '
+                f'{{file: "{base}/static/js/realtime.js" '
+                for text in CANCELLED_STREAM
+            )
+
+    page.on("requestfailed", record)
+    return cancelled
+
+
+def unexpected_errors(errors: list[str], cancelled: list[str]) -> list[str]:
+    """Return ``errors`` without the ``cancelled`` streams, every ticket masked.
+
+    Call it after the journey's last step: both lists grow until then.
+    """
+    return [
+        re.sub(r"\?t=[\w-]+", "?t=...", error)
+        for error in errors
+        if not error.startswith(tuple(cancelled))
+    ]
 
 
 MAX_CAPTURE_DEVICE_PX: Final = 32767

@@ -3,7 +3,7 @@
 {% block title %}{% trans "Verify your identity · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Verify your identity before opening privileged Clinic OS tools." %}{% endblock %}
 {% block content %}
-<section class="auth-shell" aria-labelledby="auth-title">
+<section class="auth-shell auth-shell--split" aria-labelledby="auth-title">
   <h1 id="auth-title">{% trans "Verify your identity" %}</h1>
   <p class="lede">{% trans "Enter the current code from the authenticator app linked to Clinic OS." %}</p>
   <div class="auth-card" id="auth-panel" aria-live="polite">
@@ -24,14 +24,14 @@
         {{ form.otp_device }}
         {% include "includes/field_errors.html" with field=form.otp_device only %}
       {% else %}
-        <div class="field{% if form.otp_device.errors %} field--error{% endif %}">
+        <div class="field{% if form.otp_device.errors %} field--error{% endif %}" data-work-start>
           <label for="{{ form.otp_device.id_for_label }}">{{ form.otp_device.label }}</label>
           {{ form.otp_device }}
           <p class="hint" id="otp-device-help">{% trans "Choose the authenticator that will provide this code." %}</p>
           {% include "includes/field_errors.html" with field=form.otp_device only %}
         </div>
       {% endif %}
-      <div class="field{% if form.otp_token.errors %} field--error{% endif %}">
+      <div class="field{% if form.otp_token.errors %} field--error{% endif %}"{% if form.otp_device.is_hidden %} data-work-start{% endif %}>
         <label for="{{ form.otp_token.id_for_label }}">{{ form.otp_token.label }}</label>
         {{ form.otp_token }}
         <p class="hint" id="otp-help">{% trans "Use a fresh code. A code accepted once cannot be replayed." %}</p>
@@ -43,5 +43,6 @@
       </div>
     </form>
   </div>
+  <p class="auth-motto">{% trans "More time for what matters." %}</p>
 </section>
 {% endblock %}

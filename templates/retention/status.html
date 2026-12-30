@@ -58,20 +58,20 @@
     </ul>
     {% else %}<p id="holds-empty">Nenhuma guarda legal registrada.</p>{% endif %}
     {% if can_manage %}
-    <form method="post" id="hold-form" class="panel-form">{% csrf_token %}
+    <form method="post" id="hold-form" class="panel-form" autocomplete="off">{% csrf_token %}
       <h3>Aplicar guarda legal</h3>
       {% if hold_form.errors %}<div class="feedback feedback--error" role="alert">{{ hold_form.non_field_errors }}{% for field in hold_form.visible_fields %}{{ field.errors }}{% endfor %}</div>{% endif %}
       {% for field in hold_form.visible_fields %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}
       <button class="button" type="submit" name="action" value="place_hold">Aplicar guarda</button>
       <p class="help-text">A guarda impede qualquer descarte do registro enquanto estiver ativa.</p>
     </form>
-    <form method="post" id="hold-release-form" class="panel-form">{% csrf_token %}
+    <form method="post" id="hold-release-form" class="panel-form" autocomplete="off">{% csrf_token %}
       <h3>Liberar guarda legal</h3>
       {% if hold_release_form.errors %}<div class="feedback feedback--error" role="alert">{{ hold_release_form.non_field_errors }}{% for field in hold_release_form.visible_fields %}{{ field.errors }}{% endfor %}</div>{% endif %}
       {% for field in hold_release_form.visible_fields %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}
       <button class="button button--secondary" type="submit" name="action" value="release_hold">Liberar guarda</button>
     </form>
-    <form method="post" id="disposal-form" class="panel-form">{% csrf_token %}
+    <form method="post" id="disposal-form" class="panel-form" autocomplete="off">{% csrf_token %}
       <h3>Verificar elegibilidade de descarte</h3>
       {% if disposal_form.errors %}<div class="feedback feedback--error" role="alert">{{ disposal_form.non_field_errors }}{% for field in disposal_form.visible_fields %}{{ field.errors }}{% endfor %}</div>{% endif %}
       {% for field in disposal_form.visible_fields %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}

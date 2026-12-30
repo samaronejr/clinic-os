@@ -317,7 +317,8 @@
         theirs.tabIndex = -1;
         theirs.setAttribute("aria-hidden", "true");
         theirs.setAttribute("data-theirs", section.section);
-        theirs.value = section.theirs;
+        theirs.setAttribute("autocomplete", "off");
+        theirs.defaultValue = section.theirs;
         wrap.appendChild(theirs);
         var use = element("button", "button button--secondary",
           conflictPanel.getAttribute("data-text-use-saved").replace("__SECTION__", label));
@@ -389,7 +390,8 @@
       var theirs = conflictPanel.querySelector('[data-theirs="' + key + '"]');
       if (theirs && form.elements[key]) {
         form.elements[key].value = theirs.value;
-        dirty = true;
+        // An edit like any other: the guard below has to know this text.
+        form.elements[key].dispatchEvent(new Event("input", { bubbles: true }));
         form.elements[key].focus();
       }
     });
@@ -451,6 +453,35 @@
       dirty = true;
       wireConflict();
     }
+
+    // Words typed before this script ran are an edit too.
+    FIELDS.forEach(function (name) {
+      var field = form.elements[name];
+      if (field.value !== field.defaultValue) {
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+  }
+
+  // Firefox puts back the words it kept of a closed, copied or restored tab. It finds the
+  // fields by address and id, so they may be another visit's. New pages keep none; this is
+  // for tabs kept before that, in every field that now says so. Only this input event
+  // names no kind of edit, and only there: WebKit sends dictated words with the same
+  // empty kind.
+  if (window.CSS && CSS.supports("-moz-orient", "inline")) {
+    var written = new WeakMap();
+    document.addEventListener("input", function (event) {
+      var field = event.target;
+      if (!field.matches("main [autocomplete=\"off\"]")) {
+        return;
+      }
+      if (event.isTrusted && event.inputType === "") {
+        field.value = written.has(field) ? written.get(field) : field.defaultValue;
+        event.stopImmediatePropagation();
+        return;
+      }
+      written.set(field, field.value);
+    }, true);
   }
 
   if (document.readyState === "loading") {

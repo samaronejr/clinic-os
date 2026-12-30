@@ -127,7 +127,7 @@ def _observe(
             assert box["height"] >= 44
             assert box["width"] >= 44
             targets.append({"width": box["width"], "height": box["height"]})
-    motion = page.locator("button").first.evaluate(
+    motion = page.locator("main button").first.evaluate(
         "(button) => getComputedStyle(button).transitionDuration"
     )
     if scene.reduced_motion:

@@ -5,7 +5,7 @@
 <section class="shell-wide command-page" aria-labelledby="command-title">
   <h1 id="command-title">{% trans "Go to or do" %}</h1>
   <p class="lede">{% trans "Find a destination or action you can use in this clinic. To find a patient, type their full name." %}</p>
-  <form class="command-page-form" method="post" action="{% url 'workspace-command' %}" role="search" novalidate>
+  <form class="command-page-form" method="post" action="{% url 'workspace-command' %}" role="search" novalidate autocomplete="off">
     {% csrf_token %}
     <div class="field">
       <label class="field-label" for="command-q">{% trans "Search destinations and actions" %}</label>
@@ -25,7 +25,7 @@
         <h2>{{ group.label }}</h2>
         <ul class="command-page-list">
           {% for option in group.items %}
-            <li>{% if option.href %}<a class="button button--secondary" href="{{ option.href }}">{{ option.label }}</a>{% else %}<form method="post" action="{% url 'workspace-command-run' %}" data-context-switch>{% csrf_token %}<input type="hidden" name="token" value="{{ option.token }}"><input type="hidden" name="next" value="{% url 'workspace-home' %}"><input type="hidden" name="unsaved" value=""><button class="button--secondary" type="submit"><span>{{ option.label }}</span>{% if option.meta %}<span class="command-page-meta">{{ option.meta }}</span>{% endif %}</button></form>{% endif %}</li>
+            <li>{% if option.href %}<a class="button button--secondary" href="{{ option.href }}">{{ option.label }}</a>{% else %}<form method="post" action="{% url 'workspace-command-run' %}" data-context-switch autocomplete="off">{% csrf_token %}<input type="hidden" name="token" value="{{ option.token }}"><input type="hidden" name="next" value="{% url 'workspace-home' %}"><input type="hidden" name="unsaved" value="" autocomplete="off"><button class="button--secondary" type="submit"><span>{{ option.label }}</span>{% if option.meta %}<span class="command-page-meta">{{ option.meta }}</span>{% endif %}</button></form>{% endif %}</li>
           {% endfor %}
         </ul>
       {% endfor %}

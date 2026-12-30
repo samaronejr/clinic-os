@@ -57,6 +57,10 @@ def test_blank_manager_screen_meets_the_dom_accessibility_contract(
         "availability-practitioner-help"
     )
     assert b'<a class="skip-link" href="#main-content">' in response.content
+    assert b'<header class="page-head">' in response.content
+    assert response.content.index(b"data-work-start") < response.content.index(
+        b'id="id_practitioner"'
+    )
 
 
 def test_blank_manager_screen_issues_one_fresh_idempotency_key(
@@ -171,6 +175,12 @@ def test_refused_retirement_announces_an_accessible_alert(
     document.assert_unique_identifiers()
     document.assert_descriptions_resolve()
     assert b"<html" not in response.content.lower()
+    # The summary names the refused period and leads back to its own action.
+    summary = response.content.split(b"data-focus-error", 1)[1].split(b"</div>", 1)[0]
+    assert summary.count(b'href="#availability-retire-refused"') == 1
+    for fragment in (b"08:00", b"09:00", b"04/03/2031"):
+        assert fragment in summary
+    assert document.attributes_for("availability-retire-refused")["type"] == "submit"
     # The refused row is the one marked, and it says why in words.
     assert response.content.count(b"table-row--error") == 1
     assert gettext("Has appointments").encode() in response.content

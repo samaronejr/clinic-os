@@ -14,6 +14,7 @@ import pytest
 from playwright.sync_api import expect
 from psycopg.types.json import Jsonb
 
+from renewal.browser._disclosure import open_form
 from renewal.browser._fixture_secrets import new_access_code
 from renewal.browser._navigation import click_to_navigate, expect_document, goto_settled
 from renewal.browser._page_wait import await_autofocus, evaluate_js
@@ -425,7 +426,7 @@ def test_malformed_branch_is_rejected_at_native_publication(
     goto_settled(
         renewal_page, f"{renewal_base_url}/clinics/{staff['clinic_a']}/settings/"
     )
-    form = renewal_page.locator('[data-settings-form="questionnaire"]')
+    form = open_form(renewal_page.locator('[data-settings-form="questionnaire"]'))
     form.locator('[name="key"]').fill("branching-qa")
     form.locator('[name="title"]').fill("Ramificação sintética")
     form.locator('[name="q1_label"]').fill("Pergunta sintética")
@@ -452,6 +453,7 @@ def test_malformed_branch_is_rejected_at_native_publication(
         _capture(renewal_page, renewal_artifact_root, "branch-publish-rejected", width)
     form.locator('[name="q2_when_value"]').fill("sim")
     _press(renewal_page, "questionnaire")
+    open_form(form)
     expect(
         renewal_page.locator("[data-questionnaire-version]").filter(
             has_text="branching-qa"
@@ -606,6 +608,7 @@ def _staff_journey(
     row = page.locator("tr").filter(
         has=page.locator(f'input[value="{data["enrollment"]}"]')
     )
+    row.locator("summary", has_text="Mais ações").click()
     expect(row.get_by_role("button", name="Questionários")).to_be_visible()
     _capture(page, root, "reception-patient-search", width)
     click_to_navigate(row.get_by_role("button", name="Questionários"))

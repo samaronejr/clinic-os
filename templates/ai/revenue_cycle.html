@@ -11,10 +11,10 @@
   {% if notice %}<p class="feedback feedback--success" role="status">{{ notice }}</p>{% endif %}
   {% ai_enabled "revenue_cycle" as revenue_enabled %}
   {% if revenue_enabled %}
-  <form method="post" novalidate>
+  <form method="post" novalidate autocomplete="off">
     {% csrf_token %}<input type="hidden" name="command" value="request">
     <label for="revenue-guide">{% trans "Claim guide" %}</label>
-    <select id="revenue-guide" name="guide_id" required{% if not guides %} disabled{% endif %}>
+    <select id="revenue-guide" name="guide_id" required{% if not guides %} disabled{% endif %} autocomplete="off">
       {% for guide in guides %}<option value="{{ guide.pk }}">{{ guide.number }}</option>{% endfor %}
     </select>
     <button class="button" type="submit"{% if not guides %} disabled{% endif %}>{% trans "Request financial review" %}</button>

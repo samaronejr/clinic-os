@@ -1,0 +1,229 @@
+/* Day and week only: keep the work in view, with the controls at its edge. */
+#agenda-grid-scroll {
+  /* Keep the scrollbar's room at all times, so its width is always known.
+     Never a container: WebKit would lose the place when a tablet turns. */
+  scrollbar-gutter: stable;
+  max-block-size: min(56dvh, calc(100dvh - 9rem), calc(100dvh - var(--shell-floor, 0px) - 5rem));
+  overflow: auto;
+  scroll-snap-type: x mandatory;
+  border-radius: 0;
+  scroll-padding-block-start: var(--agenda-header-height, var(--control-height));
+}
+
+/* The sticky heading alone is not a snap target inside every visible row. */
+.agenda-grid .resource-grid-row > .resource-grid-cell:not(:first-child) {
+  scroll-snap-align: none start;
+}
+
+/* The time axis, both borders and the scrollbar take their own space. Share
+   what remains among whole lanes of about 9.5rem; fewer lanes stretch to fill,
+   more scroll as a group. agenda-grid.js sets --agenda-scrollbar on the shell.
+   Without it a scrollbar that takes room cuts the last lane by its width. */
+@container agenda (min-width: 48rem) {
+  [data-view="day"] .resource-grid-row {
+    --lanes-width: calc(100cqi - var(--resource-grid-axis) - 2 * var(--line-1) - var(--agenda-scrollbar, 0px));
+    grid-auto-columns: minmax(calc(var(--lanes-width) / var(--visible-lanes, 4)), 1fr);
+  }
+}
+
+@container agenda (min-width: 53rem) {
+  .agenda-grid { --visible-lanes: 5; }
+}
+
+@container agenda (min-width: 62rem) {
+  .agenda-grid { --visible-lanes: 6; }
+}
+
+@container agenda (min-width: 72rem) {
+  .agenda-grid { --visible-lanes: 7; }
+}
+
+#agenda-grid-caption {
+  margin: 0;
+  font-size: var(--text-small);
+}
+
+[data-view="day"] .resource-grid-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+[data-view="day"] #agenda-grid-caption {
+  order: 1;
+  margin-block-start: var(--space-1);
+}
+
+.agenda-grid .resource-grid-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--color-surface-sunken);
+}
+
+.agenda-grid .resource-grid-head > span {
+  min-height: var(--space-5);
+  padding-block: var(--space-1);
+}
+
+.agenda-grid [role="gridcell"] {
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.agenda-cell--bookable,
+.agenda-slot-actions {
+  cursor: pointer;
+}
+
+.agenda-slot-actions {
+  font: inherit;
+}
+
+.agenda-cell--other-unit {
+  background: var(--color-surface-sunken);
+}
+
+.agenda-busy-other {
+  color: var(--color-ink-soft);
+}
+
+.agenda-hold-badge {
+  margin-top: var(--space-1);
+  align-self: flex-start;
+}
+
+.agenda-grid--week .resource-grid-row {
+  grid-auto-columns: minmax(7.5rem, 1fr);
+}
+
+.agenda-grid .resource-slot {
+  width: 100%;
+  min-height: var(--control-height);
+  align-items: start;
+  text-align: start;
+  text-decoration: none;
+}
+
+.agenda-grid-select .resource-slot.visit-state--neutral {
+  background: var(--color-surface-raised);
+  color: var(--color-ink);
+}
+
+.agenda-grid-select .resource-slot.visit-state--missed {
+  background: var(--color-error-tint);
+  color: var(--color-error);
+}
+
+.agenda-grid .visit-state--off {
+  background: var(--color-surface-sunken);
+}
+
+.agenda-grid .visit-state--off .agenda-slot-state {
+  text-decoration: line-through;
+}
+
+.agenda-slot-state {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.agenda-slot-state .icon {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+/* Dialog progress and failed sends have their own hidden flag; unlike a
+   field check they do not live inside .field[aria-busy]. */
+:is(.agenda-move-dialog, .agenda-book-dialog) .field-progress:not([hidden]) {
+  display: block;
+}
+
+.agenda-free-plus {
+  visibility: hidden;
+  color: var(--color-primary-strong);
+  font-size: var(--text-heading);
+}
+
+.agenda-cell--bookable:is(:hover, :focus-visible) .agenda-free-plus {
+  visibility: visible;
+}
+
+.agenda-day-tools {
+  margin-block: var(--space-2);
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.agenda-day-tools .agenda-saved {
+  flex: 0 1 auto;
+}
+
+.agenda-filter-disclosure[open] {
+  flex: 1 1 100%;
+}
+
+.agenda-lanes {
+  display: flex;
+  flex-wrap: wrap;
+  margin-block: 0 var(--space-1);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.agenda-lanes button {
+  min-width: var(--control-height);
+  padding-inline: var(--space-2);
+  background: var(--color-surface-raised);
+  border-color: var(--color-control-border);
+  color: var(--color-ink);
+  font-size: var(--text-small);
+}
+
+.agenda-lanes > button[name] {
+  margin: 0;
+}
+
+.agenda-lanes [aria-pressed="true"] {
+  background: var(--color-selection);
+  border-color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+@container agenda (max-width: 47.99rem) {
+  .agenda-head:has(~ .agenda-lanes) {
+    margin-block-end: 0;
+  }
+
+  .agenda-head:has(~ .agenda-lanes) > .page-head-tools > nav {
+    margin-block-start: 0;
+  }
+
+  .agenda-lanes {
+    margin-block-end: 0;
+  }
+
+  #agenda-grid-scroll {
+    max-block-size: min(clamp(12rem, calc(100dvh - 28rem), 56dvh), calc(100dvh - 9rem));
+  }
+
+  .agenda-grid .resource-grid-row {
+    grid-auto-columns: calc(100cqi - var(--resource-grid-axis) - 2 * var(--line-1) - var(--agenda-scrollbar, 0px));
+  }
+
+  .agenda-grid .resource-grid-head > span {
+    padding-block: var(--line-1);
+    line-height: var(--leading-title);
+  }
+}
+
+/* Retain a complete 44px keyboard target below the sticky name in a
+   quarter-height viewport. Populated cells still grow with their contents. */
+@media (max-height: 18rem) {
+  .agenda-grid :is([role="rowheader"], [role="gridcell"]) {
+    min-height: var(--control-height);
+    padding-block: var(--line-1);
+  }
+}

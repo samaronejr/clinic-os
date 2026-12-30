@@ -17,7 +17,7 @@
   <section class="panel" aria-labelledby="pair-title">
     <h2 id="pair-title">{{ first.display_name }} / {{ second.display_name }}</h2>
     <p>{% trans "Only a new demographics version on the survivor receives your choices. Signed documents, finalized notes, charges and consent receipts keep their original identity." %}</p>
-    <form method="post" action="{{ request.get_full_path }}" novalidate data-auth-form>
+    <form method="post" action="{{ request.get_full_path }}" novalidate data-auth-form autocomplete="off">
       {% csrf_token %}
       {% for field in form.hidden_fields %}{{ field }}{% endfor %}
       {% for field in form.visible_fields %}<div class="field{% if field.errors %} field--error{% endif %}">
@@ -58,7 +58,7 @@
       </ul>
     </details>
     {% if review.decision.clinic_id == clinic_id and review.decision.decision == "merge" and review.decision.patientalias.active %}
-    <form method="post" action="{{ request.get_full_path }}" novalidate data-auth-form>
+    <form method="post" action="{{ request.get_full_path }}" novalidate data-auth-form autocomplete="off">
       {% csrf_token %}<input type="hidden" name="merge_decision_id" value="{{ review.decision.pk }}">
       <div class="field{% if unmerge_form.reason.errors %} field--error{% endif %}">
         <label for="{{ unmerge_form.reason.id_for_label }}">{{ unmerge_form.reason.label }}</label>{{ unmerge_form.reason }}

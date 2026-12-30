@@ -41,6 +41,7 @@ from apps.scheduling.agenda_board import (
 from apps.scheduling.agenda_board_presenter import (
     BOOKING_DURATIONS,
     DEFAULT_DURATION,
+    LANE_CHOICES,
     LANE_KIND_LABELS,
     SAVED_DESTINATION,
     action_rows,
@@ -57,6 +58,7 @@ from apps.scheduling.agenda_board_presenter import (
     saved_views,
     session_key,
     signature,
+    with_lanes,
 )
 from apps.scheduling.agenda_grid import authorize_grid_move
 from apps.scheduling.agenda_presenter import clinic_local_today
@@ -231,13 +233,24 @@ def render_board(  # noqa: PLR0913 - one render needs its full response context
     partial = _is_htmx(request)
     rows = action_rows(board)
     names = lane_labels(board)
+    choice = request.session.get(f"{session_key(clinic_id)}.lanes")
+    if choice not in LANE_CHOICES or not board.resources:
+        choice = "people"
+    shown = with_lanes(board, choice)
+    times = grid_rows(shown) if view in {"day", "week"} else []
     context: dict[str, object] = {
         "clinic_id": clinic_id,
         "board": board,
-        "grid": board,
+        "grid": shown,
         "names": names,
         "lane_kinds": {key: str(label) for key, label in LANE_KIND_LABELS.items()},
-        "rows": grid_rows(board) if view in {"day", "week"} else [],
+        "rows": times,
+        "blocks": sum(len(cell.appointments) for row in times for cell in row.cells),
+        "lane_choice": choice,
+        "outside_lanes": view == "day"
+        and bool(times)
+        and len(times[0].cells) > len(shown.lanes),
+        "filtered": board.filters != AgendaFilters(),
         "weeks": month_weeks(clinic_id, board, today) if view == "month" else [],
         "list_days": list_days(rows, names) if view == "list" else [],
         "holds": [row for row in rows if "confirm" in row.item.actions],
@@ -321,6 +334,26 @@ def _save_current(request: HttpRequest, clinic_id: UUID, view: str) -> None:
         messages.warning(request, str(SAVE_FAILED_MESSAGE), extra_tags=OUTCOME_TAG)
     else:
         messages.success(request, str(SAVED_MESSAGE), extra_tags=OUTCOME_TAG)
+
+
+def choose_lanes(
+    request: HttpRequest, clinic_id: UUID, view: str, day: str
+) -> HttpResponseBase:
+    """Authorize the presentation preference before writing to the clinic session."""
+    choice = request.POST.get("lanes")
+    if (
+        view != "day"
+        or choice not in LANE_CHOICES
+        or set(request.POST) - {"csrfmiddlewaretoken", "intent", "lanes"}
+    ):
+        raise Http404
+    anchor = _civil_day(day)
+    try:
+        board_catalog(clinic_id=clinic_id)
+    except AvailabilityAccessDeniedError as error:
+        raise Http404 from error
+    request.session[f"{session_key(clinic_id)}.lanes"] = choice
+    return _see_other(board_url(clinic_id, view, anchor))
 
 
 def apply_board_preferences(

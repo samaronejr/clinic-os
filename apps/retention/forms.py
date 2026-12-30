@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from django import forms
 
+from apps.core.forms import PatientBoundField
 from apps.retention.models import RECORD_CLASSES
 
 MAX_TEXT = 255
@@ -27,6 +28,8 @@ class PolicyForm(forms.Form):
 class HoldForm(forms.Form):
     """Place one legal hold on a known record class and identifier."""
 
+    bound_field_class = PatientBoundField
+
     record_class = forms.ChoiceField(
         label="Classe de registro",
         choices=[(value, value) for value in RECORD_CLASSES],
@@ -45,6 +48,8 @@ class HoldForm(forms.Form):
 
 class HoldReleaseForm(forms.Form):
     """Release one active hold with its own authority and reason."""
+
+    bound_field_class = PatientBoundField
 
     hold_id = forms.UUIDField(
         label="Identificador da guarda",
@@ -78,6 +83,8 @@ class ExportForm(forms.Form):
 
 class DisposalForm(forms.Form):
     """Evaluate one record's disposal eligibility; never deletes anything."""
+
+    bound_field_class = PatientBoundField
 
     record_class = forms.ChoiceField(
         label="Classe de registro",

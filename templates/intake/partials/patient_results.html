@@ -12,65 +12,68 @@
   {% endif %}
   {% if results.items %}
   {% firstof results_timezone page_timezone as registry_timezone %}
+  {% trans "Book appointment" as book_label %}{% trans "Not recorded" as unknown_date %}
   <div class="table-scroll" role="region" aria-labelledby="patient-results-caption" tabindex="0">
     <table class="table intake-table" role="table" aria-labelledby="patient-results-caption">
-      <caption id="patient-results-caption">{% trans "Registry matches in this clinic" %}</caption>
+      <caption class="visually-hidden" id="patient-results-caption">{% trans "Registry matches in this clinic" %}</caption>
       <thead role="rowgroup">
         <tr role="row">
           <th scope="col" role="columnheader">{% trans "Patient name" %}</th>
           <th scope="col" role="columnheader">{% trans "Birth date" %}</th>
-          <th scope="col" role="columnheader">{% trans "Actions" %}</th>
+          <th scope="col" role="columnheader"><span class="visually-hidden">{% trans "Actions" %}</span></th>
         </tr>
       </thead>
       <tbody role="rowgroup">
         {% for item in results.items %}
         {% with patient_name=item.display_name|default:item.full_name %}
         <tr role="row">
-          <th scope="row" role="rowheader">{{ patient_name }}{% if item.unified_at %}{% timezone registry_timezone %}<p class="hint">{% blocktrans with date=item.unified_at|date:"SHORT_DATE_FORMAT" %}Unified registration since {{ date }}{% endblocktrans %}</p>{% endtimezone %}{% endif %}</th>
-          <td role="cell" data-label="{% trans "Birth date" %}">{{ item.birth_date|date:"SHORT_DATE_FORMAT" }}</td>
-          <td role="cell" class="intake-book">
+          <th scope="row" role="rowheader">{{ patient_name }}{% if patient_name != item.full_name %}<span class="intake-legal-name">{% trans "Legal name:" %} {{ item.full_name }}</span>{% endif %}{% if item.unified_at %}{% timezone registry_timezone %}<p class="hint">{% blocktrans with date=item.unified_at|date:"SHORT_DATE_FORMAT" %}Unified registration since {{ date }}{% endblocktrans %}</p>{% endtimezone %}{% endif %}</th>
+          <td role="cell" data-label="{% trans "Birth date" %}"{% if not item.birth_date %} data-missing{% endif %}>{{ item.birth_date|date:"SHORT_DATE_FORMAT"|default:unknown_date }}</td>
+          <td role="cell"><div class="intake-actions">
             {% patient_workspace_allowed clinic_id item.enrollment_id as clinical_workspace %}
             {% if clinical_workspace %}
             <form method="post" action="{% url 'ehr:patient-workspace' clinic_id %}">
               {% csrf_token %}<input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
               <button class="button button--secondary" type="submit" name="action" value="open">{% trans "Open clinical record" %}<span class="visually-hidden"> {% blocktrans with name=patient_name %}for {{ name }}{% endblocktrans %}</span></button>
             </form>
+            {% else %}
+            {% include "intake/partials/patient_book_form.html" with label=book_label tone="secondary" %}
             {% endif %}
-            <form method="post" action="{{ book_url }}">
-              {% csrf_token %}
-              <input type="hidden" name="mode" value="prepare">
-              <input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
-              <button class="button button--secondary" type="submit">{% trans "Book appointment" %}<span class="visually-hidden"> {% blocktrans with name=patient_name %}for {{ name }}{% endblocktrans %}</span></button>
-            </form>
-            <form method="post" action="{% url 'intake:patient-demographics' clinic_id=clinic_id %}">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="manage">
-              <input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
-              <button class="button button--secondary" type="submit">{% trans "Registry" %}<span class="visually-hidden"> {% blocktrans with name=patient_name %}for {{ name }}{% endblocktrans %}</span></button>
-            </form>
-            <form method="post" action="{{ contacts_url }}">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="manage">
-              <input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
-              <button class="button button--quiet" type="submit">{% trans "Contacts" %}<span class="visually-hidden"> {% blocktrans with name=patient_name %}for {{ name }}{% endblocktrans %}</span></button>
-            </form>
-            <form method="post" action="{{ access_url }}">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="manage">
-              <input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
-              <button class="button button--quiet" type="submit">{% trans "Access" %}<span class="visually-hidden"> {% blocktrans with name=patient_name %}for {{ name }}{% endblocktrans %}</span></button>
-            </form>
-            <form method="post" action="{% url 'intake:questionnaire-staff' clinic_id=clinic_id %}">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="status">
-              <input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
-              <button class="button button--quiet" type="submit">Questionários<span class="visually-hidden"> de {{ patient_name }}</span></button>
-            </form>
-            <form method="post" action="{% url 'intake:patient-timeline' clinic_id=clinic_id %}">
-              {% csrf_token %}<input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
-              <button class="button button--quiet" type="submit">{% trans "Patient timeline" %}<span class="visually-hidden"> {{ patient_name }}</span></button>
-            </form>
-          </td>
+            <details class="disclosure intake-more">
+              <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "More actions" %}<span class="visually-hidden"> {% blocktrans with name=patient_name %}for {{ name }}{% endblocktrans %}</span></summary>
+              <div class="intake-more-actions">
+              {% if clinical_workspace %}{% include "intake/partials/patient_book_form.html" with label=book_label tone="quiet" %}{% endif %}
+              <form method="post" action="{% url 'intake:patient-demographics' clinic_id=clinic_id %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="manage">
+                <input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
+                <button class="button button--quiet" type="submit">{% trans "Registry" %}<span class="visually-hidden"> {% blocktrans with name=patient_name %}for {{ name }}{% endblocktrans %}</span></button>
+              </form>
+              <form method="post" action="{{ contacts_url }}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="manage">
+                <input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
+                <button class="button button--quiet" type="submit">{% trans "Contacts" %}<span class="visually-hidden"> {% blocktrans with name=patient_name %}for {{ name }}{% endblocktrans %}</span></button>
+              </form>
+              <form method="post" action="{{ access_url }}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="manage">
+                <input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
+                <button class="button button--quiet" type="submit">{% trans "Access" %}<span class="visually-hidden"> {% blocktrans with name=patient_name %}for {{ name }}{% endblocktrans %}</span></button>
+              </form>
+              <form method="post" action="{% url 'intake:questionnaire-staff' clinic_id=clinic_id %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="status">
+                <input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
+                <button class="button button--quiet" type="submit">Questionários<span class="visually-hidden"> de {{ patient_name }}</span></button>
+              </form>
+              <form method="post" action="{% url 'intake:patient-timeline' clinic_id=clinic_id %}">
+                {% csrf_token %}<input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
+                <button class="button button--quiet" type="submit">{% trans "Patient timeline" %}<span class="visually-hidden"> {{ patient_name }}</span></button>
+              </form>
+              </div>
+            </details>
+          </div></td>
         </tr>
         {% endwith %}
         {% endfor %}
@@ -115,3 +118,4 @@
   </nav>
   {% endif %}
 </div>
+{% if not in_page %}{% include "intake/partials/patient_search_document.html" with swap=True %}{% endif %}

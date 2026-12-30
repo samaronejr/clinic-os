@@ -2,11 +2,14 @@
 
 from django import forms
 
+from apps.core.forms import PatientBoundField
 from apps.ehr.models import HistoryAssessment, Problem
 
 
 class HistoryForm(forms.Form):
     """Bind record identity and expected revision to this tab's submitted body."""
+
+    bound_field_class = PatientBoundField
 
     encounter_id = forms.UUIDField(widget=forms.HiddenInput)
     kind = forms.ChoiceField(choices=HistoryAssessment.Kind, widget=forms.HiddenInput)

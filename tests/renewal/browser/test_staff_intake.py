@@ -17,8 +17,10 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import secrets
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote_plus
 from uuid import uuid4
 
 import psycopg
@@ -27,6 +29,16 @@ from django.contrib.auth.hashers import make_password
 from django.utils.translation import gettext, ngettext
 from playwright.sync_api import expect
 
+from interop.support import cpf
+from renewal.browser._error_summary import (
+    assert_links_reach_fields,
+    assert_summary_leads_on,
+)
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+)
 from renewal.browser._fixture_secrets import fixture_dsn, new_password
 from renewal.browser._navigation import (
     click_to_navigate,
@@ -35,19 +47,33 @@ from renewal.browser._navigation import (
     reload_settled,
     wait_for_signed_in,
 )
-from renewal.browser._page_wait import await_autofocus, evaluate_js, wait_for_js
+from renewal.browser._page_wait import (
+    await_autofocus,
+    evaluate_all_js,
+    evaluate_js,
+    wait_for_js,
+)
 from renewal.browser._protected import encrypt
 from renewal.browser.engines import (
     assert_only_refused_document_logged,
     full_page_screenshot,
     new_context,
 )
+from renewal.browser.test_workspace_navigation import ENLARGE_JS
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
-    from playwright.sync_api import Browser, BrowserContext, Page, Route
+    from playwright.sync_api import (
+        Browser,
+        BrowserContext,
+        Locator,
+        Page,
+        Request,
+        Route,
+        ViewportSize,
+    )
 
 CLINIC_A = "Clínica Vila Mariana"
 CLINIC_B = "Clínica Vila Olímpia"
@@ -66,6 +92,17 @@ OK = 200
 SEE_OTHER = 303
 NOT_FOUND = 404
 MIN_TARGET_PX = 44
+TABLE_FROM = 768  # narrower, a row takes two lines
+LINE_GAP_PX = 24
+FORM_MAX_PX = 640
+MIN_LETTERS = 3
+LITTLE_ROOM: tuple[tuple[ViewportSize, dict[str, str]], ...] = (
+    ({"width": 1280, "height": 900}, {"zoom": "2"}),
+    ({"width": 1280, "height": 900}, {"fontSize": "200%"}),
+    ({"width": 375, "height": 812}, {"fontSize": "200%"}),
+    ({"width": 320, "height": 640}, {}),
+    ({"width": 768, "height": 1024}, {}),
+)
 NAVY = "rgb(15, 45, 58)"
 PRIMARY = "rgb(0, 122, 135)"
 SUNKEN = "rgb(231, 237, 240)"  # button-disabled background
@@ -73,6 +110,46 @@ SEARCH_FORM = "#patient-search-form"
 SEARCH = f"{SEARCH_FORM} button[type=submit]"
 REGISTER_FORM = "#patient-create-panel form"
 REGISTER = "#patient-create-panel button[type=submit]"
+REGISTER_LINK = ".page-head a.button--secondary"
+DOCUMENT = "#patient-search-document"
+ROWS = ".intake-table tbody tr"
+ACTION = ".intake-actions > form button"
+DESK_ACTIONS = ("Registry", "Contacts", "Access", "Questionários", "Patient timeline")
+ROW_BOXES_JS = """
+(row) => ['th', 'td[data-label]', '.intake-actions > form button', 'summary'].map(
+  (part) => {
+    const {left, top, right, bottom} = row.querySelector(part).getBoundingClientRect();
+    return {left, top, right, bottom};
+  })
+"""
+# The words of an element that take more than one line, and how many letters the
+# shortest line of such a word keeps.
+BROKEN_WORDS_JS = """
+(cells) => cells.flatMap((cell) => {
+  const texts = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+  const broken = [];
+  while (texts.nextNode()) {
+    const {currentNode} = texts;
+    for (const {0: word, index} of currentNode.data.matchAll(/\\S+/g)) {
+      const lines = new Map();
+      for (let at = index; at < index + word.length; at += 1) {
+        const letter = document.createRange();
+        letter.setStart(currentNode, at);
+        letter.setEnd(currentNode, at + 1);
+        const top = Math.round(letter.getBoundingClientRect().top);
+        lines.set(top, (lines.get(top) || 0) + 1);
+      }
+      if (lines.size > 1) broken.push([word, Math.min(...lines.values())]);
+    }
+  }
+  return broken;
+})
+"""
+MARKUP_JS = "() => document.documentElement.outerHTML"
+LEFT_BEHIND_JS = """
+() => JSON.stringify([location.href, document.title, history.state,
+  {...localStorage}, {...sessionStorage}])
+"""
 FORMS = {"search": (SEARCH_FORM, SEARCH), "register": (REGISTER_FORM, REGISTER)}
 PROGRESS = "#intake-progress"
 STATUS = "#patient-results-status"
@@ -264,12 +341,17 @@ def _capture(page: Page, root: Path, name: str, *, full_page: bool = True) -> st
 
 
 def _submit(page: Page, selector: str) -> int:
-    """Click one submit control and wait for its POST plus the HTMX settle."""
+    """Click one submit control and wait for its POST plus the HTMX settle.
+
+    Every form here posts to the page it stands on: what was typed is in no address.
+    """
+    here = page.url.partition("#")[0]
     with page.expect_response(
         lambda response: response.request.method == "POST"
     ) as received:
         page.locator(selector).click()
     assert received.value.status in POST_SET, received.value.status
+    assert received.value.request.url == here
     wait_for_js(page, SETTLED_JS)
     return received.value.status
 
@@ -432,6 +514,7 @@ def _open_blank_search(page: Page, base_url: str, patients: str, root: Path) -> 
     expect(page.locator(".eyebrow")).to_have_count(0)
     expect(page.locator(STATUS)).to_have_text(gettext(BLANK))
     expect(page.locator(".intake-table")).to_have_count(0)
+    expect(page.locator("#id_identifier_value")).to_be_hidden()
     assert _no_overflow(page)
     _capture(page, root, f"search-blank-{_width(page)}")
 
@@ -441,7 +524,7 @@ def _register_and_land(
 ) -> dict[str, object]:
     """Register through the secondary action, hold the POST, land on the notice."""
     width = _width(page)
-    click_to_navigate(page.locator(f"{SEARCH_FORM} a.button--secondary"))
+    click_to_navigate(page.locator(REGISTER_LINK))
     expect(page.locator("h1")).to_have_text(gettext("Register a patient"))
     assert _no_overflow(page)
     _capture(page, root, f"register-blank-{width}")
@@ -479,6 +562,7 @@ def _find_across_pages(
     busy = _search_in_flight(page, patients, name, root)
     expect(status).to_have_text(_status_text(1, 1, 1))
     assert _row_names(page) == [name]
+    _assert_row_seen(page.locator(ROWS))
     total = SEEDED + 1  # the seeded registry plus the same-name duplicate
     _search(page, "Marina Sintética")
     expect(status).to_have_text(_status_text(total, 1, 2))
@@ -500,6 +584,7 @@ def _find_across_pages(
     assert ring["color"] == NAVY
     assert _no_overflow(page)
     _capture(page, root, f"search-results-focused-{width}")
+    _walk_the_other_actions(page, root)
 
     # Second page by keyboard: query and page travel in the body, never the URL.
     page.locator(".intake-pagination button").last.focus()
@@ -528,11 +613,176 @@ def _find_across_pages(
     return {"total": total, "search_in_flight": busy}
 
 
+def _walk_the_other_actions(page: Page, root: Path) -> None:
+    """From the first action, Tab and Space reach every other one of the row.
+
+    The list opens inside its row: nothing of the row moves, and it never lies over
+    the control that has the focus, in this row or the next.
+    """
+    first, second = page.locator(ROWS).nth(0), page.locator(ROWS).nth(1)
+    summary, others = first.locator("summary"), first.locator("details button")
+    closed = evaluate_js(first, ROW_BOXES_JS)
+    page.keyboard.press("Tab")
+    expect(summary).to_be_focused()
+    assert _ring(page)["style"] == "solid"
+    page.keyboard.press("Space")
+    expect(others).to_have_count(len(DESK_ACTIONS))
+    _assert_row_seen(first)
+    opened = evaluate_js(first, ROW_BOXES_JS)
+    top = opened[0]["top"] - closed[0]["top"]  # the page may have scrolled
+    for before, after in zip(closed, opened, strict=True):
+        assert (after["left"], after["right"]) == (before["left"], before["right"])
+        assert after["top"] - before["top"] == pytest.approx(top, abs=1)
+    for control, label in zip(others.all(), DESK_ACTIONS, strict=True):
+        page.keyboard.press("Tab")
+        expect(control).to_be_focused()
+        assert_seen(control, gettext(label))
+    page.keyboard.press("Tab")
+    expect(second.locator(ACTION)).to_be_focused()
+    assert_seen(second.locator(ACTION), gettext("Book appointment"))
+    assert _no_overflow(page)
+    _capture(page, root, f"search-more-actions-{_width(page)}")
+    labels = ("More actions", *DESK_ACTIONS)
+    for control, label in reversed(
+        [*zip((summary, *others.all()), labels, strict=True)]
+    ):
+        page.keyboard.press("Shift+Tab")
+        expect(control).to_be_focused()
+        assert_seen(control, gettext(label))
+    page.keyboard.press("Space")
+    expect(others.first).to_be_hidden()
+
+
+def _assert_row_seen(row: Locator) -> None:
+    """In the window as it stands: who it is, when they were born, what to press."""
+    assert_seen(row.locator("th, td[data-label]"))
+    assert_seen(row.locator(ACTION), gettext("Book appointment"))
+    assert_seen(row.locator("summary"), gettext("More actions"))
+
+
+def _open_document_search(page: Page) -> None:
+    page.locator(f"{DOCUMENT} > summary").click()
+    expect(page.locator("#id_identifier_value")).to_be_visible()
+
+
+def _find_by_document_and_both_names(
+    page: Page, base_url: str, patients: str, root: Path
+) -> tuple[str, ...]:
+    """A person with a social name is found by CPF and shown with both names.
+
+    The number stays in its field alone, and is gone once staff clear it. Return what
+    was typed.
+    """
+    mark = uuid4().hex[:4]
+    social, legal = f"Bianca Sintética {mark}", f"Bernardo Sintético {mark}"
+    number = cpf(uuid4().int % 10**9)
+    goto_settled(page, f"{base_url}{patients}new/")
+    page.locator("#id_full_name").fill(legal)
+    page.locator("#id_social_name").fill(social)
+    page.locator("#id_birth_date").fill("1996-04-17")
+    page.locator("#id_identifier_value").fill(number)
+    with expect_document(page):
+        page.locator(REGISTER).click()
+    page.wait_for_url(f"**{patients}")
+    typed = (number, social, legal, "1996-04-17")
+    # Under the notice of the registration, then on a fresh page.
+    for fresh in (False, True):
+        if fresh:
+            goto_settled(page, page.url)
+        _open_document_search(page)
+        page.locator("#id_identifier_kind").select_option("cpf")
+        page.locator("#id_identifier_value").fill(number)
+        # Closed over its values, the part opens again with the answer.
+        page.locator(f"{DOCUMENT} > summary").click()
+        expect(page.locator("#id_identifier_value")).to_be_hidden()
+        _submit(page, SEARCH)
+        expect(page.locator("#id_identifier_value")).to_be_visible()
+        expect(page.locator("#id_identifier_value")).to_have_value(number)
+        assert _focused(page) == "patient-results-status"
+        expect(page.locator(f"{ROWS} th")).to_have_text(
+            f"{social}{gettext('Legal name:')} {legal}"
+        )
+        _assert_row_seen(page.locator(ROWS))
+        behind = str(evaluate_js(page, LEFT_BEHIND_JS))
+        assert [value for value in typed if value in behind] == []
+        assert number not in str(evaluate_js(page, MARKUP_JS))
+    _capture(page, root, f"search-document-{_width(page)}")
+
+    page.locator("#id_identifier_kind").select_option("")
+    page.locator("#id_identifier_value").fill("")
+    page.locator(f"{DOCUMENT} > summary").click()
+    _search(page, social)
+    expect(page.locator(f"{ROWS} th")).to_contain_text(social)
+    expect(page.locator("#id_identifier_value")).to_be_hidden()
+    assert number not in str(evaluate_js(page, MARKUP_JS))
+    return typed
+
+
+def _correct_during_a_slow_document_search(page: Page, patients: str) -> None:
+    """The answer about a mistyped number leaves its correction alone.
+
+    It still shows the error, in a part that was closed meanwhile too, and the next
+    answer takes it away.
+    """
+    value, right = page.locator("#id_identifier_value"), cpf(uuid4().int % 10**9)
+
+    def hold(route: Route) -> None:
+        if route.request.method == "POST":
+            value.fill(right)
+            page.locator(f"{DOCUMENT} > summary").click()
+        route.continue_()
+
+    goto_settled(page, page.url)
+    _open_document_search(page)
+    page.locator("#id_identifier_kind").select_option("cpf")
+    value.fill("123")
+    page.route(f"**{patients}", hold)
+    try:
+        _submit(page, SEARCH)
+    finally:
+        page.unroute(f"**{patients}", hold)
+    error = gettext("Enter a valid document number.")
+    expect(value).to_be_visible()
+    expect(value).to_have_value(right)
+    expect(page.locator("#id_identifier_kind")).to_have_value("cpf")
+    expect(page.locator("#id_identifier_value_error")).to_have_text(error)
+    expect(value).to_have_accessible_description(re.compile(re.escape(error)))
+    expect(page.locator(f"{ALERT} a")).to_have_attribute("href", "#id_identifier_value")
+    _submit(page, SEARCH)
+    expect(page.locator(".intake-empty")).to_be_visible()
+    expect(value).to_have_value(right)
+    expect(page.locator(".field-error, .field--error")).to_have_count(0)
+    page.locator("#id_identifier_kind").select_option("")
+    value.fill("")
+
+
+def _type_during_a_slow_search(page: Page, patients: str) -> None:
+    """A search by name leaves alone what a person types into the other part."""
+
+    def hold(route: Route) -> None:
+        if route.request.method == "POST":
+            _open_document_search(page)
+            page.locator("#id_identifier_value").fill("529")
+        route.continue_()
+
+    goto_settled(page, page.url)
+    page.route(f"**{patients}", hold)
+    try:
+        _search(page, "Marina Sintética P001")
+    finally:
+        page.unroute(f"**{patients}", hold)
+    assert _row_names(page) == ["Marina Sintética P001"]
+    expect(page.locator("#id_identifier_value")).to_be_visible()
+    expect(page.locator("#id_identifier_value")).to_have_value("529")
+    page.locator("#id_identifier_value").fill("")
+
+
 def _disambiguate_same_name(page: Page) -> None:
     """Same-name patients are told apart by the birth date cell only."""
     status = page.locator(STATUS)
     _search(page, "Marina Sintética P000")
     assert _row_names(page) == ["Marina Sintética P000", "Marina Sintética P000"]
+    assert_seen(page.locator(ROWS).locator("th, td[data-label]"))
     dates = page.locator(".intake-table tbody td[data-label]").all_inner_texts()
     assert sorted(date.split(": ")[-1] for date in dates) == [
         "01/01/1990",
@@ -567,6 +817,8 @@ def test_receptionist_registers_and_finds_a_patient_across_pagination_and_reload
     width = _width(page)
     root = renewal_artifact_root
     errors = _watch_errors(page)
+    addresses: list[str] = []
+    page.on("request", lambda request: addresses.append(unquote_plus(request.url)))
     patients = f"/intake/clinics/{intake_staff['clinic_a']}/patients/"
     helena = f"Helena Sintética {uuid4().hex[:4]}"
     _sign_in(page, renewal_base_url, intake_staff)
@@ -574,8 +826,18 @@ def test_receptionist_registers_and_finds_a_patient_across_pagination_and_reload
     registering = _register_and_land(page, patients, helena, root)
     found = _find_across_pages(page, renewal_base_url, patients, helena, root)
     _disambiguate_same_name(page)
+    typed = _find_by_document_and_both_names(page, renewal_base_url, patients, root)
+    _type_during_a_slow_search(page, patients)
+    _correct_during_a_slow_document_search(page, patients)
     _book_handoff(page, helena, root)
     assert not errors
+    seen = [
+        value
+        for value in (helena, "Marina Sint", *typed)
+        if any(value in address for address in addresses)
+    ]
+    assert seen == []
+    assert f"{renewal_base_url}{patients}" in addresses
     checks = browser_report["checks"]
     assert isinstance(checks, list)
     checks.append(
@@ -584,7 +846,9 @@ def test_receptionist_registers_and_finds_a_patient_across_pagination_and_reload
             "width": width,
             "assertion": "blank search, register with the POST held (busy state),"
             " completion notice, find with the POST held (busy state), pagination,"
-            " reload, same-name disambiguation, keyboard focus order, booking handoff",
+            " reload, same-name disambiguation, keyboard focus order, other actions of"
+            " a row by keyboard, search by document, both names, typing and correcting"
+            " during a slow search, booking handoff",
             "page_size": PAGE_SIZE,
             "total": found["total"],
             "in_flight": {
@@ -611,11 +875,13 @@ def test_native_post_completes_find_and_register_without_javascript(
     page.set_default_timeout(20_000)
     patients = f"/intake/clinics/{intake_staff['clinic_a']}/patients/"
     native = f"Nádia Sintética {uuid4().hex[:4]}"
+    number = cpf(uuid4().int % 10**9)
     try:
         _sign_in(page, renewal_base_url, intake_staff)
         goto_settled(page, f"{renewal_base_url}{patients}new/")
         page.locator("#id_full_name").fill(native)
         page.locator("#id_birth_date").fill("1984-09-09")
+        page.locator("#id_identifier_value").fill(number)
         click_to_navigate(page.locator(REGISTER))
         page.wait_for_url(f"**{patients}")
         expect(page.locator("#intake-registered")).to_be_visible()
@@ -641,6 +907,27 @@ def test_native_post_completes_find_and_register_without_javascript(
             "aria-describedby", "patient-search-help id_q_error"
         )
         _capture(page, renewal_artifact_root, "native-invalid-768", full_page=False)
+
+        # By CPF: the browser itself opens both lists, and the search keeps its part
+        # open. Another action of the row and the booking are one press further.
+        for action, title in (
+            (gettext("Contacts"), gettext("Contacts and messaging preferences")),
+            (gettext("Book appointment"), gettext("Book an appointment")),
+        ):
+            goto_settled(page, f"{renewal_base_url}{patients}")
+            _open_document_search(page)
+            page.locator("#id_identifier_kind").select_option("cpf")
+            page.locator("#id_identifier_value").fill(number)
+            click_to_navigate(page.locator(SEARCH))
+            assert page.url == f"{renewal_base_url}{patients}"
+            expect(page.locator("#id_identifier_value")).to_have_value(number)
+            expect(page.locator("#id_identifier_value")).to_be_visible()
+            assert _row_names(page) == [native]
+            if action != gettext("Book appointment"):
+                page.locator(f"{ROWS} summary").click()
+            click_to_navigate(page.locator(f"{ROWS} button", has_text=action))
+            expect(page.locator("h1")).to_have_text(title)
+        expect(page.locator("#booking-patient")).to_have_text(native)
     finally:
         context.close()
 
@@ -683,12 +970,24 @@ def _empty_and_invalid_search(page: Page, patients: str, root: Path) -> None:
 
     # A name beside a document number: the conflict does not hide the way to
     # the document type that is missing.
+    _open_document_search(page)
     page.locator("#id_identifier_value").fill("123")
     _search(page, "Ana")
     expect(alert).to_contain_text(gettext("Search by name or by document, not both."))
+    assert_summary_leads_on(
+        page, ["id_identifier_kind"], page.locator(".site-footer a").first
+    )
     alert.get_by_role("link").click()
     assert _focused(page) == "id_identifier_kind"
+    expect(page.locator("#id_identifier_kind_error")).to_be_visible()
+    assert _no_overflow(page)
+    _capture(page, root, f"search-conflict-{width}")
+
+    # The next search takes the error away and leaves the part as staff have it.
     page.locator("#id_identifier_value").fill("")
+    _search(page, "Zeferino")
+    expect(page.locator("#id_identifier_value")).to_be_visible()
+    expect(page.locator(".field-error, .field--error, [aria-invalid]")).to_have_count(0)
 
 
 def _long_name(page: Page, root: Path) -> None:
@@ -698,6 +997,23 @@ def _long_name(page: Page, root: Path) -> None:
     expect(page.locator(".intake-table tbody th")).to_have_text(LONG_NAME)
     assert _no_overflow(page)
     _capture(page, root, f"search-long-name-{_width(page)}")
+
+
+def _empty_registration(page: Page, base_url: str, patients: str) -> None:
+    """Nothing typed: the summary takes the focus and leads to the first field.
+
+    So does the next refusal, after its link was followed.
+    """
+    goto_settled(page, f"{base_url}{patients}new/")
+    first, missing = page.locator("#id_full_name"), "id_full_name"
+    needed = "Enter the legal name or the social name."
+    assert gettext(needed) != needed
+    assert _submit(page, REGISTER) == OK
+    expect(page.locator(ALERT)).to_contain_text(gettext(needed))
+    assert_summary_leads_on(page, [missing], first)
+    assert_links_reach_fields(page, [missing])
+    assert _submit(page, REGISTER) == OK
+    assert_summary_leads_on(page, [missing], first)
 
 
 def _invalid_registration(page: Page, base_url: str, patients: str, root: Path) -> None:
@@ -809,6 +1125,7 @@ def test_failures_preserve_input_and_never_cross_the_clinic_scope(
     goto_settled(page, f"{renewal_base_url}{patients_a}")
     _empty_and_invalid_search(page, patients_a, root)
     _long_name(page, root)
+    _empty_registration(page, renewal_base_url, patients_a)
     _invalid_registration(page, renewal_base_url, patients_a, root)
     _duplicate_registration(page, renewal_base_url, patients_a, root)
     _foreign_clinic(page, renewal_base_url, intake_staff["clinic_b"], patients_a, root)
@@ -821,12 +1138,226 @@ def test_failures_preserve_input_and_never_cross_the_clinic_scope(
         {
             "surface": "staff-intake",
             "width": width,
-            "assertion": "empty result, invalid search, long name, invalid and"
-            " duplicate registration, foreign clinic denied; no horizontal"
-            " overflow in any of these states",
+            "assertion": "empty result, invalid search, search conflict, long name,"
+            " empty, invalid and duplicate registration, foreign clinic denied; no"
+            " horizontal overflow in any of these states",
             "console_errors": errors,
         }
     )
+
+
+@pytest.mark.parametrize("form", ["search", "register"])
+def test_a_request_that_never_arrives_says_so_and_keeps_what_was_typed(
+    intake_browser: Browser,
+    renewal_base_url: str,
+    intake_staff: dict[str, str],
+    form: str,
+) -> None:
+    """Without a word, the last patient's row would stand under the new name."""
+    context = intake_browser.new_context(
+        locale="pt-BR",
+        viewport={"width": 1280, "height": 900},
+        service_workers="block",
+    )
+    page = context.new_page()
+    page.set_default_timeout(20_000)
+    patients = f"/intake/clinics/{intake_staff['clinic_a']}/patients/"
+    path = patients if form == "search" else f"{patients}new/"
+    field = page.locator("#id_q" if form == "search" else "#id_full_name")
+    selector, submit = FORMS[form]
+    notice = page.locator(f"{selector} [data-network-error]")
+    try:
+        _sign_in(page, renewal_base_url, intake_staff)
+        goto_settled(page, f"{renewal_base_url}{path}")
+        if form == "search":
+            _search(page, "Marina Sintética P001")
+        expect(notice).to_be_hidden()
+        field.fill("Marina Sintética P002")
+        page.route(f"**{path}", lambda route: route.abort())
+        page.locator(submit).click()
+        expect(notice).to_be_focused()
+        assert_seen(notice)
+        expect(field).to_have_value("Marina Sintética P002")
+        expect(page.locator(submit)).to_be_enabled()
+        page.unroute(f"**{path}")
+        if form == "search":
+            assert _row_names(page) == ["Marina Sintética P001"]
+            _submit(page, submit)
+            assert _row_names(page) == ["Marina Sintética P002"]
+            expect(notice).to_be_hidden()
+    finally:
+        context.close()
+
+
+# What htmx writes for each request that it cancels.
+CANCELLED_LOG = [
+    f"htmx:{event}, [object HTMLDivElement]" for event in ("afterRequest", "sendAbort")
+]
+WRONG_NUMBER = "52998224724"
+SAME_INPUTS_JS = """
+(inputs) => inputs.every((input) => input === document.getElementById(input.id))
+"""
+
+
+class _Overlap:
+    """Hold the first search or page request while a person goes on with the page."""
+
+    def __init__(self, page: Page, patients: str) -> None:
+        self.page = page
+        self.held: list[Route] = []
+        self.sent: list[Request] = []
+        self.failed: list[Request] = []
+        page.on("requestfailed", self._fail)
+        page.route(f"**{patients}", self._route)
+
+    def _fail(self, request: Request) -> None:
+        self.failed.append(request)
+
+    def _route(self, route: Route) -> None:
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        self.sent.append(route.request)
+        if self.held:
+            route.continue_()
+        else:
+            self.held.append(route)
+
+    def start(self, control: str) -> None:
+        with self.page.expect_request(lambda request: request.method == "POST"):
+            self.page.locator(control).click()
+
+    def let_the_first_answer_arrive(self) -> None:
+        """Also what a page without the cancellation would show then."""
+        (first,) = self.held
+        if first.request not in self.failed:
+            with self.page.expect_request_finished(
+                lambda request: request == first.request
+            ):
+                first.continue_()
+        wait_for_js(self.page, SETTLED_JS)
+
+    def assert_first_was_cancelled(self) -> None:
+        assert self.failed == [self.sent[0]]
+        assert len(self.sent) == 2
+        expect(self.page.locator(SEARCH)).to_be_enabled()
+        expect(self.page.locator("[data-network-error]")).to_be_hidden()
+
+
+@contextlib.contextmanager
+def _overlapping(
+    browser: Browser, base_url: str, staff: dict[str, str]
+) -> Iterator[tuple[Page, _Overlap]]:
+    """Two pages of matches on the screen, and a watch on what follows."""
+    context = browser.new_context(
+        locale="pt-BR",
+        viewport={"width": 1280, "height": 900},
+        service_workers="block",
+    )
+    page = context.new_page()
+    page.set_default_timeout(20_000)
+    patients = f"/intake/clinics/{staff['clinic_a']}/patients/"
+    try:
+        _sign_in(page, base_url, staff)
+        goto_settled(page, f"{base_url}{patients}")
+        errors = _watch_errors(page)
+        _search(page, "Marina Sint")
+        _open_document_search(page)
+        inputs = page.evaluate_handle(
+            "() => ['id_identifier_kind', 'id_identifier_value']"
+            ".map((id) => document.getElementById(id))"
+        )
+        both = _Overlap(page, patients)
+        yield page, both
+        assert inputs.evaluate(SAME_INPUTS_JS)
+        assert WRONG_NUMBER not in str(evaluate_js(page, MARKUP_JS))
+        # Every test here cancels one request on purpose, the first.
+        assert both.failed == [both.sent[0]]
+        assert sorted(errors) == CANCELLED_LOG
+    finally:
+        context.close()
+
+
+NEXT_PAGE = ".intake-pagination button"
+
+
+def _start_wrong_document_search(page: Page, start: Callable[[str], None]) -> None:
+    page.locator("#id_q").fill("")
+    page.locator("#id_identifier_kind").select_option("cpf")
+    page.locator("#id_identifier_value").fill(WRONG_NUMBER)
+    start(SEARCH)
+
+
+def _assert_second_page(page: Page) -> None:
+    where = gettext("Page %(page)s of %(pages)s.") % {"page": 2, "pages": 2}
+    expect(page.locator(STATUS)).to_contain_text(where)
+
+
+def test_a_late_refusal_leaves_the_page_that_followed_it_alone(
+    intake_browser: Browser, renewal_base_url: str, intake_staff: dict[str, str]
+) -> None:
+    """Staff give up a slow document search and turn to the next page of names."""
+    with _overlapping(intake_browser, renewal_base_url, intake_staff) as (page, both):
+        value = page.locator("#id_identifier_value")
+        _start_wrong_document_search(page, both.start)
+        page.locator("#id_identifier_kind").select_option("")
+        value.fill("")
+        page.locator(f"{DOCUMENT} > summary").click()
+        page.locator("#id_q").fill("Marina Sint")
+        page.locator(NEXT_PAGE).click()
+        _assert_second_page(page)
+        rows = _row_names(page)
+        both.let_the_first_answer_arrive()
+
+        _assert_second_page(page)
+        assert _row_names(page) == rows
+        expect(value).to_be_hidden()
+        expect(value).to_have_value("")
+        expect(page.locator(".field-error, .field--error")).to_have_count(0)
+        expect(page.locator(ALERT)).to_have_count(0)
+        assert _focused(page) == "patient-results-status"
+        both.assert_first_was_cancelled()
+
+
+def test_a_late_page_leaves_the_refusal_that_followed_it_alone(
+    intake_browser: Browser, renewal_base_url: str, intake_staff: dict[str, str]
+) -> None:
+    with _overlapping(intake_browser, renewal_base_url, intake_staff) as (page, both):
+        both.start(NEXT_PAGE)
+        _start_wrong_document_search(page, lambda search: page.locator(search).click())
+        expect(page.locator(ALERT)).to_be_focused()
+        both.let_the_first_answer_arrive()
+
+        expect(page.locator(ALERT)).to_have_count(1)
+        assert_summary_leads_on(
+            page, ["id_identifier_value"], page.locator(".site-footer a").first
+        )
+        assert_links_reach_fields(page, ["id_identifier_value"])
+        expect(page.locator("#id_identifier_value_error")).to_be_visible()
+        expect(page.locator("#id_identifier_value")).to_have_value(WRONG_NUMBER)
+        expect(page.locator(ROWS)).to_have_count(0)
+        both.assert_first_was_cancelled()
+
+
+def test_pressing_twice_gives_one_result(
+    intake_browser: Browser, renewal_base_url: str, intake_staff: dict[str, str]
+) -> None:
+    """The second press of a page link counts; a search cannot be sent twice."""
+    with _overlapping(intake_browser, renewal_base_url, intake_staff) as (page, both):
+        both.start(NEXT_PAGE)
+        page.locator(NEXT_PAGE).click()
+        _assert_second_page(page)
+        both.let_the_first_answer_arrive()
+        _assert_second_page(page)
+        expect(page.locator(STATUS)).to_have_count(1)
+        both.assert_first_was_cancelled()
+
+        page.locator("#id_q").fill("Marina Sintética P001")
+        with page.expect_response(lambda answer: answer.request.method == "POST"):
+            page.locator(SEARCH).dblclick()
+        wait_for_js(page, SETTLED_JS)
+        assert _row_names(page) == ["Marina Sintética P001"]
+        assert len(both.sent) == 3
 
 
 # --------------------------------------------------------------------------
@@ -834,8 +1365,69 @@ def test_failures_preserve_input_and_never_cross_the_clinic_scope(
 # --------------------------------------------------------------------------
 
 
+def _assert_rows_hold(page: Page) -> list[tuple[str, int]]:
+    """Name and birth date are whole and in sight, and no part of a row is cut.
+
+    Return the words that had to break, with the letters on their shortest line.
+    """
+    assert _no_overflow(page)
+    region = page.locator(".table-scroll")
+    assert evaluate_js(region, "(box) => box.scrollWidth <= box.clientWidth")
+    for row in page.locator(ROWS).all()[:3]:
+        # The whole row, clear of the phone's bars: the date stands under the name.
+        evaluate_js(row, "(row) => row.scrollIntoView({behavior: 'instant'})")
+        assert_seen(row.locator("th, td[data-label]"))
+    parts = page.locator(ROWS).locator("th, td[data-label]")
+    return [
+        (word, letters) for word, letters in evaluate_all_js(parts, BROKEN_WORDS_JS)
+    ]
+
+
+def _assert_names_hold_in_little_room(page: Page) -> None:
+    """No broken word when zoomed, with doubled text, at 320px and at 768px."""
+    for query in ("Marina Sintética", "Albuquerque", "Wolfeschlegel"):
+        page.set_viewport_size({"width": 1280, "height": 900})
+        evaluate_js(page, ENLARGE_JS, {})
+        _search(page, query)
+        for size, style in LITTLE_ROOM:
+            page.set_viewport_size(size)
+            evaluate_js(page, ENLARGE_JS, style)
+            broken = _assert_rows_hold(page)
+            if query == "Wolfeschlegel":  # 35 letters: longer than any line here
+                assert all(letters >= MIN_LETTERS for _, letters in broken), broken
+            else:
+                assert broken == [], (size, style)
+            page.locator(f"{ROWS} summary").first.click()
+            assert _no_overflow(page), (size, style)
+            assert evaluate_js(
+                page.locator(".table-scroll"),
+                "(box) => box.scrollWidth <= box.clientWidth",
+            ), (size, style)
+            page.locator(f"{ROWS} summary").first.click()
+    evaluate_js(page, ENLARGE_JS, {})
+
+
+def _assert_row_layout(page: Page, width: int) -> None:
+    """One line with room for it; else the birth date under the name, at one edge."""
+    name, born, action, more = evaluate_js(page.locator(ROWS).first, ROW_BOXES_JS)
+    if width >= TABLE_FROM:
+        assert name["left"] < born["left"] < action["left"] < more["left"], width
+        assert max(part["top"] for part in (name, born, action, more)) < min(
+            part["bottom"] for part in (name, born, action, more)
+        ), width
+        return
+    assert born["left"] == name["left"], width
+    assert 0 <= born["top"] - name["bottom"] < LINE_GAP_PX, width
+    assert action["left"] >= name["right"], width
+    assert (more["left"], more["right"] <= action["right"]) == (action["left"], True)
+    assert 0 <= more["top"] - action["bottom"] < LINE_GAP_PX, width
+
+
 def _reflow(page: Page, root: Path) -> dict[str, object]:
+    assert_work_starts(page)
+    assert_reflows(page)
     _search(page, "Marina")
+    assert_reflows(page)
     displays: dict[int, str] = {}
     heights: dict[int, float] = {}
     for width in WIDTHS:
@@ -854,9 +1446,10 @@ def _reflow(page: Page, root: Path) -> dict[str, object]:
         )
         assert _no_overflow(page), width
         assert heights[width] >= MIN_TARGET_PX, (width, heights[width])
+        _assert_row_layout(page, width)
         _capture(page, root, f"search-results-{width}", full_page=False)
     assert displays[1280] == displays[768] == "table-row"
-    assert displays[640] == displays[375] == displays[320] == "block"
+    assert displays[640] == displays[375] == displays[320] == "grid"
 
     # Long content at every width, captured at the 320px reflow floor: the
     # whole 80-character name stays readable and an unbreakable surname wraps
@@ -867,16 +1460,31 @@ def _reflow(page: Page, root: Path) -> dict[str, object]:
         page.set_viewport_size({"width": width, "height": 900})
         assert _no_overflow(page), width
         expect(page.locator(".intake-table tbody th")).to_have_text(LONG_NAME)
+        page.locator(ROWS).scroll_into_view_if_needed()
+        _assert_row_seen(page.locator(ROWS))
     _capture(page, root, "search-long-name-320")
     _search(page, "Wolfeschlegel")
     assert _row_names(page) == [UNBROKEN_NAME]
     assert _no_overflow(page)
+    assert_reflows(page)
     _capture(page, root, "search-unbroken-name-320", full_page=False)
     report: dict[str, object] = {
         str(width): {"row_display": displays[width], "button_height": heights[width]}
         for width in WIDTHS
     }
     report["long_name_widths_without_overflow"] = list(WIDTHS)
+    _assert_names_hold_in_little_room(page)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    click_to_navigate(page.locator(REGISTER_LINK))
+    assert_work_starts(page)
+    assert_reflows(page)
+    title, panel = (
+        page.locator(part).bounding_box() for part in ("h1", "#patient-create-panel")
+    )
+    assert title is not None
+    assert panel is not None
+    assert panel["x"] == title["x"]
+    assert panel["width"] <= FORM_MAX_PX
     return report
 
 
@@ -928,7 +1536,7 @@ def _zoom_200(
             "getComputedStyle(document.querySelector('.intake-table tbody tr')).display"
         )
     )
-    assert row_display == "block"
+    assert row_display == "grid"
     height = float(
         page.evaluate(
             "document.querySelector('.intake-table tbody button')"

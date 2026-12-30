@@ -73,14 +73,20 @@ def _landing(
 ) -> str | None:
     """Return the first delivered place the roles and grants open, else ``None``.
 
-    The Agenda comes first, then the working queues: reception, tasks, results
-    for readers who do not book, Finance for bundles without booking or
-    organization configuration (task 56), then scheduling settings; failing
-    those, the first open place of the registry. Every candidate, the Agenda
-    included, passes the same check as the navigation link to it, so a
+    The person's own day comes first, where "Hoje" in the menu leads too:
+    Recepção for reception and nurses, My day for physicians. Then the Agenda and
+    the working queues: tasks, results for readers who do not book, Finance for
+    bundles without booking or organization configuration (task 56), then
+    scheduling settings; failing those, the first open place of the registry.
+    Every candidate passes the same check as the navigation link to it, so a
     narrowed grant never lands on a route that refuses.
     """
-    preferred = [_PLACES["agenda"], _PLACES["today"], _PLACES["tasks"]]
+    preferred = [
+        _PLACES["today"],
+        _PLACES["clinician-today"],
+        _PLACES["agenda"],
+        _PLACES["tasks"],
+    ]
     if "appointment.book" not in granted:
         preferred.append(_PLACES["results"])
     if granted.isdisjoint({"appointment.book", "configuration.organization"}):

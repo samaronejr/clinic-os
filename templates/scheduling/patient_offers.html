@@ -1,27 +1,24 @@
 {% extends "base.html" %}
-{% load tz static patient_portal workspace clinic_locale %}
+{% load tz patient_portal workspace clinic_locale %}
 {% block title %}Suas ofertas de horário · Clinic Ops{% endblock %}
 {% block extra_head %}{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}
-<section class="intake-shell{% if portal_v2 %} portal-page portal-page--prose{% endif %}" aria-labelledby="offers-title">
+<section class="intake-shell{% if portal_v2 %} portal-page portal-page--prose portal-appointments{% endif %}" aria-labelledby="offers-title">
   {% if portal_v2 %}{% include "intake/partials/portal_back.html" only %}{% endif %}
-  <h1 id="offers-title">Suas ofertas de horário</h1>
-  <p class="lede">{{ scope.clinic_name }} · {{ scope.timezone|zone_label }}</p>
+  <header class="page-head">
+    <h1 id="offers-title">Suas ofertas de horário</h1>
+    <p class="page-head-context">{{ scope.clinic_name }} · {{ scope.timezone|zone_label }}</p>
+  </header>
   <p>Uma oferta dura <strong>30 minutos</strong> e não reserva o horário. Sua consulta só é confirmada depois que você aceita e a disponibilidade é conferida.</p>
-  <div class="actions">
-    <a class="button button--secondary" href="{% url 'scheduling:patient-booking' %}">Consultar outros horários</a>
-    {% if not portal_v2 %}<a class="button button--quiet" href="{% url 'intake:patient-home' %}">Voltar ao portal</a>
-  {% endif %}</div>
-  {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error>{{ error }}</div>{% endif %}
+  {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" autofocus data-focus-error>{{ error }}</div>{% endif %}
   {% timezone scope.timezone %}
   {% for offer in offers %}
-  <article class="panel" data-offer="{{ offer.pk }}" data-state="{{ offer.state }}">
-    <h2>{{ offer.start_at|date:"d/m/Y" }} · {{ offer.start_at|date:"H:i" }}–{{ offer.end_at|date:"H:i" }}</h2>
+  <article class="panel portal-visit" aria-labelledby="offer-{{ forloop.counter }}" data-offer="{{ offer.pk }}" data-state="{{ offer.state }}"{% if forloop.first %} data-work-start{% endif %}>
+    <h2 id="offer-{{ forloop.counter }}">{{ offer.start_at|day_words|capfirst }} <span class="portal-visit-when"><time datetime="{{ offer.start_at|date:'c' }}">{{ offer.start_at|date:"H:i" }}–{{ offer.end_at|date:"H:i" }}</time> <span>{{ offer.get_state_display }}</span></span></h2>
     <p>{{ offer.entry.practitioner_label|person_label }}</p>
-    <p><strong>{{ offer.get_state_display }}</strong></p>
-    <p>Prazo para aceitar: <time datetime="{{ offer.expires_at|date:'c' }}">{{ offer.expires_at|date:"d/m/Y H:i" }}</time>. Validade: 30 minutos após a emissão.</p>
+    <p>Prazo para aceitar: <strong>{{ offer.expires_at|day_words }}, {{ offer.expires_at|date:"H:i" }}</strong>. Validade: 30 minutos após a emissão.</p>
     {% if offer.state == 'pending' %}
-      <form method="post">{% csrf_token %}
+      <form method="post" action="{{ request.get_full_path }}">{% csrf_token %}
         <input type="hidden" name="offer_id" value="{{ offer.pk }}">
         <div class="actions">
           <button class="button" type="submit" name="action" value="accept">Aceitar e agendar</button>
@@ -36,8 +33,10 @@
       {% if offer.state == 'unavailable' %}<p>Sua solicitação continua na fila para outra abertura.</p>{% endif %}
     {% endif %}
   </article>
-  {% empty %}<div class="panel" role="status"><h2>Nenhuma oferta por enquanto</h2><p>Fale com a clínica para entrar na lista de espera. Você também pode consultar outros horários.</p></div>{% endfor %}
+  {% empty %}<div class="panel" role="status" data-work-start><h2>Nenhuma oferta por enquanto</h2><p>Fale com a clínica para entrar na lista de espera. Você também pode consultar outros horários.</p></div>{% endfor %}
   {% endtimezone %}
+  <a class="button button--secondary" href="{% url 'scheduling:patient-booking' %}">Consultar outros horários</a>
+  {% if not portal_v2 %}<a class="button button--quiet" href="{% url 'intake:patient-home' %}">Voltar ao portal</a>{% endif %}
 {% if portal_v2 %}  {% include "intake/partials/portal_help.html" only %}
 {% endif %}</section>
 {% endblock %}

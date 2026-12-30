@@ -152,6 +152,18 @@ function revealAboveBottomBar(target) {
   });
 
   document.addEventListener("DOMContentLoaded", () => focusAuthError(document));
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey ||
+        event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
+    const link = event.target.closest('[data-focus-error] a[href^="#"]');
+    const field = link && document.getElementById(link.hash.slice(1));
+    if (!field) return;
+    // Keep the link in history without Firefox's fragment navigation
+    // clearing focus on a date field (even on a second visit to the same id).
+    event.preventDefault();
+    if (location.hash !== link.hash) history.pushState(history.state, "", link.hash);
+    field.focus();
+  });
   document.addEventListener("focusin", revealFocusInScrollRegion);
 
   document.addEventListener("htmx:beforeRequest", (event) => {
@@ -190,6 +202,17 @@ function revealAboveBottomBar(target) {
 
   document.addEventListener("htmx:afterSettle", (event) => {
     const target = event.detail.target;
+    // For outerHTML the target is detached. WebKit and Firefox can focus the new
+    // summary while still showing the old submit button's scroll position. Only these
+    // panels: on a page that polls, every refresh would pull the reader back.
+    if (["scheduling-booking", "scheduling-transition", "availability-shell",
+         "availability-blocks"].includes(target?.id)) {
+      const summary = document.getElementById(target.id)?.querySelector("[data-focus-error]");
+      if (!pointerFocus && summary === document.activeElement) {
+        summary.scrollIntoView({ block: "nearest" });
+        revealAboveBottomBar(summary);
+      }
+    }
     if (!(target instanceof Element) || target.id !== "evaluation-workspace") return;
     const panel = document.getElementById("evaluation-workspace");
     if (!panel) return;

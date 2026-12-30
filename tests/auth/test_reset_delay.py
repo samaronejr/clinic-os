@@ -12,8 +12,10 @@ from apps.identity.recovery import execute_authenticator_reset
 from apps.identity.session_inventory import SessionInventoryDeniedError
 from apps.tenancy.db import tenant_context
 from django.db import connection
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.translation import override
 
 from auth.test_recovery_codes import _deliver, _requested_reset
 from identity.lifecycle_test_support import session_key, verified_client
@@ -89,6 +91,17 @@ def reset_db_clock() -> Iterator[Callable[[datetime], None]]:
                 cursor.execute("RESET ROLE")
             cursor.execute("DROP FUNCTION clinic_app.identity_test_reset_clock()")
             cursor.execute("RESET app.test_reset_clock")
+
+
+def test_reset_notice_reads_in_portuguese_and_keeps_the_24_hours() -> None:
+    notice = "identity/authenticator_reset_email.txt"
+    with override("en"):
+        source = render_to_string(notice).strip()
+    translated = render_to_string(notice).strip()
+
+    assert "a full 24 hours following delivery" in source
+    assert translated != source
+    assert "24 horas completas, contadas da entrega" in translated
 
 
 def test_authenticated_delivery_and_exact_database_deadline_retire_all(

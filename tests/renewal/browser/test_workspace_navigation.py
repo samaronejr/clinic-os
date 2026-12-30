@@ -25,6 +25,7 @@ from django_otp.oath import TOTP
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import expect
 
+from renewal.browser._disclosure import open_form
 from renewal.browser._first_viewport import assert_seen, read_seen
 from renewal.browser._fixture_secrets import fixture_dsn, new_password, new_totp_key
 from renewal.browser._navigation import (
@@ -870,6 +871,9 @@ def test_every_role_sees_exactly_its_destinations(
             violations = _axe(page, renewal_base_url)
             axe_results[role] = violations
             assert violations == [], (role, violations)
+            # The frame is measured on a page that is never live: this suite has no
+            # realtime service, and the warning on the agenda moves its title.
+            goto_settled(page, f"{renewal_base_url}/auth/protected/")
             for width in ROLE_WIDTHS:
                 page.set_viewport_size({"width": width, "height": 900})
                 assert _no_overflow(page), (role, width)
@@ -1447,6 +1451,8 @@ def test_every_field_of_a_real_form_stops_above_the_bar(
         try:
             _sign_in(page, base, nav_staff, role)
             goto_settled(page, f"{base}{path}")
+            if role == "clinic_admin":
+                open_form(page.locator('[data-settings-form="specialty"]'))
             for size in SHORT_WINDOWS:
                 page.set_viewport_size(size)
                 assert set(_tab_through_the_page(page)) >= fields, (path, size)
@@ -1782,8 +1788,10 @@ def test_unsaved_note_holds_the_patient_until_discarded(
 
         page.locator(".patient-banner-close").click()
         expect(dialog).to_have_attribute("open", "")
+        # Without a patient the physician is back on the day.
         click_to_navigate(
-            dialog.locator("[data-context-discard]"), url=re.compile(r"/agenda/")
+            dialog.locator("[data-context-discard]"),
+            url=f"{base}/clinics/{staff['clinic_a']}/today/",
         )
         expect(page.locator("[data-patient-banner]")).to_have_count(0)
         _capture(page, renewal_artifact_root, "after-discard-1280")
@@ -1791,11 +1799,20 @@ def test_unsaved_note_holds_the_patient_until_discarded(
         context.close()
 
 
+# Whether the allergy, and nothing else, lies over these corners of the name, and over
+# both ends of each line: half a name beside it could be read as another one.
+UNDER_ALLERGY_JS: Final = """(corners) => corners.length > 0 && corners.every(
+  ([x, y]) => document.elementFromPoint(x, y)
+      ?.closest('.patient-banner-flags li:first-child')
+    && corners.filter(([, other]) => other === y).length === 2)"""
+
+
 def assert_who_and_allergy_together(
     page: Page, also: Callable[[], object] | None = None
 ) -> None:
-    """Both show when the page opens, and for as long as the name stays in view.
+    """Both show when the page opens, and until the name leaves the window.
 
+    It leaves by the top edge, or under the pinned allergy and nothing else.
     ``also`` looks at what has to show with them, at every step of the scroll.
     """
     both = page.locator(
@@ -1807,7 +1824,7 @@ def assert_who_and_allergy_together(
         if also is not None:
             also()
         name = read_seen(both.first)[0]
-        if name["outside"] or name["covered"]:
+        if name["outside"] or evaluate_js(page, UNDER_ALLERGY_JS, name["covered"]):
             break
         assert len(assert_seen(both)) == 2
     evaluate_js(page, "() => scrollTo(0, 0)")

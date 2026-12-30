@@ -1,0 +1,16 @@
+{% load i18n %}{% comment %}
+Opens the booking screen for one search result. It is the first action of a row, or the
+first under "More actions" for a role that also opens the clinical record.
+
+Context:
+  item          PatientSearchItem (required).
+  patient_name  The name the row shows (required).
+  book_url      The booking screen (required).
+  label         The words on the button (required).
+  tone          "secondary" or "quiet" (required).
+{% endcomment %}<form method="post" action="{{ book_url }}">
+  {% csrf_token %}
+  <input type="hidden" name="mode" value="prepare">
+  <input type="hidden" name="enrollment_id" value="{{ item.enrollment_id }}">
+  <button class="button button--{{ tone }}" type="submit">{{ label }}<span class="visually-hidden"> {% blocktrans with name=patient_name %}for {{ name }}{% endblocktrans %}</span></button>
+</form>

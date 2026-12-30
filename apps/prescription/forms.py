@@ -6,12 +6,15 @@ from django import forms
 from django.forms import formset_factory
 from django.utils.translation import gettext_lazy as _
 
+from apps.core.forms import PatientBoundField
 from apps.prescription.class_values import PrescriptionClass
 from apps.prescription.policy import DOSE_UNIT_LABELS, MAX_ITEMS
 
 
 class PrescriptionDraftForm(forms.Form):
     """Untrusted scope assertions checked against the stored encounter by services."""
+
+    bound_field_class = PatientBoundField
 
     encounter_id = forms.UUIDField(widget=forms.HiddenInput)
     patient_id = forms.UUIDField(widget=forms.HiddenInput)
@@ -28,6 +31,8 @@ class PrescriptionDraftForm(forms.Form):
 
 class PrescriptionItemForm(forms.Form):
     """Preserve the exact entered text, including leading and trailing spaces."""
+
+    bound_field_class = PatientBoundField
 
     medication_description = forms.CharField(
         label="Descrição do medicamento", max_length=240, strip=False

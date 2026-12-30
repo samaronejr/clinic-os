@@ -105,7 +105,7 @@ def test_challenge_rejects_hostile_or_recursive_next_targets(
         response = client.get("/auth/step-up/", {"next": hostile_target})
 
     assert response.status_code == 200
-    assert b'name="next" value="/auth/protected/"' in response.content
+    assert b'name="next" value="/workspace/"' in response.content
 
 
 @override_settings(ROOT_URLCONF="auth.stepup_urls")

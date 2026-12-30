@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -12,7 +13,7 @@ from django.utils import timezone
 from django.utils.translation import gettext
 
 from identity.permission_support import owner_context
-from patient_http_support import verified_physician_client
+from patient_http_support import receptionist_client, verified_physician_client
 from patient_service_support import runtime_role
 from scheduling.appointment_service_support import seed_cross_clinic_appointment_setups
 from scheduling.resource_test_support import independent_setup
@@ -106,6 +107,18 @@ def test_physician_service_http_authority_matrix(
             assert not AppointmentResource.objects.exists()
 
 
+def _ticked_rooms(content: bytes) -> list[bool]:
+    """Whether each checkbox of the page's one named rooms group is ticked."""
+    html = content.decode()
+    legend = f">{gettext('Rooms and equipment')}</legend>"
+    fieldsets = re.findall(r"<fieldset.*?</fieldset>", html, re.DOTALL)
+    named = [fieldset for fieldset in fieldsets if legend in fieldset]
+    assert len(named) == 1
+    boxes = re.findall(r'<input type="checkbox" name="resource_ids"[^>]*>', named[0])
+    assert html.count('name="resource_ids"') == len(boxes)
+    return [" checked" in box for box in boxes]
+
+
 def test_own_service_validation_preserves_selection_and_allows_native_retry(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -129,8 +142,17 @@ def test_own_service_validation_preserves_selection_and_allows_native_retry(
         assert invalid.status_code == 200
         assert "end_local" in invalid.context["form"].errors
         assert invalid.context["form"]["service_type_id"].value() == str(service.pk)
+        assert _ticked_rooms(invalid.content) == [True, True]
         created = client.post(url, {**payload, "end_local": "2035-06-02T09:30"})
     assert created.status_code == 303
+    # Nothing is ticked before anyone chose, on either page with this form.
+    reception, _ = receptionist_client(rbac_graph)
+    blank = {"mode": "prepare", "enrollment_id": str(own.enrollment_id)}
+    with runtime_role():
+        booking = reception.post(url, blank)
+        settings = reception.get(f"/scheduling/clinics/{own.clinic_id}/settings/")
+    assert _ticked_rooms(booking.content) == [False, False]
+    assert _ticked_rooms(settings.content) == [False, False]
     with runtime_role(), tenant_context(own.actor_id, own.organization_id):
         assert Appointment.objects.count() == 1
 
