@@ -1,13 +1,11 @@
-{% load i18n tz ehr_ui ai_chart workspace %}
+{% load i18n tz ehr_ui ai_chart %}
 {# show:none, because htmx would scroll back to the top, away from what has the focus. #}
 <section id="patient-workspace" class="patient-workspace" data-workspace-render="{{ render_id }}" hx-boost="true" hx-target="#patient-workspace" hx-select="#patient-workspace" hx-swap="outerHTML show:none" aria-labelledby="patient-workspace-title">
   <header class="page-head">
     <h1 id="patient-workspace-title" tabindex="-1">{% trans "Patient workspace" %}</h1>
     {% if enrollment and not can_narrative %}<p class="page-head-status">{% trans "Your current access permits observation entry only." %}</p>{% elif enrollment and not can_write %}<p class="page-head-status">{% trans "Your current access allows reading this record, not editing it." %}</p>{% endif %}
-    {% if not workspace %}{% workspace_context as workspace %}{% endif %}
-    {% for link in workspace.links %}{% if link.key == "patients" %}
-    <div class="page-head-tools"><a class="button button--quiet" hx-boost="false" href="{{ link.url }}">{% trans "Back to patients" %}</a></div>
-    {% endif %}{% endfor %}
+    {# The menu's own Patients link. An HTMX answer has no menu and never asks for one: hx-preserve keeps the link that is on the page. #}
+    <div class="page-head-tools" id="patient-workspace-back" hx-preserve>{% for link in workspace.links %}{% if link.key == "patients" %}<a class="button button--quiet" hx-boost="false" href="{{ link.url }}">{% trans "Back to patients" %}</a>{% endif %}{% endfor %}</div>
   </header>
   {% if enrollment %}
   {% timezone clinic.timezone %}

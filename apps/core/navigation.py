@@ -627,9 +627,11 @@ def build_navigation(
     """Resolve the visible destinations, the current one and its section.
 
     A destination links to its first open place: an actor who may not open
-    the section's own page sees the actual name of the place they can
-    reach, not the unavailable parent. The section row lists the open
-    places only when there is more than one.
+    the section's own page still reaches the entries they may open (a
+    physician's Patients leads to their own week). The link keeps the
+    section's short name, because the phone's bottom bar has no room for a
+    page title. The section row lists the open places only when there is
+    more than one.
     """
     links: list[NavLink] = []
     section: tuple[NavLink, ...] = ()
@@ -647,11 +649,7 @@ def build_navigation(
         links.append(
             NavLink(
                 key=destination.key,
-                label=(
-                    destination.label
-                    if open_places[0].key in {"clinician-today", "my-patients"}
-                    else open_places[0].label
-                ),
+                label=destination.label,
                 url=destination_url(open_places[0], clinic_id),
                 current=current,
                 badge=badge_provider(clinic_id, timezone) if badge_provider else "",

@@ -75,6 +75,7 @@ READS: Final = {
     "specialty": 106,
 }
 TAB: Final = re.compile(r'name="tab" value="(\w+)" data-workspace-key="(\w)"')
+BACK: Final = re.compile(r'id="patient-workspace-back" hx-preserve>(.*?)</div>')
 NOTHING_RECORDED: Final = (
     "No observations recorded. Add measurements below; absence is not a normal finding."
 )
@@ -757,6 +758,24 @@ def test_no_section_reads_more_than_before(rbac_graph: RbacGraph) -> None:
             assert reply.status_code == 200
             reads[tab] = len(queries)
     assert reads == READS
+
+
+def test_the_way_back_comes_with_the_page_and_stays_there(
+    rbac_graph: RbacGraph,
+) -> None:
+    world = chart_world(rbac_graph)
+    body = {"action": "tab", "tab": "vitals", "enrollment_id": world.enrollment}
+    with signed_in(rbac_graph.physician) as client:
+        page, section = (
+            client.post(_url(rbac_graph), body, HTTP_HX_REQUEST=enhanced)
+            for enhanced in ("false", "true")
+        )
+    path = reverse("scheduling:my-patients", args=(rbac_graph.clinic_a,))
+    (link,) = BACK.findall(page.content.decode())
+    assert f'href="{path}"' in link
+    assert gettext("Back to patients") in link
+    # An empty place for the link on the page, so no section asks for the menu.
+    assert BACK.findall(section.content.decode()) == [""]
 
 
 def _install_packs(graph: RbacGraph) -> None:

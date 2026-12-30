@@ -296,7 +296,11 @@ def test_vitals_trend_invalid_unit_and_workspace_tabs(
     )
     goto_settled(page, url)
     expect(page.locator("#patient-workspace-title")).to_be_visible()
+    back = page.locator("#patient-workspace-back a")
+    patients = f"/scheduling/clinics/{staff['clinic_a']}/my-patients/"
     _vitals(page, renewal_artifact_root)
+    # No reply carries the way back: it stays through every swap, a refusal's too.
+    expect(back).to_have_attribute("href", patients)
     check_page(page, renewal_base_url, renewal_artifact_root, "workspace-invalid-unit")
     for tab in (
         "medications",
@@ -310,6 +314,8 @@ def test_vitals_trend_invalid_unit_and_workspace_tabs(
         expect(page.locator(f'button[name="tab"][value="{tab}"]')).to_have_attribute(
             "aria-current", "page"
         )
+        expect(back).to_have_attribute("href", patients)
+        assert_seen(back)
         _capture(page, renewal_artifact_root, f"{tab}-desktop")
         if tab == "medications":
             _medication_review(page)

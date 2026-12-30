@@ -36,7 +36,7 @@ from django.db import connection
 from django.template.loader import render_to_string
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
-from django.urls import resolve, reverse
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext, ngettext
 
@@ -471,30 +471,22 @@ def test_destination_links_lead_to_the_first_open_place(
 
 
 @pytest.mark.parametrize("role", list(EXPECTED))
-def test_each_menu_name_opens_the_place_it_promises(
+def test_each_menu_link_keeps_its_short_name_and_opens(
     rbac_graph: RbacGraph, role: str
 ) -> None:
+    # The name of the section for every role, whichever of its pages opens: the
+    # phone's bottom bar has no room for a page title.
     names = {
-        "scheduling:reception": "Today",
-        "workflows:today": "Today",
-        "scheduling:agenda": "Agenda",
-        "intake:patient-list": "Patients",
-        "scheduling:my-patients": "Patients",
-        "consent:staff": "Consent",
-        "intake:data-requests": "Data-subject requests",
-        "workflows:inbox": "Clinical Inbox",
-        "orders:results": "Orders and results",
-        "comms:inbox": "Messages",
-        "billing:finance": "Finance",
-        "billing:charges": "Charges",
-        "retention:status": "Retention",
-        "workflows:tasks": "Tasks",
-        "ai:agents": "Automations",
-        "ai:care-coordination": "Care coordination",
-        "analytics:reports": "Reports",
-        "identity:clinic-settings": "Settings",
-        "ai:settings": "AI settings",
-        "scheduling:resource-settings": "Scheduling settings",
+        "today": "Today",
+        "agenda": "Agenda",
+        "patients": "Patients",
+        "inbox": "Clinical Inbox",
+        "messages": "Messages",
+        "finance": "Finance",
+        "operations": "Operations",
+        "automations": "Automations",
+        "reports": "Reports",
+        "settings": "Settings",
     }
     client, _user = _client_for(rbac_graph, role)
     html = _get(client, "/auth/protected/").content.decode()
@@ -502,9 +494,8 @@ def test_each_menu_name_opens_the_place_it_promises(
     assert list(links) == EXPECTED[role]
     for _group, key, inner in NAV_ITEM.findall(html):
         url = links[key]
-        route = resolve(url).view_name
-        assert inner.split("<", 1)[0].strip() == gettext(names[route])
-        assert _get(client, url).status_code == OK, (role, route)
+        assert inner.split("<", 1)[0].strip() == gettext(names[key])
+        assert _get(client, url).status_code == OK, (role, key)
     if role == "physician":
         patients = _get(client, links["patients"])
         assert gettext("My patients") in patients.content.decode()
