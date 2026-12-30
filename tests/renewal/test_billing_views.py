@@ -49,6 +49,8 @@ from rbac_fixtures import RBAC_RAW_CREDENTIAL
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from pytest_django import DjangoAssertNumQueries
+
     from conftest import RbacGraph
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -61,6 +63,12 @@ INVALID: Final = 400
 AMOUNT_MINOR: Final = 18000
 AMOUNT_TEXT: Final = "180,00"
 POLL_LIMIT: Final = 15
+# What each page cost before it was rearranged; it asks nothing more.
+LEDGER_QUERIES: Final = 47
+CHARGE_QUERIES: Final = 42
+STATUS_QUERIES: Final = 33
+# What stands around the payment state and is old once the charge has ended.
+OLD_PARTS: Final = ('id="charge-refusal"', 'id="settlement"', 'id="charge-cancel"')
 QR_PATTERN: Final = re.compile(r'src="data:image/png;base64,([^"]+)"')
 REPEAT_PATTERN: Final = re.compile(r'name="repeat_of"[^>]*value="([^"]+)"')
 AMOUNT_PATTERN: Final = re.compile(r'name="amount"[^>]*value="([^"]+)"')
@@ -145,13 +153,15 @@ class Scenario:
         """Return the bounded staff refresh endpoint of one charge."""
         return f"{self.charges_url}{invoice_id}/status/"
 
-    def issued_charge(self, *, released: bool = False) -> Invoice:
+    def issued_charge(
+        self, *, released: bool = False, amount_minor: int = AMOUNT_MINOR
+    ) -> Invoice:
         """Create one issued charge through the real services."""
         with self.scope():
             invoice = create_invoice(
                 clinic_id=self.graph.clinic_a,
                 patient_id=self.patient_id,
-                amount_minor=AMOUNT_MINOR,
+                amount_minor=amount_minor,
                 idempotency_key=uuid4(),
             )
             issued = issue_invoice(
@@ -646,3 +656,254 @@ def test_status_refresh_is_bounded_and_reads_stored_state(
     assert 'data-payment-state="pending"' in patient_status
     with scenario.scope():
         assert PixOperation.objects.count() == 1
+
+
+def _region(page: str, start: str, end: str) -> str:
+    """Return the page from one marker up to the next, both required."""
+    assert start in page
+    assert end in page.split(start, 1)[1]
+    return page.split(start, 1)[1].split(end, 1)[0]
+
+
+def _paid_charge(scenario: Scenario, client: Client) -> Invoice:
+    """Issue one charge and attest its settlement through the real screen."""
+    invoice = scenario.issued_charge()
+    assert (
+        _post(
+            client,
+            scenario.invoice_url(invoice.pk),
+            {
+                "action": "confirm",
+                "confirmation_reference": str(uuid4()),
+                "amount": AMOUNT_TEXT,
+                "attested": "on",
+            },
+        )
+        == FOUND
+    )
+    return invoice
+
+
+def test_the_ledger_names_the_patient_and_puts_the_state_beside_the_amount(
+    rbac_graph: RbacGraph,
+) -> None:
+    scenario = Scenario(rbac_graph)
+    with staff_client(scenario.manager.pk) as client:
+        _status, empty = _get(client, scenario.charges_url)
+        assert empty.count("data-work-start") == 1
+        assert 'id="charges-empty" data-work-start' in empty
+
+        amounts = {
+            scenario.issued_charge(): "R$ 180,00",
+            scenario.issued_charge(amount_minor=123405): "R$ 1.234,05",
+        }
+        status, page = _get(client, scenario.charges_url)
+    assert status == OK
+    # One marker, on the first charge; the page says once that nothing is real.
+    assert page.count("data-work-start") == 1
+    assert page.count('class="chip-disclosure"') == 1
+    assert 'href="#new-charge"' in page
+    for invoice, amount in amounts.items():
+        row = _region(page, f'data-charge="{invoice.pk}"', "</tr>")
+        name = f'<a href="{scenario.invoice_url(invoice.pk)}">'
+        assert f"{name}Paciente Sintetico Cobranca</a>" in row
+        assert row.count("<a ") == 1
+        assert re.findall(r"R\$ [\d.,]+", row) == [amount]
+        assert row.index("Aguardando código") < row.index(amount)
+
+
+def test_the_ledger_and_the_charge_keep_their_query_counts(
+    rbac_graph: RbacGraph, django_assert_num_queries: DjangoAssertNumQueries
+) -> None:
+    scenario = Scenario(rbac_graph)
+    invoice = scenario.issued_charge()
+    urls = {
+        scenario.charges_url: LEDGER_QUERIES,
+        scenario.invoice_url(invoice.pk): CHARGE_QUERIES,
+        f"{scenario.status_url(invoice.pk)}?attempt=1": STATUS_QUERIES,
+    }
+    with staff_client(scenario.manager.pk) as client, http_runtime_role():
+        for url, count in urls.items():
+            with django_assert_num_queries(count):
+                assert client.get(url).status_code == OK
+        # A second charge costs the ledger nothing more.
+    scenario.issued_charge()
+    with (
+        staff_client(scenario.manager.pk) as client,
+        http_runtime_role(),
+        django_assert_num_queries(LEDGER_QUERIES),
+    ):
+        assert client.get(scenario.charges_url).status_code == OK
+
+
+def test_a_refused_create_form_leads_back_to_its_fields(
+    rbac_graph: RbacGraph,
+) -> None:
+    scenario = Scenario(rbac_graph)
+    repeated = scenario.issued_charge()
+    url = f"{scenario.charges_url}?repeat_of={repeated.pk}"
+    with staff_client(scenario.manager.pk) as client, http_runtime_role():
+        shown = client.get(url).content.decode()
+        response = client.post(url, {"action": "create", "amount": "0,00"})
+    page = response.content.decode()
+    assert response.status_code == INVALID
+    summary = _region(page, "data-focus-error autofocus>", "</div>")
+    assert 'href="#id_patient_id"' in summary
+    assert 'href="#id_amount"' in summary
+    # The address is the one the form had, spelled out and without a fragment.
+    for body in (shown, page):
+        assert f'id="charge-form" action="{url}"' in body
+    with scenario.scope():
+        assert Invoice.objects.count() == 1
+
+
+def test_a_refused_confirmation_leads_back_to_its_fields(
+    rbac_graph: RbacGraph,
+) -> None:
+    scenario = Scenario(rbac_graph)
+    invoice = scenario.issued_charge()
+    url = scenario.invoice_url(invoice.pk)
+    with staff_client(scenario.manager.pk) as client, http_runtime_role():
+        response = client.post(url, {"action": "confirm", "amount": "10,00"})
+    page = response.content.decode()
+    assert response.status_code == INVALID
+    summary = _region(page, "data-focus-error autofocus>", "</div>")
+    assert 'href="#id_confirmation_reference"' in summary
+    assert 'href="#id_attested"' in summary
+    assert f'id="settlement-form" action="{url}"' in page
+
+
+def test_a_charge_opens_on_its_amount_and_keeps_final_actions_apart(
+    rbac_graph: RbacGraph,
+) -> None:
+    scenario = Scenario(rbac_graph)
+    invoice = scenario.issued_charge()
+    with staff_client(scenario.manager.pk) as client:
+        _status, page = _get(client, scenario.invoice_url(invoice.pk))
+    assert page.count("data-amount") == 1
+    assert page.count("data-work-start") == 1
+    assert page.count('class="chip-disclosure"') == 1
+    # The amount, its state, what to do, then the facts.
+    order = [
+        page.index(marker)
+        for marker in (
+            "data-amount",
+            'data-payment-state="issued"',
+            'value="code"',
+            "charge-facts-title",
+            'value="confirm"',
+            'value="cancel"',
+        )
+    ]
+    assert order == sorted(order)
+    # The everyday action is the one filled button; what cannot be undone is not.
+    filled = re.findall(r'<button class="button" [^>]*value="([^"]+)"', page)
+    assert filled == ["code"]
+    # Cancelling takes a second, deliberate step that says what it means.
+    cancelling = _region(page, '<details class="disclosure billing-controls', "</det")
+    assert "não pode ser desfeito" in cancelling
+    assert 'value="cancel"' in cancelling
+
+
+def test_the_receipt_is_named_by_eight_characters_and_warns_once(
+    rbac_graph: RbacGraph,
+) -> None:
+    scenario = Scenario(rbac_graph)
+    with staff_client(scenario.manager.pk) as client:
+        invoice = _paid_charge(scenario, client)
+        _status, page = _get(client, scenario.invoice_url(invoice.pk))
+    with scenario.scope():
+        reference = str(Receipt.objects.get().reference)
+    receipt = _region(page, 'data-document-kind="receipt">', "</div>")
+    assert f"Recibo <strong>{reference[:8].upper()}</strong>" in receipt
+    assert reference not in receipt
+    assert re.findall(r"R\$ [\d.,]+", receipt) == ["R$ 180,00."]
+    assert reference in _region(page, "billing-details", "</details>")
+    # The full warning keeps its words. Beside it the page says once, in the chip,
+    # that nothing here is real; the state no longer repeats it.
+    assert (
+        "<strong>Recibo sintético, sem valor fiscal nem de comprovante.</strong> "
+        "Nenhum dinheiro foi recebido: o código PIX deste ensaio não "
+        "é pagável."
+    ) in receipt
+    assert page.count("Nenhum dinheiro") == 2
+    assert page.count('class="chip-disclosure"') == 1
+    assert "data-payment-detail" not in page
+
+
+def test_a_refresh_offers_what_the_stored_state_still_allows(
+    rbac_graph: RbacGraph,
+) -> None:
+    scenario = Scenario(rbac_graph)
+    invoice = scenario.issued_charge()
+    url = scenario.invoice_url(invoice.pk)
+    poll = f"{scenario.status_url(invoice.pk)}?attempt=1"
+    with staff_client(scenario.manager.pk) as client:
+        _status, page = _get(client, url)
+        assert "hx-swap-oob" not in page
+        _status, waiting = _get(client, poll)
+        assert 'value="release"' in waiting
+        assert 'id="charge-released" data-released="false" hx-swap-oob' in waiting
+        for part in OLD_PARTS:
+            assert page.count(part) == 1
+            assert part not in waiting
+        # Someone else releases the charge, and its code expires.
+        assert _post(client, url, {"action": "release"}) == FOUND
+        _expired_code(scenario, invoice)
+        _status, expired = _get(client, poll)
+        assert 'data-payment-state="expired"' in expired
+        assert 'value="regenerate"' in expired
+        assert 'value="release"' not in expired
+        assert 'id="charge-released" data-released="true" hx-swap-oob' in expired
+        assert "data-ended" not in expired
+        # Once it is cancelled, only what became old leaves the page, and the
+        # state says why. The page itself, opened again, needs neither.
+        assert _post(client, url, {"action": "cancel"}) == FOUND
+        _status, ended = _get(client, poll)
+        assert "data-poll=" not in ended
+        assert _region(ended, "data-ended>", "</p>").startswith(
+            "Esta cobrança foi cancelada em outra tela."
+        )
+        for part in OLD_PARTS:
+            assert f'{part} hx-swap-oob="' in ended
+        _status, page = _get(client, url)
+        assert "data-ended" not in page
+        assert "hx-swap-oob" not in page
+        assert 'id="settlement-form"' not in page
+
+
+def test_a_refresh_that_finds_the_charge_paid_brings_the_whole_receipt(
+    rbac_graph: RbacGraph,
+) -> None:
+    scenario = Scenario(rbac_graph)
+    with staff_client(scenario.manager.pk) as client:
+        invoice = _paid_charge(scenario, client)
+        _status, ended = _get(client, f"{scenario.status_url(invoice.pk)}?attempt=1")
+    with scenario.scope():
+        reference = str(Receipt.objects.get().reference)
+    notice = _region(ended, "data-ended>", "</p>")
+    assert notice.startswith("O pagamento simulado desta cobrança foi registrado em")
+    assert "não foi enviado" in notice
+    number = _region(ended, 'id="charge-receipt-number"', "</div>")
+    assert "hx-swap-oob" in number
+    assert reference in number
+
+
+def test_a_role_without_billing_reads_the_denial_and_no_figure(
+    rbac_graph: RbacGraph,
+) -> None:
+    scenario = Scenario(rbac_graph)
+    invoice = scenario.issued_charge()
+    clinic = rbac_graph.clinic_a
+    with staff_client(rbac_graph.physician) as client:
+        for url in (
+            scenario.charges_url,
+            scenario.invoice_url(invoice.pk),
+            scenario.status_url(invoice.pk),
+            f"/billing/clinics/{clinic}/finance/",
+        ):
+            status, page = _get(client, url)
+            assert status == FORBIDDEN
+            assert "180,00" not in page
+            assert "R$" not in page
+            assert "Paciente Sintetico Cobranca" not in page

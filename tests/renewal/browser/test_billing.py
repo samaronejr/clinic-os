@@ -29,6 +29,14 @@ import pytest
 from django.utils.translation import gettext
 from playwright.sync_api import ViewportSize, expect
 
+from renewal.browser._first_viewport import (
+    DESK,
+    PHONE,
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+    read_seen,
+)
 from renewal.browser._fiscal import seed_fiscal_history
 from renewal.browser._fixture_secrets import new_access_code
 from renewal.browser._navigation import (
@@ -37,6 +45,7 @@ from renewal.browser._navigation import (
     open_module,
     track_background_refreshes,
 )
+from renewal.browser._page_wait import evaluate_all_js, evaluate_js
 from renewal.browser._protected import encrypt
 from renewal.browser.a11y_support import check_page
 from renewal.browser.engines import (
@@ -64,7 +73,7 @@ from renewal.browser.test_retention import seed_manager, sign_in_manager
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import Page
+    from playwright.sync_api import Page, Route
 
 __all__ = ("availability_staff",)
 
@@ -74,11 +83,38 @@ AMOUNT_TEXT: Final = "R$ 180,00"
 LONG_AMOUNT: Final = "1234567,89"
 LONG_AMOUNT_TEXT: Final = "R$ 1.234.567,89"
 LONG_NAME: Final = "Maria Aparecida de Albuquerque Wanderley Sintetica dos Santos"
+LONGEST_NAME: Final = "Maria Aparecida de Albuquerque Wanderley dos Santos Figueiredo"
+LONGEST_CLINIC: Final = "Centro Sintético de Especialidades e Exames da Região Sul II"
 FORBIDDEN: Final = 403
 OK: Final = 200
+FOUND: Final = 302
 MIN_LEDGER_ROWS: Final = 3
 CODE_PREFIX: Final = "SYNTHETIC-NOT-PAYABLE"
 STATUS_PATTERN: Final = re.compile(r"/status/")
+# How far down the title of a page under section tabs may start, by width.
+TITLE_PX: Final = ((1440, 112), (1280, 112), (1024, 112), (390, 160))
+WORK_PX: Final = 320
+# What the longest names leave of it, for a font this test does not have.
+SPARE_PX: Final = 4
+# A sheet of A4 inside the margins that Chrome leaves.
+PAPER: Final[ViewportSize] = {"width": 718, "height": 1040}
+TOP_JS: Final = "(element) => element.getBoundingClientRect().top + scrollY"
+# The two ways to enlarge a page that keep a wide window.
+ENLARGE_JS: Final = "(style) => { document.documentElement.style.cssText = style; }"
+# The amounts of a table that its own scrolling region, or the window, cuts off.
+OUT_OF_SIGHT_JS: Final = """(cells) => cells.filter((cell) => {
+  const words = document.createRange();
+  words.selectNodeContents(cell);
+  const amount = words.getBoundingClientRect();
+  const region = cell.closest('.table-scroll').getBoundingClientRect();
+  return amount.left < region.left - 1 || amount.right > region.right + 1
+    || amount.right > document.documentElement.getBoundingClientRect().right + 1;
+}).map((cell) => cell.textContent)"""
+RIGHT_EDGES_JS: Final = """(cells) => cells.map((cell) => {
+  const words = document.createRange();
+  words.selectNodeContents(cell);
+  return words.getBoundingClientRect().right;
+})"""
 # The deliberate transport failures this suite causes and asserts itself: the
 # refused cross-patient link, the aborted refresh, and htmx's own log of that
 # aborted request. Anything else is a defect.
@@ -278,6 +314,13 @@ def confirm_settlement(page: Page, amount: str) -> None:
     press(page, "confirm")
 
 
+def cancel_charge(page: Page) -> None:
+    """Cancel in two steps: no single press on the open page ends a charge."""
+    expect(page.locator('button[value="cancel"]')).to_be_hidden()
+    page.locator(".billing-cancel > summary").click()
+    press_in_view(page, "cancel")
+
+
 def invoice_id_of(url: str) -> str:
     """Read the charge identifier out of its staff URL."""
     return url.rstrip("/").rsplit("/", maxsplit=1)[-1]
@@ -431,6 +474,12 @@ def test_charge_instructions_refresh_and_receipt_stay_exact(  # noqa: PLR0915 - 
         assert str(patient.locator("[data-code]").text_content()) == code
         assert qr_renders(patient)
         capture(patient, root, "patient-instructions", width)
+        # The patient's own refresh leaves the page where the patient reads it.
+        patient.locator("[data-refresh]").focus()
+        place = evaluate_js(patient, "scrollY")
+        assert await_refresh(patient) == OK
+        expect(patient.locator("[data-poll]")).not_to_have_attribute("data-poll", "1")
+        assert evaluate_js(patient, "scrollY") == place
 
         _redeem(other, base, staff["clinic_a"], stranger["code"])
         click_to_navigate(other.locator("#charges-link"))
@@ -542,7 +591,7 @@ def test_charge_instructions_refresh_and_receipt_stay_exact(  # noqa: PLR0915 - 
 
         # A cancelled charge stops offering the code nobody should pay.
         goto_settled(admin, expired_url)
-        press_in_view(admin, "cancel")
+        cancel_charge(admin)
         expect_state(admin, "cancelled")
         expect(admin.locator("[data-code]")).to_have_count(0)
         expect(admin.locator("[data-qr]")).to_have_count(0)
@@ -786,3 +835,496 @@ def test_native_flow_completes_without_javascript(
         capture(patient, root, "native-patient-receipt", 768)
     assert not errors
     assert not patient_errors
+
+
+def _title_starts_high(page: Page) -> None:
+    for width, budget in TITLE_PX:
+        page.set_viewport_size({"width": width, "height": 900})
+        top = evaluate_js(page.locator("h1"), TOP_JS)
+        assert top <= budget, (page.url, width, top)
+
+
+def test_billing_screens_open_on_the_amount(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    """Titles, first work, amounts and reflow, with a long name and amount."""
+    browser = renewal_page.context.browser
+    assert browser is not None
+    staff, base, root = availability_staff, renewal_base_url, renewal_artifact_root
+    manager = seed_manager(staff)
+    payer = seed_patient(staff, "Paciente Sintetico Valores")
+    stranger = seed_patient(staff, LONG_NAME)
+    ledger = ledger_url(base, staff)
+    with browser.new_context(viewport=DESK, locale="pt-BR") as context:
+        page = track_background_refreshes(context.new_page())
+        errors = _watch_errors(page)
+        sign_in_manager(page, base, staff, manager)
+        create_charge(page, ledger, payer["patient"], AMOUNT)
+        long_charge = create_charge(page, ledger, stranger["patient"], LONG_AMOUNT)
+        press(page, "issue")
+        expect_state(page, "issued")
+        for url in (
+            long_charge,
+            f"{base}/billing/clinics/{staff['clinic_a']}/finance/",
+            ledger,
+        ):
+            goto_settled(page, url)
+            _title_starts_high(page)
+            assert_work_starts(page, WORK_PX)
+            assert_reflows(page)
+
+        # The page is the ledger now: every amount ends on one line.
+        amounts = page.locator("[data-charge] .billing-amount")
+        assert amounts.count() > 1
+        for size in (DESK, PHONE):
+            page.set_viewport_size(size)
+            edges = evaluate_all_js(amounts, RIGHT_EDGES_JS)
+            assert max(edges) - min(edges) <= 1, (size, edges)
+        capture(page, root, "ledger-phone", PHONE["width"])
+        # However much a person enlarges the page, the amounts stay in sight.
+        page.set_viewport_size(DESK)
+        for style in ("zoom: 2", "font-size: 200%", ""):
+            evaluate_js(page, ENLARGE_JS, style)
+            hidden = evaluate_all_js(amounts, OUT_OF_SIGHT_JS)
+            assert not hidden, (style, hidden)
+        page.set_viewport_size(PHONE)
+        # "Nova cobrança" leads to the form, and the next stop is its first field.
+        click_to_form = page.get_by_role("link", name="Nova cobrança", exact=True)
+        click_to_form.click()
+        expect(page.locator("#new-charge")).to_be_focused()
+        page.keyboard.press("Tab")
+        expect(page.locator("#id_patient_id")).to_be_focused()
+
+        goto_settled(page, f"{base}/reports/clinics/{staff['clinic_a']}/")
+        for size in (DESK, PHONE):
+            page.set_viewport_size(size)
+            top = evaluate_js(page.locator("#id_metric"), TOP_JS)
+            assert top <= WORK_PX, (size, top)
+    assert not errors
+
+
+@pytest.mark.parametrize("clinics", [1, 2])
+@pytest.mark.parametrize("webfont", [True, False])
+def test_the_longest_names_leave_the_amount_near_the_top(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    webfont: bool,
+    clinics: int,
+) -> None:
+    """A clinic of 60 letters and a patient of 62, also before the font arrives.
+
+    A person with two clinics has a taller bar on top, with the link to change.
+    """
+    browser = renewal_page.context.browser
+    assert browser is not None
+    staff, base = availability_staff, renewal_base_url
+    manager = seed_manager(staff)
+    payer = seed_patient(staff, LONGEST_NAME)
+    with psycopg.connect(staff["dsn"]) as conn:
+        # The next use of the staff fixture gives the clinic its own name again.
+        conn.execute(
+            "SELECT set_config('app.current_tenant', %s, true)",
+            [staff["organization"]],
+        )
+        conn.execute(
+            "UPDATE clinic_app.identity_clinic SET name = %s WHERE id = %s",
+            [LONGEST_CLINIC, staff["clinic_a"]],
+        )
+        if clinics == 2:
+            conn.execute(
+                "INSERT INTO clinic_app.identity_userclinicrole "
+                "(id, user_id, organization_id, clinic_id, role, "
+                "workflow_bundle_version) VALUES (%s, %s, %s, %s, 'clinic_admin', 1)",
+                [str(uuid4()), manager["id"], staff["organization"], staff["clinic_b"]],
+            )
+    with browser.new_context(viewport=PHONE, locale="pt-BR") as context:
+        if not webfont:
+            context.route("**/*.woff2", lambda route: route.abort())
+        page = track_background_refreshes(context.new_page())
+        sign_in_manager(page, base, staff, manager)
+        create_charge(page, ledger_url(base, staff), payer["patient"], LONG_AMOUNT)
+        press(page, "issue")
+        expect_state(page, "issued")
+        goto_settled(page, page.url)
+        expect(page.locator(".nav-switch")).to_have_count(clinics - 1)
+        assert_work_starts(page, WORK_PX - SPARE_PX)
+        page.set_viewport_size({"width": 390, "height": 844})
+        amount = evaluate_js(page.locator("[data-work-start]"), TOP_JS)
+        assert amount <= WORK_PX - SPARE_PX
+
+
+def test_a_change_on_one_screen_reaches_the_other(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """A refresh brings the state, its actions and facts, and takes nothing typed."""
+    browser = renewal_page.context.browser
+    assert browser is not None
+    staff, base = availability_staff, renewal_base_url
+    manager = seed_manager(staff)
+    payer = seed_patient(staff, "Paciente Sintetico Duas Telas")
+    with browser.new_context(viewport=DESK, locale="pt-BR") as first:
+        grant_clipboard(first)
+        desk = track_background_refreshes(first.new_page())
+        errors = _watch_errors(desk)
+        sign_in_manager(desk, base, staff, manager)
+        charge_url = create_charge(
+            desk, ledger_url(base, staff), payer["patient"], AMOUNT
+        )
+        press(desk, "issue")
+        press(desk, "code")
+        expect_state(desk, "pending")
+        with browser.new_context(
+            viewport=DESK, locale="pt-BR", storage_state=first.storage_state()
+        ) as second:
+            other = track_background_refreshes(second.new_page())
+            goto_settled(other, charge_url)
+
+            # Copying survives a refresh: the button keeps the focus and its word.
+            # By keyboard, because a click does not focus a button in WebKit.
+            desk.bring_to_front()
+            desk.locator("[data-copy]").focus()
+            desk.keyboard.press("Space")
+            expect(desk.locator("[data-copy-status]")).to_have_text("Código copiado.")
+            assert await_refresh(desk) == OK
+            expect(desk.locator("[data-poll]")).to_have_attribute("data-poll", "2")
+            expect(desk.locator("[data-copy]")).to_be_focused()
+            expect(desk.locator("[data-copy-status]")).to_have_text("Código copiado.")
+
+            # So do a half-typed confirmation and an open disclosure.
+            desk.locator(".billing-details > summary").click()
+            reference = desk.locator("#id_confirmation_reference")
+            reference.fill("meia digitação")
+            press(other, "release")
+            expect(desk.locator("[data-released]")).to_have_attribute(
+                "data-released", "true", timeout=20_000
+            )
+            expect(desk.locator('button[value="release"]')).to_have_count(0)
+            expect(reference).to_have_value("meia digitação")
+            expect(reference).to_be_focused()
+            expect(desk.locator(".billing-details")).to_have_attribute("open", "")
+    assert not errors
+
+
+ENDINGS: Final = {
+    "paid": "O pagamento simulado desta cobrança foi registrado em outra tela.",
+    "cancelled": "Esta cobrança foi cancelada em outra tela.",
+}
+# Each control of a charge that is still there when it ends, by what selects it.
+FIELD: Final = "#id_confirmation_reference"
+KEPT: Final = (
+    ".chip-disclosure > summary",
+    ".page-head-tools > a",
+    ".billing-details > summary",
+    "[data-repeat-charge]",
+)
+
+
+@pytest.mark.parametrize("ending", list(ENDINGS))
+def test_a_charge_that_ends_elsewhere_leaves_people_where_they_are(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+    ending: str,
+) -> None:
+    """The focus, an open part and the place stay; what is lost is said."""
+    browser = renewal_page.context.browser
+    assert browser is not None
+    staff, base, root = availability_staff, renewal_base_url, renewal_artifact_root
+    manager = seed_manager(staff)
+    payer = seed_patient(staff, "Paciente Sintetico Fim")
+    with browser.new_context(
+        viewport={"width": 390, "height": 640}, locale="pt-BR"
+    ) as context:
+        other = track_background_refreshes(context.new_page())
+        errors = _watch_errors(other)
+        sign_in_manager(other, base, staff, manager)
+        charge_url = create_charge(
+            other, ledger_url(base, staff), payer["patient"], AMOUNT
+        )
+        issue_and_code(other)
+
+        # One screen for each control that has the focus, and one half typed.
+        screens = {selector: context.new_page() for selector in (*KEPT, FIELD)}
+        watched = [errors, *map(_watch_errors, screens.values())]
+        for selector, page in screens.items():
+            goto_settled(page, charge_url)
+            page.locator(".billing-details > summary").click()
+            page.locator(selector).focus()
+        typed = screens[FIELD]
+        typed.keyboard.type("meia digitação")
+
+        if ending == "paid":
+            confirm_settlement(other, AMOUNT)
+        else:
+            cancel_charge(other)
+        expect_state(other, ending)
+
+        for selector, page in screens.items():
+            expect(page.locator("[data-payment-state]")).to_have_attribute(
+                "data-payment-state", ending, timeout=20_000
+            )
+            expect(page.locator("[data-ended]")).to_contain_text(ENDINGS[ending])
+            expect(page.locator("#settlement-form, .billing-cancel")).to_have_count(0)
+            expect(page.locator(".billing-details")).to_have_attribute("open", "")
+            kept = page.locator(selector if selector in KEPT else "[data-ended]")
+            expect(kept).to_be_focused()
+            expect(kept).to_be_in_viewport(ratio=1)
+        if ending == "paid":
+            number = str(typed.locator("[data-receipt]").get_attribute("data-receipt"))
+            expect(typed.locator(".billing-details")).to_contain_text(number)
+        capture(typed, root, f"{ending}-elsewhere", 390)
+        assert not any(watched), watched
+
+
+# The page says what became of each refresh and how it then looks. Nobody can ask it
+# while its next page is on the way: Playwright in Chromium waits for that one.
+REPORT_REFRESHES_JS: Final = """(() => {
+  const report = (word) => console.debug('refresh ' + word + ' ' + JSON.stringify({
+    state: document.querySelector('[data-payment-state]').dataset.paymentState,
+    claims: document.querySelectorAll('[data-ended]').length,
+    forms: document.querySelectorAll('#settlement-form, .billing-cancel').length,
+    offline: document.querySelector('[data-offline]').checkVisibility(),
+  }));
+  window.addEventListener('htmx:confirm', (event) => {
+    if (event.defaultPrevented) report('refused');
+  });
+  document.addEventListener('htmx:beforeSend', (event) => {
+    event.detail.xhr.addEventListener('loadend', () => report('answered'));
+  }, true);
+})();"""
+# Playwright's own click would wait for the page that the send brings.
+SEND_JS: Final = """(action) => {
+  document.querySelector(`button[value="${action}"]`).click();
+}"""
+
+
+@pytest.mark.parametrize("under_way", [True, False])
+@pytest.mark.parametrize("action", ["confirm", "cancel"])
+def test_a_refresh_leaves_a_page_that_has_sent_its_form(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    action: str,
+    under_way: bool,
+) -> None:
+    """A person's own payment never reads as one from another screen."""
+    browser = renewal_page.context.browser
+    assert browser is not None
+    staff, base = availability_staff, renewal_base_url
+    manager = seed_manager(staff)
+    payer = seed_patient(staff, "Paciente Sintetico Proprio")
+    # Without the app's worker, which would answer in the place of the routes.
+    with browser.new_context(
+        viewport=PHONE, locale="pt-BR", service_workers="block"
+    ) as context:
+        page = context.new_page()
+        page.add_init_script(REPORT_REFRESHES_JS)
+        sign_in_manager(page, base, staff, manager)
+        charge_url = create_charge(
+            page, ledger_url(base, staff), payer["patient"], AMOUNT
+        )
+        issue_and_code(page)
+        refreshes: list[Route] = []
+        sends: list[Route] = []
+
+        def refresh(route: Route) -> None:
+            refreshes.append(route)
+
+        def send(route: Route) -> None:
+            if route.request.method != "POST":
+                route.continue_()
+                return
+            # The server has done it, and only its answer is still on the way.
+            assert route.fetch(max_redirects=0).status == FOUND
+            sends.append(route)
+            for held in refreshes:
+                held.continue_()
+
+        page.route(charge_url, send)
+        page.locator("#id_confirmation_reference").fill(str(uuid4()))
+        page.locator("#id_attested").check()
+        page.locator(".billing-cancel > summary").click()
+        if under_way:
+            page.route(STATUS_PATTERN, refresh)
+            with page.expect_request(STATUS_PATTERN):
+                expect(page.locator("[data-poll]")).to_have_count(1)
+        word = "answered" if under_way else "refused"
+        try:
+            with page.expect_console_message(
+                lambda message: message.text.startswith(f"refresh {word}")
+            ) as report:
+                page.evaluate(SEND_JS, action)
+            # The page is as the person left it, until the answer replaces it.
+            assert json.loads(report.value.text.split(" ", 2)[2]) == {
+                "state": "pending",
+                "claims": 0,
+                "forms": 2,
+                "offline": False,
+            }
+        finally:
+            for held in sends:
+                held.abort()
+
+
+@pytest.mark.parametrize("again", ["shown", "waited"])
+def test_a_send_that_brings_no_page_does_not_freeze_the_charge(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    again: str,
+) -> None:
+    """Refreshing goes on, and what it then finds is not put down to anyone."""
+    browser = renewal_page.context.browser
+    assert browser is not None
+    staff, base = availability_staff, renewal_base_url
+    manager = seed_manager(staff)
+    payer = seed_patient(staff, "Paciente Sintetico Falha")
+    with browser.new_context(
+        viewport=PHONE, locale="pt-BR", service_workers="block"
+    ) as context:
+        other = track_background_refreshes(context.new_page())
+        sign_in_manager(other, base, staff, manager)
+        charge_url = create_charge(
+            other, ledger_url(base, staff), payer["patient"], AMOUNT
+        )
+        issue_and_code(other)
+
+        page = context.new_page()
+        broken: list[str] = []
+        page.on("pageerror", lambda error: broken.append(str(error)))
+        page.add_init_script(REPORT_REFRESHES_JS)
+        page.clock.install()
+        goto_settled(page, charge_url)
+        # A script that runs twice in one document still does its work once.
+        script = page.locator('script[src*="billing-payment"]').get_attribute("src")
+        page.add_script_tag(url=script)
+        # The send never reaches the server, and no page comes back.
+        page.route(
+            charge_url,
+            lambda route: (
+                route.fulfill(status=204)
+                if route.request.method == "POST"
+                else route.continue_()
+            ),
+        )
+        with page.expect_console_message(
+            lambda message: message.text.startswith("refresh refused")
+        ):
+            page.evaluate(SEND_JS, "cancel")
+        press(other, "release")
+        expect(page.locator("[data-released]")).to_have_attribute(
+            "data-released", "false"
+        )
+
+        if again == "shown":
+            page.evaluate(
+                "dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))"
+            )
+        else:
+            page.clock.fast_forward("01:00")
+        expect(page.locator("[data-released]")).to_have_attribute(
+            "data-released", "true"
+        )
+        # Its own lost answer and another screen look the same from here.
+        cancel_charge(other)
+        expect(page.locator("[data-payment-state]")).to_have_attribute(
+            "data-payment-state", "cancelled", timeout=20_000
+        )
+        expect(page.locator("#settlement-form, .billing-cancel")).to_have_count(0)
+        expect(page.locator("[data-ended]")).to_have_count(0)
+        assert not broken
+
+
+@pytest.mark.parametrize("javascript", [True, False])
+def test_a_refused_form_takes_the_focus_every_time(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+    javascript: bool,
+) -> None:
+    browser = renewal_page.context.browser
+    assert browser is not None
+    staff, base, root = availability_staff, renewal_base_url, renewal_artifact_root
+    manager = seed_manager(staff)
+    payer = seed_patient(staff, "Paciente Sintetico Recusa")
+    with browser.new_context(
+        viewport=PHONE, locale="pt-BR", java_script_enabled=javascript
+    ) as context:
+        page = context.new_page()
+        sign_in_manager(page, base, staff, manager)
+        goto_settled(page, ledger_url(base, staff))
+        summary = page.locator("[data-focus-error]")
+        for _ in range(2):
+            press_in_view(page, "create")
+            expect(summary).to_be_focused()
+            summary.locator('a[href="#id_amount"]').click()
+            expect(page.locator("#id_amount")).to_be_focused()
+        capture(page, root, f"create-refused-js-{javascript}", PHONE["width"])
+
+        create_charge(page, ledger_url(base, staff), payer["patient"], AMOUNT)
+        press(page, "issue")
+        expect_state(page, "issued")
+        for _ in range(2):
+            press_in_view(page, "confirm")
+            expect(summary).to_be_focused()
+            summary.locator('a[href="#id_confirmation_reference"]').click()
+            expect(page.locator("#id_confirmation_reference")).to_be_focused()
+        capture(page, root, f"confirm-refused-js-{javascript}", PHONE["width"])
+        expect_state(page, "issued")
+
+
+def test_a_paid_charge_prints_as_one_sheet_without_controls(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    browser = renewal_page.context.browser
+    assert browser is not None
+    staff, base, root = availability_staff, renewal_base_url, renewal_artifact_root
+    manager = seed_manager(staff)
+    payer = seed_patient(staff, LONG_NAME)
+    with browser.new_context(viewport=PAPER, locale="pt-BR") as context:
+        page = track_background_refreshes(context.new_page())
+        sign_in_manager(page, base, staff, manager)
+        create_charge(page, ledger_url(base, staff), payer["patient"], LONG_AMOUNT)
+        issue_and_code(page)
+        controls = page.locator(
+            "main :is(a, button, input, select, textarea, [data-refresh])"
+        )
+        page.emulate_media(media="print")
+        assert not [item for item in controls.all() if item.is_visible()]
+        expect(page.locator("[data-code]")).to_be_visible()
+        assert (
+            evaluate_js(page, "document.documentElement.scrollHeight")
+            <= (PAPER["height"])
+        )
+
+        page.emulate_media(media="screen")
+        confirm_settlement(page, LONG_AMOUNT)
+        expect_state(page, "paid")
+        number = str(page.locator("[data-receipt]").get_attribute("data-receipt"))
+        page.emulate_media(media="print")
+        assert not [item for item in controls.all() if item.is_visible()]
+        expect(page.locator(".clinic-brand")).to_be_visible()
+        assert assert_seen(page.locator("[data-amount]")) == [LONG_AMOUNT_TEXT]
+        assert assert_seen(page.locator("[data-synthetic-receipt] strong")) == [
+            "Recibo sintético, sem valor fiscal nem de comprovante."
+        ]
+        # The full numbers stand behind "Detalhes" on screen, and open on paper.
+        # Firefox paints them there without letting a pointer reach them.
+        [full] = read_seen(page.locator(".billing-details code").last)
+        assert (full["text"], full["painted"], full["outside"]) == (number, True, [])
+        assert (
+            evaluate_js(page, "document.documentElement.scrollHeight")
+            <= (PAPER["height"])
+        )
+        capture(page, root, "paper-paid", PAPER["width"])
