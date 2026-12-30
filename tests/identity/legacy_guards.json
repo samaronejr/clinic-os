@@ -8457,6 +8457,16 @@
       ]
     },
     {
+      "symbol": "apps.scheduling.reception.undo_arrival",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.scheduling.reception.undo_arrival"
+      ]
+    },
+    {
       "symbol": "apps.scheduling.reception.update_room_status",
       "signals": [
         "denial"
@@ -11867,6 +11877,7 @@
     "apps.scheduling.reception.reception_admin_clinic",
     "apps.scheduling.reception.reception_clinic",
     "apps.scheduling.reception.revoke_display_device",
+    "apps.scheduling.reception.undo_arrival",
     "apps.scheduling.reception.update_room_status",
     "apps.scheduling.reception_queries.reception_practitioners",
     "apps.scheduling.reception_queries.view_reception_day",
@@ -20287,6 +20298,7 @@
     "clinic_app.reception_guard": {
       "discovery": {
         "migrations": [
+          "apps/scheduling/migrations/_arrival_sql.py",
           "apps/scheduling/migrations/_reception_sql.py"
         ],
         "policies": [],

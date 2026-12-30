@@ -101,6 +101,16 @@ BOUNDARIES = (
         ),
     ),
     Boundary(
+        "apps.scheduling.reception.undo_arrival",
+        "reception",
+        READINESS_ROLES,
+        lambda w, ok: reception.undo_arrival(
+            clinic_id=w.clinic_for(ok),
+            queue_entry_id=_subjects(w).queue.pk,
+            expected_revision=_subjects(w).queue.revision,
+        ),
+    ),
+    Boundary(
         "apps.scheduling.reception.update_room_status",
         "reception",
         QUEUE_ROLES,

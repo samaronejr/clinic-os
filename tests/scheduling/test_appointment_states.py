@@ -108,6 +108,7 @@ EDGES: dict[tuple[str, str], str] = {
     ("scheduled", "arrived"): "move",
     ("scheduled", "no_show"): "move",
     ("arrived", "cancelled"): "move",
+    ("arrived", "scheduled"): "move",
     ("arrived", "in_progress"): "care",
     ("in_progress", "completed"): "care",
     ("held", "expired"): "machine",
@@ -457,6 +458,10 @@ def expected_sql(source: str, target: str, actor: Actor, *, late: bool) -> str:
     edge = EDGES.get((source, target))
     if source == "cancelled":
         return "23514:scheduling_appointment_terminal_check"
+    # Matrix visits have no waiting ticket or fresh command; only the guarded
+    # correction tested with real tickets in test_arrivals_queue can regress.
+    if (source, target) == ("arrived", "scheduled"):
+        return "23514:scheduling_appointment_transition_check"
     if edge is None:
         return "23514:scheduling_appointment_transition_check"
     if not _sql_allowed(edge, (source, target), actor):

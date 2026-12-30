@@ -92,7 +92,7 @@ COMMANDS = {
     "scheduling/partials/agenda_holds.html": {1},
     "scheduling/partials/patient_times.html": {4},
     "scheduling/partials/patient_visit.html": {1},
-    "scheduling/partials/reception_board.html": {3, 7, 8},
+    "scheduling/partials/reception_board.html": {4, 8, 9},
     "scheduling/patient_offers.html": {1},
     "scheduling/resource_settings.html": {2},  # Retire a definition.
     "scribe/capture.html": {2},

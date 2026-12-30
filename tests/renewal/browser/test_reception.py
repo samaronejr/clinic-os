@@ -303,7 +303,7 @@ def _add_room(world: SliceWorld, name: str, capacity: int) -> None:
 def _call(page: Page, form: Locator, room: str, unit: int) -> None:
     form.locator("select").select_option(label=room)
     form.locator("input[name=unit]").fill(str(unit))
-    click_to_navigate(form.get_by_role("button"))
+    click_to_navigate(form.get_by_role("button", name=gettext("Call to room")))
     _settle_board(page)
 
 
@@ -478,11 +478,40 @@ def test_the_heaviest_day_keeps_the_phone_budget_and_one_row_per_visit(
         page.unroute(url, serve)
 
 
+def _call_after_rearrival(desk: Page, visit: Locator) -> None:
+    """A native desk keeps its first form while the live desk gets a new ticket."""
+    browser = desk.context.browser
+    assert browser is not None
+    with browser.new_context(
+        storage_state=desk.context.storage_state(),
+        locale="pt-BR",
+        java_script_enabled=False,
+    ) as context:
+        stale = context.new_page()
+        goto_settled(stale, desk.url)
+        old = stale.locator(".reception-ticket").inner_text()
+        click_to_navigate(desk.get_by_role("button", name=gettext("Undo arrival")))
+        _settle_board(desk)
+        click_to_navigate(visit.get_by_role("button", name=gettext("Register arrival")))
+        _settle_board(desk)
+        current = desk.locator(".reception-ticket").inner_text()
+        assert current != old
+        click_to_navigate(desk.get_by_role("button", name=gettext("Call to room")))
+        _settle_board(desk)
+        click_to_navigate(stale.get_by_role("button", name=gettext("Undo arrival")))
+        expect(stale.locator(".feedback--error")).to_contain_text(
+            "Esta chegada já foi desfeita"
+        )
+        expect(stale.locator(".reception-ticket")).to_have_text(current)
+        expect(stale.locator(".reception-queue-row")).to_contain_text(gettext("Called"))
+
+
 def test_today_releases_the_room_on_the_live_reception_desk(
     renewal_page: Page, renewal_base_url: str, agenda_staff: dict[str, str]
 ) -> None:
     staff = _today_scene(agenda_staff)
     _seed_visit(staff, "Sintetico Dia", after=60)
+    _seed_visit(staff, "Sintetico Outro", after=90)
     clinic = staff["clinic_a"]
     with psycopg.connect(staff["dsn"]) as conn:
         conn.execute(
@@ -500,10 +529,22 @@ def test_today_releases_the_room_on_the_live_reception_desk(
     desk = renewal_page
     _sign_in_receptionist(desk, renewal_base_url, staff)
     _open_board(desk, f"{renewal_base_url}/scheduling/clinics/{clinic}/reception/")
-    click_to_navigate(desk.get_by_role("button", name=gettext("Register arrival")))
+    wrong = desk.locator(".reception-arrival").filter(has_text="Sintetico Outro")
+    right = desk.locator(".reception-arrival").filter(has_text="Sintetico Dia")
+    click_to_navigate(wrong.get_by_role("button", name=gettext("Register arrival")))
     _settle_board(desk)
-    click_to_navigate(desk.get_by_role("button", name=gettext("Call to room")))
+    first_ticket = desk.locator(".reception-ticket").inner_text()
+    undo = desk.get_by_role("button", name=gettext("Undo arrival"))
+    click_to_navigate(undo)
     _settle_board(desk)
+    expect(desk.locator(".reception-ticket")).to_have_count(0)
+    expect(wrong.locator('[data-visit-state="scheduled"]')).to_be_visible()
+    expect(desk.locator(".feedback--success")).to_contain_text("Chegada desfeita")
+    click_to_navigate(right.get_by_role("button", name=gettext("Register arrival")))
+    _settle_board(desk)
+    expect(desk.locator(".reception-ticket")).not_to_have_text(first_ticket)
+    _call_after_rearrival(desk, right)
+    expect(undo).to_have_count(0)
     room = desk.locator(".reception-room")
     expect(room).to_contain_text(gettext("Occupied"))
     browser = desk.context.browser
@@ -517,7 +558,8 @@ def test_today_releases_the_room_on_the_live_reception_desk(
         click_to_navigate(doctor.locator('button[value="close"]'))
         expect(doctor.locator('[data-encounter-state="closed"]')).to_be_visible()
         expect(room.locator("select")).to_have_value("available")
-        expect(desk.locator(".reception-arrival")).to_have_count(0)
+        expect(right).to_have_count(0)
+        expect(wrong.locator('[data-visit-state="scheduled"]')).to_be_visible()
 
 
 def test_arrive_queue_call_to_room_with_native_keyboard_forms(

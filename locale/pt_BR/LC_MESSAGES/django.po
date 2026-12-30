@@ -5939,6 +5939,24 @@ msgstr "Nenhum"
 msgid "Mark arrived"
 msgstr "Registrar chegada"
 
+msgid "Undo arrival"
+msgstr "Desfazer chegada"
+
+msgid "Arrival undone"
+msgstr "Chegada desfeita"
+
+msgid "Arrival undone. The appointment is scheduled again."
+msgstr "Chegada desfeita. A consulta voltou a ficar agendada."
+
+msgid "This arrival was already undone. The appointment has changed since then. Check the current queue and agenda."
+msgstr "Esta chegada já foi desfeita. A consulta mudou desde então. Confira a fila e a agenda atuais."
+
+msgid "The patient has already been called. Arrival cannot be undone."
+msgstr "O paciente já foi chamado. Não é possível desfazer a chegada."
+
+msgid "Care or billing has started. Arrival cannot be undone."
+msgstr "Já há atendimento ou cobrança. Não é possível desfazer a chegada."
+
 msgid "Mark no-show"
 msgstr "Registrar falta"
 

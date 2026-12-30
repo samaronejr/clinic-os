@@ -24,11 +24,15 @@ class QueueEntry(TenantScopedModel):
         CALLED = "called", _("Called")
         IN_ROOM = "in_room", _("In room")
         DONE = "done", _("Done")
+        WITHDRAWN = "withdrawn", _("Arrival undone")
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     clinic = models.ForeignKey("identity.Clinic", on_delete=models.PROTECT)
-    appointment = models.OneToOneField(
-        "scheduling.Appointment", on_delete=models.PROTECT
+    appointment = models.ForeignKey(
+        "scheduling.Appointment",
+        on_delete=models.PROTECT,
+        related_name="+",
+        db_index=False,
     )
     location = models.ForeignKey(
         "scheduling.Resource", on_delete=models.PROTECT, related_name="+"
@@ -60,8 +64,15 @@ class QueueEntry(TenantScopedModel):
                 name="scheduling_queue_room_occupied",
             ),
             models.CheckConstraint(
-                condition=Q(state__in=("waiting", "called", "in_room", "done")),
+                condition=Q(
+                    state__in=("waiting", "called", "in_room", "done", "withdrawn")
+                ),
                 name="scheduling_queue_state",
+            ),
+            models.UniqueConstraint(
+                fields=("appointment",),
+                condition=Q(state__in=("waiting", "called", "in_room")),
+                name="scheduling_queue_active_visit",
             ),
             models.CheckConstraint(
                 condition=(

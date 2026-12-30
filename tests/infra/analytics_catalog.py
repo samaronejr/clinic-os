@@ -4,7 +4,7 @@ from typing import Final
 
 SOURCE_VIEW_DIGESTS: Final = {
     "analytics_metricfact": (
-        "d0e3c23e1f92765ebccc7b59af0feca6da548716051ccb986fca33949b8ea48a"
+        "48a8bbd947d9efc51ed88d6de98abba1393db9bef32e82a499da1e2f1e2cea31"
     ),
 }
 

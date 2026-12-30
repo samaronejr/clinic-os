@@ -112,6 +112,7 @@ from patient_service_support import runtime_role
 from rbac_fixtures import RBAC_RAW_CREDENTIAL
 from renewal.test_attachments import PDF_BYTES, attachment_root, begin, upload
 from renewal.test_retention import staff_client
+from scheduling.test_arrivals_queue import _arrive, _race_command, _setup, _undo
 from subscriptions.support import event
 
 if TYPE_CHECKING:
@@ -570,6 +571,32 @@ def _assert_audit(graph: RbacGraph, job: ExportView) -> None:
         ]
     )
     assert all(set(payload) <= AUDIT_KEYS for _kind, payload in events)
+
+
+def test_queue_export_retains_each_ticket_with_its_own_state(
+    rbac_graph: RbacGraph,
+    attachment_root: Path,
+    dispatched: list[dict[str, object]],
+) -> None:
+    admin = org_admin(rbac_graph)
+    setup = _setup(rbac_graph)
+    with (
+        runtime_role(),
+        tenant_context(setup.booking.actor_id, setup.booking.organization_id),
+    ):
+        old = _arrive(setup)
+        _undo(setup, old)
+        setup.appointment.refresh_from_db()
+        active = _arrive(setup)
+        _race_command(setup, active, "call")
+    job = _request(rbac_graph, admin)
+    assert _build(rbac_graph, admin, job) == "ready"
+    receipt = _receipt(rbac_graph, admin, job.export_id)
+    files = _files(_archive(rbac_graph, admin, receipt))
+    rows = _jsonl(files["data/scheduling_queueentry.jsonl"])
+    assert sorted((row["id"], row["state"]) for row in rows) == sorted(
+        [(str(old.pk), "withdrawn"), (str(active.pk), "called")]
+    )
 
 
 def test_org_admin_export_is_complete_scoped_and_verifiable(

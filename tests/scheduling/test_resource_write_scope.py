@@ -405,6 +405,10 @@ def test_reception_writes_decide_their_response_scope_before_writing(
             "unit": "1",
             "expected_revision": str(queued.revision),
         },
+        "undo": {
+            "queue_entry_id": str(queued.pk),
+            "expected_revision": str(queued.revision),
+        },
     }
     routes = [route for route in write_routes() if route.family == "reception"]
     assert routes, "no reception write aliases discovered"
@@ -436,8 +440,8 @@ def test_reception_writes_decide_their_response_scope_before_writing(
                     "service" if appointment.service_type_id is not None else "legacy",
                     htmx,
                 )
-                if allowed and intent == "no_show":
-                    # This appointment is still in the future by the database clock.
+                if allowed and intent in {"no_show", "undo"}:
+                    # The visit is still in the future; the ticket was just called.
                     assert (response.status_code, after_rows, after_audit) == (
                         409,
                         before_rows,

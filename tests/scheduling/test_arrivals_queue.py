@@ -7,19 +7,25 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from threading import Barrier
+from threading import Barrier, Event
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
+from apps.analytics.services import refresh_metric
+from apps.audit.models import AuditEvent
 from apps.billing.services import create_invoice, issue_invoice
 from apps.consent.services import publish_text
 from apps.ehr.models import Encounter
-from apps.ehr.services import ClinicalAccessDeniedError
+from apps.ehr.services import ClinicalAccessDeniedError, open_encounter
 from apps.ehr.visit import end_visit, start_visit
 from apps.identity.current_context import CurrentActorError, require_permission
 from apps.intake.questionnaires import assign_for_appointment, publish_template
-from apps.scheduling.appointment_lifecycle import complete, start
+from apps.scheduling.appointment_lifecycle import (
+    AppointmentLifecycleError,
+    complete,
+    start,
+)
 from apps.scheduling.models import (
     Appointment,
     ClinicianDelay,
@@ -39,16 +45,24 @@ from apps.scheduling.reception import (
     issue_display_device,
     mark_arrived,
     revoke_display_device,
+    undo_arrival,
     update_room_status,
 )
 from apps.scheduling.reception_queries import view_reception_day
 from apps.scheduling.resource_services import ResourceInput, create_resource
 from apps.tenancy.db import tenant_context
-from django.db import connection, connections, transaction
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    connection,
+    connections,
+    transaction,
+)
 from django.template.loader import render_to_string
 from django.test import Client
 from django.utils.translation import gettext, pgettext
 
+from analytics.test_metrics import metric_query
 from identity.permission_support import owner_context, permission_actor
 from patient_http_support import receptionist_client
 from patient_service_support import runtime_role
@@ -440,6 +454,292 @@ def test_arrival_enqueues_once_and_server_computes_readiness(
         assert readiness.forms_pending == 0
         assert readiness.payment_pending is False
         assert readiness.identity_document_recorded is False
+
+
+def _undo(setup: ReceptionSetup, entry: QueueEntry) -> None:
+    undo_arrival(
+        clinic_id=setup.booking.clinic_id,
+        queue_entry_id=entry.pk,
+        expected_revision=entry.revision,
+    )
+
+
+def test_old_undo_reports_the_current_call_without_changing_it(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    client, _ = receptionist_client(rbac_graph)
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        original = _arrive(setup)
+        _undo(setup, original)
+        setup.appointment.refresh_from_db()
+        current = _arrive(setup)
+        _race_command(setup, current, "call")
+        current.refresh_from_db()
+        setup.appointment.refresh_from_db()
+        revision = setup.appointment.revision
+        called_revision = current.revision
+    with runtime_role():
+        replay = client.post(
+            f"/scheduling/clinics/{booking.clinic_id}/reception/",
+            {
+                "day": "2035-06-02",
+                "intent": "undo",
+                "queue_entry_id": original.pk,
+                "expected_revision": original.revision,
+            },
+        )
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        setup.appointment.refresh_from_db()
+        current.refresh_from_db()
+        assert (setup.appointment.status, setup.appointment.revision) == (
+            "arrived",
+            revision,
+        )
+        assert (current.state, current.revision) == ("called", called_revision)
+    assert replay.context["visit_count"] == 1
+    assert replay.context["waiting_count"] == 0
+    assert [ticket.pk for ticket in replay.context["queue"]] == [current.pk]
+    assert current.ticket_code.encode() in replay.content
+    assert "voltou a ficar agendada" not in replay.content.decode()
+    assert replay.status_code == 409
+    assert "Esta chegada já foi desfeita" in replay.content.decode()
+
+
+def test_waiting_time_counts_only_the_uncorrected_arrival(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    manager, _ = permission_actor(rbac_graph, "clinic_manager")
+    query = metric_query("waiting_time")
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        original = _arrive(setup)
+        _undo(setup, original)
+        setup.appointment.refresh_from_db()
+        current = _arrive(setup)
+        screen = view_reception_day(clinic_id=booking.clinic_id)
+        assert [ticket.pk for ticket in screen.queue] == [current.pk]
+    with runtime_role(), tenant_context(manager, booking.organization_id):
+        waiting = refresh_metric(
+            clinic_id=booking.clinic_id, query=query, command_id=uuid4()
+        )
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        _race_command(setup, current, "call")
+    with runtime_role(), tenant_context(manager, booking.organization_id):
+        called = refresh_metric(
+            clinic_id=booking.clinic_id, query=query, command_id=uuid4()
+        )
+    assert called.rows[0]["denominator"] == "1"
+    assert (called.rows[0]["missing"], called.status) == ("0", "fresh")
+    assert (waiting.rows[0]["missing"], waiting.status) == ("1", "partial")
+
+
+def test_undo_preserves_history_and_rearrival_gets_a_fresh_ticket(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    command = uuid4()
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        first = _arrive(setup, command_id=command)
+        _undo(setup, first)
+        _undo(setup, first)
+        setup.appointment.refresh_from_db()
+        assert setup.appointment.status == "scheduled"
+        assert setup.appointment.revision == 3
+        assert not view_reception_day(clinic_id=booking.clinic_id).queue
+        with pytest.raises(ReceptionConflictError):
+            _arrive(setup, command_id=command)
+        next_ticket = _arrive(setup)
+        _undo(setup, first)
+        assert next_ticket.ticket_code == "A2"
+        assert next_ticket.pk != first.pk
+        original = QueueEntry.objects.get(pk=first.pk)
+        assert original.state == "withdrawn"
+        assert original.created_at == first.created_at
+        assert original.location_id == first.location_id
+        assert original.ticket_code == first.ticket_code
+        assert (
+            setup.appointment.transitions.filter(
+                from_status="arrived", to_status="scheduled"
+            ).count()
+            == 1
+        )
+        called = call_to_room(
+            clinic_id=booking.clinic_id,
+            queue_entry_id=next_ticket.pk,
+            room_id=setup.room.pk,
+            room_unit=1,
+            expected_revision=next_ticket.revision,
+        )
+        assert called.state == "called"
+        issued = issue_display_device(clinic_id=booking.clinic_id)
+    with owner_context(booking.organization_id):
+        assert (
+            AuditEvent.objects.filter(
+                event_type="scheduling.queue.progressed",
+                affected_record_id=str(first.pk),
+                payload__reason_code="arrival_undone",
+            ).count()
+            == 1
+        )
+    digest = hashlib.sha256(issued.token.encode("ascii")).hexdigest()
+    with runtime_role(), transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("SELECT clinic_app.reception_display(%s)", [digest])
+        tickets = json.loads(cursor.fetchone()[0])["tickets"]
+        assert [item["ticket"] for item in tickets] == [next_ticket.ticket_code]
+
+
+@pytest.mark.parametrize("block", ["encounter", "charge", "call"])
+def test_undo_refuses_after_work_begins(rbac_graph: RbacGraph, block: str) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        ticket = _arrive(setup)
+        if block == "charge":
+            create_invoice(
+                clinic_id=booking.clinic_id,
+                patient_id=booking.patient_id,
+                appointment_id=setup.appointment.pk,
+                amount_minor=12345,
+                idempotency_key=uuid4(),
+            )
+        if block == "call":
+            call_to_room(
+                clinic_id=booking.clinic_id,
+                queue_entry_id=ticket.pk,
+                room_id=setup.room.pk,
+                room_unit=1,
+                expected_revision=ticket.revision,
+            )
+    if block == "encounter":
+        with (
+            runtime_role(),
+            tenant_context(booking.practitioner_id, booking.organization_id),
+        ):
+            open_encounter(
+                clinic_id=booking.clinic_id, appointment_id=setup.appointment.pk
+            )
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        with pytest.raises(ReceptionConflictError) as refused:
+            _undo(setup, ticket)
+        if block == "call":
+            assert "já foi chamado" in refused.value.message
+        ticket.refresh_from_db()
+        setup.appointment.refresh_from_db()
+        assert ticket.state == ("called" if block == "call" else "waiting")
+        assert setup.appointment.status == "arrived"
+
+
+def test_undo_cannot_be_split_or_taken_by_queue_authority(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    nurse, _ = permission_actor(rbac_graph, "nurse")
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        ticket = _arrive(setup)
+        with (
+            pytest.raises(IntegrityError, match="illegal queue transition"),
+            transaction.atomic(),
+        ):
+            QueueEntry.objects.filter(pk=ticket.pk).update(state="withdrawn")
+    with runtime_role(), tenant_context(nurse, booking.organization_id):
+        with pytest.raises(ReceptionAccessDeniedError):
+            _undo(setup, ticket)
+        with (
+            pytest.raises(DatabaseError, match="scheduling access denied"),
+            transaction.atomic(),
+        ):
+            Appointment.objects.filter(pk=setup.appointment.pk).update(
+                status="scheduled", last_command_id=uuid4()
+            )
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        ticket.refresh_from_db()
+        setup.appointment.refresh_from_db()
+        assert (ticket.state, setup.appointment.status) == ("waiting", "arrived")
+
+
+def _race_command(setup: ReceptionSetup, ticket: QueueEntry, action: str) -> None:
+    clinic = setup.booking.clinic_id
+    if action == "undo":
+        _undo(setup, ticket)
+    elif action == "call":
+        call_to_room(
+            clinic_id=clinic,
+            queue_entry_id=ticket.pk,
+            room_id=setup.room.pk,
+            room_unit=1,
+            expected_revision=ticket.revision,
+        )
+    elif action == "start":
+        start(
+            clinic_id=clinic,
+            appointment_id=setup.appointment.pk,
+            expected_revision=2,
+            command_id=uuid4(),
+        )
+    else:
+        mark_arrived(
+            clinic_id=clinic,
+            appointment_id=setup.appointment.pk,
+            location_id=setup.location.pk,
+            expected_revision=3 if action == "arrival" else 2,
+            command_id=uuid4(),
+        )
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "status", "active"),
+    [
+        ("undo", "call", "scheduled", []),
+        ("call", "undo", "arrived", ["called"]),
+        ("undo", "start", "scheduled", []),
+        ("start", "undo", "in_progress", ["in_room"]),
+        ("undo", "arrival", "arrived", ["waiting"]),
+        ("register_again", "undo", "scheduled", []),
+    ],
+)
+def test_undo_serializes_with_other_desk(
+    rbac_graph: RbacGraph, first: str, second: str, status: str, active: list[str]
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        ticket = _arrive(setup)
+    changed = Event()
+    contending = Event()
+
+    def command(action: str, *, leader: bool) -> str:
+        actor = booking.practitioner_id if action == "start" else booking.actor_id
+        try:
+            with runtime_role(), tenant_context(actor, booking.organization_id):
+                if not leader:
+                    assert changed.wait(timeout=20)
+                    contending.set()
+                _race_command(setup, ticket, action)
+                if leader:
+                    changed.set()
+                    assert contending.wait(timeout=20)
+        except (ReceptionConflictError, AppointmentLifecycleError):
+            return "refused"
+        finally:
+            connections.close_all()
+        return "ok"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        left = pool.submit(command, first, leader=True)
+        right = pool.submit(command, second, leader=False)
+        assert left.result() == "ok"
+        replay = second == "arrival" or first == "register_again"
+        assert right.result() == ("ok" if replay else "refused")
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        setup.appointment.refresh_from_db()
+        assert setup.appointment.status == status
+        screen = view_reception_day(clinic_id=booking.clinic_id)
+        assert [row.state for row in screen.queue] == active
 
 
 def test_a_ticket_without_a_room_stays_visible_but_cannot_be_called(

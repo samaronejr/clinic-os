@@ -143,8 +143,8 @@ Todo 22 (D-9) widens `Appointment.Status` additively: `requested`, `held`,
 `scheduled` (booked/confirmed, shown as "Agendada") and `cancelled`. `status`
 is 16 characters. Both named slot exclusions and the buffer exclusion cover the
 capacity-consuming states `{held, scheduled, arrived, in_progress}`; `requested`
-never occupies. Legal edges (a database trigger enforces them; there is no
-regression and no hard delete):
+never occupies. The database enforces these edges. Only an uncalled arrival
+may be corrected backwards. Nothing is hard deleted.
 
 | From | To | Actor (has_permission terms) |
 |---|---|---|
@@ -155,6 +155,7 @@ regression and no hard delete):
 | requested / held | cancelled | staff `appointment.move` / own `appointment.move_own`; patient |
 | scheduled | arrived / no_show | staff move terms; no-show only once start <= DB time |
 | scheduled | cancelled | unchanged legacy authority (manager roles, patient guard) |
+| arrived | scheduled | same staff move terms as arrival; only the waiting ticket described below |
 | arrived | in_progress, in_progress -> completed | the booked clinician (`appointment.move_own`) |
 | arrived | cancelled | staff move terms |
 | held | expired | W: no human actor, and only when the deadline <= DB time |
@@ -332,6 +333,20 @@ be added to its arrival-location queue without another appointment transition.
 The existing command receipt handles arrival retries; a ticket cannot be moved
 to a different location by replaying the command.
 
+`undo_arrival(*, clinic_id, queue_entry_id, expected_revision)` uses those same
+arrival terms and appointment gates. Only a waiting, uncalled ticket without
+a room qualifies. An encounter (including one with documents) or an invoice
+created since arrival prevents correction. The booked time does not move,
+even if it has passed. Migration `0012_undo_arrival` binds ticket withdrawal
+to that single status change. The old position, location, arrival time and
+transition receipts remain. Uniqueness applies to active tickets; a later
+arrival gets a new number. The original ticket's retry cannot withdraw the new
+one or report it as scheduled. Withdrawn tickets remain in the historical
+organization export, but not the daily queue, waiting display or waiting-time
+facts. The existing `scheduling.queue.progressed` audit entry identifies the old
+ticket with `reason_code=arrival_undone`. After the first withdrawal, downgrade
+requires a restore rather than discarding history.
+
 The single additive permission `reception.queue` belongs only to receptionists
 and nurses. It permits `call_to_room`, `update_room_status` and administrative
 reception reads. It grants no arrival, cancellation, rescheduling, start or
@@ -346,7 +361,7 @@ do not block arrival or care, and they expose no clinical answers, document
 values, consent text or amounts. An open charge is not described as a mandatory
 deposit when the clinic has no deposit-specific requirement.
 
-Queue states are `waiting`, `called`, `in_room` and `done`. The existing clinician
+Queue states are `waiting`, `called`, `in_room`, `done` and `withdrawn`. The existing clinician
 start/completion transaction advances its ticket; it does not transfer those
 clinical permissions to nurses. Room calls honor reservation bindings, immutable
 capacity, room conditions and an exclusive active occupancy constraint. Room

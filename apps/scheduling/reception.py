@@ -7,17 +7,29 @@ import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
+from uuid import uuid5
 
 import psycopg
 from django.db import DatabaseError, connection, transaction
 from django.utils.translation import gettext_lazy as _
 
-from apps.audit.services import record_phase1_event
+from apps.audit.events import build_phase1_audit_event
+from apps.audit.services import record_event, record_phase1_event
 from apps.identity.current_context import CurrentActorError, require_permission
 from apps.identity.models import Clinic, UserClinicRole
 from apps.realtime.transport import publish_on_commit
 from apps.scheduling.access import AppointmentAccessDeniedError
-from apps.scheduling.appointment_lifecycle import arrive, authorize_transition
+from apps.scheduling.appointment_lifecycle import (
+    AppointmentLifecycleError,
+    _save,
+    arrive,
+    authorize_transition,
+)
+from apps.scheduling.appointment_locking import acquire_appointment_write_gates
+from apps.scheduling.appointment_transition_state import (
+    reload_transition_appointment,
+    transition_write_target,
+)
 from apps.scheduling.locks import acquire_advisory_locks, clinic_lock_key
 from apps.scheduling.models import (
     Appointment,
@@ -191,11 +203,18 @@ def mark_arrived(
                 expected_revision=expected_revision,
                 command_id=command_id,
             )
-        entry = QueueEntry.objects.filter(appointment_id=current.pk).first()
+        entry = (
+            QueueEntry.objects.filter(appointment_id=current.pk)
+            .exclude(state="withdrawn")
+            .first()
+        )
         if entry is not None:
             if entry.location_id != location_id:
                 raise ReceptionConflictError
             return entry
+        if current.status != "arrived":
+            # A retry of the original arrival after an undo is not a new arrival.
+            raise ReceptionConflictError
         entry = QueueEntry.objects.create(
             organization_id=current.organization_id,
             clinic_id=clinic_id,
@@ -205,6 +224,57 @@ def mark_arrived(
         entry.refresh_from_db()
         _changed("scheduling.queue.arrived", clinic_id, entry.pk)
         return entry
+
+
+def undo_arrival(
+    *, clinic_id: UUID, queue_entry_id: UUID, expected_revision: int
+) -> str:
+    """Retire only this ticket and return the locked visit's actual state."""
+    with _write(clinic_id):
+        try:
+            entry = QueueEntry.objects.select_related("appointment").get(
+                pk=queue_entry_id, clinic_id=clinic_id
+            )
+        except QueueEntry.DoesNotExist as error:
+            raise ReceptionAccessDeniedError from error
+        target = transition_write_target(entry.appointment)
+        acquire_appointment_write_gates(target=target)
+        current = reload_transition_appointment(
+            target, entry.appointment_id, for_update=True
+        )
+        authorize_transition("arrive", current, "scheduled")
+        if entry.state == "withdrawn":
+            return current.status
+        if entry.called_at is not None:
+            raise ReceptionConflictError(
+                str(_("The patient has already been called. Arrival cannot be undone."))
+            )
+        if (
+            current.status != "arrived"
+            or entry.state != "waiting"
+            or entry.revision != expected_revision
+        ):
+            raise ReceptionConflictError
+        current.status = Appointment.Status.SCHEDULED
+        current.last_command_id = uuid5(entry.pk, "undo-arrival")
+        try:
+            # The guard rechecks the call and clinical/charge bindings and
+            # retires the ticket in this same statement, including for SQL.
+            _save(current, ("status", "last_command_id", "updated_at"))
+        except AppointmentLifecycleError as error:
+            raise ReceptionConflictError(
+                str(_("Care or billing has started. Arrival cannot be undone."))
+            ) from error
+        receipt = build_phase1_audit_event(
+            "scheduling.queue.progressed",
+            clinic_id=clinic_id,
+            affected_record_id=entry.pk,
+        )
+        record_event(
+            receipt.event, payload={**receipt.payload, "reason_code": "arrival_undone"}
+        )
+        publish_on_commit(topic=f"clinic:{clinic_id}:queue", kind="queue", version=1)
+        return current.status
 
 
 def booked_rooms(

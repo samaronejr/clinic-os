@@ -1,5 +1,9 @@
 {
   "boundaries": {
+    "cd658483bc4f9a1de06b4b10096da582e4f8054e7526a649d4efb6d049d141a6": [
+      "8d6faffe2454104559051d2b121801e20fcbd236deafb0728ba25e9c7bc7d0e2",
+      "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7ffffffffffffff9ffffffffffffffffffffff7fffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffdffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    ],
     "00e98d4f5f1a9d7ad25a923474c3b2cda25637b2117bd4b54a99c5f9e6660577": [
       "2be9861421f34f0965248e598e1b33f7de89f238a0714c07432e5b0a20365ef2",
       "7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff9fffffffffffffffffffff37fffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffdfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
@@ -9849,6 +9853,10 @@
     [
       "clinic_migration.progress_pkey",
       "e59daea6a8f407b627a7f70410c00f50566e828606a6bf7c3c3c83b95080238b"
+    ],
+    [
+      "clinic_app.scheduling_queue_active_visit",
+      "768d074716df01b7bdc1ec3a2dcf24b3cb58b562453c7664ee5662766bea7f9c"
     ]
   ]
 }

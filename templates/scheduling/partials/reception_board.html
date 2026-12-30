@@ -84,6 +84,16 @@
             <button type="submit" aria-describedby="ticket-{{ forloop.counter }}"{% if first_arrival or first_call != entry.pk %} class="button--secondary"{% endif %}{% if not screen.rooms %} disabled{% endif %}>{% trans "Call to room" %}</button>
             {% endif %}
           </form>
+          {% if can_manage_reception %}
+          <form method="post" action="{{ action_url }}" autocomplete="off">
+            {% csrf_token %}
+            <input type="hidden" name="intent" value="undo">
+            <input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}">
+            <input type="hidden" name="queue_entry_id" value="{{ entry.pk }}">
+            <input type="hidden" name="expected_revision" value="{{ entry.revision }}">
+            <button id="undo-arrival-{{ entry.pk }}" type="submit" class="button--secondary" aria-describedby="ticket-{{ forloop.counter }}">{% trans "Undo arrival" %}</button>
+          </form>
+          {% endif %}
           {% endif %}
         </article>
         {% empty %}<p class="reception-empty">{% trans "The arrival queue is empty." %}</p>{% endfor %}
