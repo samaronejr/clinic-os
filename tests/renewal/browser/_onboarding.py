@@ -216,7 +216,7 @@ def book_first(page: Page, base: str, staff: dict[str, str], width: int) -> None
     name = f"Paciente Sintetico Onboarding {width}"
     goto_settled(page, patients + "new/")
     page.locator("#id_full_name").fill(name)
-    page.locator("#id_birth_date").fill("1990-05-17")
+    page.locator("#id_birth_date").fill(f"1990-05-{day[-2:]}")
     assert submit(page, "#patient-create-panel button[type=submit]") == 200
     expect(page.locator("#intake-registered")).to_be_visible()
     page.locator("#id_q").fill(name)

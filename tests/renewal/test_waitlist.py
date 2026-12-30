@@ -524,7 +524,16 @@ def test_native_staff_and_patient_post_states(rbac_graph: RbacGraph) -> None:
         "offer-end_local": "2035-06-02T09:30",
     }
     with runtime_role():
-        assert client.get(queue).status_code == 200
+        shown = client.get(queue)
+        assert shown.status_code == 200
+        assert (
+            '<option value="" selected>Escolha um paciente</option>'
+            in shown.content.decode()
+        )
+        assert (
+            client.post(queue, {**entry_body, "entry-enrollment": ""}).status_code
+            == 409
+        )
         assert client.post(queue, {"action": "bad"}).status_code == 409
         assert (
             client.post(queue, {**entry_body, "entry-end_local": "invalid"}).status_code

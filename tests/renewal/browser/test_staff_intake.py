@@ -533,7 +533,9 @@ def _register_and_land(
     assert _no_overflow(page)
     _capture(page, root, f"register-blank-{width}")
     page.locator("#id_full_name").fill(name)
-    page.locator("#id_birth_date").fill("1990-05-17")
+    # Each width shares one clinic. Use different birthdays for distinct
+    # patients, and the same one for the deliberate duplicate below.
+    page.locator("#id_birth_date").fill(_birthday(width))
     with (
         _observed_in_flight(page, f"{patients}new/", "register", root) as busy,
         expect_document(page),
@@ -555,6 +557,10 @@ def _register_and_land(
     expect(page.locator("#intake-registered")).to_have_count(0)
     expect(page.locator(STATUS)).to_have_text(gettext(BLANK))
     return busy
+
+
+def _birthday(width: int) -> str:
+    return f"1990-05-{17 + MATRIX_WIDTHS.index(width):02d}"
 
 
 def _find_across_pages(
@@ -679,16 +685,17 @@ def _find_by_document_and_both_names(
     """
     mark = uuid4().hex[:4]
     social, legal = f"Bianca Sintética {mark}", f"Bernardo Sintético {mark}"
+    birth = f"1996-04-{17 + MATRIX_WIDTHS.index(_width(page)):02d}"
     number = cpf(uuid4().int % 10**9)
     goto_settled(page, f"{base_url}{patients}new/")
     page.locator("#id_full_name").fill(legal)
     page.locator("#id_social_name").fill(social)
-    page.locator("#id_birth_date").fill("1996-04-17")
+    page.locator("#id_birth_date").fill(birth)
     page.locator("#id_identifier_value").fill(number)
     with expect_document(page):
         page.locator(REGISTER).click()
     page.wait_for_url(f"**{patients}")
-    typed = (number, social, legal, "1996-04-17")
+    typed = (number, social, legal, birth)
     # Under the notice of the registration, then on a fresh page.
     for fresh in (False, True):
         if fresh:
@@ -824,10 +831,12 @@ def test_receptionist_registers_and_finds_a_patient_across_pagination_and_reload
     addresses: list[str] = []
     page.on("request", lambda request: addresses.append(unquote_plus(request.url)))
     patients = f"/intake/clinics/{intake_staff['clinic_a']}/patients/"
-    helena = f"Helena Sintética {uuid4().hex[:4]}"
+    helena = f"Helena Souza Batista {uuid4().hex[:4]}"
     _sign_in(page, renewal_base_url, intake_staff)
     _open_blank_search(page, renewal_base_url, patients, root)
     registering = _register_and_land(page, patients, helena, root)
+    _check_short_name_and_duplicate(page, patients, helena)
+    goto_settled(page, f"{renewal_base_url}{patients}")
     found = _find_across_pages(page, renewal_base_url, patients, helena, root)
     _disambiguate_same_name(page)
     typed = _find_by_document_and_both_names(page, renewal_base_url, patients, root)
@@ -862,6 +871,144 @@ def test_receptionist_registers_and_finds_a_patient_across_pagination_and_reload
             "console_errors": errors,
         }
     )
+
+
+def _check_short_name_and_duplicate(page: Page, patients: str, helena: str) -> None:
+    """Find a noncontiguous name and open the original instead of creating twice."""
+    _search(page, "Helena Batista")
+    assert helena in _row_names(page)
+    _search(page, "bat HÉL")
+    assert helena in _row_names(page)
+    assert page.url.endswith(patients)
+    click_to_navigate(page.locator(REGISTER_LINK))
+    page.locator("#id_full_name").fill("Helena Batista")
+    birth = _birthday(_width(page))
+    page.locator("#id_birth_date").fill(birth)
+    assert _submit(page, REGISTER) == OK
+    notice = page.locator("#patient-duplicate-warning")
+    expect(notice).to_contain_text(helena)
+    expect(notice).to_contain_text("/".join(reversed(birth.split("-"))))
+    expect(page.get_by_role("button", name=gettext("Register anyway"))).to_be_visible()
+    click_to_navigate(notice.locator("form button"))
+    expect(page.locator("main")).to_contain_text(helena)
+
+
+def _registrations(staff: dict[str, str], key: str) -> int:
+    with psycopg.connect(staff["dsn"]) as connection:
+        connection.execute(
+            "SELECT set_config('app.current_tenant', %s, true)", [staff["organization"]]
+        )
+        row = connection.execute(
+            "SELECT count(*) FROM clinic_app.intake_patientclinicenrollment "
+            "WHERE clinic_id = %s AND idempotency_key = %s",
+            [staff["clinic_a"], key],
+        ).fetchone()
+        assert row is not None
+        return int(row[0])
+
+
+@pytest.mark.parametrize("scripts", [True, False], ids=["enhanced", "native"])
+def test_only_an_explicit_override_registers_a_duplicate(
+    intake_browser: Browser,
+    renewal_base_url: str,
+    intake_staff: dict[str, str],
+    scripts: bool,
+) -> None:
+    url = f"{renewal_base_url}/intake/clinics/{intake_staff['clinic_a']}/patients/new/"
+    name = f"{uuid4().hex[:6]} Pessoa Sintética"
+    birth = "1982-06-11" if scripts else "1982-06-12"
+    with intake_browser.new_context(locale="pt-BR", java_script_enabled=scripts) as ctx:
+        page = ctx.new_page()
+        _sign_in(page, renewal_base_url, intake_staff)
+        field = page.locator("#id_full_name")
+        goto_settled(page, url)
+        field.fill(name)
+        page.locator("#id_birth_date").fill(birth)
+        click_to_navigate(page.locator(REGISTER))
+        expect(page.locator("#intake-registered")).to_be_visible()
+
+        goto_settled(page, url)
+        field.fill(f"{name} Segunda")
+        page.locator("#id_birth_date").fill(birth)
+        key = page.locator("input[name=idempotency_key]").input_value()
+        if scripts:
+            assert _submit(page, REGISTER) == OK
+        else:
+            click_to_navigate(page.locator(REGISTER))
+        warning = page.locator("#patient-duplicate-warning")
+        expect(warning).to_contain_text(name)
+        override = warning.get_by_role("button", name=gettext("Register anyway"))
+        assert _registrations(intake_staff, key) == 0
+        if not scripts:
+            with expect_document(page):
+                field.press("Enter")
+            assert _registrations(intake_staff, key) == 0
+            expect(warning).to_contain_text(name)
+            field.fill(f"{name} Editada")
+            click_to_navigate(override)
+
+        # With HTMX only the final, explicit confirmation navigates.
+        with expect_document(page):
+            if scripts:
+                with page.expect_response(url):
+                    field.press("Enter")
+                assert _registrations(intake_staff, key) == 0
+                wait_for_js(page, SETTLED_JS)
+                expect(warning).to_contain_text(name)
+                field.fill(f"{name} Editada")
+                assert _submit(page, "[name=confirm_duplicate]") == OK
+            assert _registrations(intake_staff, key) == 0
+            expect(warning).to_contain_text(name)
+            override.click()
+        expect(page.locator("#intake-registered")).to_be_visible()
+        assert _registrations(intake_staff, key) == 1
+        _check_warned_edits(page, intake_staff, url, name, scripts=scripts)
+
+
+def _check_warned_edits(
+    page: Page, staff: dict[str, str], url: str, name: str, *, scripts: bool
+) -> None:
+    field = page.locator("#id_full_name")
+    birthday = page.locator("#id_birth_date")
+    override = page.locator("[name=confirm_duplicate]")
+    for edit in ("clear", "day", "name"):
+        goto_settled(page, url)
+        field.fill(name)
+        birthday.fill("1982-06-11" if scripts else "1982-06-12")
+        key = page.locator("input[name=idempotency_key]").input_value()
+        if scripts:
+            assert _submit(page, REGISTER) == OK
+        else:
+            click_to_navigate(page.locator(REGISTER))
+        expect(page.locator("#patient-duplicate-warning")).to_contain_text(name)
+        if edit == "clear":
+            birthday.fill("")
+        elif edit == "day":
+            birthday.fill("1982-06-12" if scripts else "1982-06-13")
+        else:
+            field.fill(f"{uuid4().hex[:6]} Corrigida")
+        if not scripts:
+            with expect_document(page):
+                if edit == "day":
+                    override.click()
+                else:
+                    field.press("Enter")
+        with expect_document(page):
+            if scripts:
+                with page.expect_response(url):
+                    if edit == "day":
+                        override.click()
+                    else:
+                        field.press("Enter")
+                wait_for_js(page, SETTLED_JS)
+            assert _registrations(staff, key) == 0
+            expect(page.locator("#patient-registration-review")).to_have_text(
+                gettext("Check the changed details before registering.")
+            )
+            expect(override).to_have_count(0)
+            field.press("Enter")
+        expect(page.locator("#intake-registered")).to_be_visible()
+        assert _registrations(staff, key) == 1
 
 
 def test_native_post_completes_find_and_register_without_javascript(
@@ -950,9 +1097,10 @@ def _empty_and_invalid_search(page: Page, patients: str, root: Path) -> None:
         % {"term": "Zeferino"}
     )
     assert _focused(page) == "patient-results-status"
-    expect(page.locator(".intake-empty a.button")).to_have_attribute(
-        "href", f"{patients}new/"
-    )
+    registration = page.locator(".intake-empty form")
+    expect(registration).to_have_attribute("action", f"{patients}new/")
+    expect(registration).to_have_attribute("method", "post")
+    expect(registration.locator("[name=prefill_name]")).to_have_value("Zeferino")
     expect(page.locator(".intake-table")).to_have_count(0)
     assert _no_overflow(page)
     _capture(page, root, f"search-empty-{width}")
@@ -1097,7 +1245,7 @@ def _duplicate_registration(
     """One key with the same data registers once; other data is refused."""
     key = page.locator("input[name=idempotency_key]").get_attribute("value")
     assert key
-    duplicate = f"Dupla Sintética {uuid4().hex[:4]}"
+    duplicate = f"Dupla{_width(page)} Sintética {uuid4().hex[:4]}"
     payload: dict[str, str | float | bool] = {
         "csrfmiddlewaretoken": _csrf(page),
         "full_name": duplicate,

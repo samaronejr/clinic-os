@@ -24,7 +24,10 @@ from apps.scheduling.locks import acquire_advisory_locks, patient_lock_key
 from apps.tenancy.envelope import blind_indexes_with_versions
 
 if TYPE_CHECKING:
+    from datetime import date
     from uuid import UUID
+
+    from apps.tenancy.envelope import VersionedBlindIndex
 
 NAME_PREFIX_LENGTH: Final = 6
 NAME_BIRTH_PURPOSE: Final = "intake.duplicate.name_birth.v1"
@@ -48,6 +51,34 @@ def _current_indexes() -> QuerySet[PatientDuplicateIndex]:
     return PatientDuplicateIndex.objects.filter(~Exists(newer))
 
 
+def _name_birth_digests(
+    name: str, birth: date | None
+) -> tuple[VersionedBlindIndex, ...]:
+    if birth is None:
+        return ()
+    prefix = normalized_name_bytes(name).decode("utf-8")[:NAME_PREFIX_LENGTH]
+    return blind_indexes_with_versions(
+        purpose=NAME_BIRTH_PURPOSE,
+        plaintext=f"{birth.isoformat()}:{prefix}".encode(),
+    )
+
+
+def name_birth_matches(
+    digests: tuple[VersionedBlindIndex, ...],
+) -> QuerySet[PatientDuplicateIndex]:
+    """Share the current hint predicate between preview and persisted detection."""
+    return _current_indexes().filter(
+        name_birth_index__in=[item.blind_index for item in digests]
+    )
+
+
+def registration_name_matches(
+    *, name: str, birth: date | None
+) -> QuerySet[PatientDuplicateIndex]:
+    """Return metadata for the registration's name and birth-date signal."""
+    return name_birth_matches(_name_birth_digests(name, birth))
+
+
 def _write_duplicate_candidates(
     *, clinic_id: UUID, patient_id: UUID
 ) -> tuple[UUID, ...]:
@@ -62,20 +93,7 @@ def _write_duplicate_candidates(
     )
     acquire_advisory_locks((patient_lock_key(enrollment.organization_id, patient_id),))
     patient = Patient.objects.get(pk=patient_id)
-    name_digests = (
-        blind_indexes_with_versions(
-            purpose=NAME_BIRTH_PURPOSE,
-            plaintext=(
-                patient.birth_date.isoformat().encode("ascii")
-                + b":"
-                + normalized_name_bytes(patient.full_name)
-                .decode("utf-8")[:NAME_PREFIX_LENGTH]
-                .encode("utf-8")
-            ),
-        )
-        if patient.birth_date is not None
-        else ()
-    )
+    name_digests = _name_birth_digests(patient.full_name, patient.birth_date)
     contacts = tuple(PatientContact.objects.filter(patient_id=patient_id))
     contact_digests = tuple(
         blind_indexes_with_versions(
@@ -107,9 +125,7 @@ def _write_duplicate_candidates(
     signals: dict[UUID, set[str]] = defaultdict(set)
     possible = _current_indexes().exclude(patient_id=patient_id)
     if name_digests:
-        for match in possible.filter(
-            name_birth_index__in=[item.blind_index for item in name_digests]
-        ):
+        for match in name_birth_matches(name_digests).exclude(patient_id=patient_id):
             signals[match.patient_id].add("dob+name_prefix")
     if contact_digests:
         for match in possible.filter(

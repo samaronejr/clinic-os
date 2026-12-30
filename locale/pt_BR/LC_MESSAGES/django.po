@@ -1643,7 +1643,7 @@ msgid "Enter at least two characters of the patient's name."
 msgstr "Informe pelo menos dois caracteres do nome do paciente."
 
 msgid "Narrow same-name results using the recorded birth date."
-msgstr "Use a data de nascimento para distinguir pacientes com o mesmo nome."
+msgstr "Ajuda a distinguir nomes iguais."
 
 msgid "Search registry"
 msgstr "Buscar pacientes"
@@ -12160,3 +12160,36 @@ msgstr "Ver mensagens disponíveis para você"
 
 msgid "A clinic administrator requested a reset of your authenticator. The reset can be performed only after a full 24 hours following delivery of this notification. Contact your clinic administrator if you did not request this change."
 msgstr "Um administrador da clínica solicitou a redefinição do seu aplicativo autenticador. A redefinição só pode ser feita depois de 24 horas completas, contadas da entrega desta notificação. Se você não pediu esta mudança, procure o administrador da clínica."
+
+msgid "Enter at least two letters of a name or the complete CPF."
+msgstr "Nome: 2 letras ou mais. CPF: 11 dígitos."
+
+msgid "Search for “%(query)s” in Patients"
+msgstr "Buscar “%(query)s” em Pacientes"
+
+msgid "Try fewer letters or the CPF. Add the birth date to a name to narrow the results."
+msgstr "Tente menos letras ou o CPF. Para refinar a busca por nome, informe também a data de nascimento."
+
+msgid "Is this patient already registered?"
+msgstr "Este paciente já tem cadastro?"
+
+msgid "Check the existing registration before creating another one. Nothing has been saved yet."
+msgstr "Confira o cadastro existente antes de criar outro. Nada foi salvo ainda."
+
+msgid "Open registration"
+msgstr "Abrir cadastro"
+
+msgid "Register anyway"
+msgstr "Cadastrar mesmo assim"
+
+msgid "Book for %(name)s"
+msgstr "Agendar para %(name)s"
+
+msgid "Contacts for %(name)s"
+msgstr "Contatos de %(name)s"
+
+msgid "Access for %(name)s"
+msgstr "Acesso de %(name)s"
+
+msgid "Check the changed details before registering."
+msgstr "Confira os dados alterados antes de cadastrar."

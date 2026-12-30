@@ -514,7 +514,7 @@ def _contact(
 
 
 def _new_name() -> str:
-    return f"Paciente Sintetico {uuid4().hex[:8]}"
+    return f"{uuid4().hex[:8]} Paciente Sintetico"
 
 
 def test_a_new_inbound_message_appears_without_a_reload(

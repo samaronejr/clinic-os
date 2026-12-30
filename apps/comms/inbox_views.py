@@ -102,7 +102,7 @@ def _refusal(code: str) -> str:
 
 def _find(
     request: HttpRequest, clinic_id: UUID
-) -> tuple[tuple[PatientChoice, ...], str]:
+) -> tuple[tuple[PatientChoice, ...], str, str]:
     """Run the actor's own patient lookup and return its choices and a notice.
 
     Clinicians pick from their care team; reception searches the registry by
@@ -110,19 +110,26 @@ def _find(
     """
     query = request.POST.get("q", "").strip()
     try:
-        if is_clinician(clinic_id):
+        clinician = is_clinician(clinic_id)
+        if clinician:
             found = care_team_patients(clinic_id, query)
         else:
             found = search_patient_choices(clinic_id, query)
     except PatientSearchInputError:
-        return (), gettext("Type at least two letters of the patient's full name.")
+        return (), gettext("Type at least two letters of the patient's full name."), ""
     except PatientAccessDeniedError:
-        return (), gettext(
-            "Your role cannot search patients here. Ask reception to link this number."
+        return (
+            (),
+            gettext(
+                "Your role cannot search patients here. "
+                "Ask reception to link this number."
+            ),
+            "",
         )
     if not found:
-        return (), gettext("No patient found for that name.")
-    return found, ""
+        fallback = "" if clinician else query
+        return (), gettext("No patient found for that name."), fallback
+    return found, "", ""
 
 
 def _open_options(clinic_id: UUID) -> dict[str, object]:
@@ -196,6 +203,7 @@ def _refresh_url(
 def inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
     """List the threads this actor may handle; unknown clinics look identical."""
     choices: tuple[PatientChoice, ...] = ()
+    registry_query = ""
     notice = ""
     searched = False
     if request.method == "POST":
@@ -235,7 +243,7 @@ def inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
                     ),
                 )
             if action == "find_patient":
-                choices, notice = _find(request, clinic_id)
+                choices, notice, registry_query = _find(request, clinic_id)
                 searched = True
             else:
                 messages.error(request, _refusal("invalid_body"))
@@ -277,6 +285,7 @@ def inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
             "clinician": is_clinician(clinic_id),
             "choices": choices,
             "choice_notice": notice,
+            "registry_query": registry_query,
             "searched": searched,
             "realtime_enabled": settings.REALTIME_ENABLED,
             "realtime_polling": settings.REALTIME_POLLING_FALLBACK,
@@ -576,12 +585,17 @@ def _conversation_post(
         if action == "show":
             return _page(request, clinic_id, view)
         if action == "find_patient":
-            choices, notice = _find(request, clinic_id)
+            choices, notice, registry_query = _find(request, clinic_id)
             return _page(
                 request,
                 clinic_id,
                 view,
-                {"choices": choices, "choice_notice": notice, "searched": True},
+                {
+                    "choices": choices,
+                    "choice_notice": notice,
+                    "registry_query": registry_query,
+                    "searched": True,
+                },
             )
         if action == "quick_reply":
             return _page(

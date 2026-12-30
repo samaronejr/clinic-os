@@ -88,7 +88,15 @@ def _register_pair(
         goto_settled(page, f"{base}/intake/clinics/{staff['clinic_a']}/patients/new/")
         page.locator("#id_full_name").fill(name)
         page.locator("#id_birth_date").fill(birth_date)
-        click_to_navigate(page.get_by_role("button", name=gettext("Register patient")))
+        register = page.get_by_role("button", name=gettext("Register patient"))
+        if name == names[1]:
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+            ):
+                register.click()
+            expect(page.locator("#patient-duplicate-warning")).to_contain_text(names[0])
+            register = page.get_by_role("button", name=gettext("Register anyway"))
+        click_to_navigate(register)
         expect(page.locator("#patient-create-panel .feedback--error")).to_have_count(0)
     return names[0], names[1]
 

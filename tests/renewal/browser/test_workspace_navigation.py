@@ -1720,10 +1720,25 @@ def test_a_phone_page_starts_right_under_its_top_bar(
         click_to_navigate(
             page.locator("#command-palette-input-listbox [data-kind=patient]")
         )
-        expect(page.locator("[data-patient-banner]")).to_be_visible()
+        # The registry hides the pin without clearing the session. Messages
+        # shows both the tabs and the patient, but not actions for that patient.
+        assert page.url == registry
+        banner = page.locator("[data-patient-banner]")
+        expect(banner).to_have_count(0)
+        assert _title_top(page) <= tabbed
         goto_settled(page, preferences)
+        expect(banner).to_be_visible()
+        expect(banner).to_contain_text(nav_staff["patient_name"])
+        expect(banner.locator("button")).to_have_count(4)
         assert _title_top(page) <= patient
-        goto_settled(page, registry)
+        goto_settled(
+            page, f"{renewal_base_url}/clinics/{nav_staff['clinic_a']}/messages/"
+        )
+        expect(page.locator(".shell-subnav")).to_be_visible()
+        expect(banner).to_be_visible()
+        expect(banner).to_contain_text(nav_staff["patient_name"])
+        expect(banner.locator("button")).to_have_count(1)
+        expect(banner.locator(".patient-banner-close")).to_be_visible()
         assert _title_top(page) <= both
         _capture(page, renewal_artifact_root, "phone-title-patient", full_page=False)
     finally:

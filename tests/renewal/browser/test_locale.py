@@ -111,7 +111,7 @@ def _sign_in(page: Page, base_url: str, staff: dict[str, str]) -> None:
 
 
 def _register(page: Page, patients: str, root: Path, mode: str) -> None:
-    name = f"{NAME} {mode}"
+    name = f"{mode} {NAME}"
     goto_settled(page, patients + "new/")
     page.locator("#id_full_name").fill(name)
     # Exercise the server, not a native browser validation bubble.
@@ -177,7 +177,7 @@ def test_portuguese_patient_and_clinic_time_round_trip(
         )
         expect(page.locator(".availability-window th time").first).to_have_text("22:00")
         goto_settled(page, patients)
-        page.locator("#id_q").fill(f"{NAME} {mode}")
+        page.locator("#id_q").fill(f"{mode} {NAME}")
         _submit(page, "#patient-search-form button[type=submit]")
         expect(page.locator(".intake-table tbody tr").first).to_be_visible()
         _submit(

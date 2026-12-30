@@ -5,7 +5,11 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
+from apps.intake.models import PatientClinicEnrollment
+from apps.tenancy.db import tenant_context
+from django.utils.translation import gettext
 
+from accessible_document import Document
 from otp_test_support import runtime_role
 from patient_http_support import (
     audit_event_types,
@@ -126,3 +130,80 @@ def test_create_post_equal_replay_is_idempotent(rbac_graph: RbacGraph) -> None:
     assert first.status_code == 303
     assert second.status_code == 303
     assert audit_event_types(rbac_graph, actor).count("intake.patient.created") == 1
+
+
+@pytest.mark.parametrize(
+    ("edit", "override"),
+    [
+        pytest.param({"birth_date": ""}, False, id="clear-date"),
+        pytest.param({"birth_date": "1994-08-18"}, True, id="old-override"),
+        pytest.param({"full_name": "Nome Corrigido"}, False, id="correct-name"),
+    ],
+)
+def test_warned_registration_requires_review_after_last_match_disappears(
+    rbac_graph: RbacGraph, edit: dict[str, str], override: bool
+) -> None:
+    client, actor = receptionist_client(rbac_graph)
+    url = patient_create_url(rbac_graph.clinic_a)
+    original = {"full_name": "Pessoa Sintética", "birth_date": "1994-08-17"}
+    key = uuid4()
+    payload = {**original, "idempotency_key": str(key)}
+    with runtime_role():
+        first = client.post(url, {**original, "idempotency_key": str(uuid4())})
+        warning = client.post(url, payload)
+    assert first.status_code == 303
+    assert warning.status_code == 200
+    document = Document(warning.content)
+    token = document.attributes_for("duplicate-review")["value"]
+    assert token
+    assert original["full_name"] not in token
+    edited = {**payload, **edit, "duplicate_review": token}
+    if override:
+        edited["confirm_duplicate"] = next(
+            button["value"] or ""
+            for button in document.tagged("button")
+            if button.get("name") == "confirm_duplicate"
+        )
+    with runtime_role():
+        review = client.post(url, edited)
+    with runtime_role(), tenant_context(actor.pk, rbac_graph.organization_a):
+        assert not PatientClinicEnrollment.objects.filter(idempotency_key=key).exists()
+    assert review.status_code == 200
+    sentence = gettext("Check the changed details before registering.")
+    assert sentence in review.content.decode()
+    current = Document(review.content)
+    assert "patient-duplicate-warning" not in current.identifiers()
+    checked = current.attributes_for("duplicate-review")["value"]
+    assert checked
+    assert checked != token
+    with runtime_role():
+        confirmed = {**payload, **edit, "duplicate_review": checked}
+        assert client.post(url, confirmed).status_code == 303
+        assert client.post(url, confirmed).status_code == 303
+    with runtime_role(), tenant_context(actor.pk, rbac_graph.organization_a):
+        enrollment = PatientClinicEnrollment.objects.get(idempotency_key=key)
+        assert enrollment.patient.full_name == confirmed["full_name"]
+        assert str(enrollment.patient.birth_date or "") == confirmed["birth_date"]
+
+
+def test_warned_registration_survives_validation_and_a_second_edit(
+    rbac_graph: RbacGraph,
+) -> None:
+    client, actor = receptionist_client(rbac_graph)
+    url = patient_create_url(rbac_graph.clinic_a)
+    details = {"full_name": "Pessoa Sintética", "birth_date": "1994-08-17"}
+    key = uuid4()
+    with runtime_role():
+        first = client.post(url, {**details, "idempotency_key": str(uuid4())})
+        assert first.status_code == 303
+        details.update(idempotency_key=str(key))
+        for birthday in ("1994-08-17", "invalid", "", "1994-08-18"):
+            details["birth_date"] = birthday
+            response = client.post(url, details)
+            assert response.status_code == 200
+            document = Document(response.content)
+            marker = document.attributes_for("duplicate-review")["value"]
+            assert marker
+            details["duplicate_review"] = marker
+    with runtime_role(), tenant_context(actor.pk, rbac_graph.organization_a):
+        assert not PatientClinicEnrollment.objects.filter(idempotency_key=key).exists()

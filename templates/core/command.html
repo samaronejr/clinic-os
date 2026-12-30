@@ -20,7 +20,7 @@
         {% include "includes/components/state.html" with state="error" title=_("This search could not run") message=_("Use at most 100 characters, then search again.") only %}
       {% elif not groups and workspace.patient_search_notice %}
         {% include "includes/components/state.html" with state="empty" title=workspace.patient_search_notice only %}
-      {% elif not groups %}
+      {% elif not groups and patient_status != "no_match" %}
         {% include "includes/components/state.html" with state="empty" title=_("Nothing matches") message=_("Check the spelling, or type a patient's full name.") only %}
       {% endif %}
       {% for group in groups %}
@@ -31,6 +31,7 @@
           {% endfor %}
         </ul>
       {% endfor %}
+      {% if patient_status == "no_match" %}{% include "intake/partials/registry_fallback.html" %}{% endif %}
       {% if patient_status == "refine" %}
         {% include "includes/components/state.html" with state="conflict" title=_("Several patients share this name") message=_("Use the patient registry to tell them apart.") only %}
       {% endif %}

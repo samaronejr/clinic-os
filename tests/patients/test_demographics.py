@@ -1520,10 +1520,31 @@ def test_exact_document_registry_search_preserves_manager_scope(
     assert {response.status_code for response in denied} == {404}
 
 
+@pytest.mark.parametrize("query", [_CPF_A, " 529.982.247-25 ", "529 982 247 25"])
+def test_registry_recognizes_cpf_in_name_field(
+    rbac_graph: RbacGraph, query: str
+) -> None:
+    client, receptionist = receptionist_client(rbac_graph)
+    with runtime_role(), tenant_context(receptionist.pk, rbac_graph.organization_a):
+        _services().register_patient(
+            clinic_id=rbac_graph.clinic_a,
+            legal_name="Registro Sintetico",
+            social_name="Pessoa Social",
+            birth_date=None,
+            idempotency_key=uuid4(),
+            identifier_kind="cpf",
+            identifier_value=_CPF_A,
+        )
+    url = f"/intake/clinics/{rbac_graph.clinic_a}/patients/"
+    html, _document = _page(client, url, {"q": query})
+    assert "Pessoa Social" in html
+    assert "Registro Sintetico" in html
+
+
 def test_duplicate_registration_persists_patient_and_visible_warning(
     rbac_graph: RbacGraph,
 ) -> None:
-    """The real redirect shows the warning without blocking registration."""
+    """Warn before writing; an explicit confirmation and its replay create once."""
     client, receptionist = receptionist_client(rbac_graph)
     with runtime_role(), tenant_context(receptionist.pk, rbac_graph.organization_a):
         _services().register_patient(
@@ -1538,18 +1559,33 @@ def test_duplicate_registration_persists_patient_and_visible_warning(
         before = PatientClinicEnrollment.objects.filter(
             clinic_id=rbac_graph.clinic_a
         ).count()
+    url = f"/intake/clinics/{rbac_graph.clinic_a}/patients/new/"
+    payload = {
+        "full_name": "Segundo Registro Sintetico",
+        "social_name": "Segundo Nome Social",
+        "birth_date": "",
+        "identifier_kind": "cpf",
+        "identifier_value": _CPF_A,
+        "idempotency_key": str(uuid4()),
+    }
     with runtime_role():
-        created = client.post(
-            f"/intake/clinics/{rbac_graph.clinic_a}/patients/new/",
-            {
-                "full_name": "Segundo Registro Sintetico",
-                "social_name": "Segundo Nome Social",
-                "birth_date": "",
-                "identifier_kind": "cpf",
-                "identifier_value": _CPF_A,
-                "idempotency_key": str(uuid4()),
-            },
+        warning = client.post(url, payload)
+    assert warning.status_code == 200
+    assert b"Primeiro Registro Sintetico" in warning.content
+    confirmation = next(
+        button["value"]
+        for button in Document(warning.content).tagged("button")
+        if button.get("name") == "confirm_duplicate"
+    )
+    with runtime_role(), tenant_context(receptionist.pk, rbac_graph.organization_a):
+        assert (
+            PatientClinicEnrollment.objects.filter(
+                clinic_id=rbac_graph.clinic_a
+            ).count()
+            == before
         )
+    with runtime_role():
+        created = client.post(url, {**payload, "confirm_duplicate": confirmation})
     assert created.status_code == 303
     with runtime_role(), tenant_context(receptionist.pk, rbac_graph.organization_a):
         assert (
@@ -1566,6 +1602,16 @@ def test_duplicate_registration_persists_patient_and_visible_warning(
         "status"
     )
     assert "intake-duplicate" not in Document(refreshed.content).identifiers()
+    with runtime_role():
+        replay = client.post(url, {**payload, "confirm_duplicate": confirmation})
+    assert replay.status_code == 303
+    with runtime_role(), tenant_context(receptionist.pk, rbac_graph.organization_a):
+        assert (
+            PatientClinicEnrollment.objects.filter(
+                clinic_id=rbac_graph.clinic_a
+            ).count()
+            == before + 1
+        )
 
 
 def test_finance_surface_renders_only_the_permitted_identity(

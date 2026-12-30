@@ -41,6 +41,7 @@ from apps.identity.saved_views import list_saved_views
 from apps.intake.access import PatientAccessDeniedError
 from apps.intake.patient_search import (
     MAX_QUERY_LENGTH,
+    MIN_QUERY_LENGTH,
     PatientSearchInputError,
     search_patients_exact,
 )
@@ -127,7 +128,7 @@ def _patient_matches(
         CommandResult(
             kind="patient",
             group=gettext(GROUP_PATIENTS),
-            label=item.full_name,
+            label=item.display_name or item.full_name,
             meta=age_label(item.birth_date, today),
             action_url_name=RUN_URL_NAME,
             href=None,
@@ -244,13 +245,12 @@ def search_commands(
         )
     )
     patient_status = "not_searched"
-    if (
-        DEMOGRAPHICS_READ in granted
-        and roles & MANAGER_ROUTE
-        and len(needle.split()) >= MIN_NAME_WORDS
-    ):
-        patients, patient_status = _patient_matches(
-            clinic_id=clinic_id, timezone=timezone, query=query
-        )
-        results.extend(patients)
+    if DEMOGRAPHICS_READ in granted and roles & MANAGER_ROUTE:
+        if len(needle.split()) >= MIN_NAME_WORDS:
+            patients, patient_status = _patient_matches(
+                clinic_id=clinic_id, timezone=timezone, query=query
+            )
+            results.extend(patients)
+        elif len(needle) >= MIN_QUERY_LENGTH:
+            patient_status = "no_match"
     return CommandSearch(results=tuple(results), patient_status=patient_status)

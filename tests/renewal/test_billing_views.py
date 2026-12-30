@@ -64,7 +64,7 @@ AMOUNT_MINOR: Final = 18000
 AMOUNT_TEXT: Final = "180,00"
 POLL_LIMIT: Final = 15
 # What each page cost before it was rearranged; it asks nothing more.
-LEDGER_QUERIES: Final = 47
+LEDGER_QUERIES: Final = 46
 CHARGE_QUERIES: Final = 42
 STATUS_QUERIES: Final = 33
 # What stands around the payment state and is old once the charge has ended.
@@ -734,6 +734,21 @@ def test_the_ledger_and_the_charge_keep_their_query_counts(
         django_assert_num_queries(LEDGER_QUERIES),
     ):
         assert client.get(scenario.charges_url).status_code == OK
+
+
+def test_new_charge_requires_an_explicit_dated_patient(rbac_graph: RbacGraph) -> None:
+    scenario = Scenario(rbac_graph)
+    with staff_client(scenario.manager.pk) as client, http_runtime_role():
+        shown = client.get(scenario.charges_url).content.decode()
+        response = client.post(
+            scenario.charges_url,
+            {"action": "create", "patient_id": "", "amount": "350"},
+        )
+    assert '<option value="" selected>Escolha um paciente</option>' in shown
+    assert "Paciente Sintetico Cobranca · 17/05/1990" in shown
+    assert response.status_code == INVALID
+    with scenario.scope():
+        assert not Invoice.objects.exists()
 
 
 def test_a_refused_create_form_leads_back_to_its_fields(

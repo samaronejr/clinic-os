@@ -64,7 +64,7 @@ COMMANDS = {
     "includes/components/patient_banner.html": {1},
     "intake/data_requests.html": {2},
     "intake/partials/patient_book_form.html": {1},
-    "intake/partials/patient_results.html": {1, 2, 3, 4, 5, 6, 7, 8},
+    "intake/partials/patient_results.html": {1, 2, 3, 4, 5, 6, 8, 9},
     "intake/patient_access_manage.html": {1, 2},
     "intake/patient_contact_edit.html": {2},
     "intake/patient_contacts.html": {1, 2},
