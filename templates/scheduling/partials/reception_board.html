@@ -53,9 +53,9 @@
       </div>
       {% if next_call %}<div class="reception-call-columns" aria-hidden="true"><span>{% trans "Room" %}</span><span>{% trans "Unit" %}</span></div>{% endif %}
       <div class="reception-tickets" role="group" aria-labelledby="queue-title">
-        {% for entry in queue %}
+        {% for entry, physician, bindings in queue_rows %}
         <article class="reception-queue-row{% if entry.pk == next_call %} reception-next" data-work-start{% elif older_calls and forloop.counter > older_from %} reception-older"{% else %}"{% endif %}>
-          <h3 id="ticket-{{ forloop.counter }}"><span class="reception-ticket">{{ entry.ticket_code }}</span> {{ entry.appointment.patient.full_name }}</h3>
+          <h3 id="ticket-{{ forloop.counter }}"><span class="reception-ticket">{{ entry.ticket_code }}</span> {{ entry.appointment.patient.full_name }}{% if physician %} · {{ physician|person_label }}{% endif %}</h3>
           {% if several_locations or entry.state != "waiting" %}
           <p class="hint">{% if several_locations %}{{ entry.location.name }}{% if entry.state != "waiting" %} · {% endif %}{% endif %}{% if entry.state == "waiting" %}{% elif entry.state == "called" %}{% trans "Called" %}{% elif entry.state == "in_room" %}{% trans "In room" %}{% else %}{% trans "Done" %}{% endif %}{% if entry.room %} · {{ entry.room.name }} · {% blocktrans with unit=entry.room_unit %}Unit {{ unit }}{% endblocktrans %}{% endif %}</p>
           {% endif %}
@@ -66,6 +66,15 @@
             <input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}">
             <input type="hidden" name="queue_entry_id" value="{{ entry.pk }}">
             <input type="hidden" name="expected_revision" value="{{ entry.revision }}">
+            {% if bindings %}
+            <label for="queue-room-{{ forloop.counter }}">{% trans "Room" %}</label>
+            <select id="queue-room-{{ forloop.counter }}" name="room_id" required autocomplete="off">
+              {% for pk, unit, label in bindings %}<option value="{{ pk }}"{% if forloop.first %} selected{% endif %}>{{ label }}{% if bindings|length > 1 %} · {% blocktrans %}Unit {{ unit }}{% endblocktrans %}{% endif %}</option>{% endfor %}
+            </select>
+            <label for="queue-unit-{{ forloop.counter }}">{% trans "Unit" %}</label>
+            <input id="queue-unit-{{ forloop.counter }}" type="number" name="unit" min="1" max="64" value="{{ bindings.0.1 }}"{% if bindings|length == 1 %} readonly{% else %} required{% endif %} autocomplete="off">
+            <button type="submit" aria-describedby="ticket-{{ forloop.counter }}"{% if first_arrival or first_call != entry.pk %} class="button--secondary"{% endif %}{% if not screen.rooms %} disabled{% endif %}>{% trans "Call to room" %}</button>
+            {% else %}
             <label for="queue-room-{{ forloop.counter }}">{% trans "Room" %}</label>
             <select id="queue-room-{{ forloop.counter }}" name="room_id" required autocomplete="off">
               {% for item in screen.rooms %}{% if item.unit == 1 %}<option value="{{ item.room.pk }}">{{ item.room.name }}</option>{% endif %}{% endfor %}
@@ -73,6 +82,7 @@
             <label for="queue-unit-{{ forloop.counter }}">{% trans "Unit" %}</label>
             <input id="queue-unit-{{ forloop.counter }}" type="number" name="unit" min="1" max="64" value="1" required autocomplete="off">
             <button type="submit" aria-describedby="ticket-{{ forloop.counter }}"{% if first_arrival or first_call != entry.pk %} class="button--secondary"{% endif %}{% if not screen.rooms %} disabled{% endif %}>{% trans "Call to room" %}</button>
+            {% endif %}
           </form>
           {% endif %}
         </article>
@@ -111,6 +121,15 @@
         </p>
         {% endif %}
         {% endwith %}
+        {% if row.can_arrive and row.late %}
+        <div hidden><form id="absence-form-{{ row.appointment.pk }}" method="post" action="{{ action_url }}">
+          {% csrf_token %}<input type="hidden" name="intent" value="no_show">
+          <input type="hidden" name="day" value="{{ screen.day|date:'Y-m-d' }}">
+          <input type="hidden" name="appointment_id" value="{{ row.appointment.pk }}">
+          <input type="hidden" name="expected_revision" value="{{ row.appointment.revision }}">
+          <input type="hidden" name="command_id" value="{{ row.command_id }}">
+        </form></div>
+        {% endif %}
         <div class="reception-action">
           {% if row.can_arrive %}
           {% if screen.locations %}
@@ -127,9 +146,13 @@
             <label for="arrival-location-{{ forloop.counter }}">{% trans "Arrival location" %}</label>
             <select id="arrival-location-{{ forloop.counter }}" name="location_id" autocomplete="off">{% for location in screen.locations %}<option value="{{ location.pk }}">{{ location.name }}</option>{% endfor %}</select>
             {% endif %}
+            {% if row.late %}<div class="datetime-control">{% endif %}
             <button type="submit" aria-describedby="arrival-{{ forloop.counter }}"{% if row.appointment.pk != first_arrival %} class="button--secondary"{% endif %}>{% if row.appointment.status == "arrived" %}{% trans "Add to arrival queue" %}{% else %}{% trans "Register arrival" %}{% endif %}</button>
+            {% if row.late %}<button id="absence-{{ row.appointment.pk }}" type="submit" form="absence-form-{{ row.appointment.pk }}" class="button--secondary" aria-describedby="arrival-{{ forloop.counter }}">{% trans "Mark no-show" %}</button></div>{% endif %}
           </form>
-          {% else %}<p class="feedback feedback--warning">{% trans "Configure an arrival location in Scheduling settings before registering arrivals." %}</p>{% endif %}
+          {% else %}<p class="feedback feedback--warning">{% trans "Configure an arrival location in Scheduling settings before registering arrivals." %}</p>
+          {% if row.late %}<button id="absence-{{ row.appointment.pk }}" type="submit" form="absence-form-{{ row.appointment.pk }}" class="button--secondary" aria-describedby="arrival-{{ forloop.counter }}">{% trans "Mark no-show" %}</button>{% endif %}
+          {% endif %}
           {% elif ticket %}<span class="reception-ticket-code">{{ ticket }}</span>
           {% elif row.appointment.status != "in_progress" %}<p class="hint">{% trans "Arrival is unavailable for this state or role." %}</p>{% endif %}
         </div>

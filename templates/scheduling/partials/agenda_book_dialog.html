@@ -1,17 +1,17 @@
 {% load i18n workspace %}{% comment %}
 Booking dialog of the agenda board: opened by static/js/agenda-grid.js from a
 free cell (click or Enter) and filled with that lane, day and time. It books
-for the patient in context (pinned through Search, kept server-side), first as
-an expiring hold; the holds panel then confirms it. The idempotency key and
+for the patient in context (pinned through Search, kept server-side), with
+an optional expiring hold. The idempotency key and
 every selector travel in the POST body; the script renews the key per open.
 Without JavaScript the patient registry's "Book appointment" remains the path.
 {% endcomment %}<dialog class="dialog agenda-book-dialog" id="agenda-book-dialog" aria-labelledby="agenda-book-title" aria-describedby="agenda-book-patient" data-dialog data-book-dialog data-text-offline="{% trans "Nothing was sent. Reconnect, then try again." %}">
   <form class="dialog-form" method="post" action="{{ action_url }}" hx-post="{{ action_url }}" hx-target="#agenda-grid-results" hx-select="#agenda-grid-results" hx-select-oob="#agenda-grid-announce" hx-swap="outerHTML settle:0ms" data-book-form autocomplete="off">
     {% csrf_token %}
-    <input type="hidden" name="intent" value="hold">
     <input type="hidden" name="view" value="{{ board.view }}">
     <input type="hidden" name="day" value="{{ board.anchor|date:'Y-m-d' }}" autocomplete="off">
     <input type="hidden" name="idempotency_key" value="{{ booking_key }}" autocomplete="off">
+    <input type="hidden" name="expected_enrollment" value="{{ workspace.patient.enrollment_id }}" autocomplete="off">
     <h2 class="dialog-title" id="agenda-book-title">{% trans "Book appointment" %}</h2>
     {% if workspace.patient %}<p class="dialog-body" id="agenda-book-patient" tabindex="-1" autofocus>{% blocktrans with name=workspace.patient.name %}Patient in context: {{ name }}{% endblocktrans %}</p>{% else %}<p class="dialog-body agenda-book-missing" id="agenda-book-patient" tabindex="-1" autofocus>{% trans "No patient is in context. Search for the patient with Search (Ctrl K), then choose this time again." %}</p>{% endif %}
     <p class="hint" data-book-summary></p>
@@ -37,10 +37,12 @@ Without JavaScript the patient registry's "Book appointment" remains the path.
       {% for lane in board.resources %}<label class="agenda-check"><input type="checkbox" name="resources" value="{{ lane.lane_id }}" data-book-resource autocomplete="off"> {{ lane.label }}</label>{% endfor %}
       <p class="hint" id="agenda-book-resources-hint">{% trans "Rooms and equipment are reserved only together with a service type." %}</p>
     </fieldset>{% endif %}
-    <p class="field-progress" data-book-progress role="status" hidden>{% trans "Reserving…" %}</p>
+    <p class="field-progress" data-book-progress role="status" hidden>{% trans "Booking…" %}</p>
+    <p class="feedback feedback--error" data-book-error role="alert" tabindex="-1" hidden></p>
     <div class="dialog-actions">
       <button type="button" class="button--quiet" data-dialog-close>{% trans "Cancel" %}</button>
-      <button type="submit" data-book-confirm{% if not workspace.patient %} disabled{% endif %}>{% trans "Reserve time" %}</button>
+      <button type="submit" name="intent" value="book" data-book-now{% if not workspace.patient %} disabled{% endif %}>{% trans "Book appointment" %}</button>
+      <button type="submit" name="intent" value="hold" class="button--secondary" data-book-confirm{% if not workspace.patient %} disabled{% endif %}>{% trans "Reserve time" %}</button>
     </div>
   </form>
 </dialog>

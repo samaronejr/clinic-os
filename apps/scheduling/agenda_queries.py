@@ -20,6 +20,7 @@ from apps.scheduling.access import (
     AvailabilityViewScope,
     authorized_agenda_scope,
 )
+from apps.scheduling.appointment_locking import due_hold
 from apps.scheduling.models import Appointment
 from apps.scheduling.resource_booking import service_practitioners
 from apps.scheduling.timezones import (
@@ -61,6 +62,7 @@ class AgendaItem:
     service_type_id: UUID | None = None
     revision: int = 1
     late: bool = False
+    hold_until: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +151,7 @@ def view_agenda(
         )
         if scope.practitioner_id is not None:
             rows = rows.filter(practitioner_id=scope.practitioner_id)
+        rows = rows.exclude(due_hold())
         ordered = rows.select_related("patient").order_by(
             "start_at",
             "practitioner_id",
@@ -172,6 +175,14 @@ def view_agenda(
                 service_type_id=row.service_type_id,
                 revision=row.revision,
                 late=row.is_late(now),
+                hold_until=(
+                    format_local_minute(
+                        row.hold_expires_at.replace(second=0, microsecond=0),
+                        timezone_key,
+                    )[11:]
+                    if row.status == "held" and row.hold_expires_at
+                    else ""
+                ),
             )
             for row in selected_rows
         )

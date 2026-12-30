@@ -684,14 +684,19 @@ def _finalize_amendment(
     return amendment
 
 
+@pytest.mark.parametrize("start_visit", ["", "1"], ids=["review", "today"])
 def test_http_finalize_step_up_amend_review_and_close(
-    rbac_graph: RbacGraph,
+    rbac_graph: RbacGraph, start_visit: str
 ) -> None:
     graph = rbac_graph
     appointment, template = seed(graph)
     url = f"/ehr/clinics/{graph.clinic_a}/encounter/"
     with physician_client(graph) as client:
-        assert post(client, url, action="open", appointment_id=appointment.pk) == 302
+        selection = {"appointment_id": appointment.pk}
+        assert (
+            post(client, url, action="open", start_visit=start_visit, **selection)
+            == 302
+        )
         assert post(client, url, action="template", template_id=template.pk) == 302
         page = client.get(url)
         version = page.context["version"]
@@ -731,6 +736,10 @@ def test_http_finalize_step_up_amend_review_and_close(
         current = page.context["version"]
         assert current.state == "finalized"
         assert current.content_digest
+        assert page.context["encounter"].state == "open"
+        with setup_context(graph.organization_a):
+            appointment.refresh_from_db()
+            assert appointment.status == ("in_progress" if start_visit else "arrived")
         # A repeated finalize POST is idempotent.
         assert (
             post(
@@ -801,6 +810,8 @@ def test_http_finalize_step_up_amend_review_and_close(
         assert post(client, url, action="close", encounter_id=encounter_id) == 302
         page = client.get(url)
         assert page.context["encounter"].state == "closed"
+        if not start_visit:
+            assert "médico responsável" in page.content.decode()
         assert post(client, url, action="close", encounter_id=encounter_id) == 302
         assert (
             post(
@@ -813,6 +824,12 @@ def test_http_finalize_step_up_amend_review_and_close(
             == 302
         )
         assert post(client, url, action="invalid") == 403
+    _check_closed_visit(graph, appointment, start_visit)
+
+
+def _check_closed_visit(
+    graph: RbacGraph, appointment: Appointment, start_visit: str
+) -> None:
     with setup_context(graph.organization_a):
         assert (
             AuditEvent.objects.filter(
@@ -822,6 +839,14 @@ def test_http_finalize_step_up_amend_review_and_close(
             == 1
         )
         assert AuditEvent.objects.filter(event_type="ehr.encounter.closed").count() == 1
+        appointment.refresh_from_db()
+        assert appointment.status == ("completed" if start_visit else "arrived")
+        expected = 1 if start_visit else 0
+        for event in (
+            "scheduling.appointment.started",
+            "scheduling.appointment.completed",
+        ):
+            assert AuditEvent.objects.filter(event_type=event).count() == expected
         assert AuditEvent.objects.filter(event_type="ehr.document.amended").count() == 2
         lineage = list(
             ClinicalDocumentVersion.objects.order_by("version").values_list(

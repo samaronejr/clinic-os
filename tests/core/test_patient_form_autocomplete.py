@@ -88,10 +88,11 @@ COMMANDS = {
     "scheduling/agenda_grid.html": {1, 3, 4},
     "scheduling/partials/agenda_board_list.html": {1, 2},
     "scheduling/partials/agenda_board_slot.html": {1},
+    "scheduling/partials/agenda_grid.html": {1},
     "scheduling/partials/agenda_holds.html": {1},
     "scheduling/partials/patient_times.html": {4},
     "scheduling/partials/patient_visit.html": {1},
-    "scheduling/partials/reception_board.html": {6, 7},
+    "scheduling/partials/reception_board.html": {3, 7, 8},
     "scheduling/patient_offers.html": {1},
     "scheduling/resource_settings.html": {2},  # Retire a definition.
     "scribe/capture.html": {2},

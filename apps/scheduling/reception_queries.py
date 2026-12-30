@@ -160,9 +160,8 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
     }
     occupied = {
         (row.room_id, row.room_unit): row.ticket_code
-        for row in QueueEntry.objects.filter(
-            clinic_id=clinic_id, state__in=("called", "in_room")
-        )
+        for row in queue
+        if row.state in ("called", "in_room")
     }
     rooms = tuple(
         ReceptionRoom(

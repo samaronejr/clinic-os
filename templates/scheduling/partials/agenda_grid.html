@@ -6,7 +6,15 @@ is installed before the next hint. The outcome of the user's own action lives
 in #agenda-grid-announce, outside the refetched region, so the realtime echo
 of that action cannot erase it. data-signature is an opaque digest of what is
 shown, which agenda-grid.js compares to announce a remote change.
-{% endcomment %}<div class="agenda-grid-announce" id="agenda-grid-announce" aria-live="polite">{% if notice %}{% if notice_tone == "success" %}{% include "includes/components/state.html" with state="success" message=notice id="agenda-grid-notice" only %}{% else %}{% include "includes/components/state.html" with state="conflict" title=refused_title message=notice id="agenda-grid-notice" only %}{% endif %}{% endif %}</div>
+{% endcomment %}<div class="agenda-grid-announce" id="agenda-grid-announce" aria-live="polite">
+  {% if held %}
+  <form id="agenda-grid-notice" method="post" action="{{ action_url }}" hx-post="{{ action_url }}" hx-target="#agenda-grid-results" hx-select="#agenda-grid-results" hx-select-oob="#agenda-grid-announce" hx-swap="outerHTML settle:0ms" data-board-action>
+    {% csrf_token %}<input type="hidden" name="view" value="{{ board.view }}"><input type="hidden" name="day" value="{{ board.anchor|date:'Y-m-d' }}">
+    <input type="hidden" name="appointment_id" value="{{ held.pk }}"><input type="hidden" name="expected_revision" value="{{ held.revision }}"><input type="hidden" name="command_id" value="{{ confirm_id }}">
+    {{ notice }} <button type="submit" name="intent" value="confirm">{% trans "Confirm booking" %}</button>
+  </form>
+  {% elif notice %}{% if notice_tone == "success" %}{% include "includes/components/state.html" with state="success" message=notice id="agenda-grid-notice" only %}{% else %}{% include "includes/components/state.html" with state="conflict" title=refused_title message=notice id="agenda-grid-notice" only %}{% endif %}{% endif %}
+</div>
 <div id="agenda-grid-results" class="agenda-grid-results" hx-get="{{ grid_url }}" hx-trigger="rt:agenda from:body, rt:poll from:body" hx-select="#agenda-grid-results" hx-swap="outerHTML settle:0ms" hx-sync="this:replace" data-agenda-grid data-day="{{ board.anchor|date:'Y-m-d' }}" data-view="{{ board.view }}" data-signature="{{ signature }}">
   {% if board.view == "day" %}{% if holds %}{% include "scheduling/partials/agenda_holds.html" %}{% endif %}{% include "scheduling/partials/agenda_board_grid.html" with board=grid %}{% endif %}
   <p class="page-head-status" data-refreshed-at>{% timezone board.timezone_key %}{% now "H:i" as time %}{% endtimezone %}{% blocktrans %}Updated at {{ time }}{% endblocktrans %}</p>

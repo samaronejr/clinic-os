@@ -217,7 +217,7 @@ old authorization strings stop upgrade with an aggregate preflight refusal;
 the migration never clears, guesses or silently reassigns them. Live catalog,
 upgrade and restore checks must confirm the source-derived relationships.
 
-The agenda offers arrival, start and completion exactly where
+The agenda offers arrival, late no-show, start and completion exactly where
 `authorize_transition` accepts them: the move terms record arrival (reception,
 schedulers and managers on any row, the booked clinician on their own), and
 only the booked clinician starts and completes the visit. Physicians open the
@@ -291,8 +291,11 @@ Filters live in the server-side session; saved views are
 `identity.saved_views` rows (destination `agenda`, view `grid-<view>`, and the
 catalog identifiers `professional`, `resource`, `service` plus a status slug).
 The board action POST (`.../agenda/grid/action/`) books for the patient in
-context (pinned through Search) as an expiring hold (`create_hold`, or
-`create_service_hold` with rooms and equipment), then confirms it (`book`),
+context (pinned through Search) immediately through `create_appointment` or
+`create_service_appointment`. Only an explicit reservation creates an expiring
+hold (`create_hold`, or `create_service_hold` with rooms and equipment).
+Its receipt and the agenda list offer confirmation (`book`) with the deadline.
+A refused booking keeps its dialog and entered choices. The board also
 cancels, records arrival or no-show, or finds a movable booking's free starts
 on another day (`free_move_slots`). Every selector, revision, command id and
 booking key travels in the POST body. Refusals share the unknown-clinic 404
@@ -316,7 +319,7 @@ classic ledger remains the agenda's fallback. `view_day_grid` keeps its todo
 ## Reception operations (todo 25)
 
 Reception Today is `/scheduling/clinics/<clinic_id>/reception/`. Native POST forms
-register arrivals, call tickets to rooms, change room conditions and broadcast
+register arrivals or late no-shows, call tickets to rooms, change room conditions and broadcast
 bounded clinician-delay estimates. The clinic-local date is selectable; record
 selectors stay in POST bodies. Queue hints use `clinic:<id>:queue` and contain
 only the existing closed `{kind, version}` envelope. Realtime refresh preserves
@@ -347,6 +350,7 @@ Queue states are `waiting`, `called`, `in_room` and `done`. The existing clinici
 start/completion transaction advances its ticket; it does not transfer those
 clinical permissions to nurses. Room calls honor reservation bindings, immutable
 capacity, room conditions and an exclusive active occupancy constraint. Room
+choices follow booked units beside the professional's name. Room
 conditions are `available`, `cleaning` and `unavailable`; an occupied room cannot
 be released through the condition form. Display room numbers are allocated once,
 under the clinic write lock, and are unique per clinic and room unit.

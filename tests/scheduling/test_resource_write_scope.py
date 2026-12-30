@@ -380,6 +380,11 @@ def test_reception_writes_decide_their_response_scope_before_writing(
             _assert_nurse_queue_scope(setup, legacy, arrived, location)
     cases: dict[str, dict[str, str | list[str]]] = {
         "view": {},
+        "no_show": {
+            "appointment_id": str(legacy.pk),
+            "expected_revision": str(legacy.revision),
+            "command_id": str(uuid4()),
+        },
         "arrive": {"location_id": str(location.pk)},
         "room": {
             "room_id": str(room.pk),
@@ -431,12 +436,18 @@ def test_reception_writes_decide_their_response_scope_before_writing(
                     "service" if appointment.service_type_id is not None else "legacy",
                     htmx,
                 )
-                if allowed:
+                if allowed and intent == "no_show":
+                    # This appointment is still in the future by the database clock.
+                    assert (response.status_code, after_rows, after_audit) == (
+                        409,
+                        before_rows,
+                        before_audit,
+                    ), case
+                elif allowed:
                     assert response.status_code == 200, case
                     if role == UserClinicRole.Role.NURSE:
                         screen = response.context["screen"]
-                        assert screen.arrivals == ()
-                        assert screen.devices == ()
+                        assert (screen.arrivals, screen.devices) == ((), ())
                         assert screen.pending_tasks is None
                         assert queued.pk in {entry.pk for entry in screen.queue}
                         assert room.pk in {entry.room.pk for entry in screen.rooms}

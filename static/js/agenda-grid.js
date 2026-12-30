@@ -319,6 +319,7 @@
     start.value = slot;
     box.querySelector("[data-book-summary]").textContent = civil(cell.getAttribute("data-day")) + " · " + slot;
     box.querySelector("[data-book-progress]").hidden = true;
+    box.querySelector("[data-book-error]").hidden = true;
     bookCell = cell;
     know(cell);
     cell.setAttribute("data-dialog-open", box.id);
@@ -523,6 +524,12 @@
 
   document.addEventListener("htmx:beforeRequest", function (event) {
     var elt = event.target;
+    // An action returns its own fresh board. A refetch replacing the target
+    // before that reply would strand its notice on a detached element.
+    if (moveInFlight && elt.matches("[data-agenda-grid]")) {
+      event.preventDefault();
+      return;
+    }
     if (elt.matches("[data-move-form], [data-move-lifecycle], [data-book-form]")) {
       moveInFlight = true;
       pendingFocus = elt.matches("[data-book-form]") ? null : editing;
@@ -602,6 +609,10 @@
     }
     var elt = event.detail.requestConfig && event.detail.requestConfig.elt;
     swapOrigin = elt && elt.matches && elt.matches("[data-agenda-grid]") ? "refetch" : "own";
+    if (swapOrigin === "refetch" && moveInFlight) {
+      event.detail.shouldSwap = false;
+      return;
+    }
     if (swapOrigin === "refetch" && drag) {
       // Keep the original revision and pointer targets until the gesture ends.
       event.detail.shouldSwap = false;
@@ -620,7 +631,7 @@
     previousSignature = event.detail.target.getAttribute("data-signature");
     // Close the modal first: focus cannot reach the new grid behind it.
     var box = dialogOf(elt);
-    if (box && box.open) {
+    if (box && box.open && !(box === bookDialog() && event.detail.xhr.status === 409)) {
       box.close();
     }
     // A lost race or a taken time answers 409 with the current board.
@@ -655,6 +666,9 @@
     var box = dialogOf(elt);
     busy(box, false);
     var status = event.detail.xhr ? event.detail.xhr.status : 0;
+    if (status === 409 && elt.matches("[data-book-form]")) {
+      return;
+    }
     if (status !== 200 && status !== 409) {
       // No board came back, so nothing will place focus after a swap.
       pendingFocus = null;
@@ -723,6 +737,13 @@
   document.addEventListener("htmx:afterSettle", function (event) {
     if (event.target.id !== "agenda-grid-results") {
       return;
+    }
+    var form = event.detail.requestConfig && event.detail.requestConfig.elt;
+    if (form && form.matches("[data-book-form]") && event.detail.xhr.status === 409) {
+      var error = form.querySelector("[data-book-error]");
+      error.textContent = document.getElementById("agenda-grid-notice").textContent;
+      error.hidden = false;
+      error.focus();
     }
     if (swapOrigin === "refetch" && previousSignature !== event.target.getAttribute("data-signature")) {
       showRemoteChange();

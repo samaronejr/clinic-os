@@ -433,6 +433,9 @@ def test_a_visit_booked_35_minutes_ago_reads_late(
         after = client.get(url)
 
     on_time, late = (_part(page.content, STATE) for page in (before, after))
+    assert b'value="mark_no_show"' not in before.content
+    assert after.content.count(b'value="mark_no_show"') == 1
+    assert gettext("Mark no-show").encode() in after.content
     assert _words(on_time) == gettext("Scheduled")
     assert _words(late) == visit_state("scheduled", late=True).word == "Atrasada"
     # A word and a glyph, not only a colour.

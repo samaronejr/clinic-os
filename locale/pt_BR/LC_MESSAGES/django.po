@@ -5942,6 +5942,20 @@ msgstr "Registrar chegada"
 msgid "Mark no-show"
 msgstr "Registrar falta"
 
+msgid "Choose a room for this service."
+msgstr "Escolha uma sala para este tipo de consulta."
+
+#, python-format
+msgid "This visit is booked in %(room)s."
+msgstr "Esta consulta está marcada no %(room)s."
+
+#, python-format
+msgid "%(room)s is occupied."
+msgstr "O %(room)s está ocupado."
+
+msgid "Encounter closed. The assigned physician must review and complete the visit in the agenda."
+msgstr "Atendimento encerrado. O médico responsável precisa revisar e concluir a consulta na agenda."
+
 msgid "No appointment matches these filters in this week."
 msgstr "Nenhuma consulta corresponde a estes filtros nesta semana."
 
@@ -6007,6 +6021,9 @@ msgstr "Horário acabou de ser ocupado. Escolha outro horário."
 
 msgid "Choose the patient first: search for them with Search (Ctrl K), then come back to this time."
 msgstr "Escolha o paciente primeiro: busque-o em Buscar (Ctrl K) e volte a este horário."
+
+msgid "The selected patient changed. Select the patient shown here again before retrying."
+msgstr "O paciente selecionado mudou. Selecione de novo o paciente mostrado aqui antes de tentar novamente."
 
 msgid "This view could not be saved. Remove a saved view you no longer use."
 msgstr "Não foi possível salvar esta visão. Remova uma visão salva que você não usa mais."

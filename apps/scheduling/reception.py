@@ -21,6 +21,7 @@ from apps.scheduling.appointment_lifecycle import arrive, authorize_transition
 from apps.scheduling.locks import acquire_advisory_locks, clinic_lock_key
 from apps.scheduling.models import (
     Appointment,
+    AppointmentResource,
     ClinicianDelay,
     DisplayDevice,
     QueueEntry,
@@ -55,10 +56,11 @@ class ReceptionInputError(ValueError):
 class ReceptionConflictError(Exception):
     """A stale row or a room that became unavailable."""
 
-    message = _("The queue or room changed meanwhile. Reload before trying again.")
-
-    def __init__(self) -> None:
+    def __init__(self, message: str = "") -> None:
         """Expose one stable conflict code."""
+        self.message = message or str(
+            _("The queue or room changed meanwhile. Reload before trying again.")
+        )
         super().__init__("reception_conflict")
 
 
@@ -205,6 +207,43 @@ def mark_arrived(
         return entry
 
 
+def booked_rooms(
+    *, clinic_id: UUID, appointment_ids: tuple[UUID, ...]
+) -> dict[UUID, list[tuple[UUID, int, str]]]:
+    """One scoped read for all room bindings, including their allocated units."""
+    result: dict[UUID, list[tuple[UUID, int, str]]] = {}
+    for appointment, room, unit, name in (
+        AppointmentResource.objects.filter(
+            clinic_id=clinic_id,
+            appointment_id__in=appointment_ids,
+            resource__kind="room",
+        )
+        .order_by("resource__name", "resource_id")
+        .values_list("appointment_id", "resource_id", "unit", "resource__name")
+    ):
+        result.setdefault(appointment, []).append((room, unit, name))
+    return result
+
+
+def _check_room(entry: QueueEntry, room: Resource, unit: int) -> None:
+    bindings = booked_rooms(
+        clinic_id=entry.clinic_id, appointment_ids=(entry.appointment_id,)
+    ).get(entry.appointment_id)
+    if bindings and not any(
+        (pk, allocated) == (room.pk, unit) for pk, allocated, _name in bindings
+    ):
+        raise ReceptionConflictError(
+            _("This visit is booked in %(room)s.") % {"room": bindings[0][2]}
+        )
+    if QueueEntry.objects.filter(
+        clinic_id=entry.clinic_id,
+        room=room,
+        room_unit=unit,
+        state__in=("called", "in_room"),
+    ).exists():
+        raise ReceptionConflictError(_("%(room)s is occupied.") % {"room": room.name})
+
+
 def call_to_room(
     *,
     clinic_id: UUID,
@@ -224,15 +263,17 @@ def call_to_room(
         except QueueEntry.DoesNotExist as error:
             raise ReceptionAccessDeniedError from error
         # Resolve every selector before exposing a revision or state conflict.
-        if not Resource.objects.filter(
+        room = Resource.objects.filter(
             pk=room_id, clinic_id=clinic_id, kind="room", active=True
-        ).exists():
+        ).first()
+        if room is None:
             raise ReceptionAccessDeniedError
         if (
             entry.revision != expected_revision
             or entry.state != QueueEntry.State.WAITING
         ):
             raise ReceptionConflictError
+        _check_room(entry, room, room_unit)
         if not RoomStatus.objects.filter(room_id=room_id, unit=room_unit).exists():
             status = RoomStatus.objects.create(
                 organization_id=clinic.organization_id,

@@ -21,6 +21,11 @@ Appointment lifecycle v2 (todo 22, D-9): a scheduled-bound encounter opens only
 when its appointment is `arrived` or `in_progress`; the service predicate and
 the database binding guard changed in the same migration. Appointment
 corrections never touch finalized notes.
+The explicit start on clinician Today also starts an arrived visit through
+scheduling. Opening a record for review does not. Closing from the workspace
+completes an in-progress appointment in the request transaction, releasing
+its room. A scheduling refusal leaves the encounter closed and tells the
+assigned physician to review the agenda. Finalizing a version does neither.
 
 `services.record_clinical_note` requires an exact version and expected revision.
 Services and FORCE RLS both enforce canonical clinical roles and care relationships;

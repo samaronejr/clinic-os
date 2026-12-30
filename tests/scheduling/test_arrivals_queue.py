@@ -14,6 +14,9 @@ from uuid import uuid4
 import pytest
 from apps.billing.services import create_invoice, issue_invoice
 from apps.consent.services import publish_text
+from apps.ehr.models import Encounter
+from apps.ehr.services import ClinicalAccessDeniedError
+from apps.ehr.visit import end_visit, start_visit
 from apps.identity.current_context import CurrentActorError, require_permission
 from apps.intake.questionnaires import assign_for_appointment, publish_template
 from apps.scheduling.appointment_lifecycle import complete, start
@@ -54,6 +57,9 @@ from scheduling.appointment_service_support import (
     create_synthetic_appointment,
     seed_appointment_setup,
 )
+from scheduling.lifecycle_world import pinned_clock
+from scheduling.test_resource_rules import book
+from scheduling.test_resources import _catalog
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -679,6 +685,133 @@ def test_clinician_progress_updates_queue_in_the_same_transaction(
         assert entry.state == "done"
 
 
+@pytest.mark.parametrize("surface", ["agenda", "reception"])
+def test_no_show_obeys_the_deadline_and_replays_once(
+    rbac_graph: RbacGraph, superuser_database_url: str, surface: str
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    client, _ = receptionist_client(rbac_graph)
+    root = f"/scheduling/clinics/{booking.clinic_id}"
+    if surface == "agenda":
+        url = f"{root}/appointments/lifecycle/"
+        fields = {"action": "mark_no_show"}
+        status = 303
+    else:
+        url = f"{root}/reception/"
+        fields = {"intent": "no_show", "day": "2035-06-02"}
+        status = 200
+    fields.update(
+        appointment_id=str(setup.appointment.pk),
+        expected_revision=str(setup.appointment.revision),
+        command_id=str(uuid4()),
+    )
+    with runtime_role():
+        assert client.post(url, fields).status_code == 409
+    with (
+        pinned_clock(superuser_database_url, setup.appointment.start_at),
+        runtime_role(),
+    ):
+        assert client.post(url, fields).status_code == status
+        assert client.post(url, fields).status_code == status
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        setup.appointment.refresh_from_db()
+        assert setup.appointment.status == "no_show"
+        assert setup.appointment.revision == 2
+
+
+def test_today_two_tabs_progress_once_and_release_the_called_unit(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    clinic = booking.clinic_id
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        entry = _arrive(setup)
+        call_to_room(
+            clinic_id=clinic,
+            queue_entry_id=entry.pk,
+            room_id=setup.room.pk,
+            room_unit=1,
+            expected_revision=entry.revision,
+        )
+        with pytest.raises(ClinicalAccessDeniedError):
+            start_visit(clinic_id=clinic, appointment_id=setup.appointment.pk)
+    barrier = Barrier(2, timeout=20)
+
+    def post(encounter_id: UUID | None) -> UUID:
+        try:
+            with (
+                runtime_role(),
+                tenant_context(booking.practitioner_id, booking.organization_id),
+            ):
+                barrier.wait()
+                if encounter_id is None:
+                    return start_visit(
+                        clinic_id=clinic, appointment_id=setup.appointment.pk
+                    ).pk
+                encounter = Encounter.objects.get(pk=encounter_id)
+                assert end_visit(clinic_id=clinic, encounter=encounter)
+                return encounter_id
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(post, (None, None))
+        assert first == second
+        with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+            entry.refresh_from_db()
+            assert entry.state == "in_room"
+        assert list(pool.map(post, (first, second))) == [first, first]
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        entry.refresh_from_db()
+        setup.appointment.refresh_from_db()
+        assert entry.state == "done"
+        assert entry.revision == 4
+        assert setup.appointment.status == "completed"
+        assert setup.appointment.revision == 4
+        assert view_reception_day(clinic_id=clinic).rooms[0].state == "available"
+
+
+@pytest.mark.usefixtures("resource_clock")
+def test_the_ticket_offers_only_the_reserved_room_and_explains_a_mismatch(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        catalog = _catalog(booking)
+        reserved = catalog[0]
+        appointment = book(booking, catalog, start="10:30")
+        ticket = _arrive(replace(setup, appointment=appointment))
+    client, _ = receptionist_client(rbac_graph)
+    url = f"/scheduling/clinics/{booking.clinic_id}/reception/"
+    payload = {
+        "intent": "call",
+        "day": "2035-06-02",
+        "queue_entry_id": str(ticket.pk),
+        "room_id": str(setup.room.pk),
+        "unit": "1",
+        "expected_revision": str(ticket.revision),
+    }
+    with runtime_role():
+        refused = client.post(url, payload)
+        accepted = client.post(url, {**payload, "room_id": str(reserved.pk)})
+    assert refused.status_code == 409
+    reason = gettext("This visit is booked in %(room)s.") % {"room": reserved.name}
+    assert reason.encode() in refused.content
+    options = (
+        refused.content.decode().split('name="room_id" required')[1].split(">", 1)[1]
+    )
+    assert options.split("</select>")[0].strip() == (
+        f'<option value="{reserved.pk}" selected>{reserved.name}</option>'
+    )
+    assert accepted.status_code == 200
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        ticket.refresh_from_db()
+        assert ticket.room_id == reserved.pk
+
+
 def test_public_projection_requires_live_token_and_contains_only_codes(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -882,12 +1015,13 @@ def test_two_calls_for_one_room_have_exactly_one_winner(
                         room_unit=1,
                         expected_revision=entry.revision,
                     )
-                except ReceptionConflictError:
-                    return "conflict"
+                except ReceptionConflictError as error:
+                    return error.message
                 return "called"
         finally:
             connections.close_all()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         outcomes = list(pool.map(call, (first, second)))
-    assert sorted(outcomes) == ["called", "conflict"]
+    occupied = gettext("%(room)s is occupied.") % {"room": setup.room.name}
+    assert sorted(outcomes) == sorted(["called", occupied])

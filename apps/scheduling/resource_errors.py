@@ -22,8 +22,11 @@ class SchedulingRuleError(Exception):
         ),
     }
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, *, needs_room: bool = False) -> None:
         """Keep identifiers and user content out of exceptions."""
         self.code = code
-        self.message = self.MESSAGES[code]
+        self.needs_room = needs_room
+        self.message = (
+            _("Choose a room for this service.") if needs_room else self.MESSAGES[code]
+        )
         super().__init__(code)
