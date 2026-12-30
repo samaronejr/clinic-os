@@ -3826,11 +3826,17 @@ msgstr "Sair deste paciente e perder as alterações não salvas?"
 msgid "Changes on this page that were not saved yet will be lost. Keep this patient to go back and save them."
 msgstr "As alterações desta página que ainda não foram salvas serão perdidas. Mantenha este paciente para voltar e salvá-las."
 
+msgid "Changes on this page that were not saved yet will be lost. Go back to the note to save them."
+msgstr "As alterações desta página que ainda não foram salvas serão perdidas. Volte à nota para salvá-las."
+
 msgid "Discard and switch"
 msgstr "Descartar e trocar"
 
 msgid "Keep this patient"
 msgstr "Manter este paciente"
+
+msgid "Back to the note"
+msgstr "Voltar à nota"
 
 msgid "Patient in context"
 msgstr "Paciente selecionado"

@@ -615,9 +615,9 @@ claims:
   - id: g-autosave
     claim: "With JavaScript on, the draft is saved on the server as you type."
     surface: guides
-    evidence_ref: templates/ehr/encounter.html
+    evidence_ref: static/js/ehr-autosave.js
     evidence_quote:
-      - "With JavaScript on, the draft is saved to the server while you type"
+      - "One autosave command per pause in typing"
   - id: status-manual
     claim: "Our team posts incidents here by hand, so a problem can take a while to appear."
     evidence_ref: docs/RUNBOOK.md
@@ -1152,7 +1152,7 @@ non_claims:
     reason: label
   - text: "When the note is complete, press {control}."
     reason: instruction
-  - text: "Finalizar documento"
+  - text: "Finalizar nota"
     reason: label
   - text: "Type a fresh authenticator code and press {control}."
     reason: instruction

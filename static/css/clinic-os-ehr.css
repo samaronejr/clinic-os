@@ -1,22 +1,624 @@
-/* Encounter draft autosave (plan item 27). The shared button and notice
-   primitives set display, which would defeat [hidden]: the draft's own hidden
-   parts (lock and conflict panels, take-back buttons) always stay hidden. */
-.ehr-autosave [hidden] {
+/* The consultation: the note first, its tools beside it. */
+
+/* Beside the rail the title starts within 112px under the longest names: they use the
+   whole line, and the rows of the patient bar stand close where there are more. */
+.patient-banner ~ main {
+  padding-block-start: var(--space-1);
+}
+
+@media (min-width: 64rem) {
+  .patient-banner ~ main {
+    padding-block-start: var(--space-2);
+  }
+
+  .patient-banner-identity {
+    max-width: none;
+  }
+}
+
+@media (min-width: 64rem) and (max-width: 79.99rem) {
+  .patient-banner-inner {
+    padding-block: var(--space-1);
+    row-gap: 0;
+  }
+}
+
+.ehr-head .page-head-context {
+  max-width: none;
+}
+
+/* Its links keep their 44px around the line of the title, which they do not make
+   taller, and cover no text. */
+.ehr-head .page-head-tools {
+  margin-block: calc(-1 * var(--space-2)) calc(-1 * var(--space-3));
+}
+
+.ehr-head .button:not(:hover) {
+  background: none;
+}
+
+/* On a phone the head is two short lines, so that the note opens in the window under
+   the longest names. The way to the recording takes the line of the day, which the
+   details have too, and the bottom bar leads to the agenda. */
+@media (max-width: 47.99rem) {
+  /* In any typeface the cross keeps its place beside the patient's other buttons. */
+  .patient-banner-actions .button--quiet:not(.patient-banner-close) {
+    padding-inline: var(--space-1);
+  }
+
+  .ehr-head {
+    margin-block-end: var(--space-1);
+    gap: 0 var(--space-2);
+  }
+
+  .ehr-head h1 {
+    flex: 1 1 auto;
+  }
+
+  .ehr-head .page-head-tools {
+    display: contents;
+  }
+
+  /* Text so large that they leave the line of the title needs their whole height. */
+  .ehr-head .page-head-tools > * {
+    --ehr-wrapped: calc((17.5rem - 100%) * 99);
+    margin-block: clamp(-1 * var(--space-2), var(--ehr-wrapped), 0px)
+      clamp(-1 * var(--space-3), var(--ehr-wrapped), 0px);
+  }
+
+  .ehr-head :is(.page-head-context, .page-head-status) {
+    flex: 1 1 100%;
+    order: 1;
+    font-size: var(--text-meta);
+  }
+
+  .ehr-head .page-head-tools > a[href="#scribe-capture"] {
+    margin-inline: calc(-1 * var(--space-3)) auto;
+    order: 1;
+  }
+
+  .ehr-head:has([href="#scribe-capture"]) .page-head-context,
+  .ehr-head .page-head-tools > a:last-child {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Note and tools                                                      */
+/* ------------------------------------------------------------------ */
+
+.ehr-main,
+.ehr-side {
+  min-width: 0;
+}
+
+.ehr-main,
+.ehr-more,
+.ehr-page > .panel {
+  max-width: 52rem;
+}
+
+.ehr-side,
+.ehr-more,
+.ehr-more :is(form, article, section) + :is(form, article, section) {
+  margin-block-start: var(--space-5);
+}
+
+.ehr-page .hint + .button {
+  margin-block-start: var(--space-3);
+}
+
+@media (min-width: 80rem) {
+  /* Both shrink with their own room: zoomed with CSS, the tools follow the note. */
+  .ehr-layout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-5);
+  }
+
+  .ehr-main {
+    flex: 999 1 36rem;
+  }
+
+  .ehr-side {
+    max-width: 18rem;
+    margin-block-start: 0;
+    flex: 1 1 18rem;
+  }
+
+  /* As wide as the note above it. */
+  .ehr-more {
+    max-width: min(52rem, max(36rem, 100% - 18rem - var(--space-5)));
+  }
+}
+
+/* The tools stay in reach while the note scrolls, when all of them fit. */
+@media (min-width: 80rem) and (min-height: 45rem) {
+  .ehr-side:not(:has(.scribe-capture)) {
+    position: sticky;
+    top: 7rem;
+  }
+}
+
+.ehr-side > .scribe-capture {
+  margin-block-start: 0;
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+.ehr-tools ul {
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+  list-style: none;
+}
+
+.ehr-tools :is(form, li > a) {
+  min-width: 0;
+}
+
+.ehr-tools .button--quiet {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.ehr-tool-simulated {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+}
+
+.ehr-tool-simulated > form {
+  flex: 1 1 8rem;
+}
+
+.ehr-tool-simulated > .chip-disclosure[open] {
+  flex: 1 1 100%;
+}
+
+.ehr-issue {
+  margin-block: var(--space-1);
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  display: grid;
+  gap: var(--space-1);
+  border: var(--line-1) solid var(--color-line);
+  border-radius: var(--radius-1);
+}
+
+/* Its glyph stands in line with those of the other tools. */
+.ehr-issue .button--quiet {
+  width: auto;
+  margin-inline: calc(-1 * var(--space-3));
+}
+
+.ehr-issue label {
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+}
+
+.ehr-tools dl {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+}
+
+.ehr-tools dt {
+  color: var(--color-ink-soft);
+}
+
+.ehr-tools dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------------ */
+/* The note                                                            */
+/* ------------------------------------------------------------------ */
+
+.ehr-note {
+  padding-block-end: 0;
+}
+
+@media (max-width: 47.99rem) {
+  .ehr-note {
+    --density-panel-pad: var(--space-3);
+    padding-block-start: var(--space-1);
+  }
+}
+
+/* The prompt stands beside the name of its section. */
+.ehr-form > .field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.ehr-form > .field :is(label, .hint) {
+  margin: 0;
+}
+
+.ehr-form > .field .hint {
+  flex: 1 1 0;
+}
+
+.ehr-form > .field > .field-errors {
+  flex: 1 1 100%;
+}
+
+/* Five lines at least, or in a low window with large text what is left above the things
+   pinned at its foot. A field that takes the focus shows its name as well. */
+.ehr-form textarea {
+  --ehr-lines: clamp(4em, 100vh - 7.25em, 5em * var(--leading-body) + 2 * var(--space-2) + 2 * var(--line-1));
+  min-height: var(--ehr-lines);
+  scroll-margin-block-start: var(--space-7);
+}
+
+/* The state of the note and "Salvar rascunho", at the foot of the window until the
+   note ends. */
+.ehr-bar {
+  margin-inline: calc(-1 * var(--density-panel-pad));
+  padding: var(--space-2) var(--density-panel-pad);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  border-block: var(--line-1) solid var(--color-line);
+  background: var(--color-surface-raised);
+}
+
+.ehr-bar > p {
+  margin: 0;
+}
+
+.ehr-state {
+  max-width: none;
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  gap: var(--space-2);
+  background: none;
+  color: var(--color-ink-soft);
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+  line-height: var(--leading-label);
+}
+
+/* On a phone the state gets a line of its own where the button leaves it too little, as
+   with large text, and with the button to ask for the draft. The answer to a save stands
+   on one below, where it takes no width from the state. */
+@media (max-width: 47.99rem) {
+  .ehr-bar {
+    column-gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .ehr-bar > .ehr-state {
+    flex-basis: 6rem;
+  }
+
+  .ehr-bar:has(#lock-panel:not([hidden])) > .ehr-state {
+    flex-basis: 100%;
+  }
+
+  .ehr-bar > .ehr-said {
+    flex-basis: 100%;
+    order: 1;
+  }
+}
+
+/* A full dot for saved, a hollow one for not yet, a square for a problem. Borders,
+   because forced colors keep them; the words say it too. */
+.ehr-state::before {
+  content: "";
+  box-sizing: border-box;
+  flex: none;
+  width: 0.625rem;
+  height: 0.625rem;
+  border: var(--line-2) solid currentColor;
+  border-radius: 50%;
+}
+
+.ehr-state[data-state="saved"] {
+  color: var(--color-success);
+}
+
+.ehr-state[data-state="saved"]::before {
+  border-width: 0.3125rem;
+}
+
+.ehr-state:not([data-state="saved"], [data-state="saving"], [data-state="unsaved"]),
+[data-refused] .ehr-state[data-state="unsaved"] {
+  color: var(--color-error);
+}
+
+.ehr-state:not([data-state="saved"], [data-state="saving"], [data-state="unsaved"])::before,
+[data-refused] .ehr-state[data-state="unsaved"]::before {
+  border-width: 0.3125rem;
+  border-radius: 0;
+}
+
+/* The answer to the last action holds until something is typed. */
+.ehr-state:not([data-state="saved"]) ~ .ehr-said,
+#lock-panel[hidden] {
   display: none;
 }
 
-/* The compare sits inside the draft panel, so it is a ruled section rather
-   than a nested panel (DESIGN.md: no nested panels). */
+.ehr-said {
+  color: var(--color-success);
+  font-size: var(--text-small);
+}
+
+@media screen and (min-width: 64rem), screen and (min-height: 40rem) {
+  .ehr-bar {
+    position: sticky;
+    z-index: 1;
+    inset-block-end: var(--shell-floor, 0px);
+  }
+}
+
+/* Browsers scroll no further than the line someone types on. The padding is what is
+   pinned at the foot, 1em, and the lines of a field below its first, so that all of
+   the field in use comes clear. During a recording the indicator counts as well. */
+body[data-scribe-live] .ehr-note :focus {
+  scroll-margin-block-end: 0;
+}
+
+@media screen and (min-width: 64rem) {
+  /* Where text is large for the window the patient bar wraps, up to 18rem, and the
+     line in use is all that fits between it and the foot. In em, because WebKit keeps
+     an old rem here when the size of the text changes. */
+  html:has(.patient-banner):has(.ehr-bar) {
+    --ehr-large: calc((36em - 100%) * 99);
+    --ehr-clear: clamp(7em, var(--ehr-large), 18em);
+    scroll-padding-block: var(--ehr-clear) clamp(5.5em, -1 * var(--ehr-large), 11em);
+  }
+
+  html:has(.patient-banner):has(.ehr-bar):has([data-scribe-live]) {
+    scroll-padding-block-end: clamp(8.5em, -1 * var(--ehr-large), 15em);
+  }
+
+  body[data-scribe-live] .ehr-page {
+    --shell-floor: calc(var(--space-8) + var(--space-4));
+  }
+}
+
+/* All of a section shows at a desk and on paper, and it grows with its text. */
+@media print, screen and (min-width: 64rem) {
+  .ehr-form textarea {
+    field-sizing: content;
+  }
+}
+
+/* What is pinned to an edge of a phone's window can be behind its keyboard. So while
+   someone types, the state stands right under the field in use. Each field keeps room
+   for its longest everyday words, and nothing moves when it comes, changes or goes.
+   In a low window with large text the padding leaves the line in use its 3em; in vh,
+   because the shell's script reads it in pixels. */
+@media screen and (max-width: 63.999rem) {
+  html:has(.ehr-bar) {
+    --ehr-foot: calc(7.25em + env(safe-area-inset-bottom, 0px));
+    scroll-padding-block-end: min(var(--ehr-foot), 100vh - 3em);
+  }
+
+  .ehr-form {
+    --ehr-slot: 2.75rem;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .ehr-form textarea {
+    height: var(--ehr-lines);
+  }
+
+  .ehr-form > .field {
+    margin-block-end: var(--ehr-slot);
+  }
+
+  .ehr-form > .field:has(textarea:focus) {
+    margin-block-end: 0;
+  }
+
+  .ehr-form > .field:has(textarea:focus) ~ .field {
+    order: 2;
+  }
+
+  .ehr-form:has(textarea:focus) > .ehr-bar {
+    display: contents;
+  }
+
+  .ehr-form:has(textarea:focus) .ehr-state {
+    min-height: calc(var(--ehr-slot) - var(--space-1));
+    margin-block-start: var(--space-1);
+    position: sticky;
+    z-index: 1;
+    inset-block-end: var(--shell-floor, 0px);
+    order: 1;
+    flex: none;
+    background: var(--color-surface-raised);
+  }
+
+  .ehr-form:has(textarea:focus) .ehr-bar > :not(.ehr-state) {
+    order: 3;
+    align-self: flex-end;
+    margin-block: calc(var(--space-2) + var(--line-1));
+  }
+}
+
+@media (max-width: 22.49rem) {
+  .ehr-form {
+    --ehr-slot: 4rem;
+  }
+}
+
+@media screen and (max-width: 63.999rem) and (min-height: 30rem) {
+  html:has(.ehr-bar) {
+    --ehr-foot: calc(16em + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* A low window does not pin the row. So nothing of the note is pinned there until a field
+   is in use or a recording runs, and the padding of the shell is enough. */
+@media screen and (max-width: 63.999rem) and (max-height: 39.999rem) {
+  html:has(.ehr-bar):not(:has(.ehr-form textarea:focus, [data-scribe-live], [data-phase="paused"], [data-phase="offline"])) {
+    --ehr-foot: calc(4.5em + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* During a recording its notice is pinned as well. A low window has the notice alone,
+   for the bottom bar ends the page there. */
+@media screen and (max-width: 63.999rem) and (min-height: 40rem) {
+  html:has(.ehr-bar):has([data-scribe-live], [data-phase="paused"], [data-phase="offline"]) {
+    --ehr-foot: calc(20.5em + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media screen and (max-width: 63.999rem) and (max-height: 39.999rem) {
+  body:is([data-scribe-live], :has([data-phase="paused"], [data-phase="offline"])) .ehr-page {
+    --shell-floor: calc(var(--space-8) + var(--line-2));
+  }
+}
+
+/* At 400% the notice counts, and the lines of a field below its first. There is
+   no room for the name of the field, only for a pixel of rounding. */
+@media screen and (max-width: 63.999rem) and (max-height: 29.999rem) {
+  html:has(.ehr-bar):has([data-scribe-live], [data-phase="paused"], [data-phase="offline"]) {
+    --ehr-foot: 10.75em;
+  }
+
+  .ehr-form textarea {
+    scroll-margin-block-start: var(--line-1);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* What finishes a note                                                */
+/* ------------------------------------------------------------------ */
+
+.ehr-finish {
+  padding-block: var(--space-4) var(--density-panel-pad);
+}
+
+.ehr-finish .hint {
+  margin-block: 0 var(--space-2);
+}
+
+#finalize-form {
+  margin-block-start: var(--space-5);
+  padding-block-start: var(--space-4);
+  border-block-start: var(--line-1) solid var(--color-line);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-6);
+}
+
+#finalize-form .hint {
+  max-width: none;
+  margin-block-end: var(--space-4);
+  flex: 1 1 100%;
+}
+
+#finalize-form .button {
+  margin-block: 0;
+}
+
+@media (max-width: 47.99rem) {
+  #finalize-form {
+    flex-direction: column;
+    align-items: flex-start;
+    row-gap: var(--space-6);
+  }
+
+  #finalize-form .hint {
+    margin-block-end: calc(var(--space-5) - var(--space-6));
+    flex-basis: auto;
+  }
+}
+
+/* Finalizing and discarding take the saved version. Text that is not in it would be
+   lost, so both wait, with the reason, while a refused save or a comparison can still
+   be saved, or, without JavaScript, a field was changed. A browser that cannot tell
+   shows them, and no reason. */
+.ehr-held {
+  display: none;
+}
+
+/* They also wait for the script that knows whether every word is saved. */
+@media (scripting: enabled) {
+  #finalize-form:not([data-ready]) .button {
+    visibility: hidden;
+  }
+}
+
+@supports selector(:has(a)) {
+  .ehr-note:has(.ehr-state[data-state="conflict"]) #finalize-form,
+  .ehr-note[data-refused]:has(.ehr-state[data-state="unsaved"]) #finalize-form {
+    display: none;
+  }
+
+  .ehr-note:has(.ehr-state[data-state="conflict"]) .ehr-held,
+  .ehr-note[data-refused]:has(.ehr-state[data-state="unsaved"]) .ehr-held {
+    display: block;
+  }
+}
+
+@supports selector(:has(a)) and selector(:user-valid) {
+  @media (scripting: none) {
+    .ehr-note:has(textarea:is(:user-valid, :user-invalid)) #finalize-form {
+      display: none;
+    }
+
+    .ehr-note:has(textarea:is(:user-valid, :user-invalid)) .ehr-held {
+      display: block;
+    }
+
+    /* The page cannot tell a change while someone types, so nothing is shown as
+       just saved. */
+    .ehr-note:has(textarea:is(:focus, :user-valid, :user-invalid)) .ehr-said {
+      display: none;
+    }
+
+    .ehr-note:has(textarea:is(:focus, :user-valid, :user-invalid))
+      .ehr-state[data-state="saved"] {
+      color: var(--color-ink-soft);
+    }
+
+    .ehr-note:has(textarea:is(:focus, :user-valid, :user-invalid))
+      .ehr-state[data-state="saved"]::before {
+      border-width: var(--line-2);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Comparison of two versions                                          */
+/* ------------------------------------------------------------------ */
+
 .ehr-conflict {
+  padding-block: var(--space-4);
   display: grid;
   gap: var(--space-3);
-  margin-block: var(--space-4);
-  padding-block-start: var(--space-4);
-  border-block-start: var(--line-2) solid var(--color-warning);
+  align-content: start;
+}
+
+.ehr-conflict[hidden],
+.ehr-conflict [hidden] {
+  display: none;
 }
 
 .ehr-conflict h2 {
   margin: 0;
+}
+
+/* The combined version is what a conflict asks to save. */
+.ehr-note:has(.ehr-conflict:not([hidden])) .ehr-bar > .button:not(:hover) {
+  background: var(--color-surface-raised);
+  color: var(--color-primary-strong);
 }
 
 .ehr-conflict-sections {
@@ -27,4 +629,85 @@
 .ehr-conflict-section {
   display: grid;
   gap: var(--space-2);
+}
+
+/* On a wide window it stands beside the fields. The state says "compare below", so it
+   stands above both, and stays under the patient bar while someone types. The tools
+   follow. */
+@media screen and (min-width: 80rem) {
+  html:has(.ehr-conflict:not([hidden])) {
+    scroll-padding-block: calc(var(--ehr-clear) + 3em) 3em;
+  }
+
+  .ehr-main:has(.ehr-conflict:not([hidden])) {
+    max-width: none;
+    flex-basis: 100%;
+  }
+
+  .ehr-note:has(.ehr-conflict:not([hidden])) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    column-gap: var(--space-6);
+  }
+
+  .ehr-note:has(.ehr-conflict:not([hidden])) > :not(.ehr-form, .ehr-conflict) {
+    grid-column: 1 / -1;
+  }
+
+  .ehr-note:has(.ehr-conflict:not([hidden])) > .ehr-conflict {
+    margin-block-start: var(--space-8);
+    padding-block-start: 0;
+  }
+
+  .ehr-note:has(.ehr-conflict:not([hidden])) > .ehr-form {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .ehr-note:has(.ehr-conflict:not([hidden])) .ehr-bar {
+    display: contents;
+  }
+
+  .ehr-note:has(.ehr-conflict:not([hidden])) .ehr-state {
+    min-height: var(--space-7);
+    position: sticky;
+    z-index: 1;
+    inset-block-start: clamp(7rem, (36rem - 100%) * 99, 18rem);
+    order: -1;
+    flex: none;
+    align-items: center;
+    border-block-end: var(--line-1) solid var(--color-line);
+    background: var(--color-surface-raised);
+  }
+
+  .ehr-note:has(.ehr-conflict:not([hidden])) .ehr-bar > :not(.ehr-state) {
+    align-self: flex-start;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* What the note is made of, once it is final                          */
+/* ------------------------------------------------------------------ */
+
+.ehr-page .record-review {
+  margin: 0 0 var(--space-4);
+  display: grid;
+  gap: var(--space-4);
+}
+
+.ehr-page .record-review dt {
+  margin-block-end: var(--space-1);
+  color: var(--color-ink-soft);
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+}
+
+.ehr-page .record-review dd {
+  margin: 0;
+  max-width: var(--measure-copy);
+  white-space: pre-wrap;
+}
+
+.ehr-note > :is(#amend-form, .feedback--success):last-child {
+  margin-block-end: var(--density-panel-pad);
 }
