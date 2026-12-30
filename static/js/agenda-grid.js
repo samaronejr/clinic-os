@@ -27,6 +27,7 @@
   var scrollBefore = null;
   var refreshAfterDrag = false;
   var headerObserver = null;
+  var resting = null;
 
   // The lane widths answer to the shell, which cannot see the scrollbar inside
   // the grid. Say how much room it takes: none where it floats over the page.
@@ -53,8 +54,12 @@
     // WebKit adjusts the snap offset when padding changes. Set it before
     // restoring scroll, not on the observer's first delivery after the swap.
     setPadding();
-    headerObserver = new ResizeObserver(setPadding);
+    headerObserver = new ResizeObserver(function () {
+      setPadding();
+      keepPlace();
+    });
     headerObserver.observe(head);
+    headerObserver.observe(scroller);
   }
   document.addEventListener("DOMContentLoaded", measureHeader);
 
@@ -95,6 +100,24 @@
       Array.prototype.find.call(scroller.querySelectorAll("[data-grid-cell]"), shows);
     return cell ? { id: cell.id, top: cell.offsetTop } : null;
   }
+
+  // Lanes of another width wrap other words, so when a tablet turns every row
+  // above grows or shrinks. The time a person is looking at stays below the
+  // heading where it was. A scroll can come first: it must not replace the place.
+  function keepPlace() {
+    var scroller = document.getElementById("agenda-grid-scroll");
+    if (!scroller) return;
+    var width = scroller.clientWidth;
+    var head = scroller.querySelector(".resource-grid-head").offsetHeight;
+    var cell = resting && resting.width !== width && document.getElementById(resting.id);
+    if (cell) scroller.scrollTop += cell.offsetTop - head - resting.top;
+    var place = placeInView(scroller);
+    resting = place && { id: place.id, top: place.top - head, width: width };
+  }
+  document.addEventListener("scroll", function (event) {
+    if (event.target.id === "agenda-grid-scroll") keepPlace();
+  }, true);
+  document.addEventListener("focusin", keepPlace);
 
   function column(link) {
     return cellOf(link).getAttribute("data-column");
