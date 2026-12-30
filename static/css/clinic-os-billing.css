@@ -209,9 +209,14 @@
   margin-bottom: 0;
 }
 
-/* Loading is spoken in words: the refresh in flight shows this line. */
-.billing-status.htmx-request .panel-progress {
+/* Reserve even a wrapped line so the copy button stays under the finger. */
+.billing-status .panel-progress {
   display: block;
+  visibility: hidden;
+}
+
+.billing-status.htmx-request .panel-progress {
+  visibility: visible;
 }
 
 .billing-reason {
