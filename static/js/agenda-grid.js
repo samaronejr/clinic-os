@@ -25,7 +25,6 @@
   var swapOrigin = null;
   var previousSignature = null;
   var scrollBefore = null;
-  var refreshAfterDrag = false;
   var headerObserver = null;
   var resting = null;
 
@@ -33,6 +32,7 @@
   // the grid. Say how much room it takes: none where it floats over the page.
   // The shell is never swapped, so a refreshed grid is laid out right at once.
   function measureScrollbar() {
+    if (deferLiveRefresh(measureScrollbar)) return;
     var scroller = document.getElementById("agenda-grid-scroll");
     if (!scroller) return;
     var width = scroller.offsetWidth - scroller.clientWidth - 2 * scroller.clientLeft;
@@ -54,10 +54,12 @@
     // WebKit adjusts the snap offset when padding changes. Set it before
     // restoring scroll, not on the observer's first delivery after the swap.
     setPadding();
-    headerObserver = new ResizeObserver(function () {
+    function resized() {
+      if (deferLiveRefresh(resized)) return;
       setPadding();
       keepPlace();
-    });
+    }
+    headerObserver = new ResizeObserver(resized);
     headerObserver.observe(head);
     headerObserver.observe(scroller);
   }
@@ -105,6 +107,7 @@
   // above grows or shrinks. The time a person is looking at stays below the
   // heading where it was. A scroll can come first: it must not replace the place.
   function keepPlace() {
+    if (deferLiveRefresh(keepPlace)) return;
     var scroller = document.getElementById("agenda-grid-scroll");
     if (!scroller) return;
     var width = scroller.clientWidth;
@@ -361,12 +364,6 @@
       clearTargets();
     }
     drag = null;
-    if (refreshAfterDrag) {
-      refreshAfterDrag = false;
-      queueMicrotask(function () {
-        if (!moveInFlight) document.body.dispatchEvent(new CustomEvent("rt:poll"));
-      });
-    }
   }
 
   function dropCell(event) {
@@ -470,6 +467,8 @@
       moving: false,
       target: null
     };
+    // Also clear an abandoned drag when the page expires a missing release.
+    deferLiveRefresh(endDrag);
   });
 
   document.addEventListener("pointermove", function (event) {
@@ -477,7 +476,9 @@
       return;
     }
     if (!drag.moving) {
-      if (Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) < DRAG_DISTANCE) {
+      // A slip inside the same visit is still a click, even with pen capture.
+      if (drag.link.contains(document.elementFromPoint(event.clientX, event.clientY)) ||
+          Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) < DRAG_DISTANCE) {
         return;
       }
       drag.moving = true;
@@ -602,12 +603,6 @@
     }
     var elt = event.detail.requestConfig && event.detail.requestConfig.elt;
     swapOrigin = elt && elt.matches && elt.matches("[data-agenda-grid]") ? "refetch" : "own";
-    if (swapOrigin === "refetch" && drag) {
-      // Keep the original revision and pointer targets until the gesture ends.
-      event.detail.shouldSwap = false;
-      refreshAfterDrag = true;
-      return;
-    }
     var scroller = document.getElementById("agenda-grid-scroll");
     scrollBefore = swapOrigin === "refetch" && scroller ? {
       left: scroller.scrollLeft, top: scroller.scrollTop,

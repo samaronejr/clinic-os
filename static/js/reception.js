@@ -16,7 +16,7 @@
     if (error) error.focus();
 
     function networkState() {
-      if (offline) offline.hidden = navigator.onLine !== false;
+      setLiveNotice(offline, navigator.onLine === false);
     }
 
     function editing(board) {
@@ -65,7 +65,7 @@
     function refresh() {
       var board = document.getElementById("reception-board");
       var notice = root.querySelector("[data-reception-stale]");
-      if (!board || stopped) return;
+      if (!board || stopped || deferLiveRefresh(refresh)) return;
       if (pending) {
         again = true;
         return;
@@ -103,6 +103,7 @@
         return response.text();
       }).then(function (text) {
         if (text === null || stopped) return;
+        if (deferLiveRefresh(refresh)) return;
         if (editing(board)) {
           if (notice) notice.hidden = false;
           return;
@@ -122,7 +123,7 @@
         if (!before.isEqualNode(after)) board.replaceWith(next);
         if (notice) notice.hidden = true;
       }).catch(function (error) {
-        if (error.name !== "AbortError" && notice) notice.hidden = false;
+        if (error.name !== "AbortError") setLiveNotice(notice, true);
       }).finally(function () {
         pending = null;
         if (again && !stopped) {

@@ -10,7 +10,8 @@
   <link rel="preload" href="{% static 'vendor/ibm-plex-sans/IBMPlexSans-SemiBold-Latin1.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{% static 'css/clinic-os.css' %}">
   <link rel="stylesheet" href="{% static 'css/clinic-os-reception.css' %}">
-  {% if connected %}<script src="{% static 'js/waiting-display.js' %}" defer></script>{% endif %}
+  {% if connected %}<script src="{% static 'js/auth-ui.js' %}" defer></script>
+  <script src="{% static 'js/waiting-display.js' %}" defer></script>{% endif %}
 </head>
 <body class="waiting-display">
 <main id="waiting-display" aria-labelledby="display-title">

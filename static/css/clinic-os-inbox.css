@@ -22,7 +22,7 @@
 }
 
 /* Each part is as tall as a control, so opening the hints moves none of them. */
-.worklist-head > :not(.worklist-shortcuts) {
+.worklist-head > :not(.worklist-shortcuts, [hidden]) {
   min-height: var(--control-height);
   display: flex;
   align-items: center;
