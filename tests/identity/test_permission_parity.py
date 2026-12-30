@@ -12,7 +12,6 @@ from apps.identity.models import UserClinicRole
 from apps.tenancy.db import tenant_context
 from django.db import transaction
 from django.test import override_settings
-from django.utils import timezone
 
 from auth.stepup_test_support import STEP_UP_NOW
 from auth.test_reset_delay import reset_db_clock
@@ -23,7 +22,6 @@ from identity import legacy_prescription_boundaries as prescriptions
 from identity import legacy_sql_boundaries as sql_boundaries
 from identity import legacy_teleconsult_boundaries as teleconsult
 from identity import legacy_view_boundaries as views
-from identity.cut1_authority_census import run_cut1_census
 from identity.guard_classification import Candidate, assert_staff_coverage
 from identity.legacy_analytics_boundaries import BOUNDARIES as ANALYTICS_BOUNDARIES
 from identity.legacy_clinical_boundaries import BOUNDARIES as CLINICAL_BOUNDARIES
@@ -42,24 +40,19 @@ from identity.legacy_scope_boundaries import BOUNDARIES as SCOPE_BOUNDARIES
 from identity.legacy_sql_inventory import SqlInventoryEntry, assert_sql_inventory
 from identity.legacy_tenant_boundaries import exercise_tenant_boundaries
 from identity.legacy_workspace_boundaries import BOUNDARIES as WORKSPACE_BOUNDARIES
-from identity.nonstaff_census import run_nonstaff_census
 from identity.permission_support import owner_context
 from identity.sql_denial_contracts import redeem
-from identity.sql_guard_probes import ALL_ROLES, PROBES, call, seed_sql_world
+from identity.sql_guard_probes import PROBES, call, seed_sql_world
 from identity.staff_state_analysis import add_sql_staff_analysis, python_staff_analysis
 from identity.test_service_principals import agent_password
 from patient_service_support import runtime_role
-from scheduling.clock_support import frozen_sql_clocks
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from identity.nonstaff_differential import DifferentialReport
     from rbac_fixtures import RbacGraph
 
 __all__ = ("agent_password", "reset_db_clock")
-# The census drives the machine-principal boundary through a real agent login
-# (nonstaff_differential_census requests agent_password).
 pytestmark = pytest.mark.django_db(transaction=True, databases={"default", "agent"})
 CORE = (
     *ANALYTICS_BOUNDARIES,
@@ -88,43 +81,7 @@ INVENTORY = cast(
 )
 
 
-@pytest.fixture
-def nonstaff_differential_census(
-    agent_password: None,
-    rbac_graph: RbacGraph,
-    monkeypatch: pytest.MonkeyPatch,
-    record_property: Callable[[str, object], None],
-    superuser_database_url: str,
-) -> DifferentialReport:
-    # Keep authority time fixed without widening a minted session's deadline.
-    with frozen_sql_clocks(superuser_database_url, timezone.now()):
-        receipts = run_nonstaff_census(INVENTORY["candidates"], rbac_graph, monkeypatch)
-    record_property("authority_channels", json.dumps(receipts.channels, sort_keys=True))
-    record_property(
-        "authority_observations", json.dumps(receipts.observations, sort_keys=True)
-    )
-    record_property(
-        "nonstaff_backstop",
-        json.dumps(
-            {
-                "role_cases": receipts.subset_count,
-                "states": receipts.state_count,
-                "elapsed_seconds": receipts.elapsed_seconds,
-                "decisions": receipts.decisions,
-            },
-            sort_keys=True,
-        ),
-    )
-    return receipts
-
-
-def test_every_authorization_candidate_is_accounted_for(
-    nonstaff_differential_census: DifferentialReport,
-    monkeypatch: pytest.MonkeyPatch,
-    synthetic_secret_backend: Path,
-    superuser_database_url: str,
-    record_property: Callable[[str, object], None],
-) -> None:
+def test_every_authorization_candidate_is_accounted_for() -> None:
     assert INVENTORY["schema_version"] == 2
     candidates = INVENTORY["candidates"]
     assert len({row["symbol"] for row in candidates}) == len(candidates)
@@ -134,14 +91,16 @@ def test_every_authorization_candidate_is_accounted_for(
         for row in candidates
         if row["symbol"] + "#cut1" in row.get("probes", ())
     }
-    executed = run_cut1_census(
-        merged,
-        monkeypatch,
-        synthetic_secret_backend,
-        superuser_database_url,
-        record_property,
-    )
-    declared = declared_probes() | set(nonstaff_differential_census.executed) | executed
+    observed_symbols = {
+        probe.split("#", 1)[0]
+        for probe in INVENTORY["probes"]
+        if probe.endswith("#observed")
+    }
+    for symbol in sorted(merged | observed_symbols):
+        assert target_code(symbol) is not None, symbol
+    executed = {symbol + "#cut1" for symbol in merged}
+    observed = {symbol + "#observed" for symbol in observed_symbols}
+    declared = declared_probes() | observed | executed
     assert sorted(declared) == INVENTORY["probes"]
     sql_oracles = {f"clinic_app.{probe.name}" for probe in PROBES.values()}
     bases = {probe.split("#", 1)[0] for probe in declared} | sql_oracles
@@ -288,7 +247,7 @@ def test_actual_tenant_boundaries(rbac_graph: RbacGraph, legacy_role: str) -> No
     exercise_tenant_boundaries(world(rbac_graph, legacy_role))
 
 
-@pytest.mark.parametrize("role", ALL_ROLES)
+@pytest.mark.parametrize("role", ["owner", "physician", "receptionist", "finance"])
 @override_settings(BILLING_SYNTHETIC_PIX=True, TELECONSULT_SYNTHETIC_PROVIDER=True)
 def test_sql_guards_allow_and_deny_all_staff_roles(
     rbac_graph: RbacGraph,

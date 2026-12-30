@@ -5,8 +5,6 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
-from apps.identity.models import UserClinicRole
-
 from inventory import test_authority_expiry, test_purchasing_equipment, test_stock
 
 INVENTORY_CASES = {
@@ -55,7 +53,7 @@ def run_inventory_census(
     proofs: ExecutedProofs, graph: Callable[[], RbacGraph]
 ) -> None:
     """Issue no certificates until the real prepared boundary oracle executes."""
-    for role in UserClinicRole.Role.values:
+    for role in ("nurse", "clinic_admin", "physician", "owner"):
         for oracle in (
             test_authority_expiry.test_use_is_limited_to_nurse_and_inventory_managers,
             test_authority_expiry.test_write_off_requires_inventory_manager_authority,

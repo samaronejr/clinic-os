@@ -47,6 +47,7 @@ from ops.testing.ci_pytest_partition import (
     public_nodeid,
 )
 from ops.testing.pidfd_preflight import require_pidfd_at_startup
+from ops.testing.threat_model_coverage import BROWSER_PREFIX, load_mitigations
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -391,6 +392,10 @@ class CiPhase:
             self.guard.close()
         if self.worker == "main" and self.phase != "collect":
             _write_json(self.record / f"{self.phase}-reports.json", self.reports)
+            _write_json(
+                self.record / f"{self.phase}-threat-model.json",
+                _threat_model_outcomes(self.reports),
+            )
 
 
 class ServerStateGuard:
@@ -501,6 +506,44 @@ class ServerStateGuard:
                 application_name="ci-pytest-guard",
             )
         return self.connection
+
+
+def _threat_model_outcomes(
+    reports: dict[str, list[dict[str, str | float]]],
+) -> dict[str, str]:
+    """Fold non-browser threat-model proof outcomes without parameter values."""
+    tracked = {
+        node
+        for row in load_mitigations()
+        for node in row.tests
+        if not node.startswith(BROWSER_PREFIX)
+    }
+    variants: dict[str, list[str]] = {}
+    for nodeid, entries in reports.items():
+        base = nodeid.split("[", 1)[0]
+        if base not in tracked:
+            continue
+        outcomes = {str(entry.get("outcome", "")) for entry in entries}
+        outcome = (
+            "failed"
+            if "failed" in outcomes
+            else "skipped"
+            if "skipped" in outcomes
+            else "passed"
+            if "passed" in outcomes
+            else "failed"
+        )
+        variants.setdefault(base, []).append(outcome)
+    return {
+        node: (
+            "failed"
+            if "failed" in outcomes
+            else "passed"
+            if "passed" in outcomes
+            else "skipped"
+        )
+        for node, outcomes in sorted(variants.items())
+    }
 
 
 def _write_json(path: Path, value: object) -> None:

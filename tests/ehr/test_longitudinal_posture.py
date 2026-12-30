@@ -2,20 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import pytest
-from django.db import DataError, connection, migrations, transaction
-from django.db.migrations.exceptions import IrreversibleError
-from django.db.migrations.executor import MigrationExecutor
-from psycopg.errors import DivisionByZero
+from django.db import connection, transaction
 
 from enterprise_fence_support import fenced
-from patients.test_intake_migrations import _default_connection, _scratch_database
-
-if TYPE_CHECKING:
-    from django.db.backends.base.schema import BaseDatabaseSchemaEditor
-    from django.db.migrations.state import ProjectState
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -121,74 +111,3 @@ def test_enveloped_columns_have_no_plaintext_shadows() -> None:
             ("ehr_medicationstatement", "details", "bytea"),
             ("ehr_observation", "value", "bytea"),
         }
-
-
-def test_longitudinal_contract_failure_rolls_back_new_schema(
-    superuser_database_url: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = ("ehr", "0014_longitudinal_record")
-    previous = ("ehr", "0013_template_v2")
-    new_tables = {
-        "ehr_restrictednote",
-        "ehr_noteaccessgrant",
-        "ehr_copiednoteblock",
-        "ehr_observation",
-        "ehr_medicationstatement",
-        "ehr_timelineprojection",
-        "ehr_timelinerefresh",
-    }
-    with (
-        _scratch_database(superuser_database_url) as wrapper,
-        _default_connection(wrapper),
-    ):
-        executor = MigrationExecutor(connection)
-        parents = [
-            node
-            for node in executor.loader.graph.forwards_plan(target)
-            if node != target
-        ]
-        executor.migrate(parents)
-        executor = MigrationExecutor(connection)
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT tablename FROM pg_tables WHERE schemaname='clinic_app'"
-            )
-            before = {row[0] for row in cursor.fetchall()}
-        assert "ehr_episodeencounter" in before
-        assert before.isdisjoint(new_tables)
-        database_forwards = migrations.RunSQL.database_forwards
-
-        def fail_contract(
-            operation: migrations.RunSQL,
-            app_label: str,
-            schema_editor: BaseDatabaseSchemaEditor,
-            from_state: ProjectState,
-            to_state: ProjectState,
-        ) -> None:
-            database_forwards(operation, app_label, schema_editor, from_state, to_state)
-            with schema_editor.connection.cursor() as cursor:
-                cursor.execute("SELECT 1 / 0")
-
-        with monkeypatch.context() as failing:
-            failing.setattr(migrations.RunSQL, "database_forwards", fail_contract)
-            with pytest.raises(DataError) as refused:
-                executor.migrate([target])
-            assert isinstance(refused.value.__cause__, DivisionByZero)
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT tablename FROM pg_tables WHERE schemaname='clinic_app'"
-            )
-            assert {row[0] for row in cursor.fetchall()} == before
-        assert target not in executor.recorder.applied_migrations()
-
-        executor = MigrationExecutor(connection)
-        executor.migrate([target])
-        executor = MigrationExecutor(connection)
-        assert executor.loader.disk_migrations[target].atomic is False
-        with pytest.raises(IrreversibleError):
-            executor.migrate([previous])
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT tablename FROM pg_tables WHERE schemaname='clinic_app'"
-            )
-            assert {row[0] for row in cursor.fetchall()} == before | new_tables

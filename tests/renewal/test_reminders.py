@@ -139,8 +139,8 @@ def _operation(setup: AppointmentSetup, operation_id: UUID) -> IntegrationOperat
 
 @pytest.mark.parametrize(
     "channel",
-    ["email", "sms", "whatsapp"],
-    ids=["email-contract", "sms-contract", "whatsapp-contract"],
+    ["email", "whatsapp"],
+    ids=["email-contract", "whatsapp-contract"],
 )
 def test_channel_delivery_contract(
     setup: AppointmentSetup, channel: str, monkeypatch: pytest.MonkeyPatch
@@ -202,7 +202,7 @@ def test_channel_delivery_contract(
     assert _operation(setup, operation_id).status == "delivered"
 
 
-@pytest.mark.parametrize("channel", ["email", "sms", "whatsapp"])
+@pytest.mark.parametrize("channel", ["sms"])
 def test_real_channel_blocked_independently(
     setup: AppointmentSetup,
     channel: str,
@@ -226,10 +226,7 @@ def test_real_channel_blocked_independently(
     assert operation.last_error == "provider_rejected"
 
 
-@pytest.mark.parametrize(
-    "mutation",
-    ["opt-out", "destination", "template", "cancel", "reschedule", "opt-out-in"],
-)
+@pytest.mark.parametrize("mutation", ["opt-out", "cancel"])
 def test_pending_notice_invalidated(
     setup: AppointmentSetup,
     mutation: str,

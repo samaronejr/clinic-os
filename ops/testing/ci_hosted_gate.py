@@ -66,6 +66,7 @@ async def _run_job(args: argparse.Namespace, database: DatabaseTarget) -> None:
                 "--artifact-root",
                 str(args.artifact),
                 uv=args.uv,
+                run_static_checks=args.shard == "1",
             )
         case "contracts":
             await _contracts(database)
@@ -143,28 +144,28 @@ async def _upgrade(args: argparse.Namespace, database: DatabaseTarget) -> None:
 
 
 async def _browser_shard(suites: str, artifact: Path) -> int:
-    if "@" in suites:
+    engines: list[str] = []
+    if "@firefox" in suites:
+        engines.append("firefox")
+    if "@webkit" in suites:
+        engines.append("webkit")
+    if engines:
         await run_python(
-            "playwright", "install", "--with-deps", "firefox", "webkit", workload=True
+            "playwright", "install", "--with-deps", *engines, workload=True
         )
     await run_python("playwright", "install", "ffmpeg", workload=True)
-    failed = False
-    for entry in suites.split(","):
-        suite, _, engine = entry.partition("@")
-        try:
-            await run_python(
-                "ops.testing.renewal_runner",
-                "browser",
-                "--suite",
-                suite,
-                "--engine",
-                engine or "chromium",
-                "--artifact-root",
-                str(artifact / entry),
-            )
-        except SystemExit:
-            failed = True
-    return int(failed)
+    try:
+        await run_python(
+            "ops.testing.renewal_runner",
+            "browser-shard",
+            "--suites",
+            suites,
+            "--artifact-root",
+            str(artifact),
+        )
+    except SystemExit:
+        return 1
+    return 0
 
 
 def _database_job(args: argparse.Namespace, repository: Path) -> None:

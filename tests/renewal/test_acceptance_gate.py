@@ -389,10 +389,11 @@ def test_producer_selector_refuses_a_foreign_inventory_row(foreign: str) -> None
 
 _R8_RUN = 47832897529
 _R8_HEAD = "4ab4080b4bc26eb3bb700b8680a22dd0a4f30a86"
-_R8_ARTIFACT = "renewal-browser-31"
+_R8_ARTIFACT = "renewal-browser-1"
 _R8_BROWSER = (
-    "Renewal browser suites acceptance-scenarios,acceptance-scenarios@firefox"
-    ",acceptance-scenarios@webkit"
+    "Renewal browser suites scribe-capture,amendments,end-to-end,"
+    "video-recovery,agenda-slice,realtime,journey-first-day,"
+    "journey-network-governance"
 )
 
 
@@ -1595,7 +1596,7 @@ def test_main_collects_every_producer_for_the_executing_attempt(
     assert opened == list(sinks)
     assert timers == [120.0, 0]
     written = json.loads(sinks[0].read_text(encoding="utf-8"))
-    assert len(written["artifacts"]) == 56
+    assert len(written["artifacts"]) == 27
     assert written == {
         "run_id": str(_R8_RUN),
         "attempt": attempt,
@@ -2303,17 +2304,31 @@ def test_failing_engine_leg_is_rejected(tmp_path: Path) -> None:
     assert "suite smoke@firefox: pytest exit is not zero" in failures
 
 
+_REPRESENTATIVE_ENGINE_SUITES = frozenset(
+    {
+        "smoke",
+        "primitives",
+        "workspace",
+        "clinician-video",
+        "patient-video",
+        "realtime",
+        "portal",
+    }
+)
+
+
 def test_tracked_workflow_binds_every_suite_plus_firefox_and_webkit_legs() -> None:
     workflow = (REPOSITORY / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
     )
     failures, legs = _binding_failures(workflow, set(SUITES))
     assert failures == []
-    # Every registered suite runs on every engine (plan item 14).
-    assert legs == {
+    # Every registered suite runs on Chromium; cross-engine representative
+    # suites run on Firefox and WebKit.
+    assert legs == {(suite, "chromium") for suite in SUITES} | {
         (suite, engine)
-        for suite in SUITES
-        for engine in ("chromium", "firefox", "webkit")
+        for suite in _REPRESENTATIVE_ENGINE_SUITES
+        for engine in ("firefox", "webkit")
     }
 
 

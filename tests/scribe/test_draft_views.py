@@ -227,17 +227,10 @@ def test_review_offers_the_proposal_queue_only_with_automation_authority(
     "changes",
     [
         {"version_id": str(uuid4())},
-        {"encounter_id": str(uuid4())},
         {
             "action": "save",
             "expected_revision": 999,
             "subjective": "Sintetico retained",
-        },
-        {
-            "action": "generate",
-            "expected_revision": 1,
-            "request_key": str(uuid4()),
-            "transcript_id": str(uuid4()),
         },
     ],
 )

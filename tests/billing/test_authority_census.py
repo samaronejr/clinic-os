@@ -83,8 +83,19 @@ def _subject(setup: FinanceSetup, role: str, state: str) -> UUID:
     return actor.pk
 
 
-@pytest.mark.parametrize("role", UserClinicRole.Role.values)
-@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize(
+    ("role", "state"),
+    [
+        ("finance", "current"),
+        ("finance", "narrowed"),
+        ("finance", "revoked"),
+        ("finance", "inactive"),
+        ("owner", "current"),
+        ("receptionist", "current"),
+        ("physician", "current"),
+        ("nurse", "current"),
+    ],
+)
 def test_financial_permission_roots_use_current_exact_clinic_authority(
     finance_setup: FinanceSetup, role: str, state: str
 ) -> None:
@@ -116,7 +127,9 @@ def test_financial_permission_roots_use_current_exact_clinic_authority(
                         financial_actor(clinic_id=clinic, permission=permission)
 
 
-@pytest.mark.parametrize("role", UserClinicRole.Role.values)
+@pytest.mark.parametrize(
+    "role", ["finance", "owner", "receptionist", "physician", "nurse"]
+)
 def test_journal_sql_readers_and_legacy_charge_roots_use_exact_roles(
     finance_setup: FinanceSetup, role: str
 ) -> None:

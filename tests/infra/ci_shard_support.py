@@ -119,6 +119,7 @@ def write_python_artifacts(
                     for nodeid in selection[number][phase]
                 }
                 write_json(work / f"{phase}-reports.json", reports)
+                write_json(work / f"{phase}-threat-model.json", {})
             write_json(
                 work / "catalog.json",
                 {

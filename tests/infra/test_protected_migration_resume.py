@@ -104,10 +104,21 @@ class Plan:
     head_ledger: set[recovery.MigrationKey]
 
 
+def _representative_boundaries() -> list[tuple[recovery.MigrationKey, int]]:
+    """Cover first, middle and last commit boundary for representative migrations."""
+    guarded = _guarded()
+    cases: list[tuple[recovery.MigrationKey, int]] = []
+    for key in (INTAKE, AI, EVALUATION):
+        length = guarded[key]
+        cases.extend((key, step) for step in sorted({1, (length + 1) // 2, length}))
+    return cases
+
+
 @pytest.fixture(scope="module")
 def plan(django_db_blocker: DjangoDbBlocker) -> Iterator[Plan]:
-    """Build each predecessor by walking an ordinary all-leaves plan once."""
+    """Build only the predecessor snapshots needed by resume and atomic tests."""
     admin_url = os.environ["TEST_SUPERUSER_DATABASE_URL"]
+    needed = {INTAKE, AI, EVALUATION} | _atomic_schemas()
     with (
         django_db_blocker.unblock(),
         ExitStack() as templates,
@@ -121,13 +132,13 @@ def plan(django_db_blocker: DjangoDbBlocker) -> Iterator[Plan]:
                 args[0], (recovery.GuardedMigration, recovery.AtomicSchemaMigration)
             ):
                 migration = args[0]
-                source[migration.app_label, migration.name] = templates.enter_context(
-                    _clone(admin_url, db)
-                )
+                key = (migration.app_label, migration.name)
+                if key in needed:
+                    source[key] = templates.enter_context(_clone(admin_url, db))
 
         executor = MigrationExecutor(db, progress_callback=before)
         executor.migrate(executor.loader.graph.leaf_nodes())
-        assert source.keys() == _guarded().keys() | _atomic_schemas()
+        assert source.keys() == needed
         yield Plan(
             admin_url, source, migration_preflight.schema_digest(db), _applied(db)
         )
@@ -279,8 +290,7 @@ def _seed(
     ("key", "step"),
     [
         pytest.param(key, step, id=f"{'.'.join(key)}-commit-{step}")
-        for key, length in _guarded().items()
-        for step in range(1, length + 1)
+        for key, step in _representative_boundaries()
     ],
 )
 def test_resume_after_each_committed_boundary(

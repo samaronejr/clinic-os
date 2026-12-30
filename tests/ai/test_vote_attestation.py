@@ -98,14 +98,14 @@ class Subject:
     invocation_id: UUID | None = None
 
 
-@pytest.fixture(params=["agent", "revenue"])
-def subject(
+def _build_subject(
+    kind: str,
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
     synthetic_secret_backend: Path,
     settings: SettingsWrapper,
 ) -> Subject:
-    if request.param == "agent":
+    if kind == "agent":
         graph: RbacGraph = request.getfixturevalue("rbac_graph")
         world = agent_world(graph, monkeypatch, synthetic_secret_backend)
         proposal = propose(world)
@@ -139,6 +139,30 @@ def subject(
         )
     assert found.proposal.state == "validated"
     return found
+
+
+@pytest.fixture
+def subject(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    synthetic_secret_backend: Path,
+    settings: SettingsWrapper,
+) -> Subject:
+    return _build_subject(
+        "agent", request, monkeypatch, synthetic_secret_backend, settings
+    )
+
+
+@pytest.fixture
+def revenue_subject(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    synthetic_secret_backend: Path,
+    settings: SettingsWrapper,
+) -> Subject:
+    return _build_subject(
+        "revenue", request, monkeypatch, synthetic_secret_backend, settings
+    )
 
 
 @contextmanager
@@ -351,6 +375,7 @@ def test_sql_refuses_execution_and_dispatch_of_an_approval_without_votes(
             "SET send_started_at=statement_timestamp() WHERE id=%s",
             [execution],
         )
+
     with owner_context(subject.organization_id):
         claimed = ActionExecution.objects.get(proposal=subject.proposal)
         assert (claimed.pk, claimed.send_started_at) == (execution, None)
@@ -544,3 +569,20 @@ def test_zero_vote_dispatch_needs_the_bound_machine_principal(
             "SET send_started_at=statement_timestamp() WHERE id=%s",
             [execution],
         )
+
+
+def test_revenue_approval_executes(revenue_subject: Subject) -> None:
+    vote = approve_legitimately(revenue_subject)
+    assert vote.step_up_verified_at is not None
+    assert isinstance(revenue_subject.world, RevenueWorld)
+    with finance_scope(revenue_subject.world.setup):
+        result = execute_action(
+            clinic_id=revenue_subject.clinic_id,
+            proposal_id=revenue_subject.proposal.pk,
+        )
+    assert result.state == "receipt"
+
+
+def test_revenue_refuses_zero_vote(revenue_subject: Subject) -> None:
+    force_proposal(revenue_subject, "quorum", "0")
+    refuse_raw_approval(revenue_subject)

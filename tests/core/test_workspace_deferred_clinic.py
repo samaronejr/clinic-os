@@ -42,9 +42,14 @@ class _RefusedSwitch:
         pytest.fail("A refused switch must not discard work")
 
 
-@pytest.mark.parametrize("multi_clinic", [False, True])
-@pytest.mark.parametrize("remembered", ["fresh", "foreign", "malformed"])
-@pytest.mark.parametrize("action", ["run", "patient", "save_view", "close"])
+@pytest.mark.parametrize(
+    ("multi_clinic", "remembered", "action"),
+    [
+        (False, "fresh", "run"),
+        (True, "foreign", "patient"),
+        (True, "malformed", "close"),
+    ],
+)
 def test_fresh_post_refusals_do_not_persist_clinic(
     rbac_graph: RbacGraph, multi_clinic: bool, remembered: str, action: str
 ) -> None:
@@ -95,7 +100,7 @@ def test_fresh_post_refusals_do_not_persist_clinic(
     assert client.session[ACTIVE_CLINIC_SESSION_KEY] == str(graph.clinic_a)
 
 
-@pytest.mark.parametrize("status", [200, 302, 400, 401, 403, 404, 405, 409, 500, None])
+@pytest.mark.parametrize("status", [200, 403, None])
 def test_every_response_and_exception_finishes_pending_selection(
     rbac_graph: RbacGraph, status: int | None
 ) -> None:

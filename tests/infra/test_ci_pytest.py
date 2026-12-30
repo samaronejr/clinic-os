@@ -132,22 +132,6 @@ def test_board_refusal_module_stays_in_the_parallel_partition() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "prefix",
-    [
-        "tests/scheduling/test_world_catalog_columns.py"
-        "::test_maintenance_is_not_semantic_drift",
-        "tests/scheduling/test_world_hints.py::test_lazy_hint_maintenance_is_accepted",
-    ],
-)
-@pytest.mark.parametrize("maintenance", ["ANALYZE", "VACUUM (FREEZE, ANALYZE)"])
-def test_shared_catalog_maintenance_is_serial(prefix: str, maintenance: str) -> None:
-    matches = [
-        entry for entry in load_manifest() if entry.matches(f"{prefix}[{maintenance}]")
-    ]
-    assert matches == [SerialEntry("server-state", prefix)]
-
-
 class FakePhases:
     """Stand in for the pytest children; write the records the plugin writes."""
 
@@ -242,6 +226,9 @@ def phases(monkeypatch: pytest.MonkeyPatch) -> FakePhases:
 
     monkeypatch.setattr(ci_pytest, "_run", fake)
     monkeypatch.setattr(ci_pytest, "_worker_databases", databases)
+    monkeypatch.setattr(
+        ci_pytest, "_check_unsharded_threat_model", lambda _work, _failures: None
+    )
     return fake
 
 

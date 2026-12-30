@@ -139,7 +139,13 @@ def test_the_hosted_serial_loads_do_not_stack_the_expensive_proofs(
         for file, (population, _) in reported.items()
         for index in range(population)
     ]
-    selection = partition(reference, set(reference), durations=load_durations())
+    historical = DurationTable(
+        "0" * 64,
+        "hosted",
+        13,
+        {file: {"serial": seconds * 1000} for file, (_, seconds) in reported.items()},
+    )
+    selection = partition(reference, set(reference), durations=historical)
     measured = [
         sum(reported[file][1] for file in {n.split("::")[0] for n in phase["serial"]})
         for phase in selection.values()

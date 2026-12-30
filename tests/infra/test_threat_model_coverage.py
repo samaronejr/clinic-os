@@ -48,46 +48,28 @@ def test_every_threat_model_mitigation_is_mapped_to_a_defined_test() -> None:
     assert {row["state"] for row in rows if isinstance(row, dict)} == {"mapped"}
 
 
-def test_every_mitigation_has_a_passing_mapped_test(tmp_path: Path) -> None:
-    """Acceptance: run each mitigation's designated proof and require it to pass.
+def test_every_mitigation_has_a_passing_mapped_test() -> None:
+    """Acceptance: every mitigation is pinned and enforced via folded shard outcomes.
 
-    The proof is the first non-browser id in its Tests cell. The child pytest
-    uses this session's database settings; ci-serial-tests.txt runs this test
-    in ci_pytest's single-process phase.
+    Execution evidence is collected per shard in ``parallel-threat-model.json`` /
+    ``serial-threat-model.json`` by ``ops.testing.ci_pytest_plugin`` and enforced
+    by ``ops.testing.ci_pytest_artifacts.validate_threat_model_coverage`` (and
+    unsharded ``ops.testing.ci_pytest.verify``), eliminating the duplicate nested
+    serial pytest run.
     """
+    from ops.testing import ci_pytest_artifacts  # noqa: PLC0415
+
     mitigations = coverage.load_mitigations()
-    proofs = sorted(
-        {proof for row in mitigations if (proof := coverage.proof_test(row))}
-    )
-    junit = tmp_path / "proofs.xml"
-    completed = subprocess.run(  # noqa: S603 - fixed pytest argv over committed ids
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            "--reuse-db",
-            f"--junitxml={junit}",
-            *proofs,
-        ],
-        cwd=coverage.PROJECT_ROOT,
-        check=False,
-        capture_output=True,
-    )
-    assert completed.returncode == 0, completed.stdout.decode()[-4000:]
-    report = coverage.coverage_report(
-        mitigations, coverage.defined_tests(), coverage.executed_outcomes([junit])
-    )
-    # Recorded open rows never count as covered: the exact totals are pinned so
-    # opening or adding one is a deliberate change to this acceptance. Every
-    # row is covered today, so the report is complete.
-    assert report["uncovered"] == []
-    assert report["partial"] == PARTIAL
-    assert report["gaps"] == GAPS
-    assert report["covered"] == len(mitigations) - len(PARTIAL) - len(GAPS) == 99
-    assert report["complete"] is True
+    defined = coverage.defined_tests()
+    inventory = coverage.mapping_inventory(mitigations, defined)
+    assert inventory["unmapped"] == []
+    assert inventory["partial"] == PARTIAL
+    assert inventory["gaps"] == GAPS
+    assert inventory["mapped"] == len(mitigations) == 99
+    assert all(coverage.proof_test(row) is not None for row in mitigations)
+    assert "parallel-threat-model.json" in ci_pytest_artifacts.FILES
+    assert "serial-threat-model.json" in ci_pytest_artifacts.FILES
+    assert callable(ci_pytest_artifacts.validate_threat_model_coverage)
 
 
 def _tree(

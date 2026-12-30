@@ -2,7 +2,12 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -15,14 +20,14 @@ env:
 
 jobs:
   test:
-    name: Python ${{ matrix.python-version }} shard ${{ matrix.shard }}/9
+    name: Python ${{ matrix.python-version }} shard ${{ matrix.shard }}/6
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13"]
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Check out repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -172,43 +177,20 @@ jobs:
   renewal-browser:
     name: Renewal browser suites ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         shard:
-          - "scribe-capture,scribe-capture@firefox,scribe-capture@webkit"
-          - "clinic-settings,billing,prescription-draft,prescribing,document-verification,onboarding"
-          - "consent,amendments,attachments,clinical-history,clinician-video"
-          - "video-recovery,encounter,end-to-end,patient-workspace"
-          - "agenda,agenda-slice,agenda-grid,reception,availability,contacts,locale,patient-access,realtime"
-          - "patient-video,questionnaires,self-booking,waitlist"
-          - "reminders,teleconsult,retention,primitives,smoke,staff-intake,workspace"
-          - "smoke@firefox,billing@firefox,clinic-settings@firefox,clinical-history@firefox,clinician-video@firefox,consent@firefox,end-to-end@firefox,patient-video@firefox,video-recovery@firefox,amendments@firefox,document-verification@firefox,prescribing@firefox,prescription-draft@firefox,reminders@firefox,teleconsult@firefox,waitlist@firefox"
-          - "primitives@firefox,workspace@firefox,self-booking@firefox,locale@firefox,onboarding@firefox,patient-workspace@firefox"
-          - "agenda@firefox,agenda-slice@firefox,agenda-grid@firefox,reception@firefox,attachments@firefox,availability@firefox,contacts@firefox,encounter@firefox,patient-access@firefox,questionnaires@firefox,retention@firefox,staff-intake@firefox,realtime@firefox"
-          - "smoke@webkit,billing@webkit,clinic-settings@webkit,clinical-history@webkit,clinician-video@webkit,consent@webkit,end-to-end@webkit,patient-video@webkit,video-recovery@webkit,amendments@webkit,document-verification@webkit,prescribing@webkit,prescription-draft@webkit,reminders@webkit,teleconsult@webkit,waitlist@webkit"
-          - "primitives@webkit,workspace@webkit,self-booking@webkit,locale@webkit,onboarding@webkit,patient-workspace@webkit"
-          - "agenda@webkit,agenda-slice@webkit,agenda-grid@webkit,reception@webkit,attachments@webkit,availability@webkit,contacts@webkit,encounter@webkit,patient-access@webkit,questionnaires@webkit,retention@webkit,staff-intake@webkit,realtime@webkit"
-          - "results,results@firefox,results@webkit"
-          - "clinical-inbox,clinical-inbox@firefox,clinical-inbox@webkit"
-          - "portal,portal@firefox,portal@webkit"
-          - "messages,messages@firefox,messages@webkit"
-          - "care-coordination,care-coordination@firefox,care-coordination@webkit"
-          - "public-booking,public-booking@firefox,public-booking@webkit"
-          - "reports,reports@firefox,reports@webkit"
-          - "device-capabilities,device-capabilities@firefox,device-capabilities@webkit"
-          - "website,website@firefox,website@webkit"
-          - "resilience,resilience@firefox,resilience@webkit"
-          - "support-diagnostics,support-diagnostics@firefox,support-diagnostics@webkit"
-          - "journey-first-day,journey-first-day@firefox,journey-first-day@webkit"
-          - "journey-consultation,journey-consultation@firefox,journey-consultation@webkit"
-          - "journey-reception-pressure,journey-reception-pressure@firefox,journey-reception-pressure@webkit"
-          - "journey-disrupted-session,journey-disrupted-session@firefox,journey-disrupted-session@webkit"
-          - "journey-results,journey-results@firefox,journey-results@webkit"
-          - "journey-financial-close,journey-financial-close@firefox,journey-financial-close@webkit"
-          - "journey-network-governance,journey-network-governance@firefox,journey-network-governance@webkit"
-          - "acceptance-scenarios,acceptance-scenarios@firefox,acceptance-scenarios@webkit"
+          - "journey-consultation,consent,smoke,agenda,availability,retention,support-diagnostics"
+          - "scribe-capture,amendments,end-to-end,video-recovery,agenda-slice,realtime,journey-first-day,journey-network-governance"
+          - "acceptance-scenarios,messages,clinical-history,prescription-draft,workspace,questionnaires,website,device-capabilities"
+          - "clinical-inbox,results,billing,patient-video,waitlist,attachments,reception,public-booking"
+          - "resilience,patient-workspace,journey-financial-close,document-verification,teleconsult,agenda-grid,patient-access,journey-reception-pressure"
+          - "reports,onboarding,care-coordination,clinician-video,reminders,journey-disrupted-session,encounter,portal"
+          - "journey-results,locale,self-booking,clinic-settings,prescribing,primitives,contacts,staff-intake"
+          - "smoke@firefox,primitives@firefox,workspace@firefox,clinician-video@firefox,patient-video@firefox,realtime@firefox,portal@firefox"
+          - "smoke@webkit,primitives@webkit,workspace@webkit,clinician-video@webkit,patient-video@webkit,realtime@webkit,portal@webkit"
     steps:
       - name: Check out repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

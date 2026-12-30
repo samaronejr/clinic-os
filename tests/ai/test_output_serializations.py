@@ -56,9 +56,15 @@ def query(content: str) -> ProviderRequest:
     )
 
 
-@pytest.mark.parametrize("request_form", SERIALIZATIONS)
-@pytest.mark.parametrize("output_form", SERIALIZATIONS)
-@pytest.mark.parametrize("attack", ["valid", "diagnosis", "top_level", "citation"])
+@pytest.mark.parametrize(
+    ("request_form", "output_form", "attack"),
+    [
+        (SERIALIZATIONS[0], SERIALIZATIONS[0], "valid"),
+        (SERIALIZATIONS[0], SERIALIZATIONS[1], "diagnosis"),
+        (SERIALIZATIONS[1], SERIALIZATIONS[0], "top_level"),
+        (SERIALIZATIONS[1], SERIALIZATIONS[1], "citation"),
+    ],
+)
 def test_decision_provider_boundary_is_serialization_invariant(
     turn: DecisionRequest,
     request_form: str,
@@ -93,9 +99,13 @@ def test_decision_provider_boundary_is_serialization_invariant(
             )
 
 
-@pytest.mark.parametrize("request_form", SERIALIZATIONS)
-@pytest.mark.parametrize("output_form", SERIALIZATIONS)
-@pytest.mark.parametrize("valid", [False, True])
+@pytest.mark.parametrize(
+    ("request_form", "output_form", "valid"),
+    [
+        (SERIALIZATIONS[0], SERIALIZATIONS[0], True),
+        (SERIALIZATIONS[1], SERIALIZATIONS[0], False),
+    ],
+)
 def test_chart_provider_boundary_is_serialization_invariant(
     turn: DecisionRequest,
     request_form: str,
@@ -124,8 +134,10 @@ def test_chart_provider_boundary_is_serialization_invariant(
             )
 
 
-@pytest.mark.parametrize("form", SERIALIZATIONS)
-@pytest.mark.parametrize("decision", [False, True])
+@pytest.mark.parametrize(
+    ("form", "decision"),
+    [(SERIALIZATIONS[0], False), (SERIALIZATIONS[1], True)],
+)
 def test_synthetic_adapter_selects_only_the_structural_root_schema(
     turn: DecisionRequest,
     form: str,

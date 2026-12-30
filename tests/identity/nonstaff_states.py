@@ -74,7 +74,19 @@ class StaffState:
         )
 
 
-def backstop_states(scope: ReplayScope) -> Iterator[StaffState]:
+def backstop_states(
+    scope: ReplayScope, *, compact: bool = False
+) -> Iterator[StaffState]:
+    if compact:
+        yield StaffState(())
+        yield StaffState(("owner", "physician", "clinic_admin"))
+        if scope.other_clinic is not None:
+            yield StaffState(("owner",), layout="other")
+        if scope.care is not None:
+            yield StaffState(CLINICAL_ROLES, care="active")
+            yield StaffState(CLINICAL_ROLES, care="revoked")
+        yield StaffState(("physician",), authority="inactive")
+        return
     yield from (StaffState(roles) for roles in ROLE_CASES)
     if scope.other_clinic is not None:
         yield StaffState(("owner",), layout="other")

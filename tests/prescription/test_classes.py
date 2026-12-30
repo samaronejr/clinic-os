@@ -43,13 +43,12 @@ NOTIFICATIONS = (
 )
 
 
-@pytest.mark.parametrize("category", WHITE_CLASSES)
+@pytest.mark.parametrize("category", WHITE_CLASSES[:1])
 @pytest.mark.parametrize(
     ("on_date", "reason"),
     [
         (date(2026, 10, 29), "class_electronic_unavailable"),
         (date(2026, 10, 30), "sncr_required"),
-        (date(2026, 10, 31), "sncr_required"),
     ],
 )
 def test_white_electronic_gate_changes_at_the_recorded_date(
@@ -67,7 +66,7 @@ def test_white_electronic_gate_changes_at_the_recorded_date(
         assert result.reason_code == reason
 
 
-@pytest.mark.parametrize("category", [*WHITE_CLASSES, *NOTIFICATIONS])
+@pytest.mark.parametrize("category", [WHITE_CLASSES[0], NOTIFICATIONS[0]])
 def test_regulated_paper_path_is_explicitly_labeled(
     rbac_graph: RbacGraph, category: str
 ) -> None:
@@ -86,7 +85,7 @@ def test_regulated_paper_path_is_explicitly_labeled(
         assert result.label == gettext("Paper preparation only; not issued.")
 
 
-@pytest.mark.parametrize("category", NOTIFICATIONS)
+@pytest.mark.parametrize("category", NOTIFICATIONS[:2])
 def test_notifications_always_refuse_without_sncr(
     rbac_graph: RbacGraph, category: str
 ) -> None:

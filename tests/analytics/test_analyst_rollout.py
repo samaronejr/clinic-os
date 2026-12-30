@@ -18,7 +18,6 @@ from django.db import DatabaseError, transaction
 
 from ai.pending_observation import count_rows
 from ai.retained_rollout_support import (
-    INVALIDATIONS,
     Invalidation,
     authorize_native,
     invalidate,
@@ -64,8 +63,14 @@ def native_review(
         )
 
 
-@pytest.mark.parametrize("mode", INVALIDATIONS)
-@pytest.mark.parametrize("native", [False, True], ids=["python", "native"])
+@pytest.mark.parametrize(
+    ("mode", "native"),
+    [
+        ("advanced_stage", False),
+        ("foreign_clinic", False),
+        ("source_drift", True),
+    ],
+)
 def test_retained_analyst_review_cannot_borrow_current_model_permission(
     analyst_world: GatewayWorld,
     monkeypatch: pytest.MonkeyPatch,

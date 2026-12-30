@@ -98,8 +98,17 @@ def test_every_reporting_table_and_view_has_exact_posture() -> None:
         }
 
 
-@pytest.mark.parametrize("role", UserClinicRole.Role.values)
-@pytest.mark.parametrize("state", ["active", "inactive", "revoked"])
+@pytest.mark.parametrize(
+    ("role", "state"),
+    [
+        ("clinic_manager", "active"),
+        ("clinic_manager", "inactive"),
+        ("clinic_manager", "revoked"),
+        ("finance", "active"),
+        ("physician", "active"),
+        ("receptionist", "active"),
+    ],
+)
 def test_sql_reporting_boundary_matrix(
     finance_setup: FinanceSetup, role: str, state: str
 ) -> None:

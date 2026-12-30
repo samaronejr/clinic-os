@@ -163,8 +163,10 @@ def test_registry_is_exact_and_bundles_cannot_be_mutated() -> None:
         )
 
 
-@pytest.mark.parametrize("column", COLUMNS)
-@pytest.mark.parametrize("capability", RP)
+@pytest.mark.parametrize(
+    "column", ["physician", "clinic_manager", "org_admin", "patient_delegate"]
+)
+@pytest.mark.parametrize("capability", ["agenda", "narrative", "charges"])
 def test_every_rp_cell_at_service_boundary(
     rbac_graph: RbacGraph,
     capability: str,

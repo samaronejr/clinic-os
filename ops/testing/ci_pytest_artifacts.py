@@ -43,6 +43,11 @@ from ops.testing.isolation_common import (
     load_json,
 )
 from ops.testing.pidfd_preflight import require_pidfd_at_startup, write_hosted_record
+from ops.testing.threat_model_coverage import (
+    coverage_report,
+    defined_tests,
+    load_mitigations,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -63,6 +68,8 @@ FILES: Final = (
     "execution-collections.json",
     "parallel-reports.json",
     "serial-reports.json",
+    "parallel-threat-model.json",
+    "serial-threat-model.json",
     "catalog.json",
     "collect-refusal.json",
     "parallel-refusal.json",
@@ -253,6 +260,64 @@ def _parse_reports(
     return reports, seconds
 
 
+def _validate_threat_model_files(root: Path) -> None:
+    for phase in PHASES:
+        _threat_model_phase(root / f"{phase}-threat-model.json")
+
+
+def _threat_model_phase(path: Path) -> dict[str, str]:
+    raw, _ = load_json(path)
+    parsed: dict[str, str] = {}
+    for nodeid, outcome in raw.items():
+        if not isinstance(outcome, str) or outcome not in {
+            "passed",
+            "skipped",
+            "failed",
+        }:
+            _fail(f"{path.name}: malformed threat-model outcome")
+        parsed[nodeid] = outcome
+    return parsed
+
+
+def fold_threat_model_outcomes(paths: Sequence[Path]) -> dict[str, str]:
+    """Fold per-phase threat-model outcome files into one verdict per test."""
+    variants: dict[str, list[str]] = {}
+    for path in paths:
+        for nodeid, outcome in _threat_model_phase(path).items():
+            variants.setdefault(nodeid, []).append(outcome)
+    return {
+        nodeid: (
+            "failed"
+            if "failed" in outcomes
+            else "passed"
+            if "passed" in outcomes
+            else "skipped"
+        )
+        for nodeid, outcomes in variants.items()
+    }
+
+
+def validate_threat_model_coverage(
+    shards: tuple[ShardEvidence, ...], *, root: Path = REPOSITORY
+) -> None:
+    """Require every threat-model mitigation proof to have passed across shards."""
+    paths = [
+        shard.root / f"{phase}-threat-model.json"
+        for shard in shards
+        for phase in PHASES
+    ]
+    report = coverage_report(
+        load_mitigations(root), defined_tests(root), fold_threat_model_outcomes(paths)
+    )
+    if report["complete"] is not True:
+        _fail(
+            "threat-model coverage incomplete: "
+            f"uncovered={report['uncovered']} "
+            f"partial={report['partial']} "
+            f"gaps={report['gaps']}"
+        )
+
+
 def _reports(path: Path) -> dict[str, list[dict[str, str]]]:
     return _parse_reports(path)[0]
 
@@ -378,6 +443,7 @@ def _load_shard(
     failures = population_failures(expected_population, reports)
     if failures:
         _fail("; ".join(failures))
+    _validate_threat_model_files(root)
     _catalog_certificate(root / "catalog.json")
     return ShardEvidence(
         root,
@@ -604,6 +670,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         shards, proof = load_version(arguments.artifacts, arguments.python_version)
         if source_identity(REPOSITORY) != (shards[0].revision, shards[0].tree):
             _fail("shards did not test the checked-out source revision")
+        validate_threat_model_coverage(shards)
         arguments.output.mkdir(parents=True, mode=0o700, exist_ok=False)
         percent = combine_coverage(shards, arguments.output)
         proof["coverage_percent"] = percent
