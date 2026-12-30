@@ -704,13 +704,19 @@ def test_remote_hold_keeps_the_focused_time_in_view(
 
 TWO_FRAMES_JS: Final = """() => new Promise(done =>
   requestAnimationFrame(() => requestAnimationFrame(done)))"""
+BELOW_HEADING_JS: Final = """el => el.getBoundingClientRect().top - el
+  .closest("[role=grid]").querySelector(".resource-grid-head")
+  .getBoundingClientRect().bottom"""
 
 
 @pytest.mark.parametrize("change", ["turn", "print"])
 def test_turning_a_tablet_or_printing_keeps_the_time_in_view(
     board: Board, change: str
 ) -> None:
-    """WebKit first lays a new query container out empty, which loses the place."""
+    """Narrower lanes wrap more words, so the rows above grow when a tablet turns.
+
+    WebKit also lays a new query container out empty first, which loses the place.
+    """
     seeded = board.world.seed_day()
     with board.browser.new_context(
         locale="pt-BR", viewport={"width": 820, "height": 1180}
@@ -724,12 +730,11 @@ def test_turning_a_tablet_or_printing_keeps_the_time_in_view(
         scroll = page.locator("#agenda-grid-scroll")
         cell = page.locator('[data-grid-cell][data-slot="14:00"]').last
         cell.focus()
-        # At the top of the grid: the turned window is shorter, and its narrower
-        # lanes may push a time lower down past the edge by ordinary reflow.
+        # At the top of the grid: the turned window is shorter.
         cell.evaluate("el => el.scrollIntoView({block: 'start', inline: 'end'})")
         _painted_position(cell)
-        top = scroll.evaluate("el => el.scrollTop")
-        assert top > 0
+        assert scroll.evaluate("el => el.scrollTop") > 0
+        below = cell.evaluate(BELOW_HEADING_JS)
         if change == "turn":
             page.set_viewport_size({"width": 1180, "height": 820})
         else:
@@ -737,7 +742,7 @@ def test_turning_a_tablet_or_printing_keeps_the_time_in_view(
             evaluate_js(page, TWO_FRAMES_JS)
             page.emulate_media(media="screen")
         evaluate_js(page, TWO_FRAMES_JS)
-        assert scroll.evaluate("el => el.scrollTop") == pytest.approx(top, abs=1)
+        assert cell.evaluate(BELOW_HEADING_JS) == pytest.approx(below, abs=1)
         _painted_position(cell)
         expect(cell).to_be_focused()
 
