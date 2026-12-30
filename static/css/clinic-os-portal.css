@@ -284,12 +284,13 @@ main:has(.portal-switch) {
    tight, so the first thing to do is in reach on a phone. */
 
 .portal-appointments .portal-back {
+  column-gap: var(--space-1);
   margin-bottom: var(--space-1);
 }
 
 /* With a wide substitute font the words wrap, not the row. */
 .portal-appointments .portal-back-link:first-child {
-  flex: 1 1 7rem;
+  flex: 1 1 6.5rem;
 }
 
 .portal-appointments .page-head {
