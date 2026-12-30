@@ -583,6 +583,36 @@ def _engine_of(context: BrowserContext) -> str:
     return browser.browser_type.name
 
 
+def compose_without_committing(field: Locator, text: str) -> None:
+    """Leave an IME composition open in the focused field."""
+    page = field.page
+    if _engine_of(page.context) == "chromium":
+        session = page.context.new_cdp_session(page)
+        try:
+            session.send(
+                "Input.imeSetComposition",
+                {"text": text, "selectionStart": len(text), "selectionEnd": len(text)},
+            )
+        finally:
+            session.detach()
+        return
+    # Firefox and WebKit expose no CDP IME. Deliver the DOM event sequence,
+    # not a fill (which would send a non-composing input first).
+    evaluate_js(
+        field,
+        """(field, text) => {
+          const start = new CompositionEvent("compositionstart", {bubbles: true});
+          field.dispatchEvent(start);
+          field.value = text;
+          field.dispatchEvent(new InputEvent("input", {
+            data: text, inputType: "insertCompositionText",
+            bubbles: true, isComposing: true
+          }));
+        }""",
+        text,
+    )
+
+
 def grant_capture_audio(context: BrowserContext, origin: str) -> None:
     """Grant Chromium's native fake mic; Firefox grants its fake at launch."""
     if _engine_of(context) == "chromium":
