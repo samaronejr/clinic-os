@@ -23,7 +23,7 @@
   </div>
   <p class="feedback feedback--warning" data-display-offline role="status" hidden>{% trans "Realtime updates unavailable" %}</p>
   <ol class="waiting-tickets" aria-live="polite">
-    {% for ticket in tickets %}<li><strong>{{ ticket.ticket }}</strong><span>{% trans "Room" %} {{ ticket.room }}</span></li>
+    {% for ticket in tickets %}<li class="waiting-call"><strong>{{ ticket.ticket }}</strong><span>{% trans "Room" %} {{ ticket.room }}</span></li>
     {% empty %}<li class="waiting-empty">{% trans "Please wait for your ticket to be called." %}</li>{% endfor %}
   </ol>
   {% else %}

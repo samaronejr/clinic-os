@@ -3,41 +3,64 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final
+from unittest.mock import patch
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
+from apps.scheduling.reception import ArrivalReadiness
+from django.template.loader import render_to_string
 from django.utils.translation import gettext
 from playwright.sync_api import expect
 
+from renewal.browser import _first_viewport as first_viewport
 from renewal.browser import test_agenda_slice as slice_fixture
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+)
 from renewal.browser._fixture_secrets import FixtureSecret
 from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
     goto_settled,
 )
-from renewal.browser._page_wait import evaluate_js
+from renewal.browser._page_wait import evaluate_js, wait_for_js
 from renewal.browser.a11y_support import AXE_RUN_JS, AXE_URL
 from renewal.browser.engines import full_page_screenshot
 from renewal.browser.test_agenda import (
+    CLINIC_ZONE,
     _enrol,
     _sign_in_receptionist,
     agenda_staff,
 )
 from renewal.browser.test_agenda_grid import _set_preferences
 from renewal.browser.test_agenda_slice import SliceWorld
-from renewal.browser.test_workspace_navigation import MAX_TITLE_TOP_PX
+from renewal.browser.test_workspace_navigation import ENLARGE_JS, MAX_TITLE_TOP_PX
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import Locator, Page, ViewportSize
+    from playwright.sync_api import Locator, Page, Route, ViewportSize
 
 __all__ = ("agenda_staff",)
 
 NO_OVERFLOW: Final = "document.documentElement.scrollWidth <= innerWidth"
+PHONES: Final[tuple[ViewportSize, ...]] = (
+    {"width": 375, "height": 812},
+    {"width": 390, "height": 844},
+)
+MAX_ARRIVAL_ROW_PX: Final = 72
+MIN_TARGET_PX: Final = 44
+# A region that scrolls sideways goes back to its start on every live update.
+STRIPS_JS: Final = """() => Array.from(document.querySelectorAll('.reception *'))
+  .filter((el) => el.scrollWidth > el.clientWidth + 1
+    && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX))
+  .map((el) => el.className)"""
 # Whatever reaches past its own column, where it would lie over the other one.
 SPILLS_JS: Final = """() => ['.reception-main', '.reception-rooms'].flatMap((name) => {
   const column = document.querySelector(name).getBoundingClientRect();
@@ -45,6 +68,29 @@ SPILLS_JS: Final = """() => ['.reception-main', '.reception-rooms'].flatMap((nam
     el.checkVisibility() && el.getBoundingClientRect().right > column.right + 0.1
   ).map((el) => [name, el.tagName, el.textContent.trim().slice(0, 30)]);
 })"""
+# A word on two lines was cut in the middle, which no overflow check can see.
+CUT_WORDS_JS: Final = """(part) => {
+  const texts = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+  const cut = [];
+  while (texts.nextNode()) {
+    const {currentNode} = texts;
+    for (const {0: word, index} of currentNode.data.matchAll(/\\S+/g)) {
+      const range = document.createRange();
+      range.setStart(currentNode, index);
+      range.setEnd(currentNode, index + word.length);
+      const lines = Array.from(range.getClientRects(), ({top}) => Math.round(top));
+      if (new Set(lines).size > 1) cut.push(word);
+    }
+  }
+  return cut;
+}"""
+# The live connection refetches the board once when it opens; its answer is in.
+RECONCILED_JS: Final = """() =>
+  document.querySelector('.reception').dataset.realtimeState === 'connected'
+  && performance.getEntriesByType('resource').some(({initiatorType, name}) =>
+    initiatorType === 'fetch' && name === location.origin + location.pathname)"""
+PAINTED_JS: Final = """() => new Promise((resolve) =>
+  requestAnimationFrame(() => requestAnimationFrame(resolve)))"""
 SENTINELS: Final = (
     FixtureSecret("SINTETICO-SENTINELA-PATIENT"),
     FixtureSecret("Consulta sintética"),
@@ -125,11 +171,27 @@ def _url(base_url: str, world: SliceWorld) -> str:
     return f"{base_url}/scheduling/clinics/{world.staff['clinic_a']}/reception/"
 
 
+def _settle_board(page: Page) -> None:
+    """Await the refresh that the live connection starts on every new page.
+
+    Its answer replaces the board or, with a form in use, shows a notice above it.
+    A click that begins before that and ends after it misses the moved button.
+    """
+    wait_for_js(page, RECONCILED_JS)
+    evaluate_js(page, PAINTED_JS)
+
+
+def _open_board(page: Page, url: str) -> None:
+    goto_settled(page, url)
+    _settle_board(page)
+
+
 def _day(page: Page, day: str) -> None:
     page.locator("#reception-day").fill(day)
     page.get_by_role("button", name=gettext("Open day"), exact=True).focus()
     with expect_document(page):
         page.keyboard.press("Enter")
+    _settle_board(page)
 
 
 def _arrival(page: Page, appointment: str) -> None:
@@ -144,6 +206,20 @@ def _arrival(page: Page, appointment: str) -> None:
         page.keyboard.press("Enter")
     expect(page.locator(".reception-ticket").first).to_be_visible()
     expect(page.locator("#reception-day")).to_have_value(selected_day)
+    expect(form).to_have_count(0)
+    expect(page.locator(".feedback--success")).to_be_focused()
+    expect(page.locator("main button:not(.button--secondary)")).to_have_count(1)
+    _settle_board(page)
+
+
+def _broadcast_delay(page: Page, minutes: int) -> None:
+    """Announce a delay as a person does: open the form when it is closed."""
+    field = page.locator("input[name=minutes]").first
+    if not field.is_visible():
+        page.locator("details:has(input[name=minutes]) > summary").click()
+    field.fill(str(minutes))
+    with expect_document(page):
+        page.keyboard.press("Enter")
 
 
 def _issued_token(page: Page) -> FixtureSecret:
@@ -177,6 +253,11 @@ def _axe(page: Page, base_url: str, output: Path) -> None:
 
 
 def _paused_views(page: Page, pause: Locator, root: Path) -> None:
+    codes = page.locator(".waiting-tickets li").first.locator("strong, span")
+    expect(codes).to_have_count(2)
+    for code in codes.all():
+        size = evaluate_js(code, "el => parseFloat(getComputedStyle(el).fontSize)")
+        assert size >= 32
     full_page_screenshot(page, root / "paused-display.png")
     for width in (375, 768, 1280):
         page.set_viewport_size({"width": width, "height": 900})
@@ -190,6 +271,206 @@ def _paused_views(page: Page, pause: Locator, root: Path) -> None:
     )
     full_page_screenshot(page, root / "paused-display-forced-colors.png")
     page.emulate_media(forced_colors="none")
+
+
+def _assert_work_starts_on_phones(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold the budget at a desk and on both phones."""
+    for phone in PHONES:
+        with monkeypatch.context() as size:
+            size.setattr(first_viewport, "PHONE", phone)
+            assert_work_starts(page)
+
+
+def _add_room(world: SliceWorld, name: str, capacity: int) -> None:
+    with world._owner() as connection:
+        connection.execute(
+            "INSERT INTO clinic_app.scheduling_resource "
+            "(id,organization_id,clinic_id,kind,name,capacity,active) "
+            "VALUES (%s,%s,%s,'room',%s,%s,true)",
+            [
+                str(uuid4()),
+                world.staff["organization"],
+                world.staff["clinic_a"],
+                name,
+                capacity,
+            ],
+        )
+
+
+def _call(page: Page, form: Locator, room: str, unit: int) -> None:
+    form.locator("select").select_option(label=room)
+    form.locator("input[name=unit]").fill(str(unit))
+    click_to_navigate(form.get_by_role("button"))
+    _settle_board(page)
+
+
+def test_a_phone_shows_the_next_caller_and_starts_with_the_work(
+    reception_page: Page,
+    reception_world: SliceWorld,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This scene comes first, while nobody has a ticket in the module's clinic.
+
+    Its three tickets end up in a room of their own, so later scenes find nobody
+    waiting. Opening the day again leaves the message of the last answer behind.
+    """
+    page, world = reception_page, reception_world
+    own_room = "Sala sintetica final"
+    _add_room(world, own_room, 3)
+    seeded = world.seed_day()
+    _open_board(page, _url(renewal_base_url, world))
+    _day(page, seeded.day)
+    rows = page.locator(".reception-queue-row")
+
+    # Nobody waits, so the work is the first arrival.
+    expect(rows).to_have_count(0)
+    expect(page.locator("[data-work-start]")).to_have_class("reception-arrival")
+    _assert_work_starts_on_phones(page, monkeypatch)
+
+    for visit in seeded.by_physician[world.physicians[2]][:3]:
+        _arrival(page, visit)
+    _day(page, seeded.day)
+    expect(rows).to_have_count(3)
+    expect(page.locator("[data-work-start]")).to_have_class(
+        "reception-queue-row reception-next"
+    )
+    _assert_work_starts_on_phones(page, monkeypatch)
+    for width in (768, 1024, 1280):
+        page.set_viewport_size({"width": width, "height": 1000})
+        assert evaluate_js(page, STRIPS_JS) == []
+        assert_seen(rows.locator("h3, button"))
+
+    page.set_viewport_size(PHONES[0])
+    waiting = [ticket.split()[0] for ticket in rows.locator("h3").all_text_contents()]
+    upcoming = page.locator(".reception-next")
+    for unit, ticket in enumerate(waiting, start=1):
+        assert_seen(upcoming.locator("h3, button"))
+        expect(upcoming.locator(".reception-ticket")).to_have_text(ticket)
+        assert [row.is_visible() for row in rows.all()] == [True, False, False]
+        _call(page, upcoming, own_room, unit)
+        _day(page, seeded.day)
+        if unit == 1:
+            root = renewal_artifact_root / "reception"
+            root.mkdir(mode=0o700, exist_ok=True)
+            page.screenshot(path=str(root / "next-caller-375.png"))
+    expect(upcoming).to_have_count(0)
+    page.locator(".queue-open").click()
+    assert [row.is_visible() for row in rows.all()] == [True, True, True]
+
+
+def _heaviest_board(*, waiting: bool) -> str:
+    """Render the board of a late evening with every exception and two desks.
+
+    Late visits, blocked rooms and open tasks are named only today, and a clinic
+    has no visits left to book today at night. So the instant is fixed here.
+    """
+    instant = datetime(2031, 12, 31, 23, 45, tzinfo=ZoneInfo(CLINIC_ZONE))
+    visit = SimpleNamespace(
+        pk=uuid4(),
+        status="scheduled",
+        revision=1,
+        patient=SimpleNamespace(full_name="Paciente Sintético"),
+    )
+    arrival = SimpleNamespace(
+        appointment=visit,
+        time="09:00",
+        late=True,
+        can_arrive=True,
+        room_conflict=True,
+        command_id=uuid4(),
+        readiness=ArrivalReadiness(
+            0, 2, payment_pending=False, identity_document_recorded=False
+        ),
+    )
+    desks = [SimpleNamespace(pk=uuid4(), name=name) for name in ("Térreo", "Anexo")]
+    room = SimpleNamespace(pk=uuid4(), name="Consultório 1")
+    ticket = SimpleNamespace(
+        pk=uuid4(),
+        ticket_code="A128",
+        state="waiting",
+        revision=1,
+        location=desks[0],
+        room=None,
+        appointment=visit,
+    )
+    screen = SimpleNamespace(
+        clinic=SimpleNamespace(timezone=CLINIC_ZONE),
+        day=instant.date(),
+        late_count=14,
+        conflict_count=11,
+        pending_tasks=23,
+        locations=desks,
+        rooms=[SimpleNamespace(room=room, unit=1, state="cleaning", revision=1)],
+    )
+    with patch("django.template.defaulttags.datetime") as clock:
+        clock.now.side_effect = instant.astimezone
+        return render_to_string(
+            "scheduling/partials/reception_board.html",
+            {
+                "screen": screen,
+                "arrivals": [(arrival, "ana.sintetica", None)],
+                "visit_count": 40,
+                "waiting_count": int(waiting),
+                "queue": [ticket] if waiting else [],
+                "next_call": ticket.pk if waiting else None,
+                "first_call": ticket.pk if waiting else None,
+                "first_arrival": visit.pk,
+                "several_locations": True,
+                "can_manage_reception": True,
+                "csrf_token": "synthetic",
+            },
+        )
+
+
+@pytest.mark.parametrize("waiting", [True, False], ids=["waiting", "nobody-waiting"])
+def test_the_heaviest_day_keeps_the_phone_budget_and_one_row_per_visit(
+    reception_page: Page,
+    reception_world: SliceWorld,
+    renewal_base_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    waiting: bool,
+) -> None:
+    page = reception_page
+    url = _url(renewal_base_url, reception_world)
+    board = _heaviest_board(waiting=waiting)
+
+    def serve(route: Route) -> None:
+        if not route.request.is_navigation_request():
+            route.fulfill(body=board, content_type="text/html; charset=utf-8")
+            return
+        response = route.fetch()
+        before, rest = response.text().split('<div id="reception-board">', 1)
+        after = rest.split("</main>", 1)[1]
+        route.fulfill(
+            response=response, body=f"{before}{board}</section></main>{after}"
+        )
+
+    page.route(url, serve)
+    try:
+        _open_board(page, url)
+        tasks = gettext("%(count)s pending tasks") % {"count": 23}
+        assert assert_seen(page.locator(".reception-exceptions")) == [
+            f"{gettext('Overdue')}: 14 {gettext('Room unavailable')}: 11 {tasks}"
+        ]
+        _assert_work_starts_on_phones(page, monkeypatch)
+
+        # At a desk the list of arrival desks stands beside its button.
+        page.set_viewport_size({"width": 1440, "height": 900})
+        row = page.locator(".reception-arrival")
+        desk = page.get_by_label(gettext("Arrival location"), exact=True)
+        button = row.get_by_role("button")
+        assert_seen(row.locator(".badge, button"))
+        boxes = [part.bounding_box() for part in (row, desk, button)]
+        whole, choice, action = (box for box in boxes if box is not None)
+        assert whole["height"] <= MAX_ARRIVAL_ROW_PX, whole
+        assert min(choice["height"], action["height"]) >= MIN_TARGET_PX
+        assert choice["y"] == action["y"]
+        assert choice["x"] + choice["width"] <= action["x"]
+    finally:
+        page.unroute(url, serve)
 
 
 def test_arrive_queue_call_to_room_with_native_keyboard_forms(
@@ -266,9 +547,10 @@ def test_display_has_no_phi_and_revocation_matches_forged_token(
             "button", name=gettext("Call to room"), exact=True
         ).last
     )
-    expect(reception_page.locator(".reception-queue-row").last).to_contain_text(
-        gettext("Called")
-    )
+    expect(
+        reception_page.locator(".reception-queue-row").filter(has_text=SENTINELS[0])
+    ).to_contain_text(gettext("Called"))
+    _settle_board(reception_page)
     reception_page.locator("details").filter(
         has=reception_page.get_by_text(gettext("Waiting display devices"), exact=True)
     ).locator("summary").click()
@@ -415,6 +697,139 @@ def test_reception_refetches_after_another_desk_registers_arrival(
         context.close()
 
 
+def test_an_active_delay_leaves_the_other_desk_live(
+    reception_page: Page,
+    reception_world: SliceWorld,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+) -> None:
+    """A delay on show is no edit in progress: arrivals still reach every desk."""
+    seeded = reception_world.seed_day()
+    browser = reception_page.context.browser
+    assert browser is not None
+    context = browser.new_context(
+        storage_state=reception_page.context.storage_state(), locale="pt-BR"
+    )
+    second = context.new_page()
+    url = _url(renewal_base_url, reception_world)
+    try:
+        goto_settled(second, url)
+        _day(second, seeded.day)
+        _broadcast_delay(second, 10)
+        goto_settled(reception_page, url)
+        expect(reception_page.locator(".reception")).to_have_attribute(
+            "data-realtime-state", "connected"
+        )
+        tickets = reception_page.locator(".reception-ticket")
+        before = tickets.count()
+        _arrival(second, seeded.by_physician[reception_world.physicians[0]][0])
+        expect(tickets).to_have_count(before + 1, timeout=2000)
+        expect(reception_page.locator("[data-reception-stale]")).to_be_hidden()
+        root = renewal_artifact_root / "reception"
+        root.mkdir(mode=0o700, exist_ok=True)
+        full_page_screenshot(reception_page, root / "active-delay-live.png")
+    finally:
+        _broadcast_delay(second, 0)
+        context.close()
+
+
+def test_a_refused_arrival_keeps_its_message_on_a_live_board(
+    reception_page: Page,
+    reception_world: SliceWorld,
+    renewal_base_url: str,
+) -> None:
+    """Two desks press the same arrival; the refused one goes on receiving others."""
+    seeded = reception_world.seed_day()
+    taken, later = seeded.by_physician[reception_world.physicians[0]][:2]
+    browser = reception_page.context.browser
+    assert browser is not None
+    context = browser.new_context(
+        storage_state=reception_page.context.storage_state(), locale="pt-BR"
+    )
+    second = context.new_page()
+    try:
+        for desk in (reception_page, second):
+            goto_settled(desk, _url(renewal_base_url, reception_world))
+            _day(desk, seeded.day)
+        # A focused button is a form in use, so this desk keeps the row on offer.
+        reception_page.locator(
+            f".reception-arrival form:has(input[value='{taken}']) button"
+        ).focus()
+        _arrival(second, taken)
+        expect(reception_page.locator("[data-reception-stale]")).to_be_visible()
+        with expect_document(reception_page):
+            reception_page.keyboard.press("Enter")
+        refusal = reception_page.locator("[data-focus-error]")
+        expect(refusal).to_be_focused()
+        expect(reception_page.locator(".reception")).to_have_attribute(
+            "data-realtime-state", "connected"
+        )
+        tickets = reception_page.locator(".reception-ticket")
+        before = tickets.count()
+        _arrival(second, later)
+        expect(tickets).to_have_count(before + 1, timeout=2000)
+        expect(refusal).to_be_visible()
+        expect(refusal).to_be_focused()
+        expect(reception_page.locator("[data-reception-stale]")).to_be_hidden()
+    finally:
+        context.close()
+
+
+def test_older_calls_open_from_a_link_that_leaves_the_desk_live(
+    reception_page: Page,
+    reception_world: SliceWorld,
+    renewal_base_url: str,
+) -> None:
+    page, world = reception_page, reception_world
+    own_room = "Sala sintetica de chamadas"
+    _add_room(world, own_room, 4)
+    seeded = world.seed_day()
+    *visits, later = seeded.by_physician[world.physicians[2]][:5]
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _open_board(page, _url(renewal_base_url, world))
+    _day(page, seeded.day)
+    for unit, visit in enumerate(visits, start=1):
+        _arrival(page, visit)
+        _call(page, page.locator(".reception-call").last, own_room, unit)
+    calls = page.locator(".reception-queue-row:not(:has(form))")
+    total = calls.count()
+    assert total >= len(visits)
+
+    def shown() -> list[bool]:
+        return [call.is_visible() for call in calls.all()]
+
+    # The latest three, the last call first; the rest is there, behind the link.
+    assert shown() == [True] * 3 + [False] * (total - 3)
+    expect(calls.first).to_contain_text(own_room)
+    expect(page.locator("details[open]")).to_have_count(0)
+    page.locator(".older-open").click()
+    assert all(shown())
+
+    browser = page.context.browser
+    assert browser is not None
+    context = browser.new_context(
+        storage_state=page.context.storage_state(), locale="pt-BR"
+    )
+    second = context.new_page()
+    try:
+        _open_board(second, _url(renewal_base_url, world))
+        _day(second, seeded.day)
+        tickets = page.locator(".reception-ticket")
+        before = tickets.count()
+        _arrival(second, later)
+        expect(tickets).to_have_count(before + 1, timeout=2000)
+        assert all(shown())
+        expect(page.locator("[data-reception-stale]")).to_be_hidden()
+    finally:
+        context.close()
+    page.locator(".older-close").click()
+    assert shown() == [True] * 3 + [False] * (total - 3)
+    # A phone has one link for the whole rest of the queue, at its top.
+    page.set_viewport_size(PHONES[0])
+    expect(page.locator(".queue-open")).to_be_visible()
+    expect(page.locator(".older-open")).to_be_hidden()
+
+
 @pytest.mark.parametrize(
     "configuration",
     [
@@ -438,6 +853,11 @@ def test_reception_reflows_and_is_accessible(
     _set_preferences(reception_page, renewal_base_url, theme, density)
     goto_settled(reception_page, reception_url)
     _day(reception_page, reception_review_day)
+    assert_reflows(reception_page)
+    expect(reception_page.locator("[data-work-start]")).to_have_count(1)
+    primary = reception_page.locator("main button:not(.button--secondary)")
+    expect(primary).to_have_count(1)
+    expect(primary).to_have_accessible_name(gettext("Register arrival"))
     reception_page.set_viewport_size({"width": width, "height": 900})
     assert evaluate_js(reception_page, NO_OVERFLOW)
     assert evaluate_js(
@@ -460,6 +880,7 @@ def test_reception_reflows_and_is_accessible(
     reception_page.get_by_role("contentinfo").scroll_into_view_if_needed()
     reception_page.screenshot(path=str(root / f"{name}-end.png"))
     _axe(reception_page, renewal_base_url, root / f"axe-{name}.json")
+    assert_work_starts(reception_page)
 
 
 def test_titles_start_near_the_top_while_live_updates_run(
@@ -482,6 +903,20 @@ def test_titles_start_near_the_top_while_live_updates_run(
             title = reception_page.locator("main h1").bounding_box()
             assert title is not None
             assert title["y"] <= MAX_TITLE_TOP_PX, (shell, width, title)
+
+
+def test_enlarged_text_keeps_the_words_of_the_page_head_whole(
+    reception_page: Page,
+    renewal_base_url: str,
+    reception_world: SliceWorld,
+) -> None:
+    goto_settled(reception_page, _url(renewal_base_url, reception_world))
+    head = reception_page.locator(".reception-header")
+    evaluate_js(reception_page, ENLARGE_JS, {"fontSize": "200%"})
+    for width in (320, 375, 390, 768):
+        reception_page.set_viewport_size({"width": width, "height": 900})
+        assert evaluate_js(reception_page, NO_OVERFLOW)
+        assert evaluate_js(head, CUT_WORDS_JS) == [], width
 
 
 def test_css_zoom_keeps_the_queue_and_the_rooms_apart(
