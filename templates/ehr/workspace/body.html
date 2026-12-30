@@ -1,44 +1,39 @@
 {% load i18n tz ehr_ui ai_chart %}
-<section id="patient-workspace" class="patient-workspace" data-workspace-render="{{ render_id }}" hx-boost="true" hx-target="#patient-workspace" hx-select="#patient-workspace" hx-swap="outerHTML" aria-labelledby="patient-workspace-title">
-  <header class="patient-workspace-header">
-    <div><h1 id="patient-workspace-title" tabindex="-1">{% trans "Patient workspace" %}</h1>
-    <p class="lede">{% trans "A longitudinal record with the origin and review of each item." %}</p></div>
-    <a class="button button--quiet" hx-boost="false" href="{% url 'intake:patient-list' clinic_id=clinic_id %}">{% trans "Back to patients" %}</a>
+{# show:none, because htmx would scroll back to the top, away from what has the focus. #}
+<section id="patient-workspace" class="patient-workspace" data-workspace-render="{{ render_id }}" hx-boost="true" hx-target="#patient-workspace" hx-select="#patient-workspace" hx-swap="outerHTML show:none" aria-labelledby="patient-workspace-title">
+  <header class="page-head">
+    <h1 id="patient-workspace-title" tabindex="-1">{% trans "Patient workspace" %}</h1>
+    {% if enrollment and not can_narrative %}<p class="page-head-status">{% trans "Your current access permits observation entry only." %}</p>{% elif enrollment and not can_write %}<p class="page-head-status">{% trans "Your current access allows reading this record, not editing it." %}</p>{% endif %}
+    <div class="page-head-tools"><a class="button button--quiet" hx-boost="false" href="{% url 'intake:patient-list' clinic_id=clinic_id %}">{% trans "Back to patients" %}</a></div>
   </header>
   {% if enrollment %}
   {% timezone clinic.timezone %}
-  {% if can_narrative %}{% chart_panel clinic_id enrollment_id=enrollment.pk %}{% endif %}
   <nav class="patient-workspace-tabs" aria-label="{% trans "Patient record sections" %}">
-    {% for item in tabs %}<form novalidate data-auth-form method="post">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
-      <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="action" value="tab">
-      <button class="button button--quiet" type="submit" name="tab" value="{{ item.key }}" data-workspace-key="{{ item.shortcut }}"{% if item.key == tab %} aria-current="page"{% endif %}>{{ item.label }} <span class="patient-workspace-key"><kbd>g</kbd> <kbd>{{ item.shortcut }}</kbd></span></button>
-    </form>{% endfor %}
+    {% for item in row_tabs %}{% include "ehr/workspace/tab.html" %}{% endfor %}
+    {% if more_tabs %}<details class="disclosure patient-workspace-more">
+      <summary{% if more_open %} aria-current="true"{% endif %}>{% include "includes/components/icon.html" with name="chevron-right" only %}{% if more_open %}{% blocktrans with section=more_open %}More: {{ section }}{% endblocktrans %}{% else %}{% trans "More" %}{% endif %}</summary>
+      <div class="patient-workspace-more-tabs">{% for item in more_tabs %}{% include "ehr/workspace/tab.html" %}{% endfor %}</div>
+    </details>{% endif %}
   </nav>
   {# Phones (IA: tab select): the same server-side tab command as the buttons, a native select plus submit. #}
-  <form class="patient-workspace-select" novalidate data-auth-form method="post">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+  <form class="patient-workspace-select" novalidate data-auth-form method="post" action="{{ request.path }}">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
     <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="action" value="tab">
-    <div class="field"><label for="patient-workspace-section">{% trans "Record section" %}</label>
-      <select id="patient-workspace-section" name="tab">{% for item in tabs %}<option value="{{ item.key }}"{% if item.key == tab %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</select></div>
-    <button class="button button--secondary" type="submit">{% trans "Open section" %}</button>
+    <label class="visually-hidden" for="patient-workspace-section">{% trans "Record section" %}</label>
+    <select id="patient-workspace-section" name="tab">{% for item in tabs %}<option value="{{ item.key }}"{% if item.key == tab %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</select>
+    <button class="button button--secondary" type="submit">{% trans "Open" context "inbox action" %}<span class="visually-hidden"> {% trans "Record section" %}</span></button>
   </form>
   {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>{{ error }}</div>{% endif %}
   {% if outcome %}<p class="feedback feedback--success" role="status" tabindex="-1" autofocus data-workspace-outcome>{{ outcome }}</p>{% endif %}
-  {% if not can_narrative %}<p class="feedback feedback--info">{% trans "Your current access permits observation entry only." %}</p>{% elif not can_write %}<p class="feedback feedback--info">{% trans "Your current access allows reading this record, not editing it." %}</p>{% endif %}
   {% if tab == "overview" %}
-    <section class="patient-workspace-section" aria-labelledby="record-overview">
-      <h2 id="record-overview">{% trans "Current record" %}</h2>
-      <p>{% trans "Reported, imported and AI-drafted information stays unconfirmed until a clinician explicitly reviews it." %}</p>
-      <p class="help-text">{% trans "The timeline refreshes after a change commits. Use the sections to review the saved source records." %}</p>
-    </section>
     {% include "ehr/workspace/vitals.html" %}
   {% elif tab == "vitals" %}
     {% include "ehr/workspace/vitals.html" %}
     {% if can_observe %}
     <section class="patient-workspace-section" aria-labelledby="observation-form-title">
       <h2 id="observation-form-title">{% trans "Record an observation" %}</h2>
-      <form method="post" novalidate data-auth-form>{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
-        <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="vitals">
-        {% if forms.observation.errors %}<div class="feedback feedback--error" role="alert" data-focus-error tabindex="-1" autofocus>{{ forms.observation.non_field_errors }}</div>{% endif %}
+      <form method="post" action="{{ request.path }}" novalidate data-auth-form>{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+        <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="vitals">{% if trend_chosen %}<input type="hidden" name="trend_kind" value="{{ trend_chosen }}">{% endif %}
+        {% if forms.observation.errors %}<div class="feedback feedback--error" role="alert" data-focus-error tabindex="-1" autofocus>{{ forms.observation.non_field_errors }}{% include "includes/error_links.html" with form=forms.observation only %}</div>{% endif %}
         <div class="patient-workspace-fields">{% for field in forms.observation %}{% include "includes/field.html" with field=field %}{% endfor %}</div>
         <div class="actions"><button class="button" name="action" value="observation" type="submit">{% trans "Save observation" %}</button><span class="htmx-indicator">{% trans "Saving…" %}</span></div>
       </form>
@@ -63,6 +58,7 @@
   {% elif tab == "specialty" %}
     {% include "ehr/workspace/specialty.html" %}
   {% endif %}
+  {% if can_narrative %}<div class="patient-workspace-section">{% chart_panel clinic_id enrollment_id=enrollment.pk %}</div>{% endif %}
   {% endtimezone %}
   {% else %}
     {% include "includes/components/state.html" with state="empty" title=_("Select a patient to open the record") message=_("Open the patient workspace from the patient registry or an encounter.") only %}

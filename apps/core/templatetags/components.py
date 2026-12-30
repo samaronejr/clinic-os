@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Final
 from django import template
 from django.utils.translation import gettext_lazy as _
 
-from apps.core.charts import TrendGeometry, trend_geometry
+from apps.core.charts import NARROW, WIDE, TrendGeometry, trend_geometry
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -68,9 +68,20 @@ def trend_chart(
     labels: Sequence[str],
     ref_low: object = None,
     ref_high: object = None,
-) -> TrendGeometry:
-    """Compute trend geometry for ``includes/components/chart.html``."""
-    return trend_geometry(series, labels=labels, ref_low=ref_low, ref_high=ref_high)
+) -> tuple[TrendGeometry, ...]:
+    """Compute both drawings for ``includes/components/chart.html``."""
+    return tuple(
+        trend_geometry(
+            series, labels=labels, ref_low=ref_low, ref_high=ref_high, frame=frame
+        )
+        for frame in (WIDE, NARROW)
+    )
+
+
+@register.filter
+def percent_of(part: float, whole: float) -> str:
+    """Place chart text by percentage: a scaled drawing would scale it as well."""
+    return f"{part / whole:.2%}"
 
 
 @register.simple_tag

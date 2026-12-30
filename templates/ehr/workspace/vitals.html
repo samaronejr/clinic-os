@@ -1,36 +1,50 @@
 {% load i18n ehr_ui %}
-<section class="patient-workspace-section" aria-labelledby="vitals-title">
+<section class="patient-workspace-section patient-workspace-vitals" aria-labelledby="vitals-title">
   <h2 id="vitals-title">{% trans "Vitals and observations" %}</h2>
-  <form novalidate data-auth-form method="post" class="patient-workspace-filter">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
-    <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="{{ tab }}">
-    <div class="field"><label for="trend-kind">{% trans "Trend" %}</label><select id="trend-kind" name="trend_kind">{% for code,label in trend_choices %}<option value="{{ code }}"{% if code == trend_kind %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-    <button class="button button--secondary" name="action" value="filter" type="submit">{% trans "Show trend" %}</button>
-  </form>
-  {% include "includes/components/chart.html" with id="vitals-trend" title=chart_title labels=chart_labels series=chart_series ref_low=None ref_high=None summary=_("Recorded measurements in clinic time. The table contains the same values as the chart.") state=chart_state only %}
+  {% if trend_kind %}
+  <div class="patient-workspace-trend" data-work-start>
+    <div class="patient-workspace-trend-side">
+      {% if newest %}<dl class="patient-workspace-newest">{% for item in newest %}
+        <div><dt>{{ item.kind|observation_label }}</dt> <dd><strong>{{ item.value.value|clinical_decimal }} {{ item.unit|observation_unit }}</strong> <time>{{ item.effective_at|date:"d/m/Y H:i" }}</time> {% include "ehr/workspace/origin.html" with item=item only %}</dd></div>{% endfor %}
+      </dl>{% endif %}
+      {% if older %}<dl class="patient-workspace-older">{% for item in older %}
+        <div><dt><span>{% trans "Previous" %}: <time>{{ item.effective_at|date:"DATE_FORMAT"|lower }}, {{ item.effective_at|date:"H:i" }}</time></span> {{ item.kind|observation_label }}</dt> <dd><strong>{{ item.value.value|clinical_decimal }} {{ item.unit|observation_unit }}</strong> {% include "ehr/workspace/origin.html" with item=item only %}</dd></div>{% endfor %}
+      </dl>{% endif %}
+      <form novalidate data-auth-form method="post" action="{{ request.path }}" class="patient-workspace-filter">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+        <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="{{ tab }}">
+        <div class="field"><label for="trend-kind">{% trans "Trend" %}</label><select id="trend-kind" name="trend_kind">{% for code,label in trend_choices %}<option value="{{ code }}"{% if code == trend_kind %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+        <button class="button button--secondary" name="action" value="filter" type="submit">{% trans "Show trend" %}</button>
+      </form>
+    </div>
+    {% include "includes/components/chart.html" with id="vitals-trend" title=chart_title labels=chart_labels series=chart_series ref_low=None ref_high=None summary=_("Recorded measurements in clinic time. The table contains the same values as the chart.") state=chart_state only %}
+  </div>
+  {% endif %}
   {% if observations %}
-  <div class="table-scroll" role="region" aria-labelledby="observations-caption" tabindex="0">
-  <table class="table"><caption id="observations-caption">{% trans "Recorded observations" %}</caption>
-    <thead><tr><th scope="col">{% trans "Measurement" %}</th><th scope="col">{% trans "Value" %}</th><th scope="col">{% trans "Date" %}</th><th scope="col">{% trans "Origin and review" %}</th>{% if can_write %}<th scope="col">{% trans "Review" %}</th>{% endif %}</tr></thead>
-    <tbody>{% for item in observations %}<tr data-observation-kind="{{ item.kind }}">
-      <th scope="row">{{ item.kind|observation_label }}</th><td>{{ item.value.value|clinical_decimal }} {{ item.unit|observation_unit }}{% if item.value.reference_low or item.value.reference_high %}<p class="help-text">{% trans "Reference range" %}: {{ item.value.reference_low|default:"—"|clinical_decimal }}–{{ item.value.reference_high|default:"—"|clinical_decimal }}</p>{% endif %}</td><td><time>{{ item.effective_at|date:"d/m/Y H:i" }}</time></td>
-      <td>{% include "includes/components/provenance.html" with kind=item.provenance|provenance_style only %}<p class="help-text">{% trans "Origin" %}: {{ item.get_origin_display }}</p>{% if item.confirmed_at %}<p class="help-text">{{ item.confirmed_at|date:"d/m/Y H:i" }}</p>{% endif %}</td>
-      {% if can_write %}<td>{% if item.provenance != "clinician_confirmed" %}<form novalidate data-auth-form method="post">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
-        <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="vitals">
+  <div class="table-scroll patient-workspace-observations" role="region" aria-labelledby="observations-caption" tabindex="0"{% if not trend_kind %} data-work-start{% endif %}>
+  <table class="table table--records" role="table" aria-labelledby="observations-caption"><caption id="observations-caption">{% trans "Recorded observations" %}</caption>
+    <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">{% trans "Measurement" %}</th><th scope="col" role="columnheader">{% trans "Value" %}</th><th scope="col" role="columnheader">{% trans "Date" %}</th><th scope="col" role="columnheader">{% trans "Origin and review" %}</th>{% if can_write %}<th scope="col" role="columnheader">{% trans "Review" %}</th>{% endif %}</tr></thead>
+    <tbody role="rowgroup">{% for item in observations %}<tr role="row" data-observation-kind="{{ item.kind }}">
+      <th scope="row" role="rowheader">{{ item.kind|observation_label }}</th>
+      <td role="cell" class="observation-value">{{ item.value.value|clinical_decimal }} {{ item.unit|observation_unit }}{% if item.value.reference_low or item.value.reference_high %}<p class="meta">{% trans "Reference range" %}: {{ item.value.reference_low|default:"—"|clinical_decimal }}–{{ item.value.reference_high|default:"—"|clinical_decimal }}</p>{% endif %}</td>
+      <td role="cell" class="observation-date"><time>{{ item.effective_at|date:"d/m/Y H:i" }}</time></td>
+      <td role="cell" class="observation-origin">{% include "ehr/workspace/origin.html" with item=item reviewed=item.confirmed_at only %}</td>
+      {% if can_write %}{% if item.provenance != "clinician_confirmed" %}<td role="cell" class="observation-review"><form novalidate data-auth-form method="post" action="{{ request.path }}">{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+        <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="vitals">{% if trend_chosen %}<input type="hidden" name="trend_kind" value="{{ trend_chosen }}">{% endif %}
         <input type="hidden" name="observation_id" value="{{ item.pk }}"><input type="hidden" name="revision" value="{{ item.revision }}">
         <label class="patient-workspace-check"><input type="checkbox" name="reviewed" value="yes" required>{% trans "I reviewed this observation" %}</label>
-        <button class="button button--secondary" name="action" value="confirm_observation" type="submit">{% trans "Confirm observation" %}</button>
-      </form>{% else %}{% trans "Reviewed" %}{% endif %}</td>{% endif %}
+        <button class="button button--secondary" name="action" value="confirm_observation" type="submit">{% trans "Confirm observation" %}<span class="visually-hidden">: {{ item.kind|observation_label }}, {{ item.effective_at|date:"d/m/Y H:i" }}</span></button>
+      </form></td>{% else %}<td role="cell" class="observation-review">{% trans "Reviewed" %}</td>{% endif %}{% endif %}
     </tr>{% endfor %}</tbody>
   </table></div>
-  {% else %}<p class="table-empty">{% trans "No observations recorded. Add measurements below; absence is not a normal finding." %}</p>{% endif %}
+  {% else %}<p class="table-empty" data-work-start>{% trans "No observations recorded. Add measurements below; absence is not a normal finding." %}</p>{% endif %}
 </section>
 {% if can_observe %}
 <section class="patient-workspace-section" aria-labelledby="vitals-form-title">
   <h2 id="vitals-form-title">{% trans "Record vitals" %}</h2>
   <p class="help-text">{% trans "Use a decimal comma or point. Enter only measured values. BMI is calculated from weight and height recorded together." %}</p>
-  <form method="post" novalidate data-auth-form>{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
-    <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="vitals">
-    {% if forms.vitals.errors %}<div class="feedback feedback--error" role="alert" data-focus-error tabindex="-1" autofocus>{{ forms.vitals.non_field_errors }}</div>{% endif %}
+  <form method="post" action="{{ request.path }}" novalidate data-auth-form>{% csrf_token %}{% include "ehr/workspace/network_notice.html" %}
+    <input type="hidden" name="enrollment_id" value="{{ enrollment.pk }}"><input type="hidden" name="tab" value="vitals">{% if trend_chosen %}<input type="hidden" name="trend_kind" value="{{ trend_chosen }}">{% endif %}
+    {% if forms.vitals.errors %}<div class="feedback feedback--error" role="alert" data-focus-error tabindex="-1" autofocus>{{ forms.vitals.non_field_errors }}{% include "includes/error_links.html" with form=forms.vitals only %}</div>{% endif %}
     <div class="patient-workspace-fields">{% for field in forms.vitals %}{% include "includes/field.html" with field=field %}{% endfor %}</div>
     <div class="actions"><button class="button" name="action" value="vitals" type="submit">{% trans "Save vitals" %}</button><span class="htmx-indicator">{% trans "Saving…" %}</span></div>
   </form>

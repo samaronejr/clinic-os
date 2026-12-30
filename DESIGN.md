@@ -515,8 +515,8 @@ some names use a fallback font.
   titles; sentence case, never uppercase tracking.
 - **Meta** (400, 0.8125rem, 1.5): details about a record, such as its version,
   source or receipt number. Table headings take this size at weight 600.
-- **Micro** (400, 0.75rem): chart axis labels, inside the SVG where they scale
-  with the drawing. At weight 600, the word under an icon in the phone's bottom
+- **Micro** (400, 0.75rem): chart axis labels, which keep this size at every width
+  of the drawing. At weight 600, the word under an icon in the phone's bottom
   bar, and there the visit in progress in the patient banner. Never for prose.
 
 Titles and headings balance their lines. Below 48rem a field is never under
@@ -1021,7 +1021,17 @@ name, so a page that repeats one keeps every landmark name unique.
   content.
 - **Tabs:** Label-weight items with a 3px Trust Teal bottom rule on the
   current tab; in-page panels upgrade to the ARIA tabs pattern, server
-  routes use links with `aria-current="page"`.
+  routes use links with `aria-current="page"`. The patient record has eleven:
+  six in the row and five behind a "Mais" disclosure at its end, which opens a
+  second row in place and is named after the section on show ("Mais:
+  Documentos"). The shortcut caps stand on the tabs' upper edge while the row
+  has the focus, so nothing moves. A row of 56rem or more keeps a plain "Mais" on
+  it in a wider substitute font: a name takes two lines of its 44px before the row
+  takes a second line. A "Mais" named after its section is longer and takes a line
+  of its own, as it always did, so what it opens never lies over a name. Below
+  48rem a select replaces the row, and the
+  vitals follow it without repeating their heading, which stays for screen readers.
+  There the way back to the patients yields the same way beside the title.
 - **Segmented control:** native radios in a bordered track that each option
   fills; the checked option is raised paper with a Trust Teal border, never
   color alone.
@@ -1044,11 +1054,18 @@ name, so a page that repeats one keeps every landmark name unique.
   anchors that outline their region in Trust Teal.
 - **Chart:** server-rendered SVG trend (`apps/core/charts.py`) with a text
   summary, a legend that names every series and the reference range, and a
-  "Ver dados em tabela" disclosure holding the same rows as a table. Dates on
+  "Ver dados em tabela" disclosure holding the same rows as a table. The image
+  holds two drawings, a wide one from 25rem up to 34rem and a narrow one for a
+  phone. Their lines scale; their text stays at Micro size. Dates on
   the axis read "25/12", or "25/12/26" when the points fall in more than one
-  year, with the hour only when points share a day. The first and the last date
-  always show, and between them as many as fit without touching. The table and
-  each point's own text keep the full date and time.
+  year, with the hour only when points share a day, under the date in the narrow
+  drawing. The first and the last date always show, and between them as many as
+  fit without touching. The table and each point's own text keep the full date
+  and time. In the patient record the newest value of the kind on show stands before
+  its trend: the number in Title size, its time in the same ink at body size, and
+  its own source. Systolic and diastolic pressure stand side by side only when they
+  were measured at the same moment. Otherwise the newer one leads, and the other
+  one follows below a rule, smaller, as "Anterior" after its date in words.
 
 Motion: state reveals (drawer, toast) animate opacity over `--duration-2`
 (160ms) and transform over `--duration-3` (240ms) with the shared ease-out;
