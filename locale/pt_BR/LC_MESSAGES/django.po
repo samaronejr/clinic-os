@@ -6053,6 +6053,10 @@ msgstr "Consulta cancelada. O horário está livre novamente."
 msgid "Arrival recorded."
 msgstr "Chegada registrada."
 
+#, python-format
+msgid "Arrival recorded. Ticket %(ticket)s."
+msgstr "Chegada registrada. Senha %(ticket)s."
+
 msgid "No-show recorded."
 msgstr "Falta registrada."
 
@@ -12579,5 +12583,5 @@ msgstr "Somente os documentos liberados pela clínica aparecem aqui. Ao baixar o
 msgid "Enter an amount of at least R$ 0.01."
 msgstr "Informe um valor a partir de R$ 0,01."
 
-msgid "Enter the complete proof identifier."
-msgstr "Informe o identificador completo da comprovação."
+msgid "No name match; these patients share the birth date."
+msgstr "Não encontramos o nome, mas estes pacientes têm a mesma data de nascimento."

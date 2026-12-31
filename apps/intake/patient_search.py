@@ -52,6 +52,7 @@ class PatientSearchPage:
     page: int
     total: int
     page_count: int
+    birthday_suggestions: PatientSearchPage | None = None
 
 
 def project_search_item(
@@ -171,6 +172,15 @@ def search_patients(
             )
             count_row = cursor.fetchone()
             total = 0 if count_row is None else int(count_row[0])
+            birthday_only = not total and birth_date is not None
+            if birthday_only:
+                normalized_query = ""
+                cursor.execute(
+                    "SELECT clinic_app.patient_registry_count(%s, %s, '', %s)",
+                    [kek, str(clinic_id), birth_date],
+                )
+                count_row = cursor.fetchone()
+                total = 0 if count_row is None else int(count_row[0])
             cursor.execute(
                 "SELECT enrollment_id, full_name, birth_date, social_name "
                 "FROM clinic_app.patient_registry_page(%s, %s, %s, %s, %s, %s)",
@@ -194,9 +204,14 @@ def search_patients(
             clinic_id=clinic_id,
             affected_record_id=clinic_id,
         )
-        return PatientSearchPage(
+        result = PatientSearchPage(
             items=items,
             page=page,
             total=total,
             page_count=(total + PAGE_SIZE - 1) // PAGE_SIZE,
         )
+        if birthday_only and total:
+            return PatientSearchPage(
+                items=(), page=page, total=0, page_count=0, birthday_suggestions=result
+            )
+        return result

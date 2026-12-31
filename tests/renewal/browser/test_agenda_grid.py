@@ -1959,6 +1959,154 @@ def test_filters_saved_views_and_the_month_drill(board: Board) -> None:
     board.report["checks"]["filters_saved_month"] = {"capture": capture}
 
 
+@contextmanager
+def _two_desks(world: GridWorld) -> Iterator[tuple[str, str]]:
+    """Two arrival desks for one scene; the other scenes have none."""
+    desks = (str(uuid4()), str(uuid4()))
+    with world._owner() as connection:
+        for desk, name in zip(desks, ("Recepção 1", "Recepção 2"), strict=True):
+            connection.execute(
+                "INSERT INTO clinic_app.scheduling_resource (id, organization_id,"
+                " clinic_id, kind, name, capacity, active)"
+                " VALUES (%s, %s, %s, 'location', %s, 1, true)",
+                [desk, world.staff["organization"], world.staff["clinic_a"], name],
+            )
+    try:
+        yield desks
+    finally:
+        with world._owner() as connection:
+            connection.execute(
+                "UPDATE clinic_app.scheduling_resource SET active = false"
+                " WHERE id = ANY(%s::uuid[])",
+                [list(desks)],
+            )
+
+
+@pytest.mark.parametrize("surface", ["list", "day"])
+def test_a_live_redraw_keeps_the_chosen_desk_with_its_visit(
+    board: Board, surface: str
+) -> None:
+    world = board.world
+    seeded = world.seed_day()
+    paths = {
+        "list": _url(world, "list", seeded.day),
+        "day": f"/scheduling/clinics/{world.staff['clinic_a']}/agenda/day/"
+        f"{seeded.day}/1/",
+    }
+    with (
+        desk_day(seeded.day),
+        _two_desks(world) as (first, second),
+        board.browser.new_context(
+            locale="pt-BR", storage_state=board.state, service_workers="block"
+        ) as context,
+        board.browser.new_context(locale="pt-BR") as other,
+    ):
+        page, colleague = context.new_page(), other.new_page()
+        login = world.second_receptionist()
+        _sign_in(colleague, board.base_url, login, world.staff["password"])
+        wait_for_signed_in(colleague)
+        _open(colleague, board.base_url, _url(world, "day", seeded.day))
+        goto_settled(page, board.base_url + paths[surface])
+        _connected(page)
+        # Given: the second desk is chosen for one patient, and nobody pressed yet.
+        choices = page.locator('select[name="location_id"]')
+        chosen, elsewhere, untouched = (
+            (choices.nth(index).get_attribute("id") or "").removeprefix(
+                "agenda-location-"
+            )
+            for index in range(3)
+        )
+        page.locator(f'[id="agenda-location-{chosen}"]').select_option(second)
+        # When: a colleague's arrival redraws the page.
+        _command(
+            colleague,
+            world,
+            "action",
+            intent="arrive",
+            view="day",
+            day=seeded.day,
+            appointment_id=elsewhere,
+            command_id=str(uuid4()),
+            location_id=first,
+        )
+        expect(page.locator(f'[id="agenda-location-{elsewhere}"]')).to_have_count(0)
+        # Then: the choice stands, with this patient only, and is where she waits.
+        choice = page.locator(f'[id="agenda-location-{chosen}"]')
+        expect(choice).to_have_count(1)
+        expect(choice).to_have_value(second)
+        expect(page.locator(f'[id="agenda-location-{untouched}"]')).to_have_value(first)
+        page.locator(f'[id="agenda-arrive-{chosen}"]').click()
+        expect(page.get_by_text("Recepção 2 · Chegada registrada.")).to_be_visible()
+        with world._owner() as connection:
+            row = connection.execute(
+                "SELECT location_id::text FROM clinic_app.scheduling_queueentry"
+                " WHERE appointment_id = %s",
+                [chosen],
+            ).fetchall()
+        assert row == [(second,)]
+
+
+def test_a_desk_chosen_in_the_window_is_not_the_next_visits(board: Board) -> None:
+    world = board.world
+    seeded = world.seed_day()
+    visits = seeded.by_physician[world.physicians[0]][:2]
+    with (
+        desk_day(seeded.day),
+        _two_desks(world) as (first, second),
+        board.browser.new_context(locale="pt-BR", storage_state=board.state) as context,
+    ):
+        page = context.new_page()
+        _open(page, board.base_url, _url(world, "day", seeded.day))
+        _connected(page)
+        choice = page.locator("#agenda-move-location")
+        for visit in visits:
+            _slot(page, visit).click()
+            expect(choice).to_have_value(first)
+            choice.select_option(second)
+            page.keyboard.press("Escape")
+            expect(page.locator("[data-move-dialog]")).not_to_have_attribute("open", "")
+
+
+@pytest.mark.parametrize("action", ["arrive", "move", "reschedule"])
+def test_an_ended_session_is_said_where_a_visit_is_changed(
+    board: Board, action: str
+) -> None:
+    seeded = board.world.seed_day()
+    physician = board.world.physicians[0]
+    visit = seeded.by_physician[physician][0]
+    before = board.world.stored(visit)
+    with (
+        desk_day(seeded.day),
+        board.browser.new_context(
+            locale="pt-BR", storage_state=board.state, service_workers="block"
+        ) as context,
+    ):
+        page = context.new_page()
+        if action == "reschedule":
+            path = f"/scheduling/appointments/{visit}/reschedule/"
+            goto_settled(page, board.base_url + path)
+            page.locator("#id_start_local").fill(f"{seeded.day}T20:00")
+            page.locator("#id_end_local").fill(f"{seeded.day}T20:30")
+            send = page.locator('#scheduling-transition form button[type="submit"]')
+        else:
+            _open(page, board.base_url, _url(board.world, "day", seeded.day))
+            _connected(page)
+            _slot(page, visit).click()
+            box = page.locator("[data-move-dialog]")
+            expect(box).to_have_attribute("open", "")
+            box.locator("[data-move-start]").select_option(seeded.free[physician][0])
+            send = box.locator(
+                "[data-move-confirm]" if action == "move" else 'button[value="arrive"]'
+            )
+        context.clear_cookies()
+        send.click()
+        expect(page.get_by_role("heading", level=2)).to_have_text(
+            gettext("Could not send. Your session ended or your access changed.")
+        )
+    assert board.world.stored(visit) == before
+    assert board.world.status(visit) == "scheduled"
+
+
 # --------------------------------------------------------------------------
 # 6. Another unit's busy time and the remote-change banner
 # --------------------------------------------------------------------------

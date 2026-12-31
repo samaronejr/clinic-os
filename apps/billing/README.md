@@ -38,6 +38,11 @@ creates one immutable receipt in the same transaction. Exact retries return the
 same receipt. Real provider authentication/reconciliation remains unavailable
 under task 6 and belongs to task 39. No provider or live readiness is claimed.
 
+The Charges screen names its single manual attestation per invoice with a
+server-derived UUID. It does not collect a terminal NSU or receipt text.
+Keep external evidence with the invoice reference outside Clinic Ops. This
+does not classify a cash drawer or card rail, or change legacy journal posting.
+
 Task 38 adds `apps.billing.pix.prepare_pix_charge` and `complete_pix_charge`.
 Both require current exact-clinic billing authority. The task-6 PIX record selects
 no provider: Asaas is only a historical candidate. Real creation is permanently

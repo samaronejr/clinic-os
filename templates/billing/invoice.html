@@ -48,7 +48,6 @@
       <form method="post" id="settlement-form" action="{% url 'billing:invoice' clinic_id view.invoice_id %}" novalidate autocomplete="off">
         {% csrf_token %}
         <div class="billing-fields">
-          {% include "includes/field.html" with field=settlement_form.confirmation_reference hint=settlement_form.confirmation_reference.help_text %}
           {% include "includes/field.html" with field=settlement_form.amount hint=settlement_form.amount.help_text %}
         </div>
         <div class="field billing-attest">{{ settlement_form.attested }}<label for="{{ settlement_form.attested.id_for_label }}">{{ settlement_form.attested.label }}</label>{% include "includes/field_errors.html" with field=settlement_form.attested only %}</div>

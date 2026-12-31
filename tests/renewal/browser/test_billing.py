@@ -357,7 +357,7 @@ def issue_and_code(page: Page) -> None:
 
 def confirm_settlement(page: Page, amount: str) -> None:
     """Attest one externally verified settlement through the real form."""
-    page.locator("#id_confirmation_reference").fill(str(uuid4()))
+    expect(page.locator("[name=confirmation_reference]")).to_have_count(0)
     page.locator("#settlement-form #id_amount").fill(amount)
     page.locator("#id_attested").check()
     press(page, "confirm")
@@ -1044,15 +1044,15 @@ def test_a_change_on_one_screen_reaches_the_other(
 
             # So do a half-typed confirmation and an open disclosure.
             desk.locator(".billing-details > summary").click()
-            reference = desk.locator("#id_confirmation_reference")
-            reference.fill("meia digitação")
+            amount = desk.locator("#settlement-form #id_amount")
+            amount.fill("17,2")
             press(other, "release")
             expect(desk.locator("[data-released]")).to_have_attribute(
                 "data-released", "true", timeout=20_000
             )
             expect(desk.locator('button[value="release"]')).to_have_count(0)
-            expect(reference).to_have_value("meia digitação")
-            expect(reference).to_be_focused()
+            expect(amount).to_have_value("17,2")
+            expect(amount).to_be_focused()
             expect(desk.locator(".billing-details")).to_have_attribute("open", "")
     assert not errors
 
@@ -1062,7 +1062,7 @@ ENDINGS: Final = {
     "cancelled": "Esta cobrança foi cancelada em outra tela.",
 }
 # Each control of a charge that is still there when it ends, by what selects it.
-FIELD: Final = "#id_confirmation_reference"
+FIELD: Final = "#settlement-form #id_amount"
 KEPT: Final = (
     ".chip-disclosure > summary",
     ".page-head-tools > a",
@@ -1104,7 +1104,7 @@ def test_a_charge_that_ends_elsewhere_leaves_people_where_they_are(
             page.locator(".billing-details > summary").click()
             page.locator(selector).focus()
         typed = screens[FIELD]
-        typed.keyboard.type("meia digitação")
+        typed.locator(FIELD).fill("17,2")
 
         if ending == "paid":
             confirm_settlement(other, AMOUNT)
@@ -1217,7 +1217,6 @@ def test_a_refresh_leaves_a_page_that_has_sent_its_form(
             sends.append(route)
 
         page.route(charge_url, send)
-        page.locator("#id_confirmation_reference").fill(str(uuid4()))
         page.locator("#id_attested").check()
         page.locator(".billing-cancel > summary").click()
         if under_way:
@@ -1386,8 +1385,8 @@ def test_a_refused_form_takes_the_focus_every_time(
         for _ in range(2):
             press_in_view(page, "confirm")
             expect(summary).to_be_focused()
-            summary.locator('a[href="#id_confirmation_reference"]').click()
-            expect(page.locator("#id_confirmation_reference")).to_be_focused()
+            summary.locator('a[href="#id_attested"]').click()
+            expect(page.locator("#id_attested")).to_be_focused()
         capture(page, root, f"confirm-refused-js-{javascript}", PHONE["width"])
         expect_state(page, "issued")
 

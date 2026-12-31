@@ -28,6 +28,7 @@ from apps.scheduling.agenda_presenter import (
 )
 from apps.scheduling.appointment_forms import AGENDA_INPUT_MESSAGE
 from apps.scheduling.receipts import take_receipt
+from apps.scheduling.reception import arrival_locations
 from apps.scheduling.services import (
     AgendaInputError,
     AgendaPage,
@@ -73,6 +74,13 @@ def _context(
     if agenda is not None:
         days = presented_days(agenda, screen=screen)
         context["days"] = days
+        if any(
+            action == "arrive"
+            for day in days
+            for row in day.rows
+            for action, _label in row.lifecycle_actions
+        ):
+            context["locations"] = arrival_locations(clinic_id=clinic_id)
         context["can_transition"] = screen.can_manage or any(
             row.reschedule_url for day in days for row in day.rows
         )

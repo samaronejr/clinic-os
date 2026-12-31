@@ -71,6 +71,7 @@ class AgendaItem:
     late: bool = False
     hold_until: str = ""
     arrival_open: bool = False
+    joins_queue: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +185,7 @@ def view_agenda(
                 revision=row.revision,
                 late=row.is_late(now),
                 arrival_open=days_since(row.start_at, row.desk_now, timezone_key) >= 0,
+                joins_queue=days_since(row.start_at, row.desk_now, timezone_key) == 0,
                 hold_until=(
                     format_local_minute(
                         row.hold_expires_at.replace(second=0, microsecond=0),

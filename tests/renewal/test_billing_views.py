@@ -263,7 +263,6 @@ def test_staff_journey_creates_one_charge_and_one_receipt(
     rbac_graph: RbacGraph,
 ) -> None:
     scenario = Scenario(rbac_graph)
-    confirmation = uuid4()
     with staff_client(scenario.manager.pk) as client:
         assert (
             _post(client, scenario.charges_url, _create_fields(client, scenario))
@@ -315,7 +314,6 @@ def test_staff_journey_creates_one_charge_and_one_receipt(
                 scenario.invoice_url(invoice.pk),
                 {
                     "action": "confirm",
-                    "confirmation_reference": str(confirmation),
                     "amount": AMOUNT_TEXT,
                     "attested": "on",
                 },
@@ -336,7 +334,7 @@ def test_staff_journey_creates_one_charge_and_one_receipt(
                 scenario.invoice_url(invoice.pk),
                 {
                     "action": "confirm",
-                    "confirmation_reference": str(confirmation),
+                    "confirmation_reference": "NSU 004512",
                     "amount": AMOUNT_TEXT,
                     "attested": "on",
                 },
@@ -822,11 +820,12 @@ def test_a_refused_confirmation_leads_back_to_its_fields(
     invoice = scenario.issued_charge()
     url = scenario.invoice_url(invoice.pk)
     with staff_client(scenario.manager.pk) as client, http_runtime_role():
-        response = client.post(url, {"action": "confirm", "amount": "10,00"})
+        response = client.post(url, {"action": "confirm", "amount": ""})
     page = response.content.decode()
     assert response.status_code == INVALID
     summary = _region(page, "data-focus-error autofocus>", "</div>")
-    assert 'href="#id_confirmation_reference"' in summary
+    assert "confirmation_reference" not in page
+    assert 'href="#id_amount"' in summary
     assert 'href="#id_attested"' in summary
     assert f'id="settlement-form" action="{url}"' in page
 

@@ -260,6 +260,15 @@
   font-size: var(--text-small);
 }
 
+/* The desk choice takes a line above its buttons, as wide as they are, so a
+   long name never takes the room of the patient's. */
+.agenda-actions select {
+  flex: none;
+  inline-size: 0;
+  min-inline-size: 100%;
+  margin-block-end: var(--space-1);
+}
+
 .agenda-actions .button--secondary {
   margin-inline-start: var(--space-2);
 }

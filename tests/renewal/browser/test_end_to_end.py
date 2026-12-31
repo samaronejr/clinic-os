@@ -35,7 +35,6 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
-from uuid import uuid4
 
 import psycopg
 import pytest
@@ -1156,9 +1155,8 @@ def settle(case: Day, reception: Page, invoice: str) -> None:
     """Attest one settlement; the recovery run drops the reply and replays."""
     invoice_url = case.url(f"/billing/clinics/{case.clinic}/charges/{invoice}/")
     goto_settled(reception, invoice_url)
-    reference = str(uuid4())
     if case.recovery:
-        reception.locator("#id_confirmation_reference").fill(reference)
+        expect(reception.locator("[name=confirmation_reference]")).to_have_count(0)
         reception.locator("#settlement-form #id_amount").fill(AMOUNT)
         reception.locator("#id_attested").check()
         commit_then_drop(
@@ -1169,13 +1167,12 @@ def settle(case: Day, reception: Page, invoice: str) -> None:
         # The settlement committed; reloading shows it instead of a retry form.
         goto_settled(reception, invoice_url)
         expect_state(reception, "paid")
-        # Replaying the same attested reference converges on the one receipt.
+        # Replaying the same desk confirmation converges on the one receipt.
         status = post_action(
             reception,
             invoice_url,
             {
                 "action": "confirm",
-                "confirmation_reference": reference,
                 "amount": AMOUNT,
                 "attested": "on",
             },

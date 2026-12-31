@@ -324,7 +324,8 @@ def _confirm(request: HttpRequest, clinic_id: UUID, invoice_id: UUID) -> None:
     confirm_settlement(
         clinic_id=clinic_id,
         invoice_id=invoice_id,
-        confirmation_reference=form.cleaned_data["confirmation_reference"],
+        # One manual attestation per invoice, even from another tab or session.
+        confirmation_reference=uuid5(invoice_id, "billing.desk.attestation"),
         amount_minor=int(form.cleaned_data["amount"]),
     )
     messages.success(

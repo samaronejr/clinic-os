@@ -415,6 +415,8 @@ function revealAboveBottomBar(target) {
   const portal = '[data-portal-reply-form], [data-data-request-form="correction"]';
   const retryable = `${registration}, [data-conversation] form[data-auth-form], ${portal}`;
   const editors = `${retryable}, [data-branching-form]`;
+  // Scheduling can report a denial, but must not replay a stale slot or arrival.
+  const scheduling = "#scheduling-booking form, #scheduling-transition form, form[data-book-form], form[data-board-action], form[data-move-lifecycle], form[data-move-form]";
   const textField = 'textarea, input[type=text], input[type=date], input[type=email], input[type=tel], input[type=number]';
   const owner = words.formOwner;
   let stopped = false;
@@ -637,7 +639,7 @@ function revealAboveBottomBar(target) {
   document.addEventListener("htmx:beforeOnLoad", event => {
     const {xhr, elt} = event.detail;
     const retry = elt.matches("[data-retry-form]");
-    if (!retry && !elt.matches(`${editors}, #thread-region`)) return;
+    if (!retry && !elt.matches(`${editors}, #thread-region, ${scheduling}`)) return;
     const redirect = xhr.getResponseHeader("HX-Redirect");
     const command = event.detail.requestConfig.formData;
     if (stopped && !retry) return event.preventDefault();

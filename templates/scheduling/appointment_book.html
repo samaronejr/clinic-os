@@ -3,6 +3,7 @@
 {% block title %}{% trans "Book an appointment · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Book a clinic appointment inside a promised availability window without exposing patient identifiers in the address bar." %}{% endblock %}
 {% block content %}
+{% include "includes/form_recovery.html" only %}
 <section class="scheduling-task booking-shell" aria-labelledby="booking-title">
   <header class="page-head">
     <h1 id="booking-title">{% trans "Book an appointment" %}</h1>

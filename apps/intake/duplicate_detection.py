@@ -1,4 +1,4 @@
-"""Deterministic same-clinic hints selected solely through tenant HMAC indexes."""
+"""Indexed duplicate hints and a same-birthday check before registration."""
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ NAME_PREFIX_LENGTH: Final = 6
 NAME_BIRTH_PURPOSE: Final = "intake.duplicate.name_birth.v1"
 CONTACT_PURPOSE: Final = "intake.duplicate.contact.v1"
 IDENTIFIER_PURPOSE: Final = "intake.patientidentifier.value"
+PARTICLES: Final = frozenset({"da", "das", "de", "do", "dos", "e"})
 
 
 def _current_identifiers() -> QuerySet[PatientIdentifier]:
@@ -77,6 +78,12 @@ def registration_name_matches(
 ) -> QuerySet[PatientDuplicateIndex]:
     """Return metadata for the registration's name and birth-date signal."""
     return name_birth_matches(_name_birth_digests(name, birth))
+
+
+def registration_words(name: str) -> list[str]:
+    """Compare other whole words, never similarity or the first name alone."""
+    words = normalized_name_bytes(name).decode().replace("-", " ").split()[1:]
+    return sorted(set(words) - PARTICLES)
 
 
 def _write_duplicate_candidates(

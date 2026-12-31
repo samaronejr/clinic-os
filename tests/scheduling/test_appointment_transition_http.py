@@ -228,9 +228,10 @@ def test_cancel_offers_only_the_closed_reason_vocabulary(
     assert response.status_code == 200
     assert body.count(b"<option") == len(Appointment.CancellationReason.choices)
     assert body.index(b'id="id_reason"') < body.index(b"button--danger")
-    # The page content offers no free text; the shell's command palette
-    # search field (todo 13, on every workspace page) sits outside <main>.
-    page = body.split(b"<main", 1)[1].split(b"</main>", 1)[0]
+    # The panel offers no free text. The shell's command palette search field
+    # sits outside <main>, and the box of the ended-session notice before the
+    # panel, in an inert <template>.
+    page = body.split(b'id="scheduling-transition"', 1)[1].split(b"</main>", 1)[0]
     assert b'type="text"' not in page
     assert b"<textarea" not in page
 
