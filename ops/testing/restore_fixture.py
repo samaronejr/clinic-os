@@ -17,7 +17,7 @@ import secrets
 import sys
 import time
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Never, Protocol
@@ -118,6 +118,45 @@ def _owner_tenant_scope(organization_id: UUID, user_id: UUID) -> Iterator[None]:
             [str(organization_id), str(user_id)],
         )
         yield
+
+
+@contextmanager
+def clock_on_visit_day(visit_start: datetime) -> Iterator[None]:
+    """Register one arrival on its visit's own day, whatever today is.
+
+    The fixture books years ahead, and arrival is refused before the visit's
+    day by ``scheduling_clock()``. Inside the caller's tenant transaction the
+    owner sets that clock to the visit's start and puts its exact definition
+    back before the commit, so no other session ever reads the set clock. An
+    error rolls the whole transaction back, the clock with it.
+    """
+    signature = "clinic_app.scheduling_clock()"
+    definition = "SELECT pg_catalog.pg_get_functiondef(%s::regprocedure)"
+    if not connection.in_atomic_block:
+        _fail("the visit-day clock needs the arrival's own transaction")
+    with connection.cursor() as cursor:
+        cursor.execute(definition, [signature])
+        original = str(cursor.fetchone()[0])
+        head, marker, _body = original.partition("AS $function$\n")
+        if not marker:
+            _fail("the scheduling clock has an unknown definition")
+        cursor.execute("SET LOCAL ROLE NONE")
+        cursor.execute(
+            f"{head}{marker} SELECT '{visit_start.isoformat()}'::timestamptz\n"
+            "$function$\n"
+        )
+        cursor.execute("SET LOCAL ROLE clinic_app")
+        try:
+            yield
+        except BaseException:
+            transaction.set_rollback(True)
+            raise
+        cursor.execute("SET LOCAL ROLE NONE")
+        cursor.execute(original)
+        cursor.execute("SET LOCAL ROLE clinic_app")
+        cursor.execute(definition, [signature])
+        if cursor.fetchone() != (original,):
+            _fail("the scheduling clock was not restored exactly")
 
 
 def bootstrap(password: str) -> None:
@@ -517,12 +556,13 @@ def seed(probe_path: Path) -> None:  # noqa: PLR0915 - one ordered rehearsal pat
     request = _verified_request(PHYSICIAN_ID)
     with _runtime_role(), tenant_context(PHYSICIAN_ID, ORGANIZATION_ID):
         # Lifecycle v2 (D-9): the booked physician records arrival first.
-        appointment = arrive(
-            clinic_id=CLINIC_ID,
-            appointment_id=appointment.pk,
-            expected_revision=appointment.revision,
-            command_id=uuid4(),
-        )
+        with clock_on_visit_day(appointment.start_at):
+            appointment = arrive(
+                clinic_id=CLINIC_ID,
+                appointment_id=appointment.pk,
+                expected_revision=appointment.revision,
+                command_id=uuid4(),
+            )
         encounter = open_encounter(clinic_id=CLINIC_ID, appointment_id=appointment.pk)
         from apps.ehr.models import SpecialtyTemplate
 

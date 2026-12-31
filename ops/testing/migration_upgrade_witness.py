@@ -32,6 +32,7 @@ import sys
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
+from runpy import run_path
 from typing import TYPE_CHECKING, Never, cast
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID, uuid4
@@ -97,6 +98,25 @@ FIXTURE_SWITCHES = {
     "PRESCRIPTION_SYNTHETIC_SIGNING": "1",
     "TELECONSULT_SYNTHETIC_PROVIDER": "1",
 }
+# d76ba5ce (pull request 85) refuses an arrival before the visit's day, but still
+# ships the restore fixture that registers one years ahead, so that fixture can
+# never seed its own revision. Only a base holding exactly these two files is
+# seeded by the candidate's fixture; any other base runs its own and fails with
+# it. Delete this and ``_seeds_with_candidate_fixture`` once no candidate
+# upgrades from such a base.
+STALE_ARRIVAL_BASE = {
+    "apps/scheduling/appointment_lifecycle.py": (
+        "64122d290c80f0ba8f401da4287281b668606538899fcc6e9b4d42df9f3ae583"
+    ),
+    "ops/testing/restore_fixture.py": (
+        "7dd2f77e3f788f349e9970f299389e7a9ac7b4a20b85c65ddcfdf53dd1d9aa88"
+    ),
+}
+CANDIDATE_FIXTURE = Path(__file__).with_name("restore_fixture.py")
+# The working directory stays first on the path, so ``apps`` is the base's.
+RUN_CANDIDATE_FIXTURE = (
+    "import runpy, sys; runpy.run_path(sys.argv.pop(1), run_name='__main__')"
+)
 MIN_VERIFIED_CHAINS = 2
 DERIVED_DIGESTS = ("pdf_bytes_sha256", "frozen_input_sha256", "signed_bytes_sha256")
 JsonMap = dict[str, object]
@@ -444,10 +464,23 @@ def _bind(row: JsonMap, key: str, value: str) -> None:
     row[key] = value
 
 
+def _seeds_with_candidate_fixture(base: Path) -> bool:
+    """Whether ``base`` is exactly the revision whose own fixture cannot seed it."""
+    return all(
+        (base / name).is_file()
+        and hashlib.sha256((base / name).read_bytes()).hexdigest() == digest
+        for name, digest in STALE_ARRIVAL_BASE.items()
+    )
+
+
 def _run_fixture(
     operation: str, environment: Mapping[str, str], *extra: str, fd: int = -1
 ) -> None:
-    command = [sys.executable, "-m", "ops.testing.restore_fixture", operation, *extra]
+    source = ["-m", "ops.testing.restore_fixture"]
+    if operation == "seed" and _seeds_with_candidate_fixture(Path.cwd()):
+        sys.stdout.write("witness: base fixture predates arrival day; using ours\n")
+        source = ["-c", RUN_CANDIDATE_FIXTURE, str(CANDIDATE_FIXTURE)]
+    command = [sys.executable, *source, operation, *extra]
     result = subprocess.run(  # noqa: S603 - fixed interpreter and module
         command,
         env=dict(environment),
@@ -658,12 +691,14 @@ def _open_visit(
     with _app_role(), tenant_context(physician, organization):
         # Lifecycle v2 requires arrival; legacy bases require scheduled.
         if hasattr(scheduling, "arrive"):
-            scheduling.arrive(
-                clinic_id=clinic,
-                appointment_id=appointment.pk,
-                expected_revision=appointment.revision,
-                command_id=uuid4(),
-            )
+            visit_day = run_path(str(CANDIDATE_FIXTURE))["clock_on_visit_day"]
+            with visit_day(appointment.start_at):
+                scheduling.arrive(
+                    clinic_id=clinic,
+                    appointment_id=appointment.pk,
+                    expected_revision=appointment.revision,
+                    command_id=uuid4(),
+                )
         encounter = open_encounter(clinic_id=clinic, appointment_id=appointment.pk)
         session = create_session(clinic_id=clinic, encounter_id=encounter.pk)
     with _app_role():
