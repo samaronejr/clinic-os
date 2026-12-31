@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -620,7 +621,7 @@ def post(client: Client, url: str, **fields: object) -> int:
 
 def _assert_unsaved_conflict(
     client: Client, url: str, version: ClinicalDocumentVersion, sentinel: str
-) -> None:
+) -> str:
     """A stale save over a non-draft version renders the edits as unsaved."""
     response = client.post(
         url,
@@ -641,6 +642,7 @@ def _assert_unsaved_conflict(
     assert CONTENT["subjective"] in html
     assert 'id="soap-form"' not in html
     assert 'data-finalization="local"' not in html
+    return html
 
 
 def _finalize_amendment(
@@ -753,8 +755,12 @@ def test_http_finalize_step_up_amend_review_and_close(
         )
         # A stale save over the finalized version is a 409, never a 500, and
         # the rendered page keeps the failed edits visible as unsaved.
-        _assert_unsaved_conflict(
-            client, url, current, "Edição não salva sobre versão finalizada"
+        # Closing the visit from there asks about these edits, with a way back.
+        assert re.search(
+            r'id="close-form" data-text-back="[^"]+"',
+            _assert_unsaved_conflict(
+                client, url, current, "Edição não salva sobre versão finalizada"
+            ),
         )
         # Amendments need a reason; the base is preserved and linked.
         assert (

@@ -393,12 +393,29 @@ def _discard(request: HttpRequest, clinic_id: UUID, key: str) -> HttpResponse:
 
 
 def _close(request: HttpRequest, clinic_id: UUID, key: str) -> HttpResponse:
-    """Close the encounter only when no live draft remains; retries are safe."""
+    """Close the encounter only when no live draft remains; retries are safe.
+
+    A closed encounter takes no first note, so closing one without any is asked
+    about before. The page's dialog asks; this does it for a page without it.
+    """
     encounter = Encounter.objects.filter(
         pk=UUID(request.POST.get("encounter_id", "")), clinic_id=clinic_id
     ).first()
     if encounter is None:
         raise ClinicalAccessDeniedError
+    if (
+        encounter.state == Encounter.State.OPEN
+        and not request.POST.get("without_note")
+        and not ClinicalDocumentVersion.objects.filter(document__encounter=encounter)
+        .exclude(state="discarded")
+        .exists()
+    ):
+        # The question stands on the record's page, so only its physician gets it.
+        encounter = _selected(clinic_id, encounter.pk)
+        context = _context(request, clinic_id, encounter)
+        context["closing_without_note"] = True
+        request.session[key] = str(encounter.pk)
+        return render(request, "ehr/encounter.html", context)
     try:
         completed = end_visit(clinic_id=clinic_id, encounter=encounter)
     except ClinicalConflictError as error:

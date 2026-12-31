@@ -62,6 +62,7 @@ from renewal.browser.test_encounter import (
     seed,
     still_a_draft,
     version_state,
+    visit_state,
     where_both_lie,
     without_scripts,
 )
@@ -1180,6 +1181,30 @@ def test_an_ending_settles_the_recording_before_the_note(
             stored = (4, {**saved, "plan": ONLY_HERE})
         expect_ended(page, staff, version, action="finalize", note=stored)
     assert recording_state(staff, session) == "stopped"
+
+
+def test_closing_a_visit_settles_the_recording_and_asks_about_the_missing_note(
+    capture_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    base, staff = renewal_base_url, availability_staff
+    with recorded_note(capture_page, base, staff, "2036-08-09") as (page, _version):
+        if not supported(page):
+            return
+        click_to_navigate(ending_button(page, "discard"))
+        page.locator('[data-capture-action="start"]').click()
+        panel = page.locator("[data-scribe-capture]")
+        expect(panel).to_have_attribute("data-phase", "recording")
+        session = page.locator("[data-capture-form] [name=session_id]").input_value()
+        page.locator('button[value="close"]').click()
+        audio = page.locator("[data-capture-dialog]")
+        expect(audio).to_be_visible()
+        audio.locator('[data-capture-choice="stop"]').click()
+        closing = page.locator("#context-switch-dialog [data-context-discard]")
+        expect(closing).to_be_visible()
+        assert recording_state(staff, session) == "stopped"
+        assert visit_state(staff, page) == "open"
+        click_to_navigate(closing)
+        assert visit_state(staff, page) == "closed"
 
 
 def test_an_ending_taken_back_while_the_recording_stops_does_not_follow(

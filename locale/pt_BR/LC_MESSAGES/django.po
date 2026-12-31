@@ -3838,6 +3838,9 @@ msgstr "Manter este paciente"
 msgid "Back to the note"
 msgstr "Voltar à nota"
 
+msgid "No note has been finalized, and once this visit is closed none can be written."
+msgstr "Nenhuma nota foi finalizada, e depois de encerrar o atendimento não será possível escrever uma."
+
 msgid "Patient in context"
 msgstr "Paciente selecionado"
 

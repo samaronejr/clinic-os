@@ -1376,6 +1376,20 @@ def note_context(renewal_page: Page) -> Iterator[BrowserContext]:
     context.close()
 
 
+def visit_state(staff: dict[str, str], page: Page) -> str:
+    """What the database says about the visit on the page."""
+    encounter = page.locator("[data-encounter]").get_attribute("data-encounter")
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant', %s, true)", [staff["organization"]]
+        )
+        row = conn.execute(
+            "SELECT state FROM clinic_app.ehr_encounter WHERE id=%s", [encounter]
+        ).fetchone()
+    assert row is not None
+    return str(row[0])
+
+
 def open_draft(page: Page, base: str, staff: dict[str, str], day: str) -> str:
     """Sign in, start an arrived visit and create its draft; return the version."""
     data = seed(staff, day)
@@ -1767,6 +1781,41 @@ def test_one_person_writes_on_after_saving_and_after_coming_back(
     write_on("A primeira aba continua")
     assert write(other, "Outra aba, de novo") == LOCKED
     assert stored_soap(staff, version)[1]["plan"] == "A primeira aba continua"
+
+
+def test_a_visit_without_a_note_asks_before_it_closes(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """A closed visit takes no first note. The page asks, without scripts the server."""
+    page, staff = note_context.new_page(), availability_staff
+    seed(staff, "2035-10-05")
+    _sign_in_physician(page, renewal_base_url, staff)
+    open_visit(page, renewal_base_url, staff, "2035-10-05")
+    question = _(
+        "No note has been finalized, and once this visit is closed none can be written."
+    )
+    close, dialog = 'button[value="close"]', page.locator("#context-switch-dialog")
+    # A double click is one press: it opens the question and answers nothing.
+    page.locator(close).dblclick()
+    expect(dialog).to_contain_text(question)
+    assert_seen(dialog.locator("[data-context-discard]"))
+    dialog.locator("[data-context-keep]").click()
+    expect(dialog).to_be_hidden()
+    page.locator(close).focus()
+    with held_key(page, "Enter") as repeat:
+        expect(dialog).to_be_visible()
+        repeat()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    assert visit_state(staff, page) == "open"
+    with without_scripts(note_context, page.url) as native:
+        click_to_navigate(native.locator(close))
+        expect(native.get_by_text(question, exact=True)).to_be_focused()
+        assert visit_state(staff, native) == "open"
+        click_to_navigate(native.locator(close))
+        assert visit_state(staff, native) == "closed"
 
 
 ENDINGS = ("finalize", "discard")

@@ -26,6 +26,8 @@ scheduling. Opening a record for review does not. Closing from the workspace
 completes an in-progress appointment in the request transaction, releasing
 its room. A scheduling refusal leaves the encounter closed and tells the
 assigned physician to review the agenda. Finalizing a version does neither.
+The page asks first when the visit has no finalized note, because none can be
+written afterwards; `finalization.close_encounter` itself closes it either way.
 
 `services.record_clinical_note` requires an exact version and expected revision.
 Services and FORCE RLS both enforce canonical clinical roles and care relationships;

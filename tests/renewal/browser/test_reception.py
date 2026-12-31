@@ -579,7 +579,10 @@ def test_today_releases_the_room_on_the_live_reception_desk(
         goto_settled(doctor, f"{renewal_base_url}/clinics/{clinic}/today/")
         click_to_navigate(doctor.locator(".today-next button"))
         expect(desk.locator('[data-visit-state="in_progress"]')).to_be_visible()
-        click_to_navigate(doctor.locator('button[value="close"]'))
+        doctor.locator('button[value="close"]').click()
+        # She wrote no note, so the page asks before it closes the visit.
+        answer = doctor.locator("#context-switch-dialog [data-context-discard]")
+        click_to_navigate(answer)
         expect(doctor.locator('[data-encounter-state="closed"]')).to_be_visible()
         expect(room.locator("select")).to_have_value("available")
         expect(right).to_have_count(0)

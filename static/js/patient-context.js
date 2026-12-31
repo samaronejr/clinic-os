@@ -23,6 +23,8 @@
    line. Where these words cannot be saved from here (another tab has the
    draft, or the server refused them), it asks whether to end without them.
    No ending is kept for later: each one leaves by a press, or not at all.
+   Closing the visit is an ending too. Without a note that somebody finalized the
+   dialog asks first, in the form's own words (data-question).
    One press is one press, also when it is a double click, a double tap or a key held
    down. */
 (function () {
@@ -125,12 +127,14 @@
       say(confirm.querySelector(".dialog-title"), name + "?");
       say(confirm.querySelector("[data-context-discard]"), name);
       say(confirm.querySelector("[data-context-keep]"), form.getAttribute("data-text-back"));
-      say(body, "");
-      body.setAttribute("aria-live", "polite");
-      tell();
-      watcher.observe(document.getElementById("save-state"), {
-        attributes: true, attributeFilter: ["data-state"]
-      });
+      say(body, form.getAttribute("data-question") || "");
+      if (!form.hasAttribute("data-question")) {
+        body.setAttribute("aria-live", "polite");
+        tell();
+        watcher.observe(document.getElementById("save-state"), {
+          attributes: true, attributeFilter: ["data-state"]
+        });
+      }
     }
     confirm.showModal();
     var keep = confirm.querySelector("[data-context-keep]");
@@ -140,6 +144,11 @@
   }
 
   function leave(form, button, unsaved) {
+    // What the server asks itself where no script has asked.
+    var answer = unsaved && form.querySelector("[data-answer]");
+    if (answer) {
+      answer.disabled = false;
+    }
     if (button) {
       sending = true;
       form.requestSubmit(button);
@@ -157,14 +166,15 @@
   // The one door for a tool and for an ending (then with its button): may it leave as the
   // note stands now? If not, somebody is asked, or nobody can tell yet what would be lost.
   function mayLeave(form, button) {
-    if (button && !form.hasAttribute("data-ready")) {
+    if (form.matches("#finalize-form") && !form.hasAttribute("data-ready")) {
       return false;
     }
     var decision = held(form, button, false);
-    if (!decision.handled && decision.blocked) {
+    var blocked = decision.blocked || form.hasAttribute("data-question");
+    if (!decision.handled && blocked) {
       ask(form, button);
     }
-    return !decision.handled && !decision.blocked;
+    return !decision.handled && !blocked;
   }
 
   // A feature with richer choices owns an attempt that it handled. Its continuation comes
@@ -177,7 +187,8 @@
 
   document.addEventListener("submit", function (event) {
     var form = event.target;
-    var ending = form.matches("#finalize-form") && document.querySelector(NOTE) ? event.submitter : null;
+    var ending = form.matches("#close-form") || (form.matches("#finalize-form") && document.querySelector(NOTE))
+      ? event.submitter : null;
     if (ending && !sending && !mayLeave(form, ending)) {
       event.preventDefault();
     } else if (form.matches("form[data-context-switch]")) {
