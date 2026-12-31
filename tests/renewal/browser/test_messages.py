@@ -771,7 +771,14 @@ def test_expired_window_offers_no_free_text(
     _capture(page, root, "window-expired", 1280)
 
 
-def _register_patient(page: Page, base: str, staff: dict[str, str], name: str) -> str:
+def _register_patient(
+    page: Page,
+    base: str,
+    staff: dict[str, str],
+    name: str,
+    *,
+    confirm_duplicate: bool = False,
+) -> str:
     """Register a patient through the real form and return the new enrollment."""
     patients = f"/intake/clinics/{staff['clinic_a']}/patients/"
     goto_settled(page, f"{base}{patients}")
@@ -779,7 +786,19 @@ def _register_patient(page: Page, base: str, staff: dict[str, str], name: str) -
     expect(page.locator("h1")).to_have_text(gettext("Register a patient"))
     page.locator("#id_full_name").fill(name)
     page.locator("#id_birth_date").fill("1990-05-17")
-    click_to_navigate(page.locator(REGISTER))
+    if confirm_duplicate:
+        with page.expect_response(
+            lambda r: r.url == page.url and r.request.method == "POST"
+        ) as checked:
+            page.locator(REGISTER).click()
+        assert checked.value.status == OK
+        warning = page.locator("#patient-duplicate-warning")
+        expect(warning).to_contain_text(name)
+        click_to_navigate(
+            warning.get_by_role("button", name=gettext("Register anyway"))
+        )
+    else:
+        click_to_navigate(page.locator(REGISTER))
     page.wait_for_url(f"**{patients}")
     return latest_enrollment(staff)
 
@@ -826,7 +845,10 @@ def test_live_press_start_conversation(
         for tab in (page, peer):
             _sign_in_receptionist(tab, base, staff)
         name = _new_name()
-        enrolled = {_register_patient(page, base, staff, name) for _ in range(2)}
+        enrolled = {
+            _register_patient(page, base, staff, name),
+            _register_patient(page, base, staff, name, confirm_duplicate=True),
+        }
         assert len(enrolled) == 2
         goto_settled(page, _inbox(staff, base))
         _open_start(page)
