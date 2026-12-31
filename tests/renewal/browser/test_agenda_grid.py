@@ -2100,9 +2100,10 @@ def test_an_ended_session_is_said_where_a_visit_is_changed(
             )
         context.clear_cookies()
         send.click()
-        expect(page.get_by_role("heading", level=2)).to_have_text(
-            gettext("Could not send. Your session ended or your access changed.")
-        )
+        # Named, so that it waits: the grid has headings of its own until then.
+        said = gettext("Could not send. Your session ended or your access changed.")
+        expect(page.get_by_role("heading", level=2, name=said)).to_be_visible()
+        expect(page.get_by_role("heading", level=2)).to_have_count(1)
     assert board.world.stored(visit) == before
     assert board.world.status(visit) == "scheduled"
 
