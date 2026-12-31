@@ -72,6 +72,20 @@
     }
   }
 
+  /* On this page the bar is always the patient of the page. Where her name does not fit
+     into the buttons, each shows its first word. The name stays in it for a screen
+     reader, on a line out of sight. */
+  @container (min-width: 18.01rem) and (max-width: 33rem) {
+    .patient-banner-actions .button--quiet:not(.patient-banner-close) {
+      inline-size: 5.25rem;
+      block-size: var(--control-height);
+      align-items: flex-start;
+      overflow: clip;
+      line-height: calc(var(--control-height) - 2 * var(--line-1));
+      word-spacing: 100vw;
+    }
+  }
+
   .ehr-head {
     margin-block-end: var(--space-1);
     gap: 0 var(--space-2);
