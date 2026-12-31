@@ -520,7 +520,6 @@ def test_a_desk_closed_meanwhile_is_not_an_ended_session(
             clinic_id=booking.clinic_id,
             content=ResourceInput(name="Upstairs desk", kind="location"),
         )
-    with owner_context(booking.organization_id):
         Resource.objects.filter(pk=closed.pk).update(active=False)
     client, _ = receptionist_client(rbac_graph)
     _, action, fields = _agenda_arrival(setup, surface)
