@@ -80,13 +80,6 @@ class SettlementForm(forms.Form):
 
     bound_field_class = PatientBoundField
 
-    confirmation_reference = forms.UUIDField(
-        label="Identificador da comprovação",
-        help_text=(
-            "Identificador da evidência guardada fora do sistema. "
-            "Repetir o mesmo identificador devolve o mesmo recibo."
-        ),
-    )
     amount = forms.DecimalField(
         label="Valor confirmado em reais (R$)",
         max_digits=MAX_DIGITS,
