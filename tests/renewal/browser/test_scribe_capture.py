@@ -1307,6 +1307,14 @@ def test_consent_withdrawal_turns_the_microphone_off_and_retains_manual_care(
     expect(panel).to_have_attribute("data-state", "permission-denied")
     assert page.evaluate("() => window.__scribeStops") >= 1
     assert inspect_capture(page, availability_staff)["state"] == "stopped_revoked"
+    page.set_viewport_size({"width": 390, "height": 480})
+    panel.locator('[data-capture-action="cancel"]').click()
+    panel.locator('[data-capture-choice="cancel"]').click()
+    expect(panel.locator("[data-capture-dialog]")).to_be_hidden()
+    reason = panel.locator("[data-capture-status]")
+    expect(reason).to_be_focused()
+    expect(panel).to_have_attribute("data-state", "permission-denied")
+    assert_seen(reason)
     save_manual_note(page)
 
 

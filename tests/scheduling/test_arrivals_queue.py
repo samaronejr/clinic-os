@@ -49,7 +49,11 @@ from apps.scheduling.reception import (
     update_room_status,
 )
 from apps.scheduling.reception_queries import view_reception_day
-from apps.scheduling.resource_services import ResourceInput, create_resource
+from apps.scheduling.resource_services import (
+    ResourceInput,
+    create_resource,
+    retire_definition,
+)
 from apps.tenancy.db import tenant_context
 from django.db import (
     DatabaseError,
@@ -1074,8 +1078,11 @@ def test_today_two_tabs_progress_once_and_release_the_called_unit(
 
 
 @pytest.mark.usefixtures("resource_clock")
+@pytest.mark.parametrize("retired", [False, True])
 def test_the_ticket_offers_only_the_reserved_room_and_explains_a_mismatch(
     rbac_graph: RbacGraph,
+    *,
+    retired: bool,
 ) -> None:
     setup = _setup(rbac_graph)
     booking = setup.booking
@@ -1084,6 +1091,10 @@ def test_the_ticket_offers_only_the_reserved_room_and_explains_a_mismatch(
         reserved = catalog[0]
         appointment = book(booking, catalog, start="10:30")
         ticket = _arrive(replace(setup, appointment=appointment))
+        if retired:
+            retire_definition(
+                clinic_id=booking.clinic_id, kind="resource", record_id=reserved.pk
+            )
     client, _ = receptionist_client(rbac_graph)
     url = f"/scheduling/clinics/{booking.clinic_id}/reception/"
     payload = {
@@ -1094,6 +1105,39 @@ def test_the_ticket_offers_only_the_reserved_room_and_explains_a_mismatch(
         "unit": "1",
         "expected_revision": str(ticket.revision),
     }
+    if retired:
+        with runtime_role():
+            board = client.post(url, {"intent": "view", "day": "2035-06-02"})
+        assert board.status_code == 200
+        assert gettext("Room unavailable").encode() in board.content
+        assert gettext("Call to room").encode() not in board.content
+        assert gettext("Undo arrival").encode() in board.content
+        # A desk that opened the page earlier still has the old button.
+        condition = {
+            "intent": "room",
+            "day": "2035-06-02",
+            "room_id": str(reserved.pk),
+            "unit": "1",
+            "state": "cleaning",
+            "expected_revision": "0",
+        }
+        with runtime_role():
+            late = client.post(url, {**payload, "room_id": str(reserved.pk)})
+            assert client.post(url, condition).status_code == 409
+            unknown = client.post(
+                url,
+                {
+                    **payload,
+                    "room_id": str(reserved.pk),
+                    "queue_entry_id": str(uuid4()),
+                },
+            )
+        assert late.status_code == 409
+        assert "data-focus-error" in late.content.decode()
+        summary = late.content.decode().split("data-focus-error")[1].split("</div>")[0]
+        assert gettext("Room unavailable") in summary
+        assert unknown.status_code == 404
+        return
     with runtime_role():
         refused = client.post(url, payload)
         accepted = client.post(url, {**payload, "room_id": str(reserved.pk)})
@@ -1106,6 +1150,7 @@ def test_the_ticket_offers_only_the_reserved_room_and_explains_a_mismatch(
     assert options.split("</select>")[0].strip() == (
         f'<option value="{reserved.pk}" selected>{reserved.name}</option>'
     )
+    assert 'type="hidden" name="unit" value="1"' in options.split("</form>")[0]
     assert accepted.status_code == 200
     with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
         ticket.refresh_from_db()

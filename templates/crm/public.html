@@ -37,7 +37,7 @@
           {% csrf_token %}<input type="hidden" name="action" value="select">
           <div class="field{% if error and request.POST.action == "select" %} field--error{% endif %}" data-work-start>
             <label for="clinic-code">{% trans "Clinic booking code" %}</label>
-            <input id="clinic-code" name="clinic_code" value="{{ request.POST.clinic_code }}" maxlength="40" required autocomplete="off" aria-describedby="clinic-code-help"{% if error and request.POST.action == "select" %} aria-invalid="true"{% endif %}>
+            <input id="clinic-code" name="clinic_code" value="{{ request.POST.clinic_code }}" maxlength="40" required autocomplete="off" autocapitalize="none" autocorrect="off" aria-describedby="clinic-code-help"{% if error and request.POST.action == "select" %} aria-invalid="true"{% endif %}>
             <p class="hint" id="clinic-code-help">{% trans "The clinic supplies this code. It is not your patient access code." %}</p>
           </div>
           <button type="submit">{% trans "See clinic page" %}</button>

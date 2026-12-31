@@ -869,7 +869,10 @@ def test_an_unsent_move_keeps_the_visit_and_shows_the_offline_message(
         ):
             box.locator("[data-move-confirm]").click()
         notice = box.locator("[data-move-progress]")
-        message = gettext("Nothing was sent. Reconnect, then try again.")
+        message = gettext(
+            "Connection unavailable. No update has been confirmed. "
+            "Refresh when you reconnect."
+        )
         expect(notice).to_have_text(message)
         assert assert_seen(notice) == [message]
         expect(box).to_have_attribute("open", "")

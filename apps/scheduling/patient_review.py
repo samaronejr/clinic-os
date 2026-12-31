@@ -39,7 +39,12 @@ if TYPE_CHECKING:
     from apps.scheduling.patient_booking import PatientSlot
 
 
-def _choice(request: HttpRequest, day: date, visit: Appointment | None) -> PatientSlot:
+def _choice(
+    request: HttpRequest,
+    scope: PatientBookingScope,
+    day: date,
+    visit: Appointment | None,
+) -> PatientSlot | Appointment:
     token = request.POST.get("slot", "")
     try:
         choice = signing.loads(token, salt=SLOT_SALT, max_age=8 * 60 * 60)
@@ -54,11 +59,18 @@ def _choice(request: HttpRequest, day: date, visit: Appointment | None) -> Patie
             return slot
     # Back can resend the question after booking. A used key belongs to this
     # patient's own list, not to a stranger who took the time.
-    if visit is None and any(
-        str(row.idempotency_key) == request.POST.get("idempotency_key")
-        for row in patient_appointments()
-    ):
-        raise AppointmentTerminalError
+    if visit is None:
+        for row in patient_appointments():
+            if str(row.idempotency_key) != request.POST.get("idempotency_key"):
+                continue
+            if (
+                choice["session"] == str(scope.session_id)
+                and choice["practitioner"] == str(row.practitioner_id)
+                and service == row.service_type_id
+                and _already_done(request, scope, row)
+            ):
+                return row
+            raise AppointmentTerminalError
     raise AppointmentAvailabilityError
 
 
@@ -78,7 +90,7 @@ def _decision(request: HttpRequest, scope: PatientBookingScope) -> list[str]:
 
 def review(
     request: HttpRequest, scope: PatientBookingScope, day: date
-) -> dict[str, object]:
+) -> dict[str, object] | Appointment:
     """Read the preview without holding a slot or changing a visit."""
     action = request.POST["action"]
     visit = None
@@ -89,7 +101,9 @@ def review(
             raise AppointmentTerminalError
     slot = None
     if action != "cancel":
-        slot = _choice(request, day, visit)
+        slot = _choice(request, scope, day, visit)
+        if isinstance(slot, Appointment):
+            return slot
     service = visit.service_type if visit else None
     kind = service.name if service else gettext("General appointment")
     if slot and slot.service_type_id:

@@ -6,7 +6,7 @@
 {% block content %}
 {% timezone encounter.clinic.timezone %}
 <section class="shell-wide tc-workspace" aria-labelledby="workspace-title" data-teleconsult="clinician" data-session="{{ session.pk }}" data-encounter="{{ encounter.pk }}" data-encounter-state="{{ encounter.state }}" data-realtime-topic="{{ realtime_topic }}" data-realtime-enabled="{{ realtime_enabled|yesno:'true,false' }}" data-realtime-polling="{{ realtime_polling|yesno:'true,false' }}" data-text-reconnecting="{% trans 'Reconnecting to the room…' %}" data-text-offline="{% trans 'Connection lost. Nothing was recorded; your notes remain on this page.' %}" data-text-left-title="{% trans 'You are no longer in the room' %}" data-text-left-text="{% trans 'Your access to this room ended.' %}" data-text-left-help="{% trans 'Return to the session list and enter again. Your notes remain on this page.' %}">
-  <header class="tc-head">
+  <header class="tc-head" data-note-offline="{% trans 'Offline. Keep this tab open and try again when connected.' %}">
     <div class="tc-identity">
       <h1 id="workspace-title" data-patient>{{ encounter.patient.full_name }}</h1>
       <p class="tc-context">Teleconsulta · Consulta de <time datetime="{{ encounter.appointment.start_at|date:'c' }}">{{ encounter.appointment.start_at|date:"d/m/Y H:i" }}</time> · Horário da clínica · Gravação desativada</p>

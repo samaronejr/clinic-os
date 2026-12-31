@@ -42,6 +42,7 @@
     <p class="hint">{% if patient_timezone %}{{ patient_timezone|zone_label }}{% else %}{% trans "Times are shown in Brasília time." %}{% endif %}</p>
     {% if unified_at %}<p class="feedback">{% blocktrans with date=unified_at|date:"SHORT_DATE_FORMAT" %}Unified registration since {{ date }}{% endblocktrans %}</p>{% endif %}
     <p id="portal-switch-hint">{% trans "Only representations the clinic verified and activated are listed. Each one expires on the date the clinic set." %}</p>
+    <p>{% trans "Ask the clinic to verify and activate a representative's access." %}</p>
     <a class="button button--secondary" href="{% url 'identity:patient-access-log' %}">{% trans "Your emergency access log" %}</a>
   </section>
 

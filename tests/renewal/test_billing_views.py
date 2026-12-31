@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
 
 import pytest
+from apps.billing.forms import ChargeForm, SettlementForm
 from apps.billing.models import (
     Invoice,
     PaymentEvent,
@@ -578,11 +579,15 @@ def test_patient_sees_own_instructions_and_receipt_only(
 ) -> None:
     scenario = Scenario(rbac_graph)
     invoice = scenario.issued_charge(released=True)
+    patient = patient_client(scenario.session_for())
+    status, page = _get(patient, f"/patient/charges/{invoice.pk}/")
+    assert status == OK
+    assert "Peça o código à clínica." in page
+    assert "Pix Copia e Cola" not in page
     with staff_client(scenario.manager.pk) as client:
         assert (
             _post(client, scenario.invoice_url(invoice.pk), {"action": "code"}) == FOUND
         )
-    patient = patient_client(scenario.session_for())
     status, ledger = _get(patient, "/patient/charges/")
     assert status == OK
     assert str(invoice.pk) in ledger
@@ -591,6 +596,7 @@ def test_patient_sees_own_instructions_and_receipt_only(
     status, page = _get(patient, f"/patient/charges/{invoice.pk}/")
     assert status == OK
     assert 'data-payment-state="pending"' in page
+    assert "Pix Copia e Cola" in page
     assert "SYNTHETIC-NOT-PAYABLE" in page
     # Re-reading the payment instructions never creates a second request.
     with scenario.scope():
@@ -777,6 +783,16 @@ def test_new_charge_requires_an_explicit_dated_patient(rbac_graph: RbacGraph) ->
         assert not Invoice.objects.exists()
 
 
+def test_only_well_grouped_reais_are_accepted_in_both_amount_fields() -> None:
+    for form in (ChargeForm, SettlementForm):
+        for raw in ("1.234,56", "1234,56"):
+            bound = form(data={"amount": raw})
+            bound.full_clean()
+            assert bound.cleaned_data["amount"] == 123456
+        for invalid in ("1.23,45", "1.234,567", "1,234.56", "0"):
+            assert "amount" in form(data={"amount": invalid}).errors
+
+
 def test_a_refused_create_form_leads_back_to_its_fields(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -791,6 +807,7 @@ def test_a_refused_create_form_leads_back_to_its_fields(
     summary = _region(page, "data-focus-error autofocus>", "</div>")
     assert 'href="#id_patient_id"' in summary
     assert 'href="#id_amount"' in summary
+    assert "R$ 0,01" in summary
     # The address is the one the form had, spelled out and without a fragment.
     for body in (shown, page):
         assert f'id="charge-form" action="{url}"' in body

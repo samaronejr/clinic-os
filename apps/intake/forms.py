@@ -313,9 +313,14 @@ class ContactDestinationForm(ContactChannelForm):
         widget=forms.HiddenInput(),
     )
 
-    def __init__(self, data: QueryDict | dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        data: QueryDict | dict[str, str] | None = None,
+        *,
+        initial: dict[str, str] | None = None,
+    ) -> None:
         """Attach the accessible description this screen always renders."""
-        super().__init__(data=data)
+        super().__init__(data=data, initial=initial)
         self.fields["destination"].widget.attrs.update(
             {"autocomplete": "off", "aria-describedby": "contact-destination-help"}
         )
@@ -803,6 +808,8 @@ class PatientAccessForm(forms.Form):
         self.fields["code"].widget.attrs.update(
             {
                 "autocomplete": "off",
+                "autocapitalize": "none",
+                "autocorrect": "off",
                 "aria-describedby": "patient-access-help",
                 "inputmode": "text",
             }

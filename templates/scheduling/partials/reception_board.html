@@ -57,9 +57,12 @@
         <article class="reception-queue-row{% if entry.pk == next_call %} reception-next" data-work-start{% elif older_calls and forloop.counter > older_from %} reception-older"{% else %}"{% endif %}>
           <h3 id="ticket-{{ forloop.counter }}"><span class="reception-ticket">{{ entry.ticket_code }}</span> {{ entry.appointment.patient.full_name }}{% if physician %} · {{ physician|person_label }}{% endif %}</h3>
           {% if several_locations or entry.state != "waiting" %}
-          <p class="hint">{% if several_locations %}{{ entry.location.name }}{% if entry.state != "waiting" %} · {% endif %}{% endif %}{% if entry.state == "waiting" %}{% elif entry.state == "called" %}{% trans "Called" %}{% elif entry.state == "in_room" %}{% trans "In room" %}{% else %}{% trans "Done" %}{% endif %}{% if entry.room %} · {{ entry.room.name }} · {% blocktrans with unit=entry.room_unit %}Unit {{ unit }}{% endblocktrans %}{% endif %}</p>
+          <p class="hint">{% if several_locations %}{{ entry.location.name }}{% if entry.state != "waiting" %} · {% endif %}{% endif %}{% if entry.state == "waiting" %}{% elif entry.state == "called" %}{% trans "Called" %}{% elif entry.state == "in_room" %}{% trans "In room" %}{% else %}{% trans "Done" %}{% endif %}{% if entry.room %} · {{ entry.room.name }}{% if entry.room.capacity > 1 %} · {% blocktrans with unit=entry.room_unit %}Unit {{ unit }}{% endblocktrans %}{% endif %}{% endif %}</p>
           {% endif %}
           {% if entry.state == "waiting" %}
+          {% if bindings != None and not bindings %}
+          <p class="feedback feedback--warning">{% trans "Room unavailable" %}</p>
+          {% else %}
           <form class="reception-call" method="post" action="{{ action_url }}" autocomplete="off">
             {% csrf_token %}
             <input type="hidden" name="intent" value="call">
@@ -71,8 +74,12 @@
             <select id="queue-room-{{ forloop.counter }}" name="room_id" required autocomplete="off">
               {% for pk, unit, label in bindings %}<option value="{{ pk }}"{% if forloop.first %} selected{% endif %}>{{ label }}{% if bindings|length > 1 %} · {% blocktrans %}Unit {{ unit }}{% endblocktrans %}{% endif %}</option>{% endfor %}
             </select>
+            {% if bindings|length == 1 and bindings.0.0 in single_rooms %}
+            <input type="hidden" name="unit" value="{{ bindings.0.1 }}">
+            {% else %}
             <label for="queue-unit-{{ forloop.counter }}">{% trans "Unit" %}</label>
             <input id="queue-unit-{{ forloop.counter }}" type="number" name="unit" min="1" max="64" value="{{ bindings.0.1 }}"{% if bindings|length == 1 %} readonly{% else %} required{% endif %} autocomplete="off">
+            {% endif %}
             <button type="submit" aria-describedby="ticket-{{ forloop.counter }}"{% if first_arrival or first_call != entry.pk %} class="button--secondary"{% endif %}{% if not screen.rooms %} disabled{% endif %}>{% trans "Call to room" %}</button>
             {% else %}
             <label for="queue-room-{{ forloop.counter }}">{% trans "Room" %}</label>
@@ -84,6 +91,7 @@
             <button type="submit" aria-describedby="ticket-{{ forloop.counter }}"{% if first_arrival or first_call != entry.pk %} class="button--secondary"{% endif %}{% if not screen.rooms %} disabled{% endif %}>{% trans "Call to room" %}</button>
             {% endif %}
           </form>
+          {% endif %}
           {% if can_manage_reception %}
           <form method="post" action="{{ action_url }}" autocomplete="off">
             {% csrf_token %}
@@ -183,7 +191,7 @@
       <h2 id="rooms-title">{% include "includes/components/icon.html" with name="room" only %}{% trans "Room status" %}</h2>
       {% for item in screen.rooms %}
       <section class="reception-room" aria-labelledby="room-title-{{ forloop.counter }}">
-        <h3 id="room-title-{{ forloop.counter }}">{{ item.room.name }} · {{ item.unit }}</h3>
+        <h3 id="room-title-{{ forloop.counter }}">{{ item.room.name }}{% if item.room.capacity > 1 %} · {{ item.unit }}{% endif %}</h3>
         {% if item.code %}<p class="hint">{% trans "Display code" %}: {{ item.code }}</p>{% endif %}
         {% if item.state == "occupied" %}
         <p class="badge badge--info">{% trans "Occupied" %} · {{ item.ticket }}</p>
@@ -218,6 +226,7 @@
   {# Never render a disclosure open: reception.js takes an open one for a form in use. #}
   <details class="disclosure reception-section">
     <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "Broadcast delay" %}</summary>
+    <p>{% trans "Visible only at reception." %}</p>
     {% for item in delay_rows %}
     <form class="reception-inline" method="post" action="{{ action_url }}" autocomplete="off">
       {% csrf_token %}

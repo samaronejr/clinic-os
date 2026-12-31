@@ -6,6 +6,7 @@ import hashlib
 import json
 import secrets
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -20,7 +21,11 @@ from renewal.browser._navigation import click_to_navigate, expect_document, goto
 from renewal.browser._page_wait import await_autofocus, click_when_hittable, evaluate_js
 from renewal.browser._protected import decrypt, encrypt
 from renewal.browser.a11y_support import check_page
-from renewal.browser.engines import full_page_screenshot, new_context
+from renewal.browser.engines import (
+    full_page_screenshot,
+    new_context,
+    selected_engine,
+)
 from renewal.browser.test_availability import (
     _sign_in_physician,
     _sign_in_receptionist,
@@ -31,7 +36,7 @@ from renewal.browser.test_patient_access import _redeem, _width
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from playwright.sync_api import Dialog, Page
+    from playwright.sync_api import Dialog, Page, Route
 
 QUESTIONS = [
     {
@@ -311,6 +316,127 @@ def test_keep_text_refusal(
     expect(copies.first).to_have_value(PRIVATE)
     if not stale:
         expect(copies.last).to_have_value("Segunda resposta")
+
+
+def test_hide_saves_the_focused_answer_and_resumes_the_same_draft(
+    draft_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    page, staff = draft_page, availability_staff
+    data = _seed(staff)
+    _redeem(page, renewal_base_url, staff["clinic_a"], data["code"])
+    goto_settled(page, renewal_base_url + "/patient/questionnaires/")
+    _press(page, "open")
+    answer = page.locator("#id_q_text")
+    answer.fill(PRIVATE)
+    expect(answer).to_be_focused()
+    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+    expect(page.locator("[data-revision]")).to_have_text("2")
+    assert _stored_answer(staff, data) == (2, "draft", PRIVATE)
+    answer.fill("Continuação")
+    page.keyboard.press("Tab")
+    expect(page.locator("[data-revision]")).to_have_text("3")
+    assert _stored_answer(staff, data) == (3, "draft", "Continuação")
+
+
+def _await_revision(staff: dict[str, str], data: dict[str, str], revision: int) -> None:
+    """The page that sends this save is gone, so only the database can tell."""
+    deadline = monotonic() + 10
+    while _stored_answer(staff, data)[0] < revision:
+        assert monotonic() < deadline, "the leaving page never saved"
+
+
+def _expect_later_words_kept(
+    page: Page, staff: dict[str, str], data: dict[str, str]
+) -> None:
+    """One save behind: the words stay to be copied, and a link leads on."""
+    answer = page.locator("#id_q_text")
+    expect(answer).to_have_value("Continuação")
+    page.keyboard.press("Tab")
+    title = page.get_by_role("heading", name="Este formulário mudou.", exact=False)
+    expect(title).to_be_visible()
+    expect(page.get_by_role("textbox")).to_have_value("Continuação")
+    expect(page.get_by_text("novo código", exact=False)).to_have_count(0)
+    expect(page.get_by_role("link")).to_have_count(1)
+    assert _stored_answer(staff, data) == (2, "draft", PRIVATE)
+    click_to_navigate(page.get_by_role("link", name="Continuar formulário"))
+    _press(page, "open")
+    expect(answer).to_have_value(PRIVATE)
+
+
+def test_a_save_whose_reply_was_lost_never_traps_later_words(
+    draft_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    page, staff = draft_page, availability_staff
+    data = _seed(staff)
+    _redeem(page, renewal_base_url, staff["clinic_a"], data["code"])
+    path = renewal_base_url + "/patient/questionnaires/"
+    goto_settled(page, path)
+    _press(page, "open")
+    answer = page.locator("#id_q_text")
+    answer.fill(PRIVATE)
+
+    def lose(route: Route) -> None:
+        assert route.fetch().ok
+        route.abort()
+
+    page.route(path, lose, times=1)
+    page.keyboard.press("Tab")
+    expect(page.get_by_text("Sem conexão", exact=False)).to_be_visible()
+    answer.fill("Continuação")
+    _expect_later_words_kept(page, staff, data)
+
+
+@pytest.mark.parametrize(
+    "typed",
+    # Only WebKit opens the same form again; the others show the current list.
+    [False, True] if selected_engine() == "webkit" else [False],
+)
+def test_a_reload_reads_the_answer_that_the_old_page_was_still_saving(
+    draft_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    *,
+    typed: bool,
+) -> None:
+    page, staff = draft_page, availability_staff
+    data = _seed(staff)
+    _redeem(page, renewal_base_url, staff["clinic_a"], data["code"])
+    path = renewal_base_url + "/patient/questionnaires/"
+    goto_settled(page, path)
+    _press(page, "open")
+    answer = page.locator("#id_q_text")
+    answer.fill(PRIVATE)
+    held: list[Route] = []
+
+    def after_the_save(route: Route) -> None:
+        """Order the new page's own question behind the old page's save."""
+        request = route.request
+        if request.is_navigation_request() or "x-draft-save" in request.headers:
+            route.continue_()
+        elif typed:
+            held.append(route)
+        else:
+            _await_revision(staff, data, 2)
+            route.continue_()
+
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.route(path, after_the_save)
+    page.reload()
+    _await_revision(staff, data, 2)
+    if selected_engine() != "webkit":
+        _press(page, "open")
+    if typed:
+        answer.fill("Continuação")
+        with page.expect_request_finished(lambda request: request.url == path):
+            held[0].continue_()
+        _expect_later_words_kept(page, staff, data)
+        return
+    expect(page.locator("[data-revision]")).to_have_text("2")
+    expect(answer).to_have_value(PRIVATE)
+    answer.fill("Continuação")
+    page.keyboard.press("Tab")
+    expect(page.locator("[data-revision]")).to_have_text("3")
+    assert _stored_answer(staff, data) == (3, "draft", "Continuação")
 
 
 def test_keep_text_on_portal_return(

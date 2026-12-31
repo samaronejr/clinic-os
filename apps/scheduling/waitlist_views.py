@@ -83,8 +83,11 @@ def _staff_screen(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
         request.POST if action == "offer" else None, prefix="offer"
     )
     choices = [
-        (str(row.user_id), person_label(row.display_label))
-        for row in list_active_clinic_physicians(clinic_id)
+        ("", gettext("Select a physician")),
+        *(
+            (str(row.user_id), person_label(row.display_label))
+            for row in list_active_clinic_physicians(clinic_id)
+        ),
     ]
     cast("forms.ChoiceField", entry_form.fields["practitioner"]).choices = choices
     cast("forms.ChoiceField", offer_form.fields["practitioner"]).choices = choices

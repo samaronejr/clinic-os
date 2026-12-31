@@ -2606,7 +2606,9 @@ def test_without_javascript_a_refused_or_unsaved_text_is_never_finalized_away(
                 expect_final_actions(page, offered=False)
             # It says which version was loaded, not that these words are saved.
             expect(page.get_by_text("Rascunho salvo.", exact=True)).to_be_hidden()
-            expect(state).to_have_text(re.compile(r"^\s*Versão salva carregada"))
+            expect(state).to_have_text(
+                re.compile(r"^\s*Último rascunho salvo: versão \d+\.")
+            )
             expect(state).not_to_have_css("color", just_saved)
         press(page, "save")
         press_in_view(page, "finalize")

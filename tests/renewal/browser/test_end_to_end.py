@@ -686,7 +686,7 @@ def verified_contact(case: Day, reception: Page) -> None:
     )
     click_to_navigate(item.locator("form").first.locator("button"))
     reception.locator("#id_destination").fill(f"jornada-{case.tag}@example.invalid")
-    click_to_navigate(reception.get_by_role("button", name="Salvar destino"))
+    click_to_navigate(reception.get_by_role("button", name=gettext("Save destination")))
     item = reception.locator(
         ".contacts-item", has=reception.locator("h3", has_text="E-mail")
     )

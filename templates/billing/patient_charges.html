@@ -15,7 +15,7 @@
       <p class="billing-amount" data-amount>{{ row.charge.amount|brl }}</p>
       <p><span class="badge badge--{{ row.charge.tone }}">{{ row.charge.label }}</span></p>
       <p>{{ row.detail }}</p>
-      <a class="button button--secondary" href="{% url 'billing:patient-charge' row.charge.invoice_id %}">{% if row.charge.paid %}Ver recibo{% elif row.charge.cancelled %}Ver a cobrança cancelada{% else %}Ver como pagar{% endif %}<span class="visually-hidden"> a cobrança de {{ row.charge.amount|brl }}</span></a>
+      <a class="button button--secondary" href="{% url 'billing:patient-charge' row.charge.invoice_id %}">{% if row.charge.paid %}Ver recibo<span class="visually-hidden"> da cobrança</span>{% elif row.charge.cancelled %}Ver a cobrança cancelada{% else %}Ver como pagar<span class="visually-hidden"> a cobrança</span>{% endif %}<span class="visually-hidden"> de {{ row.charge.amount|brl }}</span></a>
     </li>
     {% endfor %}
   </ul>

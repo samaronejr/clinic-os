@@ -12,7 +12,7 @@
   {% if response %}
   <section class="panel" aria-labelledby="form-title" data-state="{{ response.state }}" data-template-version="{{ response.template.version }}">
     <h2 id="form-title">{{ response.template.title }}</h2>
-    <p>Versão {{ response.template.version }} · Revisão <span data-revision>{{ response.revision }}</span> · {% if response.state == 'submitted' %}Enviado{% else %}<span role="status" data-draft-status data-saved="{% trans 'Draft saved' %}">Rascunho</span>{% endif %}</p>
+      <p>Formulário: versão {{ response.template.version }} · Respostas: versão <span data-revision>{{ response.revision }}</span> · {% if response.state == 'submitted' %}Enviado{% else %}<span role="status" data-draft-status data-saved="{% trans 'Draft saved' %}">Rascunho</span>{% endif %}</p>
     {% if response.state == 'submitted' %}
       <p>Suas respostas foram enviadas. Somente a equipe médica pode reabrir este formulário. A versão enviada será preservada.</p>
     {% else %}

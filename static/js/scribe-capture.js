@@ -456,6 +456,7 @@
 
     async function finish(action) {
       if (!session || busy) return;
+      var revoked = currentMessage === "revoked";
       busy = true;
       phase = "stopping";
       paint("failed", "loading");
@@ -486,7 +487,7 @@
         paint(serverPaused ? (lost ? "paused-gap" : "paused") : action === "cancel" ? "cancelled" : "stopped",
           serverPaused ? "default" : "success");
       } catch (error) {
-        interrupt(error.code === "consent_revoked" ? "revoked" : "failed");
+        interrupt(revoked || error.code === "consent_revoked" ? "revoked" : "failed");
       } finally {
         busy = false;
         paint(currentMessage, currentState);
@@ -554,6 +555,10 @@
       if (afterDecision !== follows) return;
       afterDecision = null;
       dialog.close();
+      if (phase !== "done") {
+        status.focus();
+        status.scrollIntoView({ block: "center" });
+      }
       if (phase === "done" && follows) follows();
     });
     dialog.addEventListener("cancel", function () {

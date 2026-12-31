@@ -11,6 +11,7 @@ once the database holds the receipt.
 </div>
 <p class="panel-progress" id="payment-progress">Atualizando o estado…</p>
 <p data-payment-detail>{{ detail }}</p>
+{% if view.state == "issued" and not psp_payment %}<p>Peça o código à clínica.</p>{% endif %}
 <dl class="billing-facts">
   <div class="billing-fact"><dt>Valor</dt><dd class="billing-amount" data-amount>{{ view.amount|brl }}</dd></div>
   <div class="billing-fact"><dt>Emitida em</dt><dd>{% if view.issued_at %}{{ view.issued_at|date:"d/m/Y H:i" }}{% else %}—{% endif %}</dd></div>

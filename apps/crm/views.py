@@ -105,7 +105,10 @@ def public_access(request: HttpRequest) -> HttpResponse:
     if brand is None:
         return redirect("crm:public-booking")
     form = PatientAccessForm(data=request.POST if request.method == "POST" else None)
-    form.fields["code"].widget = PasswordInput(attrs=form.fields["code"].widget.attrs)
+    # Show what the patient types, but never echo an invitation after refusal.
+    form.fields["code"].widget = PasswordInput(
+        attrs={**form.fields["code"].widget.attrs, "type": "text"}
+    )
     context: dict[str, object] = {
         "brand": brand,
         "access_form": form,
@@ -141,7 +144,7 @@ def public_booking(request: HttpRequest) -> HttpResponse:
         request.session.pop(PUBLIC_PROFILE_KEY, None)
         return redirect("crm:public-booking")
     if action == "select":
-        code = request.POST.get("clinic_code", "")
+        code = request.POST.get("clinic_code", "").lower()
         if len(code) > MAX_CODE or _brand(code) is None:
             return render(
                 request,
@@ -228,8 +231,11 @@ def _booking_fields(
     if action == "book":
         try:
             if "confirmation" not in request.POST:
-                context.update(patient_review.review(request, scope, day))
-                return None
+                review = patient_review.review(request, scope, day)
+                if isinstance(review, dict):
+                    context.update(review)
+                    return None
+                return patient_review.recorded(request, scope, review)
             patient_review.check_review(request, scope)
             visit = patient_review.book(
                 request, request.POST.get("idempotency_key", "")

@@ -26,6 +26,7 @@ from apps.scheduling.appointment_lifecycle import (
     AppointmentLifecycleInputError,
     mark_no_show,
 )
+from apps.scheduling.models import QueueEntry, Resource
 from apps.scheduling.reception import (
     ReceptionAccessDeniedError,
     ReceptionConflictError,
@@ -175,11 +176,15 @@ def _render(
         clinic_id=clinic_id,
         appointment_ids=tuple(entry.appointment_id for entry in waiting),
     )
+    active = {item.room.pk for item in screen.rooms}
+    # An empty reservation list after filtering isn't an unbound ticket.
+    for appointment, rooms in bindings.items():
+        bindings[appointment] = [room for room in rooms if room[0] in active]
     queue_rows = [
         (
             entry,
             labels.get(entry.appointment.practitioner_id),
-            bindings.get(entry.appointment_id, []),
+            bindings.get(entry.appointment_id),
         )
         for entry in (*waiting, *calls)
     ]
@@ -195,6 +200,9 @@ def _render(
             "waiting_count": len(waiting),
             "queue": (*waiting, *calls),
             "queue_rows": queue_rows,
+            "single_rooms": {
+                item.room.pk for item in screen.rooms if item.room.capacity == 1
+            },
             "older_from": len(waiting) + RECENT_CALLS,
             "older_calls": max(0, len(calls) - RECENT_CALLS),
             "first_arrival": first_arrival,
@@ -288,6 +296,21 @@ def _perform(form: ReceptionForm, clinic_id: UUID) -> str:
     return ""
 
 
+def _room_was_retired(form: ReceptionForm, clinic_id: UUID) -> bool:
+    """Tell a room retired since the page was opened from an unknown selector."""
+    data = form.cleaned_data
+    if data["intent"] == "call":
+        if not QueueEntry.objects.filter(
+            pk=data["queue_entry_id"], clinic_id=clinic_id
+        ).exists():
+            return False
+    elif data["intent"] != "room":
+        return False
+    return Resource.objects.filter(
+        pk=data["room_id"], clinic_id=clinic_id, kind="room", active=False
+    ).exists()
+
+
 @privileged_totp_required(reception_url)
 @require_http_methods(["GET", "POST"])
 def reception_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
@@ -310,6 +333,15 @@ def reception_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
         view_reception_day(clinic_id=clinic_id, day=form.cleaned_data["day"])
         try:
             token = _perform(form, clinic_id)
+        except ReceptionAccessDeniedError:
+            if not _room_was_retired(form, clinic_id):
+                raise
+            return _render(
+                request,
+                clinic_id,
+                day=form.cleaned_data["day"],
+                error=str(_("Room unavailable")),
+            )
         except (ReceptionConflictError, AppointmentLifecycleError) as error:
             return _render(
                 request,

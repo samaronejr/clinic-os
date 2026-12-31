@@ -1013,7 +1013,7 @@ def _render_edit(  # noqa: PLR0913 - the edit surface needs its full context
     )
     if form is None:
         form = ContactDestinationForm(
-            data={
+            initial={
                 "enrollment_id": str(enrollment_id),
                 "channel": channel,
                 "destination": target.destination,

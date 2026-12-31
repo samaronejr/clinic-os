@@ -427,7 +427,7 @@ def _heaviest_board(*, waiting: bool) -> str:
                 "visit_count": 40,
                 "waiting_count": int(waiting),
                 "queue": [ticket] if waiting else [],
-                "queue_rows": [(ticket, "ana.sintetica", [])] if waiting else [],
+                "queue_rows": [(ticket, "ana.sintetica", None)] if waiting else [],
                 "next_call": ticket.pk if waiting else None,
                 "first_call": ticket.pk if waiting else None,
                 "first_arrival": visit.pk,
@@ -1247,6 +1247,20 @@ def test_live_press_keeps_a_focused_arrival(
     page.evaluate("document.body.dispatchEvent(new CustomEvent('rt:poll'))")
     expect(page.locator("[data-reception-stale]")).to_be_visible()
     expect(button).to_be_focused()
+    # Advance just the connected desk's clock, with no queue hint.
+    page.add_init_script("""const interval = window.setInterval;
+      window.setInterval = (fn, ms, ...args) => {
+        if (ms === 30000 && fn.name === 'updateClock') window.tickDesk = fn;
+        return interval(fn, ms, ...args);
+      };""")
+    _day(page, reception_world.seed_day().day)
+    page.locator("details:has(input[name=minutes]) > summary").click()
+    notice = page.locator("[data-reception-stale]")
+    expect(notice).to_be_hidden()
+    page.evaluate("window.tickDesk()")
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text(gettext("This may be out of date"))
+    expect(page.locator("input[name=minutes]").first).to_be_visible()
 
 
 def test_reception_refetches_after_another_desk_registers_arrival(

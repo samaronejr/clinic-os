@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
 __all__ = ("availability_staff",)
 PATH = "/book/"
-CODE = "synthetic-public-booking"
+CODE = f"synthetic-public-booking-{uuid4().hex[:8]}"
 FIRST_TIME = "08:00\N{EN DASH}08:30"
 
 
@@ -530,7 +530,10 @@ def test_private_invitation_form_has_no_url_selector(
         renewal_page.get_by_role("link", name="Verificar acesso do paciente")
     )
     assert renewal_page.url == renewal_base_url + "/book/access/"
-    expect(renewal_page.locator("[name=code]")).to_have_attribute("type", "password")
+    code = renewal_page.locator("[name=code]")
+    expect(code).to_have_attribute("type", "text")
+    expect(code).to_have_attribute("autocapitalize", "none")
+    expect(code).to_have_attribute("autocorrect", "off")
     assert renewal_page.locator("input[name=clinic_id]").count() == 0
     a11y_support.check_page(
         renewal_page, renewal_base_url, renewal_artifact_root, "public-booking-access"

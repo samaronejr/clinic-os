@@ -526,6 +526,8 @@ def test_native_staff_and_patient_post_states(rbac_graph: RbacGraph) -> None:
     with runtime_role():
         shown = client.get(queue)
         assert shown.status_code == 200
+        prompt = '<option value="" selected>Selecione um médico</option>'
+        assert shown.content.decode().count(prompt) == 2
         assert (
             '<option value="" selected>Escolha um paciente</option>'
             in shown.content.decode()
