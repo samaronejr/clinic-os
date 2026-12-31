@@ -17,6 +17,7 @@ from apps.ehr.management.commands.encrypt_attachment_objects import Command
 from apps.identity.management import base
 from apps.identity.management.bootstrap import BootstrapRequest, bootstrap_clinic
 from apps.identity.phase1a_identity_acl_migration import remove_runtime_identity_acl
+from apps.scheduling.timezones import scheduling_now
 from apps.tenancy import envelope
 from django.db import connection
 from django.db.migrations.state import ProjectState
@@ -128,6 +129,9 @@ def infrastructure_probes(
             "apps.identity.phase1a_identity_acl_migration.remove_runtime_identity_acl",
             _reverse_acl,
             database_role="clinic_owner",
+        ),
+        DifferentialProbe(
+            "apps.scheduling.timezones.scheduling_now", scheduling_now, bool
         ),
         DifferentialProbe(
             "apps.tenancy.envelope.issue_tenant_key",

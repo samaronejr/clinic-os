@@ -38,6 +38,7 @@ from scheduling.appointment_service_support import (
     create_synthetic_appointment,
     seed_appointment_setup,
 )
+from scheduling.lifecycle_world import pinned_clock
 from scheduling.test_agenda_board import BOARD_API
 
 if TYPE_CHECKING:
@@ -50,7 +51,6 @@ READ_MODELS: Final = (
     agenda_board,
     agenda_queries,
     appointment_view,
-    reception_queries,
     today,
 )
 
@@ -74,7 +74,7 @@ def test_only_a_scheduled_visit_past_its_start_is_late(status: str) -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_every_staff_read_model_finds_the_same_late_visit(
-    rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch
+    rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch, superuser_database_url: str
 ) -> None:
     setup = seed_appointment_setup(rbac_graph)
     clinic = setup.clinic_id
@@ -96,7 +96,8 @@ def test_every_staff_read_model_finds_the_same_late_visit(
         ).pk
 
         _start_page(monkeypatch)
-        reception = reception_queries.view_reception_day(clinic_id=clinic, day=DAY)
+        with pinned_clock(superuser_database_url, NOW):
+            reception = reception_queries.view_reception_day(clinic_id=clinic, day=DAY)
         agenda = agenda_queries.view_agenda(
             clinic_id=clinic, view="day", date=DAY.isoformat()
         )

@@ -160,6 +160,7 @@ def lifecycle_actions(
         for action, label in AGENDA_ACTIONS
         if item.status in TRANSITIONS[action][0]
         and (action != "book" or item.status == "held")
+        and (action != "arrive" or item.arrival_open)
         and (action != "mark_no_show" or item.late)
         and any(
             term.permission in actors

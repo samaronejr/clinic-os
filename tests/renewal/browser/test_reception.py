@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from contextlib import ExitStack
+from contextvars import ContextVar
 from datetime import date, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final
@@ -48,6 +50,7 @@ from renewal.browser.test_agenda import (
     _sign_in_physician,
     _sign_in_receptionist,
     agenda_staff,
+    desk_day,
 )
 from renewal.browser.test_agenda_grid import _set_preferences
 from renewal.browser.test_agenda_slice import SliceWorld
@@ -168,16 +171,24 @@ def sentinel_booking(
     return seeded.day, str(target[0])
 
 
+_DESK: Final[ContextVar[ExitStack]] = ContextVar("reception_desk")
+
+
 @pytest.fixture
 def reception_page(
     renewal_page: Page,
     renewal_base_url: str,
     reception_world: SliceWorld,
-) -> Page:
+) -> Iterator[Page]:
     """Keep browser authority in cookies and close every scene in its owner fixture."""
     _sign_in_receptionist(renewal_page, renewal_base_url, reception_world.staff)
     goto_settled(renewal_page, _url(renewal_base_url, reception_world))
-    return renewal_page
+    with ExitStack() as stack:
+        token = _DESK.set(stack)
+        try:
+            yield renewal_page
+        finally:
+            _DESK.reset(token)
 
 
 def _url(base_url: str, world: SliceWorld) -> str:
@@ -200,6 +211,8 @@ def _open_board(page: Page, url: str) -> None:
 
 
 def _day(page: Page, day: str) -> None:
+    # Both desks in a scene share the same clinic and appointment date.
+    _DESK.get().enter_context(desk_day(day))
     page.locator("#reception-day").fill(day)
     page.get_by_role("button", name=gettext("Open day"), exact=True).focus()
     with expect_document(page):
@@ -411,6 +424,7 @@ def _heaviest_board(*, waiting: bool) -> str:
     screen = SimpleNamespace(
         clinic=SimpleNamespace(timezone=CLINIC_ZONE),
         day=instant.date(),
+        is_today=True,
         late_count=14,
         conflict_count=11,
         pending_tasks=23,
@@ -984,6 +998,7 @@ def test_live_press_moved_record(
         page = context.new_page()
         _sign_in_receptionist(page, base, world.staff)
         if screen == "agenda":
+            _DESK.get().enter_context(desk_day(seeded.day))
             open_live_agenda(page, base, world.staff, seeded.day)
             selector = 'button[value="arrive"]'
         else:
@@ -1148,6 +1163,7 @@ def test_live_press_cancel_makes_up_two_polls_once(
 ) -> None:
     page = reception_page
     day = reception_world.seed_day().day
+    _DESK.get().enter_context(desk_day(day))
     open_live_agenda(page, renewal_base_url, reception_world.staff, day)
     button = page.locator('button[value="arrive"]').first
     button.hover()
@@ -1256,6 +1272,8 @@ def test_reception_refetches_after_another_desk_registers_arrival(
     renewal_artifact_root: Path,
 ) -> None:
     seeded = reception_world.seed_day()
+    # The queue is live only on the desk's own day, so both desks open it.
+    _day(reception_page, seeded.day)
     expect(reception_page.locator(".reception")).to_have_attribute(
         "data-realtime-state", "connected"
     )

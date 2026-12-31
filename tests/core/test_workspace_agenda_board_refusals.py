@@ -188,7 +188,16 @@ def test_a_dialog_cannot_follow_a_patient_switch_in_another_tab(
     [key] = _values(dialog, "idempotency_key")
     bindings = _values(dialog, "expected_enrollment")
     fields = _hold(setup.practitioner_id, intent=intent, idempotency_key=key)
-    _pin(client, setup.clinic_id, other)
+    with runtime_role():
+        prepared = client.post(
+            f"/scheduling/clinics/{setup.clinic_id}/appointments/new/",
+            {"mode": "prepare", "enrollment_id": other},
+        )
+        fresh = client.get(_grid(setup.clinic_id))
+    assert prepared.status_code == 200
+    assert _values(fresh.content, "expected_enrollment") == [str(other)]
+    heading = fresh.content.split(b'id="agenda-book-title"', 1)[1].split(b"</h2>", 1)[0]
+    assert b"Sintetico Outro" in heading
     with runtime_role():
         refused = client.post(
             _action(setup.clinic_id),

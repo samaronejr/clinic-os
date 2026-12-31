@@ -8012,6 +8012,22 @@
       "reason": "W (machine) hold-expiry job over the worker_protocol projection; refuses human actors and patient sessions; each hold expires through expire(). No staff-role decision."
     },
     {
+      "symbol": "apps.scheduling.appointment_lifecycle.require_arrival_day",
+      "signals": [
+        "scope_name"
+      ],
+      "kind": "data_operation",
+      "reason": "Checks the authorized appointment's local visit day against the scheduling clock; the caller has already checked the staff transition terms."
+    },
+    {
+      "symbol": "apps.scheduling.timezones.scheduling_now",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "infrastructure",
+      "reason": "Reads the existing scheduling clock, without record or staff input, for arrival dates and the reception day."
+    },
+    {
       "symbol": "apps.scheduling.appointment_rescheduling._reschedule",
       "signals": [
         "denial"

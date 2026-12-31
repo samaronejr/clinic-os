@@ -339,6 +339,7 @@ def _assert_nurse_queue_scope(
 
 @pytest.mark.parametrize("role", ROLES)
 @pytest.mark.parametrize("htmx", [False, True], ids=["native", "htmx"])
+@pytest.mark.usefixtures("visit_day")
 def test_reception_writes_decide_their_response_scope_before_writing(
     rbac_graph: RbacGraph, role: str, superuser_database_url: str, *, htmx: bool
 ) -> None:

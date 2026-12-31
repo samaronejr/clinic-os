@@ -257,6 +257,7 @@ def test_malformed_agenda_input_renders_one_accessible_error(
     assert SYNTHETIC_PATIENT.encode() not in response.content
 
 
+@pytest.mark.usefixtures("ledger_day")
 def test_physician_sees_only_own_rows_and_own_lifecycle_controls(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -526,6 +527,7 @@ def test_a_refused_date_takes_the_focus_and_leads_back_to_today(
         assert labels == ([label] if can_manage else [])
 
 
+@pytest.mark.usefixtures("ledger_day")
 def test_a_row_says_nothing_where_nothing_can_be_done(rbac_graph: RbacGraph) -> None:
     client, receptionist = receptionist_client(rbac_graph)
     context = BookingContext(rbac_graph, receptionist.pk, rbac_graph.clinic_a)

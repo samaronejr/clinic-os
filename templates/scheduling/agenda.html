@@ -43,14 +43,12 @@
     </div>
     {% endif %}
   </header>
-  {% for message in messages %}
-    {% if "scheduling.appointment.booked" in message.tags %}
+  {% if receipt %}
       <div class="feedback feedback--success" id="appointment-booked" role="status">
-        <h2>{% trans "Appointment booked" %}</h2>
-        <p>{{ message }}</p>
+        <h2>{{ receipt }}</h2>
+        {% if receipt_hint %}<p>{{ receipt_hint }}</p>{% endif %}
       </div>
-    {% endif %}
-  {% endfor %}
+  {% endif %}
   {% if banner %}
   <div class="feedback feedback--error" id="agenda-error" role="alert" tabindex="-1" data-focus-error autofocus>
     <h2>{% trans "We could not show that agenda" %}</h2>

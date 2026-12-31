@@ -326,7 +326,12 @@ def resolve_patient_banner(  # noqa: PLR0913 - the banner needs the whole shell 
     encounter_id: UUID | None = None
     if bound is not None:
         enrollment_id, encounter_id = bound
-    elif view_name in PATIENT_BOUND_VIEWS or view_name == "intake:patient-list":
+    elif view_name in PATIENT_BOUND_VIEWS or view_name in {
+        "intake:patient-list",
+        "scheduling:appointment-create",
+        "scheduling:appointment-reschedule",
+        "scheduling:appointment-cancel",
+    }:
         # Keep the pin for the next page, not above a different person's
         # results where it also pushes the second birthday behind mobile nav.
         return None

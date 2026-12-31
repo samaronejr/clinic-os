@@ -66,6 +66,7 @@ from rbac_fixtures import RBAC_RAW_CREDENTIAL
 from scheduling.appointment_http_support import (
     AGENDA_VIEWED_EVENT,
     APPOINTMENT_RESCHEDULED_EVENT,
+    SYNTHETIC_PATIENT,
     BookingContext,
     seed_appointment,
     seed_enrollment,
@@ -518,6 +519,7 @@ def test_htmx_move_answers_the_fresh_grid_and_a_worded_success(
     assert response.status_code == 200
     assert b"<html" not in response.content
     assert str(MOVED_MESSAGE % {"start": "10:00"}).encode() in response.content
+    assert response.context["notice"].startswith(SYNTHETIC_PATIENT)
     moved = _reload(context, booked.pk)
     assert moved.revision == booked.revision + 1
     assert f'data-revision="{moved.revision}"'.encode() in response.content
@@ -531,6 +533,9 @@ def test_native_move_redirects_to_the_grid_of_that_day(
         response = client.post(_move(context.clinic_id), _payload(booked))
     assert response.status_code == 303
     assert response["Location"] == _grid(context.clinic_id)
+    with runtime_role():
+        confirmation = client.get(response["Location"])
+    assert confirmation.context["notice"].startswith(SYNTHETIC_PATIENT)
     assert _reload(context, booked.pk).revision == booked.revision + 1
 
 

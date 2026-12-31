@@ -65,6 +65,7 @@ from renewal.browser.engines import (
     launch_selected,
     watch_page_errors,
 )
+from renewal.browser.test_agenda import desk_day
 from renewal.browser.test_availability import (
     SETTLED_JS,
     _sign_in_physician,
@@ -665,7 +666,7 @@ def book(case: Day, reception: Page) -> None:
         capture(case, reception, "booking-interrupted")
     click_to_navigate(submit, url=re.compile(r"/agenda/day/"))
     expect(reception.locator("#appointment-booked")).to_contain_text(
-        "Consulta agendada"
+        f"Consulta de {case.patient_name} agendada"
     )
     booked = owner_rows(
         case,
@@ -789,8 +790,9 @@ def physician_reads_answers(case: Day, physician: Page) -> None:
 
 def reception_records_arrival(case: Day, reception: Page) -> None:
     """Reception records arrival from the agenda (lifecycle v2, D-9)."""
-    row = agenda_row(case, reception)
-    click_to_navigate(row.locator('button[value="arrive"]'))
+    with desk_day(case.day):
+        row = agenda_row(case, reception)
+        click_to_navigate(row.locator('button[value="arrive"]'))
     expect(agenda_row(case, reception)).to_contain_text("Aguardando")
 
 

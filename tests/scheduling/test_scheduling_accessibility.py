@@ -117,6 +117,7 @@ def test_refused_booking_errors_are_described_and_announced(
     _assert_shared_contract(document)
 
 
+@pytest.mark.usefixtures("ledger_day")
 def test_populated_agenda_exposes_an_accessible_table(
     rbac_graph: RbacGraph,
 ) -> None:

@@ -24,6 +24,7 @@ from apps.scheduling.appointment_lifecycle import (
     _save,
     arrive,
     authorize_transition,
+    days_after_visit,
 )
 from apps.scheduling.appointment_locking import acquire_appointment_write_gates
 from apps.scheduling.appointment_transition_state import (
@@ -47,6 +48,9 @@ if TYPE_CHECKING:
 
 MAX_ROOM_UNITS: Final = 64
 MAX_DELAY_MINUTES: Final = 720
+OTHER_DAY_MESSAGE: Final = _(
+    "This page shows another day. Open the current reception page to change the queue."
+)
 
 
 class ReceptionAccessDeniedError(Exception):
@@ -215,6 +219,9 @@ def mark_arrived(
         if current.status != "arrived":
             # A retry of the original arrival after an undo is not a new arrival.
             raise ReceptionConflictError
+        if days_after_visit(current) != 0:
+            # A forgotten arrival is registered on the agenda, never in this queue.
+            raise ReceptionConflictError(str(OTHER_DAY_MESSAGE))
         entry = QueueEntry.objects.create(
             organization_id=current.organization_id,
             clinic_id=clinic_id,

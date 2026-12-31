@@ -73,6 +73,7 @@ from renewal.browser.engines import (
     new_context,
 )
 from renewal.browser.test_availability import availability_staff
+from scheduling.lifecycle_world import pinned_clock
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -402,6 +403,13 @@ def _sign_in_physician(page: Page, base_url: str, staff: dict[str, str]) -> None
     page.locator("#id_otp_token").fill(f"{token:06d}")
     click_to_navigate(page.locator("button[type=submit]"))
     wait_for_signed_in(page)
+
+
+@contextlib.contextmanager
+def desk_day(day: str) -> Iterator[None]:
+    """Run the isolated clinic's arrival steps on the seeded visit date."""
+    with pinned_clock(fixture_dsn(), _utc(day, "07:00")):
+        yield
 
 
 def _utc(day: str, hhmm: str) -> datetime:
@@ -893,7 +901,9 @@ def _book_and_check_notice(
     _assert_busy(busy, gettext("Booking…"))
     notice = page.locator("#appointment-booked")
     expect(notice).to_have_attribute("role", "status")
-    expect(notice).to_contain_text(gettext("Appointment booked"))
+    expect(notice).to_contain_text(
+        gettext("Appointment booked for %(name)s.") % {"name": name}
+    )
     expect(page.locator(STATUS)).to_have_text(_day_status(1))
     rows = _rows(page)
     assert len(rows) == 1, rows
@@ -1730,7 +1740,8 @@ def _physician_view(
     errors = _watch_errors(page)
     try:
         _sign_in_physician(page, base_url, staff)
-        goto_settled(page, f"{base_url}{_agenda_path(staff, 'day', day)}")
+        with desk_day(day):
+            goto_settled(page, f"{base_url}{_agenda_path(staff, 'day', day)}")
         expect(page.locator("h1")).to_have_text(gettext("Clinic agenda"))
         expect(page.locator(".nav-clinic")).to_contain_text(CLINIC_A)
         # Own encounter and questionnaire actions plus the arrival the services
@@ -2176,6 +2187,7 @@ def test_the_day_is_in_sight_first_and_one_row_holds_one_visit(
         context.close()
 
 
+@desk_day(REFRESH_DAY)
 def test_a_refresh_keeps_the_focus_the_place_and_an_unfinished_filter(
     agenda_browser: Browser,
     renewal_base_url: str,
@@ -2414,12 +2426,15 @@ def test_multirole_clinician_completes_the_native_lifecycle(
     day = staff["day"]
     _promise(staff, staff["physician_a_id"], (day, "08:00", "12:00"))
     enrollment = _seed_enrollment(staff, "Paciente Sintetico Ciclo")
-    with agenda_browser.new_context(
-        locale="pt-BR",
-        timezone_id=BROWSER_ZONE,
-        viewport={"width": width, "height": 900},
-        java_script_enabled=False,
-    ) as context:
+    with (
+        desk_day(day),
+        agenda_browser.new_context(
+            locale="pt-BR",
+            timezone_id=BROWSER_ZONE,
+            viewport={"width": width, "height": 900},
+            java_script_enabled=False,
+        ) as context,
+    ):
         page = context.new_page()
         page.set_default_timeout(20_000)
         errors = _watch_errors(page)

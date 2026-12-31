@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Final
 
 from django import forms
 from django.conf import settings
-from django.contrib import messages
 from django.db import connection, transaction
 from django.http import Http404, HttpResponseBase
 from django.shortcuts import render
@@ -26,7 +25,10 @@ from apps.scheduling.appointment_lifecycle import (
     AppointmentLifecycleInputError,
     mark_no_show,
 )
+from apps.scheduling.models import Appointment, QueueEntry
+from apps.scheduling.receipts import named
 from apps.scheduling.reception import (
+    OTHER_DAY_MESSAGE,
     ReceptionAccessDeniedError,
     ReceptionConflictError,
     ReceptionInputError,
@@ -112,9 +114,10 @@ def _render(
     clinic_id: UUID,
     *,
     day: date | None = None,
-    error: str = "",
+    feedback: tuple[str, str] = ("", ""),
     token: str = "",
 ) -> HttpResponseBase:
+    error, outcome = feedback
     template = (
         "scheduling/partials/reception_board.html"
         if request.headers.get("HX-Request") == "true"
@@ -207,6 +210,7 @@ def _render(
             "clinic_id": clinic_id,
             "action_url": reception_url(clinic_id),
             "error": error,
+            "outcome": outcome,
             "issued_token": token,
             "realtime_enabled": settings.REALTIME_ENABLED,
             "realtime_polling": settings.REALTIME_POLLING_FALLBACK,
@@ -221,6 +225,29 @@ def _validate_action(form: ReceptionForm) -> None:
     for name in ACTION_FIELDS[intent]:
         if data.get(name) is None or data.get(name) == "":
             raise ReceptionInputError
+
+
+def _outcome(form: ReceptionForm, clinic_id: UUID) -> str:
+    data = form.cleaned_data
+    if data["intent"] == "undo":
+        entry = QueueEntry.objects.select_related("appointment__patient").get(
+            clinic_id=clinic_id, pk=data["queue_entry_id"]
+        )
+        return named(
+            entry.appointment,
+            str(_("Arrival undone. The appointment is scheduled again.")),
+        )
+    if data["intent"] in {"arrive", "no_show"}:
+        visit = Appointment.objects.select_related("patient").get(
+            clinic_id=clinic_id, pk=data["appointment_id"]
+        )
+        text = (
+            _("Arrival recorded.")
+            if data["intent"] == "arrive"
+            else _("No-show recorded.")
+        )
+        return named(visit, str(text))
+    return str(_("Reception updated."))
 
 
 def _perform(form: ReceptionForm, clinic_id: UUID) -> str:
@@ -306,8 +333,20 @@ def reception_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
         form = ReceptionForm(request.POST)
         if not form.is_valid():
             raise Http404
+        if intent == "view":
+            return _render(request, clinic_id, day=form.cleaned_data["day"])
         # Rendering authority is checked before a write, not after committing it.
-        view_reception_day(clinic_id=clinic_id, day=form.cleaned_data["day"])
+        screen = view_reception_day(clinic_id=clinic_id, day=form.cleaned_data["day"])
+        if intent != "no_show" and not screen.is_today:
+            return _render(
+                request,
+                clinic_id,
+                day=screen.day,
+                feedback=(
+                    str(OTHER_DAY_MESSAGE),
+                    "",
+                ),
+            )
         try:
             token = _perform(form, clinic_id)
         except (ReceptionConflictError, AppointmentLifecycleError) as error:
@@ -315,18 +354,15 @@ def reception_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
                 request,
                 clinic_id,
                 day=form.cleaned_data["day"],
-                error=str(error.message),
+                feedback=(str(error.message), ""),
             )
-        if token or intent == "view":
+        if token:
             return _render(
                 request, clinic_id, day=form.cleaned_data["day"], token=token
             )
-        outcome = {
-            "no_show": _("No-show recorded."),
-            "undo": _("Arrival undone. The appointment is scheduled again."),
-        }.get(intent, _("Reception updated."))
-        messages.success(request, outcome, extra_tags="reception")
-        return _render(request, clinic_id, day=form.cleaned_data["day"])
+        return _render(
+            request, clinic_id, day=screen.day, feedback=("", _outcome(form, clinic_id))
+        )
     except (
         ReceptionAccessDeniedError,
         ReceptionInputError,

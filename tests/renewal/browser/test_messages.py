@@ -1205,6 +1205,13 @@ def test_reception_links_a_verified_number_to_a_patient(
     expect(page.get_by_role("heading", level=1)).to_have_text(name)
     expect(page.locator("[data-link-panel]")).to_have_count(0)
     assert count(provider, "comms_conversation", "enrollment_id IS NOT NULL") == 1
+    book = page.locator('.messages-shell form:has([name="mode"][value="prepare"])')
+    enrollment = book.locator("[name=enrollment_id]").input_value()
+    click_to_navigate(book.get_by_role("button"))
+    expect(page.locator("[data-patient-banner]")).to_contain_text(name)
+    expect(page.locator("#scheduling-booking [name=enrollment_id]")).to_have_value(
+        enrollment
+    )
 
 
 def test_an_unverified_number_is_refused_and_verification_is_one_click_away(
@@ -1724,12 +1731,23 @@ def _native_assistant_handoff(
             "data-conversation", selector
         )
         thread_forms = staff_page.locator('.messages-shell form[method="post"]')
-        assert thread_forms.count() >= 5
+        commands = 0
         for thread_form in thread_forms.all():
+            if thread_form.locator('input[name="mode"][value="prepare"]').count():
+                assert thread_form.get_attribute("action") == (
+                    f"/scheduling/clinics/{staff['clinic_a']}/appointments/new/"
+                )
+                expect(thread_form.locator("[name=enrollment_id]")).not_to_have_value(
+                    ""
+                )
+                expect(thread_form.locator("[name=conversation_id]")).to_have_count(0)
+                continue
+            commands += 1
             assert thread_form.get_attribute("action") == urlsplit(selected).path
             expect(thread_form.locator('[name="conversation_id"]')).to_have_value(
                 selector
             )
+        assert commands >= 5
         staff_page.locator("#note-body").fill("Synthetic human handoff recorded")
         click_to_navigate(staff_page.get_by_role("button", name=gettext("Save note")))
         assert staff_page.url == selected

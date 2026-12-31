@@ -5995,6 +5995,16 @@ msgstr "Sem tipo de atendimento"
 msgid "Rooms and equipment are reserved only together with a service type."
 msgstr "Salas e equipamentos só são reservados junto com um tipo de atendimento."
 
+#, python-format
+msgid "Appointment booked for %(name)s."
+msgstr "Consulta de %(name)s agendada."
+
+msgid "Register arrival from the day of the appointment on, in clinic time."
+msgstr "Registre a chegada a partir do dia da consulta, pelo horário da clínica."
+
+msgid "This page shows another day. Open the current reception page to change the queue."
+msgstr "Esta página mostra outro dia. Abra a Recepção de hoje para alterar a fila."
+
 msgid "Reserving…"
 msgstr "Reservando…"
 
