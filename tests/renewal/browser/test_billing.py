@@ -1260,6 +1260,7 @@ def test_a_send_that_brings_no_page_does_not_freeze_the_charge(
     with browser.new_context(
         viewport=PHONE, locale="pt-BR", service_workers="block"
     ) as context:
+        grant_clipboard(context)
         other = track_background_refreshes(context.new_page())
         sign_in_manager(other, base, staff, manager)
         charge_url = create_charge(
@@ -1276,6 +1277,17 @@ def test_a_send_that_brings_no_page_does_not_freeze_the_charge(
         # A script that runs twice in one document still does its work once.
         script = page.locator('script[src*="billing-payment"]').get_attribute("src")
         page.add_script_tag(url=script)
+        page.evaluate("""() => {
+            window.copies = 0;
+            const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+            navigator.clipboard.writeText = text => {
+                window.copies++;
+                return write(text);
+            };
+        }""")
+        page.locator("[data-copy]").click()
+        expect(page.locator("[data-copy-status]")).to_have_text("Código copiado.")
+        assert page.evaluate("window.copies") == 1
         # The send never reaches the server, and no page comes back.
         page.route(
             charge_url,
@@ -1289,11 +1301,21 @@ def test_a_send_that_brings_no_page_does_not_freeze_the_charge(
             lambda message: message.text.startswith("refresh refused")
         ):
             page.evaluate(SEND_JS, "cancel")
+            page.clock.fast_forward(4000)
         press(other, "release")
         expect(page.locator("[data-released]")).to_have_attribute(
             "data-released", "false"
         )
 
+        reads: list[str] = []
+        page.on(
+            "request",
+            lambda request: (
+                reads.append(request.method)
+                if STATUS_PATTERN.search(request.url)
+                else None
+            ),
+        )
         if again == "shown":
             page.evaluate(
                 "dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))"
@@ -1303,8 +1325,10 @@ def test_a_send_that_brings_no_page_does_not_freeze_the_charge(
         expect(page.locator("[data-released]")).to_have_attribute(
             "data-released", "true"
         )
+        assert reads == ["GET"]
         # Its own lost answer and another screen look the same from here.
         cancel_charge(other)
+        page.clock.fast_forward(4000)
         expect(page.locator("[data-payment-state]")).to_have_attribute(
             "data-payment-state", "cancelled", timeout=20_000
         )
