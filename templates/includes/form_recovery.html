@@ -25,6 +25,7 @@
       <p>{% trans "Ask the clinic for a new code. The answers saved in your draft will be there when you return." %}</p>
     {% endif %}
     <p role="status"></p>
+    {% if form_owner %}<p data-retry-hint hidden>{% if portal_clinic %}{% trans "Sign in again with a code, come back to this tab and tap Try again." %}{% else %}{% trans "Sign in again in another tab, come back to this one and press Try again." %}{% endif %}</p>{% endif %}
     <div class="actions">
       {% if portal_clinic %}{% url 'intake:patient-access-redeem' portal_clinic as login %}{% elif response.clinic_id %}{% url 'intake:patient-access-redeem' response.clinic_id as login %}{% elif not response %}{% url 'identity:login' as login %}{% endif %}
       {% if portal_clinic %}<a class="button button--secondary" href="{% url 'intake:patient-home' %}" target="_blank" rel="noopener noreferrer">{% trans "Back to the portal" %}</a>{% endif %}

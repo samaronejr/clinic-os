@@ -540,6 +540,23 @@ function revealAboveBottomBar(target) {
     return [401, 403, 404].includes(status) || redirect?.startsWith("/auth/");
   }
 
+  // Signing in mends an ended session, not a lost role or a changed person.
+  // A staff refusal can be only an old token: ask where the page leads now.
+  async function hintSignIn(form, answer) {
+    const hint = document.querySelector("[data-retry-hint]");
+    if (form.matches(portal)) {
+      hint.hidden = !answer.includes('data-patient-gate="required"');
+      return;
+    }
+    try {
+      const check = await fetch(location.pathname, {
+        cache: "no-store", redirect: "manual", headers: {"X-Form-Owner": owner}
+      });
+      hint.hidden = check.type !== "opaqueredirect" &&
+        (check.status !== 403 || check.headers.has("X-Form-Changed"));
+    } catch { /* Offline: a retry says so. */ }
+  }
+
   function offerRetry(main, status, command, form) {
     const retry = main.querySelector("[data-retry-form]");
     if (form.matches(portal)) retry.dataset.retryPortal = "";
@@ -562,6 +579,8 @@ function revealAboveBottomBar(target) {
           cache: "no-store", redirect: "manual", headers: {"X-Form-Owner": owner}
         });
         const token = check.headers.get("X-CSRFToken");
+        if (token || check.headers.has("X-Form-Changed"))
+          document.querySelector("[data-retry-hint]").hidden = true;
         if (check.status !== 204 || !token) {
           status.textContent = check.status >= 500 ? words.server :
             check.headers.has("X-Form-Changed") ? words.changed : document.title;
@@ -622,6 +641,7 @@ function revealAboveBottomBar(target) {
         document.querySelector("[role=status]").textContent = changed ? words.changed : document.title;
       } else {
         endAccess(elt, command, changed);
+        if (elt.matches(retryable)) hintSignIn(elt, xhr.responseText);
       }
     } else if (retry && !redirect) {
       if (xhr.status === 200 && elt.matches("[data-retry-registration], [data-retry-portal]")) return;

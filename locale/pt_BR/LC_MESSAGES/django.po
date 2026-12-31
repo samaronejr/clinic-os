@@ -12191,6 +12191,12 @@ msgstr "Entrar de novo"
 msgid "Retry this submission"
 msgstr "Tentar de novo"
 
+msgid "Sign in again with a code, come back to this tab and tap Try again."
+msgstr "Entre de novo com um código, volte a esta aba e toque em Tentar de novo."
+
+msgid "Sign in again in another tab, come back to this one and press Try again."
+msgstr "Entre de novo em outra aba, volte a esta e pressione Tentar de novo."
+
 msgid "Someone else signed in. Nothing was sent. Sign in with the original account."
 msgstr "Outra pessoa entrou. Nada foi enviado. Entre com a mesma conta de antes."
 

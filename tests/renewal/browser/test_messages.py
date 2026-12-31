@@ -1688,6 +1688,9 @@ def _refuse_another_writer(
     expect(
         page.locator("[data-gate-drafts], [data-portal-thread], input")
     ).to_have_count(0)
+    expect(page.locator("p:visible:has(+ .actions [data-retry-form])")).to_have_text(
+        "Entre de novo com um código, volte a esta aba e toque em Tentar de novo."
+    )
     _no_browser_storage(page)
     other = _seed(staff, name="Outro Sintético", operations=ALL_OPERATIONS)
     with page.context.expect_page() as opened:
