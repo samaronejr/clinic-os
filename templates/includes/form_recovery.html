@@ -5,7 +5,7 @@
           data-unconfirmed="{% trans 'No confirmation yet. Check the fields and try again.' %}"
           data-server="{% trans 'We could not confirm this request. You can try again without sending twice.' %}"
           data-sent="{% trans 'Message sent to the queue.' %}"
-          data-changed="{% trans 'Someone else signed in. Nothing was sent. Sign in with the original account.' %}"
+          data-changed="{% if portal_clinic %}{% trans 'The portal is now open for someone else. Nothing was sent.' %}{% else %}{% trans 'Someone else signed in. Nothing was sent. Sign in with the original account.' %}{% endif %}"
           data-copied="{% trans 'Copied' %}"
           data-select="{% trans 'Select the text and copy it manually.' %}">
   <div role="main" class="shell-narrow">
@@ -26,7 +26,8 @@
     {% endif %}
     <p role="status"></p>
     <div class="actions">
-      {% if response.clinic_id %}{% url 'intake:patient-access-redeem' response.clinic_id as login %}{% elif not response %}{% url 'identity:login' as login %}{% endif %}
+      {% if portal_clinic %}{% url 'intake:patient-access-redeem' portal_clinic as login %}{% elif response.clinic_id %}{% url 'intake:patient-access-redeem' response.clinic_id as login %}{% elif not response %}{% url 'identity:login' as login %}{% endif %}
+      {% if portal_clinic %}<a class="button button--secondary" href="{% url 'intake:patient-home' %}" target="_blank" rel="noopener noreferrer">{% trans "Back to the portal" %}</a>{% endif %}
       {% if login %}<a class="button" target="_blank" rel="noopener noreferrer" href="{{ login }}">{% trans "Sign in again" %}</a>{% endif %}
       {% if form_owner %}<button type="button" class="button--secondary" data-retry-form hidden>{% trans "Retry this submission" %}</button>{% endif %}
     </div>

@@ -33,7 +33,18 @@
     <h1 id="patient-gate-title">{% trans "Access required" %}</h1>
     <div class="panel">
       <p>{% trans "Open the portal address the clinic gave you and enter your code. If it expired or was already used, ask the clinic for a new code." %}</p>
-      <p data-gate-drafts>{% trans "If your session ended while you were answering a form, the answers you saved as a draft stay with the clinic. Sign in again with a new code to continue." %}</p>
+      {% url 'intake:questionnaires' as questionnaires %}
+      {% if request.path == questionnaires %}<p data-gate-drafts>{% trans "If your session ended while you were answering a form, the answers you saved as a draft stay with the clinic. Sign in again with a new code to continue." %}</p>{% endif %}
+      {% if not request.resolver_match and request.method == "POST" and request.META.HTTP_SEC_FETCH_SITE == "same-origin" %}
+        {# Native submission stopped before reaching the view. Only the text just posted, never a saved value or a credential. #}
+        {% url 'comms:patient-messages' as messages_path %}
+        {% url 'intake:patient-data-requests' as rights_path %}
+        {% if request.path == messages_path and request.POST.action == "reply" %}
+          {% include "intake/partials/unsent.html" with draft=request.POST.body only %}
+        {% elif request.path == rights_path and request.POST.action == "submit" and request.POST.kind == "correction" %}
+          {% include "intake/partials/unsent.html" with draft=request.POST.details only %}
+        {% endif %}
+      {% endif %}
     </div>
   {% endif %}
 {% if portal_v2 %}  {% include "intake/partials/portal_help.html" with contact=contact only %}

@@ -295,6 +295,23 @@ def csrf(page: Page) -> str:
 
 
 def post_action(page: Page, url: str, fields: dict[str, str]) -> int:
+    if urlsplit(url).path in {"/patient/consent/", "/patient/teleconsult/"}:
+        marker = page.locator('input[name="form_owner"]').first
+        if marker.count():
+            fields = {"form_owner": marker.input_value(), **fields}
+        elif page.locator('[data-teleconsult="waiting"]').count():
+            # A terminal room has no join form. Exercise its real lifecycle
+            # conflict under the same patient's marker, not a missing field.
+            with page.context.new_page() as tab:
+                goto_settled(
+                    tab, urlsplit(url)._replace(path="/patient/preferences/").geturl()
+                )
+                fields = {
+                    "form_owner": tab.locator(
+                        'input[name="form_owner"]'
+                    ).first.input_value(),
+                    **fields,
+                }
     response = page.request.post(
         url,
         form={"csrfmiddlewaretoken": csrf(page), **fields},

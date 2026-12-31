@@ -721,9 +721,11 @@ def test_data_rights_are_filed_and_the_copy_downloads_on_a_phone(
         _axe_clean(page, base, renewal_artifact_root, f"data-rights-{profile}")
         _capture(page, renewal_artifact_root, f"data-rights-{profile}")
         page.locator("#request-details").fill(CORRECTION)
-        click_to_navigate(
-            page.locator('[data-data-request-form="correction"] button[type=submit]')
-        )
+        with expect_document(page, wait_until="boosted_post") as sent:
+            page.locator(
+                '[data-data-request-form="correction"] button[type=submit]'
+            ).click()
+        assert sent.value.status == 200
         expect(page.locator('[data-data-request-state="received"]')).to_have_count(1)
         expect(page.locator(".feedback--success")).to_be_visible()
         assert CORRECTION not in page.content()
@@ -768,9 +770,11 @@ def test_management_answers_a_filed_request_from_the_staff_queue(
         _redeem(patient, base, staff["clinic_a"], data["code"])
         click_to_navigate(patient.locator("#data-requests-link"))
         patient.locator("#request-details").fill(correction)
-        click_to_navigate(
-            patient.locator('[data-data-request-form="correction"] button[type=submit]')
-        )
+        with expect_document(patient, wait_until="boosted_post") as sent:
+            patient.locator(
+                '[data-data-request-form="correction"] button[type=submit]'
+            ).click()
+        assert sent.value.status == 200
         expect(patient.locator('[data-data-request-state="received"]')).to_have_count(1)
 
         sign_in_manager(admin, base, staff, manager)

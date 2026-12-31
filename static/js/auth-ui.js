@@ -412,8 +412,9 @@ function revealAboveBottomBar(target) {
   if (!template) return;
   const words = template.dataset;
   const registration = "#patient-registration";
-  const staff = `${registration}, [data-conversation] form[data-auth-form]`;
-  const editors = `${staff}, [data-branching-form]`;
+  const portal = '[data-portal-reply-form], [data-data-request-form="correction"]';
+  const retryable = `${registration}, [data-conversation] form[data-auth-form], ${portal}`;
+  const editors = `${retryable}, [data-branching-form]`;
   const textField = 'textarea, input[type=text], input[type=date], input[type=email], input[type=tel], input[type=number]';
   const owner = words.formOwner;
   let stopped = false;
@@ -432,6 +433,21 @@ function revealAboveBottomBar(target) {
   document.addEventListener("htmx:beforeSwap", event => {
     const swap = event.detail;
     const form = swap.requestConfig?.elt;
+    // Portal sends return the whole freshly authorized page, not a redirect.
+    if (form?.matches(`${portal}, [data-retry-portal]`)) {
+      if (swap.xhr.status !== 200) return;
+      const page = new DOMParser().parseFromString(swap.serverResponse, "text/html");
+      if (page.getElementById("form-recovery")?.dataset.formOwner !== owner ||
+          !page.querySelector("[data-portal-reply-sent], [data-request-sent]")) {
+        event.preventDefault();
+        if (stopped) document.querySelector("[role=status]").textContent = words.unconfirmed;
+        else showAuthNetworkNotice(form, words.unconfirmed);
+        return;
+      }
+      stopped = false;
+      document.body.className = page.body.className;
+      return;
+    }
     const retry = form?.matches("[data-retry-registration]");
     if ((!retry && !form?.matches(editors)) || swap.xhr.status !== 200) return;
     const page = new DOMParser().parseFromString(swap.serverResponse, "text/html");
@@ -517,7 +533,7 @@ function revealAboveBottomBar(target) {
     document.title = main.querySelector("h2").textContent;
     main.querySelector("h2").focus();
     if (changed) status.textContent = words.changed;
-    if (command && form.matches(staff)) offerRetry(main, status, command, form);
+    if (command && form.matches(retryable)) offerRetry(main, status, command, form);
   }
 
   function denied(status, redirect) {
@@ -526,6 +542,7 @@ function revealAboveBottomBar(target) {
 
   function offerRetry(main, status, command, form) {
     const retry = main.querySelector("[data-retry-form]");
+    if (form.matches(portal)) retry.dataset.retryPortal = "";
     if (form.matches(registration)) {
       retry.dataset.retryRegistration = "";
       // A retry may recheck the details, never replay an earlier override or
@@ -583,7 +600,7 @@ function revealAboveBottomBar(target) {
 
   document.addEventListener("htmx:configRequest", event => {
     const {elt, headers, formData, triggeringEvent} = event.detail;
-    if (elt.matches(`${staff}, [data-retry-form]`)) headers["X-Form-Owner"] = owner;
+    if (elt.matches(`${retryable}, [data-retry-form]`)) headers["X-Form-Owner"] = owner;
     if (elt.matches("[data-branching-form]")) {
       const button = triggeringEvent.submitter || elt.querySelector("button");
       formData.set(button.name, button.value);
@@ -607,7 +624,7 @@ function revealAboveBottomBar(target) {
         endAccess(elt, command, changed);
       }
     } else if (retry && !redirect) {
-      if (xhr.status === 200 && elt.hasAttribute("data-retry-registration")) return;
+      if (xhr.status === 200 && elt.matches("[data-retry-registration], [data-retry-portal]")) return;
       event.preventDefault();
       document.querySelector("[role=status]").textContent = xhr.status >= 500 ? words.server : words.unconfirmed;
     } else if (redirect && xhr.status === 204) {

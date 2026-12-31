@@ -64,7 +64,7 @@ CONFLICT_ERROR: Final = _(
 REFUSALS: Final[dict[type[Exception], tuple[StrOrPromise, bool, int]]] = {
     PortalMessageInputError: (INPUT_ERROR, True, 400),
     PortalConversationClosedError: (CLOSED_ERROR, True, 409),
-    PortalMessageConflictError: (CONFLICT_ERROR, False, 409),
+    PortalMessageConflictError: (CONFLICT_ERROR, True, 409),
 }
 
 

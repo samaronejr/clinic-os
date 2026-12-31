@@ -1,0 +1,7 @@
+{% load i18n %}
+{% if draft %}
+  <p role="alert">{% trans "Could not send. Your session ended or your access changed." %}</p>
+  <label for="unsent">{% trans "Here is what you wrote:" %}</label>
+  <textarea id="unsent" rows="4" readonly autocomplete="off">{{ draft }}</textarea>
+  <p>{% trans "Select the text and copy it manually." %}</p>
+{% endif %}

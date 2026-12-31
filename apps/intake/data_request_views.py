@@ -208,6 +208,7 @@ def _input_error(request: HttpRequest, scope: PatientRequestScope) -> HttpRespon
         PATIENT_TEMPLATE,
         _patient_context(
             scope,
+            draft=request.POST.get("details", ""),
             error=gettext(
                 "Choose one request type and fill in only what it asks for. "
                 "A correction needs a description of up to 2,000 characters."
@@ -239,6 +240,7 @@ def _submit(request: HttpRequest, scope: PatientRequestScope) -> HttpResponseBas
             PATIENT_TEMPLATE,
             _patient_context(
                 scope,
+                draft=request.POST.get("details", ""),
                 error=gettext(
                     "This form was already sent with different answers. "
                     "Review your requests below before sending a new one."
