@@ -2567,8 +2567,8 @@ msgstr "Salvar novo horário"
 msgid "Back to the day's agenda"
 msgstr "Voltar à agenda do dia"
 
-msgid "It is listed below under its start time. To move or cancel it, use the actions on its row."
-msgstr "Ela aparece abaixo, no horário de início. Para reagendar ou cancelar, use as ações da linha."
+msgid "To move or cancel it, use the actions on its row."
+msgstr "Para reagendar ou cancelar, use as ações da linha."
 
 msgid "The new window is recorded below. The patient and the physician did not change."
 msgstr "O novo horário está registrado abaixo. O paciente e o médico não mudaram."
@@ -4425,6 +4425,9 @@ msgstr "Gere no máximo um ano de disponibilidade por vez."
 msgid "Professional"
 msgstr "Profissional"
 
+msgid "Professional who left the clinic"
+msgstr "Profissional que saiu da clínica"
+
 msgid "Service bookings require an eligible professional. Without a service, choose a physician."
 msgstr "Agendamentos com tipo de atendimento exigem um profissional habilitado. Sem um tipo de atendimento, escolha um médico."
 
@@ -5570,8 +5573,8 @@ msgstr "Título do novo episódio"
 msgid "No enrolled patient is available in this clinic."
 msgstr "Nenhum paciente matriculado nesta clínica."
 
-msgid "Not saved. Reload the page to continue."
-msgstr "Não salvo. Recarregue a página para continuar."
+msgid "Not saved. Copy your text before you reload or sign in again."
+msgstr "Não salvo. Copie o texto antes de recarregar ou entrar de novo."
 
 msgid "Not saved - retrying"
 msgstr "Não salvo - tentando novamente"
@@ -5586,7 +5589,7 @@ msgid "Open episode"
 msgstr "Episódio aberto"
 
 msgid "Record the visit at your own pace. With JavaScript on, the draft is saved to the server while you type; the status says it is saved only after the server confirms."
-msgstr "Registre a consulta no seu ritmo. Com JavaScript ativo, o rascunho é salvo no servidor enquanto você escreve; o status só indica salvo depois da confirmação do servidor."
+msgstr "Registre a consulta no seu ritmo. O rascunho é salvo no servidor enquanto você escreve; o status só indica salvo depois da confirmação do servidor."
 
 msgid "Request editing in this tab"
 msgstr "Solicitar edição nesta aba"
@@ -11260,7 +11263,7 @@ msgid "Write the note in the SOAP sections and press {control} to save it on req
 msgstr "Escreva a nota nas seções SOAP e pressione {control} para salvar quando quiser."
 
 msgid "With JavaScript on, the draft is saved on the server as you type."
-msgstr "Com JavaScript ativo, o rascunho é salvo no servidor enquanto você digita."
+msgstr "O rascunho é salvo no servidor enquanto você digita."
 
 msgid "Every statement of fact in this site's page templates and help guides is registered with its evidence; an automated test checks the templates and guides for unregistered text."
 msgstr "Toda afirmação de fato nos modelos de página e nos guias de ajuda deste site está registrada com a sua evidência; um teste automatizado verifica se há texto não registrado nos modelos e nos guias."

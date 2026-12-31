@@ -5,6 +5,7 @@ from typing import NewType
 from uuid import UUID
 
 from django.db import connection, connections
+from django.utils.translation import gettext
 
 from apps.identity.models import Clinic, User, UserClinicRole
 
@@ -238,8 +239,22 @@ def list_active_clinic_physicians(
     return _active_clinic_physicians(clinic_id)
 
 
+def unnamed_practitioner_label(practitioner_id: UUID, clinic_id: UUID) -> str:
+    """Say in words who stands where no name may be read; never answer the id.
+
+    Only an ended assignment without a current one proves that somebody left.
+    A name can also be missing because this reader may not see it.
+    """
+    ended = UserClinicRole.all_objects.filter(
+        user_id=practitioner_id, clinic_id=clinic_id
+    ).values_list("revoked_at", flat=True)
+    if ended and all(ended):
+        return gettext("Professional who left the clinic")
+    return gettext("Professional")
+
+
 def practitioner_display_label(practitioner_id: UUID, clinic_id: UUID) -> str:
-    """Resolve a practitioner through catalog, self, then UUID fallback."""
+    """Resolve a practitioner through self, then catalog, then words."""
     actor = _load_current_actor()
     if actor.pk == practitioner_id:
         username = actor.username
@@ -255,4 +270,4 @@ def practitioner_display_label(practitioner_id: UUID, clinic_id: UUID) -> str:
         for physician in _active_clinic_physicians(clinic_id):
             if physician.user_id == practitioner_id:
                 return physician.display_label
-    return str(practitioner_id)
+    return unnamed_practitioner_label(practitioner_id, clinic_id)

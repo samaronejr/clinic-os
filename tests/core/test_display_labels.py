@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -10,10 +11,20 @@ from uuid import uuid4
 import pytest
 from apps.core.templatetags import workspace
 from apps.identity.delegates import switch_delegate
+from apps.identity.onboarding import ProviderStatus
+from apps.identity.recovery_exercise import RecoveryExercise
 from apps.identity.templatetags import clinic_locale
 from apps.intake import portal, views
 from apps.intake.patient_access import patient_session_context
 from apps.intake.patient_search import PatientSearchItem, PatientSearchPage
+from apps.providers.labels import CAPABILITY_LABELS
+from apps.retention.forms import HoldForm, PolicyForm
+from apps.retention.models import (
+    RECORD_CLASS_LABELS,
+    RECORD_CLASSES,
+    LegalHold,
+    RetentionPolicy,
+)
 from apps.retention.services import DisposalDecision
 from apps.scheduling.access import AppointmentAccessDeniedError
 from django.template.loader import render_to_string
@@ -262,6 +273,48 @@ def test_retention_eligibility_crosses_new_year_in_the_clinic(
         "retention/status.html", {"disposal": decision}, request=rf.get("/")
     )
     assert "Elegível desde 31/12/2026 22:14." in strip_tags(html)
+
+
+def test_retention_says_every_record_class_in_words(rf: RequestFactory) -> None:
+    policies = [RetentionPolicy(record_class=key, version=1) for key in RECORD_CLASSES]
+    context = {
+        "can_manage": True,
+        "policies": policies,
+        "holds": [LegalHold(record_class=key) for key in RECORD_CLASSES],
+        "policy_form": PolicyForm(),
+        "hold_form": HoldForm(),
+    }
+    html = render_to_string("retention/status.html", context, request=rf.get("/"))
+    text = strip_tags(html)
+    for key in RECORD_CLASSES:
+        assert key not in text
+        assert html.count(f'<option value="{key}">') == 2
+        # Both lists and both selects.
+        assert text.count(str(RECORD_CLASS_LABELS[key])) >= 4
+
+
+def test_first_steps_say_every_capability_in_words(rf: RequestFactory) -> None:
+    context = {
+        "clinic_id": uuid4(),
+        "steps": [{"key": "provider_connections", "label": "", "completed": False}],
+        "providers": [
+            ProviderStatus(key=key, state="sandbox", live_eligible=False)
+            for key in (*CAPABILITY_LABELS, "unknown_key")
+        ],
+    }
+    html = render_to_string("identity/onboarding.html", context, request=rf.get("/"))
+    printed = re.findall(r"<li>([^<]*?): ", html)
+    words = [str(label) for label in CAPABILITY_LABELS.values()]
+    assert printed == [*words, gettext("Other")]
+
+
+def test_the_recovery_day_reads_as_a_day() -> None:
+    html = render_to_string(
+        "identity/includes/recovery_exercise.html",
+        {"recovery_exercise": RecoveryExercise("recorded", finished_on="2026-11-11")},
+    )
+    assert "2026-11-11" not in html
+    assert "11 de novembro" in html
 
 
 @pytest.mark.django_db(transaction=True)

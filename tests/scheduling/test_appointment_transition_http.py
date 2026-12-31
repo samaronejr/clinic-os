@@ -126,7 +126,7 @@ def _check_query_counts(
         with CaptureQueriesContext(connection) as transition:
             assert client.get(move).status_code == 200
     # Two savepoint reads and the checks before her page sets the context.
-    assert (len(booking), len(transition)) == (89, 56)
+    assert (len(booking), len(transition)) == (89, 53)
     assert response.content.index(b"id_service_type_id") < response.content.index(
         b"booking-windows-caption"
     )

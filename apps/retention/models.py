@@ -10,12 +10,16 @@ never an automatic purge.
 from __future__ import annotations
 
 import uuid
-from typing import ClassVar, Final
+from typing import TYPE_CHECKING, ClassVar, Final
 
 from django.conf import settings
 from django.db import models
+from django.utils.translation import gettext_lazy as _
 
 from apps.tenancy.models import TenantScopedModel
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
 
 RECORD_CLASSES: Final = (
     "ehr.encounter",
@@ -28,6 +32,17 @@ RECORD_CLASSES: Final = (
     "ai_artifact",
     "transcript_partial",
 )
+RECORD_CLASS_LABELS: Final[dict[str, StrOrPromise]] = {
+    "ehr.encounter": _("Encounter"),
+    "ehr.document_version": _("Document version"),
+    "ehr.clinical_attachment": _("Attachments"),
+    "ehr.history_assessment": _("History"),
+    "ehr.problem": _("Problem"),
+    "ehr.allergy": _("Allergy"),
+    "raw_audio": _("Consultation audio"),
+    "ai_artifact": _("AI draft"),
+    "transcript_partial": _("Partial transcript"),
+}
 
 
 class RetentionPolicy(TenantScopedModel):
@@ -121,6 +136,11 @@ class RetentionPolicy(TenantScopedModel):
             ),
         ]
 
+    @property
+    def record_class_label(self) -> str:
+        """Say the record class in words."""
+        return str(RECORD_CLASS_LABELS[self.record_class])
+
 
 class LegalHold(TenantScopedModel):
     """One authority-bound hold on one clinical record; release is recorded."""
@@ -180,6 +200,11 @@ class LegalHold(TenantScopedModel):
                 name="retention_hold_release_check",
             ),
         ]
+
+    @property
+    def record_class_label(self) -> str:
+        """Say the record class in words."""
+        return str(RECORD_CLASS_LABELS[self.record_class])
 
 
 class RecordRelease(TenantScopedModel):

@@ -17,7 +17,7 @@
   <header class="page-head">
     <h1 id="thread-title"{% if view.patient_label|length > 24 %} tabindex="0"{% endif %}>{{ view.patient_label|default:view.contact }}</h1>
     <p class="page-head-context">{{ view.channel_label }} · {{ view.purpose_label }}</p>
-    <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
+    <p class="page-head-status" data-realtime-unavailable data-text-stale="{% trans "This may be out of date" %}. {% trans "Refresh to see the latest version before you act." %}" role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
     <div class="page-head-tools">
       {% if c.enrollment_id and view.patient_label and workspace.can_book_patient %}
         {% url 'scheduling:appointment-create' clinic_id as book_url %}

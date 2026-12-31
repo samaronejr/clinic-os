@@ -2486,6 +2486,12 @@ def test_a_save_that_cannot_arrive_does_not_leave_the_page(
             save.click()
         assert again.value.status == TROUBLES[trouble]
         expect(status).to_have_attribute("data-state", "error")
+        # Reloading or signing in loses the words: the page says so first.
+        expect(status).to_have_text(
+            _("Not saved. Copy your text before you reload or sign in again.")
+            if trouble == "signed out"
+            else _("Not saved. This draft can no longer be edited.")
+        )
     expect(plan).to_have_value(ONLY_HERE)
     expect(plan).to_be_editable()
     assert left == []
