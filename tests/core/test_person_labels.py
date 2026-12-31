@@ -11,9 +11,14 @@ import pytest
 from apps.core.person_labels import person_label, person_signature
 from apps.identity.models import User, UserClinicRole
 from apps.scheduling.agenda_board import BoardLane
+from apps.scheduling.availability_presenter import (
+    AvailabilityRow,
+    grouped_availability,
+)
 from django.template import Context, Template
 from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils.translation import gettext
 
 from billing.journal_support import FinanceSetup, finance_setup
 from identity.permission_support import owner_context
@@ -106,7 +111,8 @@ def test_the_board_names_professionals_and_keeps_room_names(
 ) -> None:
     lane = BoardLane(kind, uuid4(), label)
     template = "scheduling/partials/agenda_board_grid.html"
-    row = {"time": "08:00", "cells": [{"kind": "free", "lane": lane}]}
+    cell = {"kind": "free", "lane": lane, "day": "2035-06-04"}
+    row = {"time": "08:00", "cells": [cell]}
 
     day = render_to_string(
         template, {"board": {"view": "day", "lanes": [lane]}, "rows": [row]}
@@ -119,6 +125,7 @@ def test_the_board_names_professionals_and_keeps_room_names(
     assert f'role="columnheader"><span>{printed}<' in day
     assert f"08:00, {printed}</span>" in day
     assert re.search(rf'id="agenda-grid-caption">{re.escape(printed)}:', week)
+    assert "08:00, segunda, 4 de junho" in week
 
 
 def _assessment() -> SimpleNamespace:
@@ -185,6 +192,21 @@ def test_authorship_lines_keep_the_login_beside_the_name(
 
     assert html.count(SIGNATURE) == lines
     assert html.count(LOGIN) == lines
+
+
+def test_two_people_without_a_readable_name_keep_their_own_free_periods() -> None:
+    rows = tuple(
+        AvailabilityRow(
+            availability_id=uuid4(),
+            practitioner_id=uuid4(),
+            practitioner_label=gettext("Professional"),
+            start_local="2035-06-02T08:00",
+            end_local="2035-06-02T12:00",
+        )
+        for _ in range(2)
+    )
+
+    assert [group.total for group in grouped_availability(rows)] == [1, 1]
 
 
 def _rename(user_id: UUID, username: str) -> None:

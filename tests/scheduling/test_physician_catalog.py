@@ -9,7 +9,11 @@ import pytest
 from apps.identity.models import User, UserClinicRole
 from apps.tenancy.db import tenant_context
 from django.db import DataError, connection, transaction
+from django.db.models.functions import Now
 from django.test.utils import CaptureQueriesContext
+from django.utils.translation import gettext
+
+from identity.permission_support import owner_context
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -138,7 +142,7 @@ def test_persistent_catalog_denies_nonmanager_foreign_and_malformed_context(
             )
 
 
-def test_practitioner_display_uses_resolver_current_actor_then_uuid_fallback(
+def test_practitioner_display_uses_resolver_current_actor_then_words(
     rbac_graph: RbacGraph,
 ) -> None:
     module = _context_module()
@@ -152,6 +156,27 @@ def test_practitioner_display_uses_resolver_current_actor_then_uuid_fallback(
     physician_username = User.objects.values_list("username", flat=True).get(
         pk=rbac_graph.physician
     )
+    # This reader's catalog names physicians only: a nurse who works here, and a
+    # physician who now has another role, have not left.
+    nurse, left, returned = (
+        User.objects.create(username=f"catalog-{name}-{uuid4().hex}").pk
+        for name in ("nurse", "left", "returned")
+    )
+    with owner_context(rbac_graph.organization_a):
+        for user, role, ended in (
+            (nurse, "nurse", False),
+            (left, "physician", True),
+            (returned, "physician", True),
+            (returned, "clinic_manager", False),
+        ):
+            assignment = UserClinicRole.objects.create(
+                user_id=user,
+                organization_id=rbac_graph.organization_a,
+                clinic_id=rbac_graph.clinic_a,
+                role=role,
+            )
+            if ended:
+                UserClinicRole.objects.filter(pk=assignment.pk).update(revoked_at=Now())
 
     with (
         _runtime_role(),
@@ -162,6 +187,9 @@ def test_practitioner_display_uses_resolver_current_actor_then_uuid_fallback(
     ):
         active_label = display_label(rbac_graph.physician, rbac_graph.clinic_a)
         historical_label = display_label(historical_id, rbac_graph.clinic_a)
+        nurse_label = display_label(nurse, rbac_graph.clinic_a)
+        left_label = display_label(left, rbac_graph.clinic_a)
+        returned_label = display_label(returned, rbac_graph.clinic_a)
     with (
         _runtime_role(),
         tenant_context(
@@ -173,4 +201,5 @@ def test_practitioner_display_uses_resolver_current_actor_then_uuid_fallback(
 
     assert active_label == physician_username
     assert self_label == physician_username
-    assert historical_label == str(historical_id)
+    assert left_label == gettext("Professional who left the clinic")
+    assert {historical_label, nurse_label, returned_label} == {gettext("Professional")}

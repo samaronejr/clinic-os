@@ -72,6 +72,8 @@ OPTIONS: Final = "/workspace/command/options/"
 RUN: Final = "/workspace/command/run/"
 CLOSE: Final = "/workspace/patient/close/"
 PATIENT: Final = "Sintetico Navegacao da Silva"
+# Any id in the text a person reads; attributes are stripped first.
+VISIBLE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-", re.IGNORECASE)
 OTHER: Final = "Sintetico Navegacao Souza"
 NAV_LINK: Final = re.compile(
     r'<a class="nav-link" href="([^"]+)" data-module="([a-z]+)"'

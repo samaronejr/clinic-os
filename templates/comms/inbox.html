@@ -17,7 +17,7 @@
       <summary><span class="badge badge--info">{% trans "Simulation" %}{% include "includes/components/icon.html" with name="chevron-right" only %}</span></summary>
       <p data-synthetic-disclosure>{% trans "Synthetic integration: messages are simulated and never reach a real provider. Sent, delivered and read states here come from simulated acknowledgements, not from real delivery." %}</p>
     </details>
-    <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
+    <p class="page-head-status" data-realtime-unavailable data-text-stale="{% trans "This may be out of date" %}. {% trans "Refresh to see the latest version before you act." %}" role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
   </header>
   {# The listed folder is current; under a narrowing filter it stays marked ("true") while the filter link is the page. #}
   <nav class="actions messages-filters" aria-label="{% trans 'Filter conversations' %}">

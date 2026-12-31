@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
-from apps.identity.models import RoleGrant, UserClinicRole
+from apps.identity.models import RoleGrant, User, UserClinicRole
 from apps.scheduling.models import Appointment, AvailabilityBlock, AvailabilityTemplate
 from apps.scheduling.resource_services import (
     ResourceInput,
@@ -33,10 +33,14 @@ from apps.scheduling.timezones import (
 from apps.tenancy.db import tenant_context
 from django.core.management import call_command
 from django.db import DatabaseError, IntegrityError
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import strip_tags
 from psycopg.errors import CheckViolation, InsufficientPrivilege
 
+from core.test_navigation import VISIBLE_ID
 from identity.permission_support import owner_context, permission_actor
+from patient_http_support import receptionist_client
 from patient_service_support import runtime_role
 from scheduling.appointment_service_support import (
     create_synthetic_appointment,
@@ -146,6 +150,16 @@ def test_service_roles_support_nurse_templates_without_widening_legacy_booking(
                 start_local="2035-06-02T10:00",
                 end_local="2035-06-02T11:00",
             )
+    # The legacy catalog of this page holds physicians; she has free periods too.
+    User.objects.filter(pk=nurse).update(username="ana.lima")
+    client, _ = receptionist_client(rbac_graph)
+    with runtime_role():
+        page = client.get(
+            reverse("scheduling:availability-list", args=(setup.clinic_id,))
+        )
+    assert page.status_code == 200
+    assert "Ana Lima" in strip_tags(page.text)
+    assert VISIBLE_ID.search(strip_tags(page.text)) is None
 
 
 def test_definition_guard_rejects_a_retained_revoked_practitioner(

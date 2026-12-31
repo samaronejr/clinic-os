@@ -121,12 +121,13 @@ def _labels(
                 )
             }
         active = dict(service_practitioners(scope.clinic.pk))
+        return {
+            practitioner_id: active.get(practitioner_id)
+            or practitioner_display_label(practitioner_id, scope.clinic.pk)
+            for practitioner_id in practitioner_ids
+        }
     except CurrentActorError as error:
         raise AvailabilityAccessDeniedError from error
-    return {
-        practitioner_id: active.get(practitioner_id, str(practitioner_id))
-        for practitioner_id in practitioner_ids
-    }
 
 
 def view_agenda(

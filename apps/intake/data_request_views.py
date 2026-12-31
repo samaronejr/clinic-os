@@ -42,6 +42,7 @@ from apps.intake.data_requests import (
 from apps.intake.models import PatientClinicEnrollment
 from apps.intake.portal import patient_timezone
 from apps.intake.portal_forms import bind_portal_form
+from apps.providers.labels import capability_label
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponseBase
@@ -108,32 +109,6 @@ SHARING_STATE_LABELS: Final[dict[str, StrOrPromise]] = {
     "degraded": _("Authorized by the clinic"),
     "revoked": _("No longer in use"),
 }
-CAPABILITY_LABELS: Final[dict[str, StrOrPromise]] = {
-    "asr": _("Speech transcription"),
-    "attachment_scanning": _("File safety scanning"),
-    "attachment_storage": _("Document storage"),
-    "data_at_rest": _("Storage encryption"),
-    "email": _("Email delivery"),
-    "hosted_pitr": _("Database backups"),
-    "llm_inference": _("AI drafting assistance"),
-    "managed_secrets": _("Key and secret storage"),
-    "nfse": _("Service invoices (NFS-e)"),
-    "object_storage_media": _("Audio and media storage"),
-    "pdf_rendering": _("Document generation"),
-    "physician_registration": _("Professional registry checks"),
-    "pix": _("PIX payments"),
-    "psp_card": _("Card payments"),
-    "qualified_signing": _("Digital signatures"),
-    "rnds": _("National health data network (RNDS)"),
-    "signature_verification": _("Signature verification"),
-    "sms": _("Text messages (SMS)"),
-    "sncr": _("Controlled prescription registry (SNCR)"),
-    "tenant_key_management": _("Encryption keys"),
-    "tiss": _("Health insurance billing (TISS)"),
-    "tls_transport": _("Secure connections"),
-    "video": _("Video consultations"),
-    "whatsapp": _("WhatsApp messages"),
-}
 
 
 def _purpose_label(value: str) -> str:
@@ -164,7 +139,7 @@ def _patient_context(scope: PatientRequestScope, **extra: object) -> dict[str, o
         [
             {
                 "entry": entry,
-                "label": CAPABILITY_LABELS.get(entry.capability_key, gettext("Other")),
+                "label": capability_label(entry.capability_key),
                 "state_label": SHARING_STATE_LABELS.get(entry.state, entry.state),
             }
             for entry in sharing_information()

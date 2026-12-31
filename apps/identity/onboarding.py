@@ -34,6 +34,7 @@ from apps.identity.onboarding_registry import (
     register_onboarding_step,
     registered_onboarding_steps,
 )
+from apps.providers.labels import capability_label
 from apps.providers.models import ProviderCapability
 from apps.providers.services import current_version, is_live
 from apps.scheduling.models import Appointment, AvailabilityBlock
@@ -71,6 +72,11 @@ class ProviderStatus:
     key: str
     state: str
     live_eligible: bool
+
+    @property
+    def name(self) -> str:
+        """Name the capability in the words patients read for it."""
+        return capability_label(self.key)
 
     @property
     def label(self) -> str:

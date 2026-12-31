@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from apps.identity.current_context import MANAGER_ROLES, require_permission
-from apps.identity.models import UserClinicRole
+from apps.identity.models import User, UserClinicRole
 from apps.identity.permissions import BUNDLES_V1
 from apps.identity.scope_provisioning import narrow_role
 from apps.scheduling import agenda_board, agenda_board_presenter
@@ -45,12 +45,15 @@ from apps.scheduling.services import (
 )
 from apps.tenancy.db import tenant_context
 from django.db import DatabaseError, connection, connections
+from django.db.models.functions import Now
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django.utils.html import strip_tags
 from django.utils.translation import gettext
 
 from auth.stepup_test_support import create_role_actor
+from core.test_navigation import VISIBLE_ID
 from identity.permission_support import (
     owner_context,
     permission_actor,
@@ -598,6 +601,108 @@ def _role_client(graph: RbacGraph, role: str) -> Client:
             )
         return client
     return _verified_client(create_role_actor(graph, UserClinicRole.Role(role)))
+
+
+CATALOG_RIGHTS: Final = frozenset(
+    {"appointment.book", "appointment.move", "configuration.organization"}
+)
+
+
+def _change_professional(graph: RbacGraph, setup: AppointmentSetup, state: str) -> str:
+    """Put the booked professional into one state; return the words that stand."""
+    User.objects.filter(pk=setup.practitioner_id).update(username="helena.prado")
+    operator, _ = permission_actor(graph, "org_admin")
+    with owner_context(setup.organization_id):
+        assigned = UserClinicRole.objects.filter(
+            user_id=setup.practitioner_id, clinic_id=setup.clinic_id
+        )
+        if state == "left":
+            assigned.update(revoked_at=Now())
+            return gettext("Professional who left the clinic")
+        if state == "active":
+            return "Helena Prado"
+        # A clinic can take the rights behind the shared name source away.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT set_config('app.current_user_id', %s, true)", [str(operator)]
+            )
+        for role in GRID_ROLES:
+            for right in CATALOG_RIGHTS & BUNDLES_V1[role]:
+                narrow_role(
+                    clinic_id=setup.clinic_id,
+                    role=role,
+                    permission=right,
+                    valid_from=datetime(2020, 1, 1, tzinfo=UTC),
+                )
+        if state == "narrowed":
+            # The three legacy roles keep their own catalog of physicians.
+            return "Helena Prado"
+        # Nobody may read a nurse's name now, and she has not left.
+        assigned.update(role=UserClinicRole.Role.NURSE)
+        return gettext("Professional")
+
+
+def _professional_pages(
+    setup: AppointmentSetup, visits: dict[str, Appointment]
+) -> dict[str, str]:
+    agenda = f"/scheduling/clinics/{setup.clinic_id}/agenda"
+    return {
+        "day": f"{agenda}/day/{DAY}/1/",
+        "grid": f"{agenda}/grid/{DAY}/",
+        "list": f"{agenda}/board/list/{DAY}/",
+        "week": f"{agenda}/board/week/{DAY}/",
+    } | {
+        f"{action} {kind}": f"/scheduling/appointments/{visit.pk}/{action}/"
+        for kind, visit in visits.items()
+        for action in ("reschedule", "cancel")
+    }
+
+
+def _assert_reads(client: Client, page: str, url: str, name: str) -> bool:
+    """Return whether the page opened; if so the professional stands there."""
+    with runtime_role():
+        response = client.get(url)
+    if response.status_code != 200:
+        return False
+    text = strip_tags(response.text)
+    assert VISIBLE_ID.search(text) is None, page
+    # The week shows one professional at a time, so not always this one.
+    assert page == "week" or name in text, page
+    left = gettext("Professional who left the clinic")
+    assert name == left or left not in text, page
+    return True
+
+
+@pytest.mark.usefixtures("resource_clock")
+@pytest.mark.parametrize("state", ["active", "narrowed", "nurse", "left"])
+def test_every_role_reads_the_professional_and_never_an_id(
+    rbac_graph: RbacGraph, state: str
+) -> None:
+    setup, visits = _matrix_world(rbac_graph)
+    name = _change_professional(rbac_graph, setup, state)
+    pages = _professional_pages(setup, visits)
+    readers: dict[str, set[str]] = {page: set() for page in pages}
+    for role in GRID_ROLES:
+        client = _role_client(rbac_graph, role)
+        for page, url in pages.items():
+            if _assert_reads(client, page, url, name):
+                readers[page].add(role)
+    # A visit without a service is moved by the three legacy roles only.
+    legacy = {str(role) for role in MANAGER_ROLES}
+    rights = state in {"active", "left"}
+    expected = {
+        "agenda": GRID_ROLES if rights else legacy,
+        "legacy": legacy,
+        "service": MOVE_HOLDERS & GRID_ROLES if rights else set(),
+    }
+    for page, roles in readers.items():
+        assert roles == expected.get(page.rpartition(" ")[2], expected["agenda"]), page
+    if state == "active":
+        own = _verified_client(User.objects.get(pk=setup.practitioner_id))
+        assert all(
+            _assert_reads(own, page, pages[page], name)
+            for page in ("day", "grid", "list", "week")
+        )
 
 
 @pytest.mark.usefixtures("resource_clock")

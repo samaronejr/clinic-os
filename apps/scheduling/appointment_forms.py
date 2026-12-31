@@ -55,10 +55,7 @@ INVALID_CANCELLATION_MESSAGE: Final = _(
 AGENDA_INPUT_MESSAGE: Final = _(
     "Choose a day or week agenda with a valid calendar date."
 )
-BOOKED_MESSAGE: Final = _(
-    "It is listed below under its start time. To move or cancel it, "
-    "use the actions on its row."
-)
+BOOKED_MESSAGE: Final = _("To move or cancel it, use the actions on its row.")
 RESCHEDULED_MESSAGE: Final = _(
     "The new window is recorded below. The patient and the physician did not change."
 )

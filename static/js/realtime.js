@@ -12,6 +12,7 @@
     var stopped = false;
     var pending = null;
     var notice = root.querySelector("[data-realtime-unavailable]");
+    var promise = notice && notice.textContent;
     var kinds = ["agenda", "inbox", "queue", "messages", "ai_job", "teleconsult"];
 
     // Keep a visible editor in place, not a reader who scrolled away from it.
@@ -28,6 +29,24 @@
         }
       }, { once: true });
     });
+
+    // The words above promise a refresh. When one fails, say that instead.
+    // Other words can take another line: hold them during a press, too. The
+    // key is not the notice, whose own key holds whether it shows at all.
+    function say(text) {
+      var update = function () { notice.textContent = text; };
+      if (!deferLiveRefresh(update, say)) update();
+    }
+    if (notice && notice.dataset.textStale) {
+      ["htmx:afterRequest", "htmx:responseError", "htmx:sendError", "htmx:timeout"].forEach(function (name) {
+        root.addEventListener(name, function (event) {
+          var request = event.detail.requestConfig;
+          if (!request || !request.elt.matches('[hx-trigger*="rt:poll"]')) return;
+          if (name !== "htmx:afterRequest") say(notice.dataset.textStale);
+          else if (event.detail.successful) say(promise);
+        });
+      });
+    }
 
     function dispatch(kind) {
       document.body.dispatchEvent(new CustomEvent("rt:" + kind));

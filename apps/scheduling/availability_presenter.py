@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from apps.core.person_labels import person_label
 from apps.identity.current_context import (
@@ -16,11 +17,10 @@ from apps.scheduling.access import (
     AvailabilityAccessDeniedError,
     authorized_view_scope,
 )
+from apps.scheduling.resource_booking import service_practitioners
 from apps.scheduling.timezones import LOCAL_MINUTE_FORMAT, format_local_minute
 
 if TYPE_CHECKING:
-    from uuid import UUID
-
     from apps.scheduling.availability_view import AvailabilityViewItem
 
 
@@ -29,6 +29,7 @@ class AvailabilityRow:
     """Expose one active block in clinic-local minutes with a safe label."""
 
     availability_id: UUID
+    practitioner_id: UUID
     practitioner_label: str
     start_local: str
     end_local: str
@@ -118,15 +119,21 @@ def presented_rows(
     screen: AvailabilityScreen,
 ) -> tuple[AvailabilityRow, ...]:
     """Format active blocks in clinic-local minutes with resolver labels."""
-    known = dict(screen.choices)
-    labels: dict[UUID, str] = {}
-    for practitioner_id in dict.fromkeys(item.practitioner_id for item in items):
-        labels[practitioner_id] = known.get(str(practitioner_id)) or (
-            practitioner_display_label(practitioner_id, clinic_id)
-        )
+    known = {UUID(value): login for value, login in screen.choices}
+    shown = dict.fromkeys(item.practitioner_id for item in items)
+    if screen.can_manage and shown.keys() - known.keys():
+        # The choices are physicians; nurses and allied professionals have
+        # free periods too, under the name the agenda shows this reader.
+        known = {**dict(service_practitioners(clinic_id)), **known}
+    labels = {
+        practitioner_id: known.get(practitioner_id)
+        or practitioner_display_label(practitioner_id, clinic_id)
+        for practitioner_id in shown
+    }
     return tuple(
         AvailabilityRow(
             availability_id=item.availability_id,
+            practitioner_id=item.practitioner_id,
             practitioner_label=labels[item.practitioner_id],
             start_local=format_local_minute(item.start_at, screen.timezone_key),
             end_local=format_local_minute(item.end_at, screen.timezone_key),
@@ -143,12 +150,15 @@ def _civil(local_minute: str) -> datetime:
 def grouped_availability(
     rows: tuple[AvailabilityRow, ...],
 ) -> tuple[PractitionerAvailability, ...]:
-    """Group presented rows by practitioner label, then by clinic-local day."""
-    by_practitioner: dict[str, dict[date, list[AvailabilityWindow]]] = {}
+    """Group presented rows by practitioner, then by clinic-local day."""
+    # By person: two people without a readable name share their words.
+    by_practitioner: dict[tuple[str, UUID], dict[date, list[AvailabilityWindow]]] = {}
     for row in rows:
         start = _civil(row.start_local)
         end = _civil(row.end_local)
-        days = by_practitioner.setdefault(row.practitioner_label, {})
+        days = by_practitioner.setdefault(
+            (row.practitioner_label, row.practitioner_id), {}
+        )
         days.setdefault(start.date(), []).append(
             AvailabilityWindow(
                 availability_id=row.availability_id,
@@ -172,7 +182,8 @@ def grouped_availability(
             ),
             total=sum(len(windows) for windows in days.values()),
         )
-        for label, days in sorted(
-            by_practitioner.items(), key=lambda item: item[0].casefold()
+        for (label, _), days in sorted(
+            by_practitioner.items(),
+            key=lambda item: (item[0][0].casefold(), item[0][1]),
         )
     )

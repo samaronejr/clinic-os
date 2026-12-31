@@ -30,10 +30,12 @@ from apps.tenancy.db import tenant_context
 from django.db import DatabaseError, connection, transaction
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import strip_tags
 
 from core.test_navigation import (
     PATIENT,
     RUN,
+    VISIBLE_ID,
     _api,
     _client_for,
     _get,
@@ -231,6 +233,15 @@ def _assert_identical_denials(
     assert headers_equal, (pinned, actual_headers.keys() ^ denied_headers.keys())
 
 
+def _opens_without_ids(client: Client, url: str, place: Destination) -> None:
+    """Names and words only, at every destination a role opens."""
+    opened = _get(client, url)
+    assert opened.status_code == 200
+    # Governance prints directory ids on purpose, to match them elsewhere.
+    if place.url_name != "identity:governance":
+        assert VISIBLE_ID.search(strip_tags(opened.text)) is None
+
+
 @pytest.mark.parametrize(("place", "role", "removed"), ROUTE_CASES)
 def test_every_destination_enforces_its_permission_over_http(
     rbac_graph: RbacGraph,
@@ -250,7 +261,7 @@ def test_every_destination_enforces_its_permission_over_http(
     client, user = _client_for(rbac_graph, role)
     register_professional(rbac_graph, user, role, place.permission)
     url = destination_url(place, rbac_graph.clinic_a)
-    assert _get(client, url).status_code == 200
+    _opens_without_ids(client, url, place)
     states = [dict(client.session)]
     if DEMOGRAPHICS_READ in BUNDLES_V1[role]:
         _pin_patient(client, rbac_graph, user, role)
