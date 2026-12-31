@@ -6043,6 +6043,10 @@ msgstr "Consulta cancelada. O horário está livre novamente."
 msgid "Arrival recorded."
 msgstr "Chegada registrada."
 
+#, python-format
+msgid "Arrival recorded. Ticket %(ticket)s."
+msgstr "Chegada registrada. Senha %(ticket)s."
+
 msgid "No-show recorded."
 msgstr "Falta registrada."
 

@@ -70,7 +70,17 @@ from apps.scheduling.appointment_forms import (
 )
 from apps.scheduling.appointment_values import AppointmentLocalRange
 from apps.scheduling.lifecycle_views import IDEMPOTENCY_MESSAGE
-from apps.scheduling.receipts import named, remember, take_receipt
+from apps.scheduling.receipts import (
+    arrival_outcome,
+    named,
+    remember,
+    take_receipt,
+)
+from apps.scheduling.reception import (
+    ReceptionAccessDeniedError,
+    ReceptionConflictError,
+    register_arrival,
+)
 from apps.scheduling.resource_errors import SchedulingRuleError
 from apps.scheduling.services import (
     AgendaInputError,
@@ -84,7 +94,6 @@ from apps.scheduling.services import (
     AvailabilityAccessDeniedError,
     ServiceBooking,
     SlotConflict,
-    arrive,
     book,
     cancel,
     create_appointment,
@@ -137,6 +146,7 @@ ACTION_FIELDS: Final = frozenset(
         "appointment_id",
         "expected_revision",
         "command_id",
+        "location_id",
         "practitioner",
         "start",
         "duration",
@@ -161,7 +171,6 @@ HELD_MESSAGE: Final = _(
 )
 OUTCOMES: Final[dict[str, Promise]] = {
     "cancel": _("Appointment cancelled. The time is free again."),
-    "arrive": _("Arrival recorded."),
     "no_show": _("No-show recorded."),
 }
 REFUSED_TITLE: Final = _("Appointment not changed")
@@ -408,7 +417,9 @@ def apply_board_preferences(
     return _see_other(board_url(clinic_id, view, anchor))
 
 
-def _transition(intent: str, request: HttpRequest, clinic_id: UUID) -> Appointment:
+def _transition(
+    intent: str, request: HttpRequest, clinic_id: UUID
+) -> tuple[Appointment, str]:
     """Apply one lifecycle edge; explicit dispatch keeps each service reachable."""
     appointment_id = _required_uuid(request.POST.get("appointment_id"))
     command_id = _required_uuid(request.POST.get("command_id"))
@@ -416,33 +427,38 @@ def _transition(intent: str, request: HttpRequest, clinic_id: UUID) -> Appointme
         revision = int(request.POST.get("expected_revision", ""))
     except ValueError as error:
         raise Http404 from error
-    if intent == "confirm":
-        return book(
-            clinic_id=clinic_id,
-            appointment_id=appointment_id,
-            expected_revision=revision,
-            command_id=command_id,
-        )
-    if intent == "cancel":
-        return cancel(
-            clinic_id=clinic_id,
-            appointment_id=appointment_id,
-            expected_revision=revision,
-            command_id=command_id,
-        )
     if intent == "arrive":
-        return arrive(
+        # Reception's own step, so the visit also gets its queue number.
+        appointment, ticket, desk = register_arrival(
+            clinic_id=clinic_id,
+            appointment_id=appointment_id,
+            location_id=_optional_uuid(request.POST.get("location_id")),
+            expected_revision=revision,
+            command_id=command_id,
+        )
+        return appointment, arrival_outcome(ticket, desk)
+    if intent == "confirm":
+        appointment = book(
             clinic_id=clinic_id,
             appointment_id=appointment_id,
             expected_revision=revision,
             command_id=command_id,
         )
-    return mark_no_show(
-        clinic_id=clinic_id,
-        appointment_id=appointment_id,
-        expected_revision=revision,
-        command_id=command_id,
-    )
+    elif intent == "cancel":
+        appointment = cancel(
+            clinic_id=clinic_id,
+            appointment_id=appointment_id,
+            expected_revision=revision,
+            command_id=command_id,
+        )
+    else:
+        appointment = mark_no_show(
+            clinic_id=clinic_id,
+            appointment_id=appointment_id,
+            expected_revision=revision,
+            command_id=command_id,
+        )
+    return appointment, _outcome(appointment, intent)
 
 
 def _booking_range(
@@ -545,7 +561,7 @@ def _refusal(error: Exception) -> str:
         return str(
             TAKEN_MESSAGE if error.code == "resource_conflict" else error.message
         )
-    if isinstance(error, AppointmentLifecycleError):
+    if isinstance(error, (AppointmentLifecycleError, ReceptionConflictError)):
         return str(error.message)
     messages_by_type: dict[type[Exception], Promise] = {
         PatientChangedError: _(
@@ -570,6 +586,7 @@ REFUSED: Final = (
     PatientChangedError,
     SchedulingRuleError,
     AppointmentLifecycleError,
+    ReceptionConflictError,
     SlotConflict,
     AppointmentAvailabilityError,
     AppointmentPractitionerError,
@@ -661,10 +678,11 @@ def agenda_board_action_view(request: HttpRequest, clinic_id: UUID) -> HttpRespo
                     notice=(_deadline(appointment), "hold"),
                     held=appointment,
                 )
+            outcome = _outcome(appointment, intent)
         else:
-            appointment = _transition(intent, request, clinic_id)
-        outcome = _outcome(appointment, intent)
+            appointment, outcome = _transition(intent, request, clinic_id)
     except (
+        ReceptionAccessDeniedError,
         AppointmentAccessDeniedError,
         AvailabilityAccessDeniedError,
         AppointmentLifecycleInputError,

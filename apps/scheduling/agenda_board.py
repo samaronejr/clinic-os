@@ -77,7 +77,11 @@ HOLD_WARNING: Final = timedelta(minutes=2)
 CROSS_ORGANIZATION_BUSY: Final = False
 LOCAL_DATE: Final = slice(0, 10)
 LOCAL_TIME: Final = slice(11, 16)
-_RESOURCE_KINDS: Final = (Resource.Kind.ROOM, Resource.Kind.EQUIPMENT)
+_RESOURCE_KINDS: Final = (
+    Resource.Kind.ROOM,
+    Resource.Kind.EQUIPMENT,
+    Resource.Kind.LOCATION,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +121,7 @@ class BoardAppointment:
     hold_until: str = ""
     hold_expiring: bool = False
     late: bool = False
+    joins_queue: bool = False
 
     @property
     def day(self) -> str:
@@ -220,15 +225,20 @@ class AgendaBoard:
     subject: BoardLane | None = None
     statuses: tuple[str, ...] = field(default=AGENDA_STATUSES)
     can_transition: bool = False
+    locations: tuple[BoardLane, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class BoardCatalog:
-    """The professionals, resources and services the actor may filter by."""
+    """The professionals, resources and services the actor may filter by.
+
+    Arrival locations are choices of the arrival step, never a filter or lane.
+    """
 
     professionals: tuple[BoardLane, ...]
     resources: tuple[BoardLane, ...]
     services: tuple[ServiceOption, ...]
+    locations: tuple[BoardLane, ...] = ()
 
     def _allowed(self) -> tuple[set[UUID], set[UUID], set[UUID]]:
         return (
@@ -312,12 +322,12 @@ def _slots(starts: list[str], ends: list[str]) -> tuple[str, ...]:
 
 def _catalog(
     scope: AvailabilityViewScope, clinic_id: UUID, booked: set[UUID]
-) -> tuple[tuple[BoardLane, ...], tuple[BoardLane, ...], tuple[ServiceOption, ...]]:
+) -> BoardCatalog:
     professionals = tuple(
         BoardLane("practitioner", pk, label)
         for pk, label in _columns(scope, booked).items()
     )
-    resources = tuple(
+    lanes = tuple(
         BoardLane(str(row.kind), row.pk, row.name)
         for row in Resource.objects.filter(
             clinic_id=clinic_id, kind__in=_RESOURCE_KINDS, active=True
@@ -329,7 +339,13 @@ def _catalog(
             clinic_id=clinic_id, active=True
         ).order_by("name", "pk")
     )
-    return professionals, resources, services
+    location = Resource.Kind.LOCATION
+    return BoardCatalog(
+        professionals=professionals,
+        resources=tuple(lane for lane in lanes if lane.kind != location),
+        services=services,
+        locations=tuple(lane for lane in lanes if lane.kind == location),
+    )
 
 
 @dataclass(frozen=True)
@@ -492,7 +508,7 @@ def _presented(  # noqa: PLR0913 - one row needs its full authority context
     lane_resources: set[UUID],
     timezone_key: str,
     now: datetime,
-    arrival_open: bool,
+    days: int,
 ) -> BoardAppointment:
     held = row.status == Appointment.Status.HELD and row.hold_expires_at is not None
     deadline = row.hold_expires_at if held else None
@@ -507,7 +523,8 @@ def _presented(  # noqa: PLR0913 - one row needs its full authority context
         status=row.status,
         revision=row.revision,
         movable=rules.allows(row),
-        actions=_actions(row, book=book, move=move, now=now, arrival_open=arrival_open),
+        actions=_actions(row, book=book, move=move, now=now, arrival_open=days >= 0),
+        joins_queue=days == 0,
         hold_until=""
         if deadline is None
         else format_local_minute(
@@ -558,9 +575,10 @@ def view_agenda_board(
         if scope.practitioner_id is not None:
             rows = rows.filter(practitioner_id=scope.practitioner_id)
         booked = set(rows.values_list("practitioner_id", flat=True).distinct())
-        professionals, resources, services = _catalog(scope, clinic_id, booked)
-        if not BoardCatalog(professionals, resources, services).admits(selected):
+        catalog = _catalog(scope, clinic_id, booked)
+        if not catalog.admits(selected):
             raise AgendaInputError
+        professionals, resources = catalog.professionals, catalog.resources
         rules = _move_rules(clinic_id)
         book = _book_grants(clinic_id)
         move = _move_grants(rules)
@@ -596,8 +614,7 @@ def view_agenda_board(
                     lane_resources=lane_resources,
                     timezone_key=timezone_key,
                     now=now,
-                    arrival_open=days_since(row.start_at, row.desk_now, timezone_key)
-                    >= 0,
+                    days=days_since(row.start_at, row.desk_now, timezone_key),
                 )
                 for row in ordered[:MAX_BOARD_APPOINTMENTS]
             )
@@ -626,7 +643,7 @@ def view_agenda_board(
             counts=counts,
             professionals=professionals,
             resources=resources,
-            services=services,
+            services=catalog.services,
             filters=selected,
             can_move=rules.any,
             can_book=can_book,
@@ -634,6 +651,7 @@ def view_agenda_board(
             truncated=truncated,
             subject=subject,
             can_transition=bool(book or move),
+            locations=catalog.locations,
         )
         record_phase1_event(
             "scheduling.agenda.viewed",
@@ -649,7 +667,7 @@ def board_catalog(*, clinic_id: UUID) -> BoardCatalog:
         raise AvailabilityAccessDeniedError
     with transaction.atomic():
         scope = authorized_agenda_scope(clinic_id)
-        return BoardCatalog(*_catalog(scope, clinic_id, set()))
+        return _catalog(scope, clinic_id, set())
 
 
 def free_move_slots(*, clinic_id: UUID, appointment_id: UUID, date: str) -> FreeSlots:

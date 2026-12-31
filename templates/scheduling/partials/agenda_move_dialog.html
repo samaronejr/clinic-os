@@ -58,6 +58,10 @@ formmethod="dialog" submitter would never reach the browser.
     <input type="hidden" name="expected_revision" value="" autocomplete="off">
     <input type="hidden" name="command_id" value="" autocomplete="off">
     <h3 class="agenda-move-lifecycle-title">{% trans "Other actions" %}</h3>
+    {% if board.view != "list" and board.locations|length > 1 %}<div class="field" data-lifecycle="arrive" hidden>
+      <label for="agenda-move-location">{% trans "Arrival location" %}</label>
+      <select id="agenda-move-location" name="location_id" autocomplete="off">{% for location in board.locations %}<option value="{{ location.lane_id }}">{{ location.label }}</option>{% endfor %}</select>
+    </div>{% endif %}
     <div class="agenda-action-group">
       <button type="submit" name="intent" value="confirm" data-lifecycle="confirm" hidden>{% trans "Confirm booking" %}</button>
       <button type="submit" name="intent" value="arrive" class="button--secondary" data-lifecycle="arrive" hidden>{% trans "Mark arrived" %}</button>
