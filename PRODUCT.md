@@ -30,9 +30,9 @@ web
   a phone between patients, often under time pressure, and need to finish one
   clinical or administrative task at a time (sign in, find a patient, book or
   move an appointment, record an encounter).
-- Patients of those clinics, who register, answer intake questionnaires, book
-  or reschedule appointments and join teleconsultations from their own
-  devices. [inferred from the plan's patient-portal scope; not yet shipped]
+- Invited patients and verified representatives use the portal on their own
+  devices. What they can do depends on the session: answer questionnaires,
+  manage appointments, join teleconsultations or read released records.
 - Both audiences read Brazilian Portuguese. Display localization is owned by
   plan task 8; stored enums, URLs and audit vocabulary stay in English.
 
@@ -89,12 +89,12 @@ remains a tested stub until real requirements are recorded.
   Every provider-backed slice runs on a labelled synthetic adapter and stays
   `waiting_external` until its capability record is approved; nothing here
   claims live readiness.
-- Planned by the successor contract, not built yet: multi-resource scheduling
-  and reception queues, server-side autosave with conflict compare, orders
-  and results, care plans and recalls, the full prescription-class taxonomy
+- The synthetic workspace also includes multi-resource scheduling,
+  reception queues, server-side autosave with conflict comparison, orders
+  and results, staff messages and a patient portal with delegates.
+- The successor contract covers care plans and recalls, the prescription-class taxonomy
   with SNCR gating, ambient scribe and clinician-reviewed AI drafts, bounded
-  agents with digest-bound approvals, the staff inbox, a patient PWA with
-  delegates, the double-entry journal, card payments, NFS-e, TISS, inventory,
+  agents with digest-bound approvals, the double-entry journal, card payments, NFS-e, TISS, inventory,
   ethical CRM, governed reports, SSO/SCIM, import/export with a versioned API,
   RNDS, and subscriptions with usage metering.
 - AI boundary: AI never diagnoses, prescribes, finalizes a note or sends a

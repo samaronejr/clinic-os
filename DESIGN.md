@@ -329,12 +329,12 @@ components:
 
 **Creative North Star: "The Clinic Ledger"**
 
-Clinic OS is a calm, trustworthy clinical workspace. Work happens on white
+Clinic Ops is a calm, trustworthy clinical workspace. Work happens on white
 surfaces over a cool, light canvas. Tone and precise one-pixel rules separate
 them; only what floats over the page casts a shadow. The Clinic Ops identity
 supplies the ink: deep navy for every word, dark teal for every action, and
-cyan reserved for the one thing that is current or selected. The navigation
-is the only dark surface, a navy rail or, on a phone, two navy bars. The brand
+cyan reserved for the one thing that is current or selected. Workspace navigation
+uses a navy rail or, on a phone, two navy bars. The brand
 mark lives on it, so orientation is always visible without competing with the
 task beside it.
 
@@ -342,8 +342,10 @@ The workspace is an Operate surface. Familiarity is the feature: every field,
 button, status, table and panel uses the same vocabulary on every screen, every
 interactive element ships with all of its states, and motion only confirms an
 action. Loading is spoken in words and `aria-busy`, never in spinners.
-Authentication screens stay one narrow column; workspace screens stretch to a
-wide measure so agendas and registries breathe.
+Sign-in has two parts. From 64rem the logo, tiles and motto stay on the left
+while the narrow form scrolls on the right. Below that width the tiles form
+a strip above the form. Forced colors omit the artwork. Workspace screens
+stretch to a wide measure for agendas and registries.
 
 Version 2 (this revision) keeps every rule above and adds what a full
 outpatient day needs: a navy **dark theme** for low-light rooms, a
@@ -895,8 +897,10 @@ such as a grid slot.
 - **Row actions:** a row's button or link shows a short visible verb
   ("Agendar consulta") and appends the row's name in `.visually-hidden` so
   every action has a distinct accessible name when tabbing.
-- **Stacked (below 48rem):** screens that are not on `.table--records` yet
-  (charges, the patient list) turn each row into a block: the row header as the
+- **Charges:** when the records container is at most 44rem wide, the patient
+  and amount come first, followed by the date and state. A long name or
+  enlarged text can push the amount onto its own line.
+- **Stacked (below 48rem):** the patient list turns each row into a block: the row header as the
   first line, each data cell prefixed by its column label from `data-label`, the
   action full width, with the same explicit roles. Other tables keep the scroll
   region, except the agenda list (above) and the booking screen's offered
