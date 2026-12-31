@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final
 
 from django import forms
@@ -25,7 +26,7 @@ from apps.scheduling.appointment_lifecycle import (
     AppointmentLifecycleInputError,
     mark_no_show,
 )
-from apps.scheduling.models import Appointment, QueueEntry
+from apps.scheduling.models import Appointment, QueueEntry, Resource
 from apps.scheduling.receipts import named
 from apps.scheduling.reception import (
     OTHER_DAY_MESSAGE,
@@ -47,6 +48,7 @@ from apps.scheduling.reception_queries import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from datetime import date
     from uuid import UUID
 
@@ -178,11 +180,15 @@ def _render(
         clinic_id=clinic_id,
         appointment_ids=tuple(entry.appointment_id for entry in waiting),
     )
+    active = {item.room.pk for item in screen.rooms}
+    # An empty reservation list after filtering isn't an unbound ticket.
+    for appointment, rooms in bindings.items():
+        bindings[appointment] = [room for room in rooms if room[0] in active]
     queue_rows = [
         (
             entry,
             labels.get(entry.appointment.practitioner_id),
-            bindings.get(entry.appointment_id, []),
+            bindings.get(entry.appointment_id),
         )
         for entry in (*waiting, *calls)
     ]
@@ -198,6 +204,9 @@ def _render(
             "waiting_count": len(waiting),
             "queue": (*waiting, *calls),
             "queue_rows": queue_rows,
+            "single_rooms": {
+                item.room.pk for item in screen.rooms if item.room.capacity == 1
+            },
             "older_from": len(waiting) + RECENT_CALLS,
             "older_calls": max(0, len(calls) - RECENT_CALLS),
             "first_arrival": first_arrival,
@@ -315,6 +324,32 @@ def _perform(form: ReceptionForm, clinic_id: UUID) -> str:
     return ""
 
 
+def _room_was_retired(form: ReceptionForm, clinic_id: UUID) -> bool:
+    """Tell a room retired since the page was opened from an unknown selector."""
+    data = form.cleaned_data
+    if data["intent"] == "call":
+        if not QueueEntry.objects.filter(
+            pk=data["queue_entry_id"], clinic_id=clinic_id
+        ).exists():
+            return False
+    elif data["intent"] != "room":
+        return False
+    return Resource.objects.filter(
+        pk=data["room_id"], clinic_id=clinic_id, kind="room", active=False
+    ).exists()
+
+
+@contextmanager
+def _naming_a_retired_room(form: ReceptionForm, clinic_id: UUID) -> Iterator[None]:
+    """Refuse it in words, like every other change since the page was opened."""
+    try:
+        yield
+    except ReceptionAccessDeniedError as error:
+        if not _room_was_retired(form, clinic_id):
+            raise
+        raise ReceptionConflictError(str(_("Room unavailable"))) from error
+
+
 @privileged_totp_required(reception_url)
 @require_http_methods(["GET", "POST"])
 def reception_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
@@ -348,7 +383,8 @@ def reception_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
                 ),
             )
         try:
-            token = _perform(form, clinic_id)
+            with _naming_a_retired_room(form, clinic_id):
+                token = _perform(form, clinic_id)
         except (ReceptionConflictError, AppointmentLifecycleError) as error:
             return _render(
                 request,

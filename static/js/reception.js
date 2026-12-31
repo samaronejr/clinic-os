@@ -35,9 +35,7 @@
     root.addEventListener("change", markDirty);
 
     function updateClock() {
-      var board = document.getElementById("reception-board");
-      if (board && root.dataset.realtimeState === "connected" &&
-          !document.hidden && !editing(board)) refresh();
+      if (root.dataset.realtimeState === "connected" && !document.hidden) refresh();
     }
 
     root.addEventListener("submit", function (event) {

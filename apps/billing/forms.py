@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, ClassVar, Final
 
 from django import forms
 from django.core.exceptions import ValidationError
@@ -29,6 +30,23 @@ def amount_in_centavos(amount: Decimal) -> int:
     return int(minor)
 
 
+class ReaisField(forms.DecimalField):
+    """Only remove thousands dots in an unambiguous Brazilian amount."""
+
+    default_error_messages: ClassVar = {
+        "min_value": "Informe um valor a partir de R$ 0,01."
+    }
+
+    def clean(self, value: object) -> Decimal | None:
+        """Preserve decimal precision and leave all other validation to Django."""
+        if isinstance(value, str) and re.fullmatch(
+            r"[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]{1,2}", value.strip()
+        ):
+            value = value.replace(".", "")
+        amount: Decimal | None = super().clean(value)
+        return amount
+
+
 class ChargeForm(forms.Form):
     """Open one draft charge for an enrolled patient of this clinic.
 
@@ -43,7 +61,7 @@ class ChargeForm(forms.Form):
     bound_field_class = PatientBoundField
 
     patient_id = forms.ChoiceField(label="Paciente", choices=[])
-    amount = forms.DecimalField(
+    amount = ReaisField(
         label="Valor em reais (R$)",
         max_digits=MAX_DIGITS,
         decimal_places=CENTAVOS,
@@ -82,12 +100,13 @@ class SettlementForm(forms.Form):
 
     confirmation_reference = forms.UUIDField(
         label="Identificador da comprovação",
+        error_messages={"invalid": "Informe o identificador completo da comprovação."},
         help_text=(
             "Identificador da evidência guardada fora do sistema. "
             "Repetir o mesmo identificador devolve o mesmo recibo."
         ),
     )
-    amount = forms.DecimalField(
+    amount = ReaisField(
         label="Valor confirmado em reais (R$)",
         max_digits=MAX_DIGITS,
         decimal_places=CENTAVOS,

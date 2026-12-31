@@ -217,7 +217,14 @@ def _reply(page: Page, text: str) -> None:
     ).to_be_visible()
 
 
-@pytest.mark.parametrize("ending", ["logout", "revoked", "other"])
+def _close_elsewhere(page: Page, inbox: str) -> None:
+    peer = page.context.new_page()
+    goto_settled(peer, inbox)
+    _open_thread(peer)
+    click_to_navigate(peer.locator('button[name="state"][value="closed"]'))
+
+
+@pytest.mark.parametrize("ending", ["logout", "revoked", "other", "closed"])
 def test_keep_text_after_access_ends(
     renewal_page: Page,
     renewal_base_url: str,
@@ -236,6 +243,17 @@ def test_keep_text_after_access_ends(
     _open_thread(page)
     draft = "Vou confirmar com a equipe."
     page.locator("#reply-body").fill(draft)
+    if ending == "closed":
+        _close_elsewhere(page, _inbox(staff, base))
+        page.locator("#free-reply button").click()
+        expect(page.locator("[data-conversation]")).to_have_count(0)
+        expect(page.locator("textarea")).to_have_value(draft)
+        expect(page.locator("[data-retry-form]")).to_be_hidden()
+        expect(page.get_by_role("heading")).to_have_text(
+            gettext("The conversation changed. Refresh and try again.")
+        )
+        assert not _outgoing(provider)
+        return
     if ending == "revoked":
         with psycopg.connect(staff["dsn"]) as conn:
             conn.execute(
@@ -352,6 +370,8 @@ def _send_next_template(
     field = page.locator(f"#{slot}")
     expect(field).to_have_value("Maria")
     form = page.locator("form").filter(has=field)
+    expect(page.locator("#reply-body")).to_have_value("")
+    expect(form.locator("[data-focus-error]")).to_be_visible()
     with page.expect_response(
         lambda res: res.url == page.url and res.request.method == "POST"
     ) as result:
@@ -359,6 +379,7 @@ def _send_next_template(
     assert _outgoing(provider) == [draft.encode(), "Olá Maria.".encode()]
     assert result.value.status == 204
     expect(field).to_have_value("")
+    expect(form.locator("[data-focus-error]")).to_have_count(0)
     expect(page.locator("#note-body")).to_have_value(private)
     assert count(provider, "comms_internalnote") == 0
 
@@ -411,6 +432,7 @@ def test_keep_text_second_draft(
         expect(reply).to_be_editable()
         _refuse_empty_template(page, provider, slot, draft, private)
     else:
+        _refuse_empty_template(page, provider, slot, draft, private)
         page.locator(f"#{slot}").fill("Maria")
         locked = _hold_reply(page, inbox)
         with page.expect_response(lambda res: res.url == inbox and bool(locked)):
@@ -418,7 +440,6 @@ def test_keep_text_second_draft(
         assert _outgoing(provider) == [draft.encode()]
         assert locked == [True]
         expect(note).to_have_value(private)
-        expect(reply).to_have_value("")
         _send_next_template(page, provider, slot, draft, private)
 
 

@@ -673,7 +673,7 @@
         box.close();
       }
     } else {
-      // Nothing reached the server: keep the dialog and say so.
+      // The response may have been lost after the write.
       var progress = box.querySelector("[data-move-progress], [data-book-progress]");
       if (!progress.dataset.progressText) progress.dataset.progressText = progress.textContent;
       progress.hidden = false;

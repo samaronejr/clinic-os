@@ -51,7 +51,7 @@ class PrescriptionItemForm(forms.Form):
         label=_("Dose unit for structured directions"),
         choices=[
             ("", _("Free-text directions")),
-            *DOSE_UNIT_LABELS.items(),
+            *{**DOSE_UNIT_LABELS, "ug": "mcg", "IU": "UI"}.items(),
         ],
         required=False,
         help_text=_(

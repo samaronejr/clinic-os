@@ -2595,10 +2595,10 @@ msgid "We could not complete that action"
 msgstr "Não foi possível concluir essa ação"
 
 msgid "Destinations"
-msgstr "Destinos"
+msgstr "Telefones e e-mail"
 
 msgid "Destinations stay masked here. Open the edit screen to see or change the full value; changing it requires a new verification before automated messages can use it."
-msgstr "Os destinos ficam mascarados aqui. Abra a tela de edição para ver ou alterar o valor completo; alterá-lo exige uma nova verificação antes do envio de mensagens automáticas."
+msgstr "Aqui aparece só parte do telefone ou e-mail. Abra o contato para ver ou alterar o dado completo. Se alterar, verifique o contato de novo antes de enviar mensagens automáticas."
 
 msgid "Verified"
 msgstr "Verificado"
@@ -2607,13 +2607,13 @@ msgid "Not verified"
 msgstr "Não verificado"
 
 msgid "No destination recorded"
-msgstr "Nenhum destino cadastrado"
+msgstr "Nenhum contato cadastrado"
 
 msgid "Edit destination"
-msgstr "Editar destino"
+msgstr "Editar contato"
 
 msgid "Add destination"
-msgstr "Adicionar destino"
+msgstr "Adicionar contato"
 
 msgid "for %(channel)s"
 msgstr "para %(channel)s"
@@ -2661,25 +2661,25 @@ msgid "No contact or preference changes recorded yet."
 msgstr "Nenhuma alteração de contato ou preferência registrada ainda."
 
 msgid "Edit destination · Clinic OS"
-msgstr "Editar destino · Clinic Ops"
+msgstr "Editar contato · Clinic Ops"
 
 msgid "Edit one patient contact destination on the explicit edit screen."
 msgstr "Edite o destino de contato de um paciente na tela de edição."
 
 msgid "Edit %(channel)s destination"
-msgstr "Editar destino de %(channel)s"
+msgstr "Editar contato: %(channel)s"
 
 msgid "This is the only screen that shows the full destination for %(name)s."
 msgstr "Esta é a única tela que mostra o destino completo de %(name)s."
 
 msgid "We could not save that destination"
-msgstr "Não foi possível salvar esse destino"
+msgstr "Não foi possível salvar esse contato"
 
 msgid "Enter the full destination exactly as it should receive messages."
-msgstr "Digite o destino completo exatamente como deve receber as mensagens."
+msgstr "Digite o telefone ou e-mail completo que receberá as mensagens."
 
 msgid "Save destination"
-msgstr "Salvar destino"
+msgstr "Salvar contato"
 
 msgid "Back to contacts"
 msgstr "Voltar aos contatos"
@@ -2706,7 +2706,7 @@ msgid "This destination changed since you opened it. Review the current destinat
 msgstr "Este destino mudou desde que você o abriu. Revise o destino atual e verifique novamente."
 
 msgid "Enter a valid destination for this channel."
-msgstr "Digite um destino válido para este canal."
+msgstr "Digite um telefone ou e-mail válido para este canal."
 
 msgid "SMS"
 msgstr "SMS"
@@ -2742,7 +2742,7 @@ msgid "Enter a valid enrollment."
 msgstr "Digite um vínculo válido."
 
 msgid "Destination"
-msgstr "Destino"
+msgstr "Telefone ou e-mail"
 
 msgid "Enter a valid version."
 msgstr "Digite uma versão válida."
@@ -3948,7 +3948,7 @@ msgid "Sharing results with the national health data network (RNDS)"
 msgstr "Compartilhamento de resultados com a Rede Nacional de Dados em Saúde (RNDS)"
 
 msgid "Transactional messaging"
-msgstr "Mensagens transacionais"
+msgstr "Mensagens sobre seus atendimentos, como lembretes de consulta"
 
 msgid "Care data processing"
 msgstr "Tratamento de dados no atendimento"
@@ -4383,7 +4383,7 @@ msgid "Choose an unambiguous clinic-local time."
 msgstr "Escolha um horário local da clínica que não seja ambíguo."
 
 msgid "A required resource is unavailable for this window."
-msgstr "Um recurso necessário está indisponível neste período."
+msgstr "Uma sala ou outro recurso necessário não está disponível nesse horário."
 
 msgid "Choose a window inside the resource availability template."
 msgstr "Escolha um período dentro do modelo de disponibilidade do recurso."
@@ -4392,7 +4392,7 @@ msgid "This window overlaps a holiday or absence."
 msgstr "Este período coincide com um feriado ou uma ausência."
 
 msgid "The service duration and buffers must fit the available window."
-msgstr "A duração do atendimento e seus intervalos devem caber no período disponível."
+msgstr "Escolha um horário com tempo suficiente para a consulta e os intervalos antes e depois dela."
 
 msgid "Enter a plain scheduling name of at most 120 characters."
 msgstr "Informe um nome de agendamento em texto simples com até 120 caracteres."
@@ -5615,7 +5615,7 @@ msgid "Use the saved text in __SECTION__"
 msgstr "Usar o texto salvo em __SECTION__"
 
 msgid "Saved version loaded (revision %(revision)s)."
-msgstr "Versão salva carregada (revisão %(revision)s)."
+msgstr "Último rascunho salvo: versão %(revision)s."
 
 msgid "Use the saved text in %(section)s"
 msgstr "Usar o texto salvo em %(section)s"
@@ -7996,10 +7996,10 @@ msgid "Metric"
 msgstr "Métrica"
 
 msgid "Numerator"
-msgstr "Numerador"
+msgstr "Valor a dividir"
 
 msgid "Denominator"
-msgstr "Denominador"
+msgstr "Dividir por"
 
 msgid "Rate"
 msgstr "Taxa"
@@ -8204,7 +8204,7 @@ msgid "Choose one request type and fill in only what it asks for. A correction n
 msgstr "Escolha um tipo de solicitação e preencha apenas o que ele pede. Uma correção precisa de uma descrição de até 2.000 caracteres."
 
 msgid "Clinical records stay as the law requires. A correction never erases what was recorded: your clinician adds an amendment when one is needed."
-msgstr "Os registros clínicos são mantidos como a lei exige. Uma correção nunca apaga o que foi registrado: seu profissional de saúde acrescenta um adendo quando for necessário."
+msgstr "Os registros clínicos são mantidos como a lei exige. Uma correção nunca apaga o que foi registrado: quando necessário, seu profissional de saúde acrescenta uma nota de correção (adendo)."
 
 msgid "Closed"
 msgstr "Encerrada"
@@ -8441,7 +8441,7 @@ msgid "Take my data to another provider"
 msgstr "Levar meus dados para outro serviço"
 
 msgid "Tell the clinic what is wrong. Clinical notes change only through an amendment by your clinician."
-msgstr "Conte à clínica o que está errado. Anotações clínicas só mudam por meio de um adendo do seu profissional de saúde."
+msgstr "Conte à clínica o que está errado. Só o seu profissional de saúde pode corrigir uma anotação clínica, acrescentando uma nota de correção (adendo)."
 
 msgid "Testing without patient data"
 msgstr "Em teste, sem dados de pacientes"
@@ -9540,7 +9540,7 @@ msgid "Do not send marketing"
 msgstr "Não enviar divulgação"
 
 msgid "Allow neutral marketing on this channel"
-msgstr "Permitir divulgação neutra neste canal"
+msgstr "Permitir mensagens de divulgação da clínica sem informações sobre minha saúde neste canal"
 
 msgid "Your recorded choices"
 msgstr "Suas escolhas registradas"
@@ -10062,7 +10062,7 @@ msgid "Partial data"
 msgstr "Dados parciais"
 
 msgid "No denominator; no rate is inferred."
-msgstr "Sem denominador; nenhuma taxa é estimada."
+msgstr "Sem base para calcular a taxa."
 
 msgid "Fresh"
 msgstr "Atualizado"
@@ -10071,7 +10071,7 @@ msgid "Data as of"
 msgstr "dados de"
 
 msgid "Governed result"
-msgstr "Resultado governado"
+msgstr "Resultado do indicador"
 
 msgid "Period"
 msgstr "Período"
@@ -10443,7 +10443,7 @@ msgid "Rotate SCIM credential"
 msgstr "Renovar credencial SCIM"
 
 msgid "See when a clinician requested emergency access to your records and whether the event was reviewed."
-msgstr "Veja quando um profissional solicitou acesso emergencial aos seus registros e se o evento foi revisado."
+msgstr "Veja quando um profissional pediu para consultar seus registros em uma emergência (acesso emergencial) e se esse acesso foi revisado."
 
 msgid "Source template version ID"
 msgstr "ID da versão de origem do modelo"
@@ -10479,13 +10479,13 @@ msgid "Workflow v2 roles require prior owner issuance; directory claims never se
 msgstr "Os perfis do fluxo de trabalho v2 exigem emissão prévia pelo proprietário; declarações do diretório nunca selecionam a versão do pacote."
 
 msgid "Your emergency access history"
-msgstr "Seu histórico de acesso emergencial"
+msgstr "Histórico de acesso aos seus registros em emergências"
 
 msgid "Your emergency access log"
-msgstr "Seu registro de acesso emergencial"
+msgstr "Acesso aos seus registros em emergências"
 
 msgid "Your emergency access log | Clinic OS"
-msgstr "Seu registro de acesso emergencial | Clinic Ops"
+msgstr "Acesso aos seus registros em emergências | Clinic Ops"
 
 # Public website and help center (todo 70)
 
@@ -11794,7 +11794,13 @@ msgid "Save membership"
 msgstr "Salvar convênio"
 
 msgid "This is the only screen that shows the full destination for %(name)s. Saving a new value requires a new verification before automated messages can use it."
-msgstr "Esta é a única tela que mostra o destino completo de %(name)s. Salvar um novo valor exige uma nova verificação antes que mensagens automáticas possam usá-lo."
+msgstr "Só aqui aparece o telefone ou e-mail completo de %(name)s. Se alterar, verifique o contato de novo antes de enviar mensagens automáticas."
+
+msgid "Visible only at reception."
+msgstr "Visível só na recepção."
+
+msgid "Ask the clinic to verify and activate a representative's access."
+msgstr "Peça à clínica para verificar e ativar o acesso de um representante."
 
 msgid "Try again"
 msgstr "Tentar novamente"

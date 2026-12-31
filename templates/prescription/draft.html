@@ -111,7 +111,7 @@
           <input type="hidden" name="encounter_id" value="{{ encounter.pk }}">
           <input type="hidden" name="expected_version" value="{{ draft.version }}">
           <div class="actions">
-            <button class="button" name="action" value="render_document" type="submit">Renderizar a versão salva {{ draft.version }}</button>
+        <button class="button" name="action" value="render_document" type="submit">Gerar PDF da versão salva {{ draft.version }} para revisão</button>
             <span class="rx-once-status" data-once-status role="status" hidden>Renderizando… a revisão abre em seguida.</span>
           </div>
           <p class="hint">A renderização congela exatamente a versão salva. Alterações não salvas não entram no documento.</p>

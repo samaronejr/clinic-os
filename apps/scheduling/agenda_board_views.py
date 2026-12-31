@@ -270,7 +270,11 @@ def render_board(  # noqa: PLR0913 - one render needs its full response context
         "notice_tone": notice[1] or "success",
         "held": held,
         "confirm_id": uuid4() if held else None,
-        "refused_title": REFUSED_TITLE,
+        "refused_title": (
+            _("We could not book that appointment")
+            if request.POST.get("intent") == "book"
+            else REFUSED_TITLE
+        ),
         **navigation(clinic_id, board, today),
     }
     if not partial:

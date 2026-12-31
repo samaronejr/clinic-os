@@ -141,7 +141,7 @@ def test_public_page_has_no_selector_in_url_and_requires_patient_verification(
     with runtime_role():
         assert client.get("/book/").status_code == 200
         selected = client.post(
-            "/book/", {"action": "select", "clinic_code": "synthetic-clinic"}
+            "/book/", {"action": "select", "clinic_code": "Synthetic-CLINIC"}
         )
         assert selected.status_code == 302
         assert selected["Location"] == "/book/"
@@ -165,6 +165,8 @@ def test_public_page_has_no_selector_in_url_and_requires_patient_verification(
         assert field is not None
         assert 'value="missing"' in field.group(0)
         assert 'aria-invalid="true"' in field.group(0)
+        assert 'autocapitalize="none"' in field.group(0)
+        assert 'autocorrect="off"' in field.group(0)
 
 
 @pytest.mark.parametrize("path", ["/book/", "/book/access/"])
@@ -283,9 +285,12 @@ def test_old_booking_answer_cannot_revive_a_cancelled_visit(
         assert client.post(path, answer).status_code == 303
         assert b"Consulta marcada" in client.get(path).content
         back = client.post(path, body)
-        assert back.status_code == 409
-        assert b"A consulta mudou" in back.content
-        assert "não está mais disponível" not in back.content.decode()
+        assert back.status_code == 303
+        assert back["Location"] == path
+        receipt = client.get(path)
+        assert b"Consulta marcada" in receipt.content
+        assert b"A consulta mudou" not in receipt.content
+        assert "não está mais disponível" not in receipt.content.decode()
     with runtime_role(), patient_session_context(session):
         (booked,) = patient_appointments()
         cancel_patient_appointment(booked.pk)
@@ -473,7 +478,11 @@ def test_public_invitation_uses_fixed_url_and_generic_failures(state: CrmWorld) 
         client.post("/book/", {"action": "select", "clinic_code": "synthetic-clinic"})
         page = client.get("/book/access/")
         assert page.status_code == 200
-        assert b'type="password"' in page.content
+        field = re.search(rb'<input [^>]*name="code"[^>]*>', page.content)
+        assert field is not None
+        assert b'type="text"' in field.group()
+        assert b'autocapitalize="none"' in field.group()
+        assert b'autocorrect="off"' in field.group()
         invalid = client.post("/book/access/", {"code": "synthetic-invalid"})
         assert invalid.status_code == 200
         assert b"synthetic-invalid" not in invalid.content

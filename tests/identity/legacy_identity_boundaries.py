@@ -91,7 +91,10 @@ def _totp(w: LegacyWorld, valid: bool) -> object:
 
 
 def _recovery_write(w: LegacyWorld, valid: bool) -> bool:
-    marker = form_owner(w.actor.pk if valid else uuid4())
+    # The other owner is a real receptionist in this same clinic, even when
+    # the current actor is also a receptionist. Membership cannot decide this.
+    assert w.graph.shared_user != w.actor.pk
+    marker = form_owner(w.actor.pk if valid else w.graph.shared_user)
     request = RequestFactory().post("/", headers={"X-Form-Owner": marker})
     refusal = check_form_owner(request)
     if refusal is None:

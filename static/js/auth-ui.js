@@ -470,7 +470,10 @@ function revealAboveBottomBar(target) {
     const record = form.querySelector("[name=conversation_id], [name=response_id], [name=idempotency_key]");
     if (!error || !record || next?.elements?.namedItem(record.name)?.value !== record.value) {
       event.preventDefault();
-      endAccess(form);
+      const closed = record?.name === "conversation_id" &&
+        page.querySelector(".messages-shell")?.dataset.conversation === record.value &&
+        page.querySelector('[data-thread-state="closed"]');
+      endAccess(form, null, null, closed && words.conversationChanged);
       return;
     }
     next.prepend(error);
@@ -482,7 +485,7 @@ function revealAboveBottomBar(target) {
     swap.serverResponse = next.outerHTML;
   });
 
-  function endAccess(form, command, changed) {
+  function endAccess(form, command, changed, heading) {
     if (stopped) return;
     stopped = true;
     const main = template.content.firstElementChild.cloneNode(true);
@@ -512,6 +515,11 @@ function revealAboveBottomBar(target) {
       row.before(copy);
       section.hidden = false;
     }
+    if (heading) main.querySelector("h2").textContent = heading;
+    // A questionnaire that is only behind has a session: no new code, a way back.
+    const behind = heading && form.matches("[data-branching-form]");
+    main.querySelectorAll(behind ? "[data-ended]" : "[data-behind]").forEach(part => part.remove());
+    if (!command) main.querySelector("[data-retry-form]")?.remove();
     document.body.replaceChildren(main);
     document.body.className = "";
     document.title = main.querySelector("h2").textContent;
@@ -623,6 +631,7 @@ function revealAboveBottomBar(target) {
         elt.querySelectorAll("[data-edited]").forEach(field => field.removeAttribute("data-edited"));
         if (!drafts().length) return;
         event.preventDefault();
+        elt.querySelector("[data-focus-error]")?.remove();
         elt.querySelectorAll("textarea, input[type=text]").forEach(field => { field.value = ""; });
         elt.elements.command_id.value = crypto.randomUUID();
         elt.querySelector("[data-receipt-text]").textContent = receipt;
@@ -631,6 +640,12 @@ function revealAboveBottomBar(target) {
   });
 
   let unsaved = () => false;
+  let saveOnHide;
+  let asked = false;
+  window.addEventListener("pagehide", () => saveOnHide?.());
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) saveOnHide?.();
+  });
   function questionnaire() {
     const form = document.querySelector("[data-branching-form]");
     if (!form || form.dataset.draftReady) return;
@@ -656,13 +671,13 @@ function revealAboveBottomBar(target) {
       status.textContent = draft;
       error.hidden = true;
     });
-    async function write() {
+    async function write(keepalive) {
       const snapshot = answers();
       let failure = words.offline;
       try {
         const response = await fetch(location.pathname, {
           method: "POST", body: new FormData(form, save), cache: "no-store",
-          headers: {"X-Draft-Save": "1"}, redirect: "manual"
+          headers: {"X-Draft-Save": "1"}, redirect: "manual", keepalive
         });
         if (denied(response.status) || response.type === "opaqueredirect") {
           endAccess(form);
@@ -670,6 +685,10 @@ function revealAboveBottomBar(target) {
         }
         failure = response.status >= 500 ? words.server : words.unconfirmed;
         const receipt = await response.json();
+        if (receipt.changed) {
+          endAccess(form, null, null, receipt.changed);
+          return false;
+        }
         if (!response.ok || receipt.revision !== Number(revision.value) + 1) throw new Error(failure);
         document.querySelector("[data-revision]").textContent = revision.value = receipt.revision;
         saved = snapshot;
@@ -683,17 +702,34 @@ function revealAboveBottomBar(target) {
       }
     }
 
-    async function flush() {
+    async function flush(keepalive = false) {
       if (pending && !await pending) return false;
-      if (stopped || form.inert || !dirty() || !edited) return false;
+      if (stopped || !form.isConnected || form.inert || !dirty() || !edited) return false;
       if (form.matches(":invalid")) {
         error.textContent = words.unconfirmed;
         error.hidden = false;
         return false;
       }
-      if (!pending) pending = write().finally(() => { pending = null; });
+      if (!pending) pending = write(keepalive).finally(() => { pending = null; });
       return pending;
     }
+    saveOnHide = () => flush(true);
+
+    // A reload or Back can show the draft from before the last page saved it.
+    // Ask once; what has been typed here meanwhile always stays. The mark that
+    // tells makes Chromium come back to the list of forms, which is current too.
+    async function reread() {
+      const body = new FormData(form);
+      body.set("action", "open");
+      const response = await fetch(location.pathname, {method: "POST", body, cache: "no-store", redirect: "manual"});
+      const page = await response.text();
+      const panel = "[data-template-version]";
+      if (response.ok && !edited && form.isConnected)
+        window.htmx.swap(form.closest(panel), page, {swapStyle: "outerHTML"}, {select: panel});
+    }
+    if (!asked && history.state?.draftShown && saved !== null) reread().catch(() => {});
+    asked = true;
+    history.replaceState({...history.state, draftShown: true}, "");
 
     // Safari doesn't focus a pressed button. Explicit actions own that blur.
     form.addEventListener("pointerdown", event => {

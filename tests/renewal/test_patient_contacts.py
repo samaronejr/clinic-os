@@ -778,6 +778,8 @@ def test_contacts_http_flow_masks_edits_verifies_and_revokes(
             },
         )
         assert edit.status_code == 200
+        assert b"data-focus-error" not in edit.content
+        assert gettext("This field is required.").encode() not in edit.content
 
         refused = client.post(
             url,
