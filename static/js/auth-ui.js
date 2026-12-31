@@ -236,7 +236,8 @@ function revealAboveBottomBar(target) {
   const template = document.getElementById("form-recovery");
   if (!template) return;
   const words = template.dataset;
-  const staff = "#patient-create-panel form, [data-conversation] form[data-auth-form]";
+  const registration = "#patient-registration";
+  const staff = `${registration}, [data-conversation] form[data-auth-form]`;
   const editors = `${staff}, [data-branching-form]`;
   const textField = 'textarea, input[type=text], input[type=date], input[type=email], input[type=tel], input[type=number]';
   const owner = words.formOwner;
@@ -247,7 +248,8 @@ function revealAboveBottomBar(target) {
   // In a refused form every populated text field is already her draft.
   document.addEventListener("input", event => {
     const field = event.target;
-    if (!field.form?.matches(editors) || !field.matches(textField) ||
+    if (!field.form?.matches(editors) ||
+        !(field.matches(textField) || field.form.matches(registration) && field.matches("select")) ||
         field.autocomplete === "one-time-code") return;
     field.dataset.edited = "";
   });
@@ -255,9 +257,39 @@ function revealAboveBottomBar(target) {
   document.addEventListener("htmx:beforeSwap", event => {
     const swap = event.detail;
     const form = swap.requestConfig?.elt;
-    if (!form?.matches(editors) || swap.xhr.status !== 200) return;
+    const retry = form?.matches("[data-retry-registration]");
+    if ((!retry && !form?.matches(editors)) || swap.xhr.status !== 200) return;
     const page = new DOMParser().parseFromString(swap.serverResponse, "text/html");
     if (form.matches("[data-branching-form]") && page.querySelector(".feedback--success")) return;
+    if (retry || form.matches(registration)) {
+      // The duplicate warning contains its own forms and submitters associated
+      // with the editor. Keep them as siblings: never nest them inside it.
+      const panel = page.getElementById("patient-create-panel");
+      const editor = panel?.querySelector(registration);
+      if (!editor || !panel.querySelector("[data-focus-error], #patient-registration-review") ||
+          editor.elements.namedItem("idempotency_key")?.value !== swap.requestConfig.formData.get("idempotency_key") ||
+          page.getElementById("form-recovery")?.dataset.formOwner !== owner) {
+        event.preventDefault();
+        if (retry) document.querySelector("[role=status]").textContent = words.unconfirmed;
+        else endAccess(form);
+        return;
+      }
+      for (const field of editor.querySelectorAll(`${textField}, select`)) {
+        if (field.value && (!field.matches("select") || field.selectedIndex > 0 ||
+            form.elements?.namedItem(field.name)?.hasAttribute("data-edited"))) field.dataset.edited = "";
+      }
+      if (retry) {
+        // Restore only the freshly authorized response, not the old workspace.
+        stopped = false;
+        document.title = page.title;
+        document.body.className = page.body.className;
+        page.body.querySelectorAll("script").forEach(script => script.remove());
+        swap.serverResponse = page.body.innerHTML;
+      } else {
+        swap.serverResponse = panel.outerHTML;
+      }
+      return;
+    }
     const next = page.getElementById(form.id);
     const error = page.querySelector("[data-focus-error]");
     const record = form.querySelector("[name=conversation_id], [name=response_id], [name=idempotency_key]");
@@ -290,7 +322,7 @@ function revealAboveBottomBar(target) {
         : field.labels[0].textContent;
       const area = copy.querySelector("textarea");
       label.htmlFor = area.id = `recovered-${section.childElementCount}`;
-      area.value = field.value;
+      area.value = field.selectedOptions?.[0]?.textContent ?? field.value;
       area.dataset.edited = field.form === form ? "sending" : "";
       copy.querySelector("button").addEventListener("click", async () => {
         try {
@@ -319,6 +351,15 @@ function revealAboveBottomBar(target) {
 
   function offerRetry(main, status, command, form) {
     const retry = main.querySelector("[data-retry-form]");
+    if (form.matches(registration)) {
+      retry.dataset.retryRegistration = "";
+      // A retry may recheck the details, never replay an earlier override or
+      // treat an old review of an empty match set as permission to save.
+      if (command.has("duplicate_review") || command.has("confirm_duplicate")) {
+        command.delete("confirm_duplicate");
+        command.set("duplicate_review", "");
+      }
+    }
     retry.dataset.receipt = form.dataset.receipt || words.sent;
     retry.hidden = false;
     retry.addEventListener("click", async () => {
@@ -391,6 +432,7 @@ function revealAboveBottomBar(target) {
         endAccess(elt, command, changed);
       }
     } else if (retry && !redirect) {
+      if (xhr.status === 200 && elt.hasAttribute("data-retry-registration")) return;
       event.preventDefault();
       document.querySelector("[role=status]").textContent = xhr.status >= 500 ? words.server : words.unconfirmed;
     } else if (redirect && xhr.status === 204) {

@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     from playwright.sync_api import (
         Browser,
         BrowserContext,
+        Dialog,
         Locator,
         Page,
         Request,
@@ -889,8 +890,21 @@ def _check_short_name_and_duplicate(page: Page, patients: str, helena: str) -> N
     expect(notice).to_contain_text(helena)
     expect(notice).to_contain_text("/".join(reversed(birth.split("-"))))
     expect(page.get_by_role("button", name=gettext("Register anyway"))).to_be_visible()
+    leaving = _allow_leaving_registration(page)
     click_to_navigate(notice.locator("form button"))
+    assert leaving == ["beforeunload"]
     expect(page.locator("main")).to_contain_text(helena)
+
+
+def _allow_leaving_registration(page: Page) -> list[str]:
+    leaving: list[str] = []
+
+    def accept(dialog: Dialog) -> None:
+        leaving.append(dialog.type)
+        dialog.accept()
+
+    page.once("dialog", accept)
+    return leaving
 
 
 def _registrations(staff: dict[str, str], key: str) -> int:
@@ -1384,6 +1398,65 @@ def test_a_request_that_never_arrives_says_so_and_keeps_what_was_typed(
             expect(notice).to_be_hidden()
     finally:
         context.close()
+
+
+def test_recovered_override_rechecks_the_duplicate_without_saving(
+    renewal_page: Page, renewal_base_url: str, intake_staff: dict[str, str]
+) -> None:
+    page, base, staff = renewal_page, renewal_base_url, intake_staff
+    url = f"{base}/intake/clinics/{staff['clinic_a']}/patients/new/"
+    _sign_in(page, base, staff)
+    goto_settled(page, url)
+    key = page.locator("[name=idempotency_key]").input_value()
+    values = {
+        "full_name": "Marina Sintética P000",
+        "birth_date": "1975-06-15",
+        "social_name": "Nome social sintético",
+        "identifier_value": "SINT-RECUP-36",
+    }
+    page.locator("#id_identifier_kind").select_option("other")
+    for name, text in values.items():
+        page.locator(f"#id_{name}").fill(text)
+    assert _submit(page, REGISTER) == OK
+    warning = page.locator("#patient-duplicate-warning")
+    expect(warning).to_contain_text(values["full_name"])
+    assert _registrations(staff, key) == 0
+
+    other = page.context.new_page()
+    try:
+        goto_settled(other, base + "/auth/logout/")
+        click_to_navigate(other.locator("form button[type=submit]"))
+        warning.get_by_role("button", name=gettext("Register anyway")).click()
+        expect(page.get_by_text("Sua sessão terminou", exact=False)).to_be_visible()
+        copies = page.get_by_role("textbox")
+        expect(copies).to_have_count(len(values) + 1)
+        assert {box.input_value() for box in copies.all()} == {
+            *values.values(),
+            gettext("Other document"),
+        }
+        assert _registrations(staff, key) == 0
+        _sign_in(other, base, staff)
+        with page.expect_response(
+            lambda r: r.url == url and r.request.method == "POST"
+        ):
+            page.get_by_role("button", name="Tentar de novo").click()
+        expect(warning).to_contain_text(values["full_name"])
+        expect(page.locator("#id_identifier_kind")).to_have_value("other")
+        for name, text in values.items():
+            expect(page.locator(f"#id_{name}")).to_have_value(text)
+        assert _registrations(staff, key) == 0
+        with expect_document(page):
+            with page.expect_response(url):
+                page.locator("#id_full_name").press("Enter")
+            wait_for_js(page, SETTLED_JS)
+            expect(warning).to_be_visible()
+            assert _registrations(staff, key) == 0
+            leaving = _allow_leaving_registration(page)
+            page.get_by_role("link", name=gettext("Back to patient search")).click()
+        assert leaving == ["beforeunload"]
+        assert _registrations(staff, key) == 0
+    finally:
+        other.close()
 
 
 def test_keep_text_registration(
