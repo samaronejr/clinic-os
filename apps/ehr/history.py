@@ -121,6 +121,11 @@ def _context(encounter: Encounter, kind: str) -> HistoryContext:
         (row for row in assessments if row.patient_id == encounter.patient_id), None
     )
     state = latest.state if latest else "not_assessed"
+    entries = list(current.values())
+    if any(entry.status == "active" for entry in entries):
+        # The state speaks for the person. The assessment of one merged record says
+        # nothing against an active entry of another one.
+        state = "documented"
     with connection.cursor() as cursor:
         cursor.execute("SELECT clinic_app.ehr_assigned(%s)", [encounter.pk])
         can_write = bool(cursor.fetchone()[0])
@@ -130,7 +135,7 @@ def _context(encounter: Encounter, kind: str) -> HistoryContext:
         state,
         str(HistoryAssessment.State(state).label),
         latest.revision if latest else 0,
-        list(current.values()),
+        entries,
         versions,
         assessments,
         can_write,

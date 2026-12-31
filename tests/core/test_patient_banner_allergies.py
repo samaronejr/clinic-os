@@ -10,6 +10,7 @@ from uuid import UUID
 import pytest
 from apps.core.patient_context import PHONE_LETTERS, WIDE_LETTERS, allergy_line
 from apps.ehr.history import HistoryChange, save_history
+from apps.ehr.models import HistoryAssessment
 from apps.ehr.workspace_presenter import TABS
 from apps.identity.models import UserClinicRole
 from apps.intake import services
@@ -155,7 +156,7 @@ def test_every_clinical_page_names_the_same_allergies(rbac_graph: RbacGraph) -> 
 def test_a_merged_patients_allergy_shows_whichever_record_has_it(
     rbac_graph: RbacGraph, holder: int, other: str
 ) -> None:
-    """Each record keeps its own assessment, but the bar speaks for the person."""
+    """Each record keeps its own assessment, but every page speaks for the person."""
     world = retained_histories(rbac_graph, services)
     declare(rbac_graph, world.encounter_ids[holder], "Penicilina (choque)")
     if other == "none_documented":
@@ -177,23 +178,39 @@ def test_a_merged_patients_allergy_shows_whichever_record_has_it(
             reason="Synthetic retained-history adjudication",
         )
     clinic = {"clinic_id": rbac_graph.clinic_a}
-    visit = reverse("ehr:encounter", kwargs=clinic)
+    consultation = reverse("ehr:encounter", kwargs=clinic)
     chart = reverse("ehr:patient-workspace", kwargs=clinic)
     with signed_in(rbac_graph.physician) as client:
         pages = {
             "older visit": client.post(
-                visit, {"action": "show", "encounter_id": world.encounter_ids[0]}
+                consultation, {"action": "show", "encounter_id": world.encounter_ids[0]}
             ),
             "newer visit": client.post(
-                visit, {"action": "show", "encounter_id": world.encounter_ids[1]}
+                consultation, {"action": "show", "encounter_id": world.encounter_ids[1]}
             ),
             "chart": client.post(
                 chart, {"action": "open", "enrollment_id": world.first.enrollment.pk}
             ),
         }
+        history = reverse("ehr:history", kwargs=clinic)
+        lists = [
+            client.post(history, {"action": "open", "encounter_id": visit}, follow=True)
+            for visit in world.encounter_ids
+        ]
     said = {name: bar(page.content.decode()) for name, page in pages.items()}
     for words in said.values():
         assert words.startswith("Alergia: Penicilina (choque)"), said
+    # The heading over the list of allergies, before every entry of both records.
+    headings = [
+        re.findall(
+            r'data-kind="allergy" data-state="(\w+)".*?<p class="feedback">(.*?) · ',
+            page.content.decode(),
+            re.DOTALL,
+        )
+        for page in lists
+    ]
+    documented = HistoryAssessment.State.DOCUMENTED
+    assert headings == [[(documented.value, documented.label)]] * 2
 
 
 def test_who_may_not_read_the_history_gets_no_word_about_allergies(

@@ -340,14 +340,12 @@ def _allergy_flag(
         )
     except ClinicalAccessDeniedError:
         return "", "", None
-    active = tuple(
-        " ".join(entry.description.split())
-        for entry in history.entries
-        if entry.status == "active"
-    )
-    # The entries are those of every record of a merged patient, the state only that of
-    # the visit's own record. It never speaks against an active allergy of another one.
-    if active or history.state == "documented":
+    if history.state == "documented":
+        active = tuple(
+            " ".join(entry.description.split())
+            for entry in history.entries
+            if entry.status == "active"
+        )
         label = ngettext(
             "%(count)s active allergy", "%(count)s active allergies", len(active)
         ) % {"count": len(active)}
