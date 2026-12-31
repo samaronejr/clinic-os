@@ -2,7 +2,7 @@
 {% load i18n static tz %}
 {% block title %}{% trans "Document verification · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Public verification status for a signed document." %}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}"><link rel="stylesheet" href="{% static 'css/clinic-os-prescription.css' %}">{% endblock %}
+{% block extra_head %}{% include "includes/components/standalone_styles.html" %}<link rel="stylesheet" href="{% static 'css/clinic-os-prescription.css' %}">{% endblock %}
 {% block patient_banner %}{{ block.super }}<nav class="entry-bar" aria-label="{% trans "Accessibility" %}"><a class="entry-access" href="{% url 'website:contact' %}#accessibility">{% include "includes/components/icon.html" with name="accessibility" only %}{% trans "Accessibility" %}</a></nav>{% endblock %}
 {% block content %}
 {# One path for every code without a result: unknown, malformed, over the limit or a check that is switched off look the same. #}

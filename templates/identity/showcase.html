@@ -3,14 +3,14 @@
 {% load static %}
 {% block title %}{% trans "Workspace primitives · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Review inert Clinic OS workspace primitives and their states in development." %}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
+{% block extra_head %}{% include "includes/components/standalone_styles.html" %}
 <link rel="stylesheet" href="{% static 'css/clinic-os-showcase.css' %}">
-<script src="{% static 'js/components/dialog.js' %}" defer></script>
+{% if not workspace.clinic %}<script src="{% static 'js/components/dialog.js' %}" defer></script>{% endif %}
 <script src="{% static 'js/components/drawer.js' %}" defer></script>
-<script src="{% static 'js/components/combobox.js' %}" defer></script>
+{% if not workspace.clinic %}<script src="{% static 'js/components/combobox.js' %}" defer></script>{% endif %}
 <script src="{% static 'js/components/datetime.js' %}" defer></script>
 <script src="{% static 'js/components/resource-grid.js' %}" defer></script>
-<script src="{% static 'js/components/command-palette.js' %}" defer></script>
+{% if not workspace.clinic %}<script src="{% static 'js/components/command-palette.js' %}" defer></script>{% endif %}
 <script src="{% static 'js/components/announcer.js' %}" defer></script>
 <script src="{% static 'js/components/tabs.js' %}" defer></script>
 <script src="{% static 'js/components/editor-shell.js' %}" defer></script>

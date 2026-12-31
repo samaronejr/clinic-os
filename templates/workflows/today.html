@@ -2,7 +2,7 @@
 {% load i18n clinic_locale static %}
 {% block title %}{% trans "Today" %} · Clinic Ops{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
+{% include "includes/components/standalone_styles.html" %}
 <link rel="stylesheet" href="{% static 'css/clinic-os-inbox.css' %}">
 <script src="{% static 'js/realtime.js' %}" defer></script>
 <script src="{% static 'js/clinical-worklist.js' %}" defer></script>
