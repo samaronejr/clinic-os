@@ -1818,6 +1818,29 @@ def test_a_visit_without_a_note_asks_before_it_closes(
         assert visit_state(staff, native) == "closed"
 
 
+def test_a_refused_finalization_leads_to_the_empty_section(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """On a phone, where the sentence stands between the field and the saving row."""
+    page, staff = note_context.new_page(), availability_staff
+    version = open_draft(page, renewal_base_url, staff, "2035-10-06")
+    save_words(page, {**SOAP, "plan": ""})
+    page.set_viewport_size(TYPING["phone"])
+    click_to_navigate(ending_button(page, "finalize"))
+    sentence = _("Fill in before finalizing: %(sections)s.") % {"sections": _("Plan")}
+    plan = page.locator("#id_plan")
+    expect(plan).to_be_focused()
+    expect(plan).to_have_accessible_description(re.compile(re.escape(sentence)))
+    assert_seen(page.get_by_text(sentence, exact=True))
+    assert version_state(staff, version) == "draft"
+    page.keyboard.type("Escrito onde o cursor já estava")
+    expect(page.locator("#save-state")).to_have_text(SAVED_TEXT)
+    click_to_navigate(ending_button(page, "finalize"))
+    assert version_state(staff, version) == "finalized"
+
+
 ENDINGS = ("finalize", "discard")
 # Where the words on the page cannot be saved from it, so that only a person can decide.
 REFUSED = [("error", "finalize"), ("locked-by-other", "discard")]

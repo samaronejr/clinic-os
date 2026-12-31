@@ -201,7 +201,6 @@ def notes_context(
     session: TeleconsultSession,
     *,
     message: str = "",
-    error: str = "",
 ) -> dict[str, object]:
     """Assemble the current draft, the current finalized version or a chooser.
 
@@ -225,7 +224,7 @@ def notes_context(
         "session": session,
         "encounter": encounter,
         "message": message,
-        "error": error,
+        "error": "",
         "unsaved": False,
     }
     if exposed is not None:
@@ -435,11 +434,23 @@ def _template(
 def _conflict(
     clinic_id: UUID, session: TeleconsultSession, error: ClinicalConflictError
 ) -> tuple[dict[str, object], int]:
-    """Render the stored state with the fixed conflict reason; nothing changed."""
-    message = _CONFLICT_MESSAGES.get(
-        error.reason_code, _CONFLICT_MESSAGES["precondition_failed"]
-    )
-    return notes_context(clinic_id, session, error=message), _CONFLICT
+    """Render the stored state with the fixed conflict reason; nothing changed.
+
+    A note with empty sections says so at the first of them.
+    """
+    context = notes_context(clinic_id, session)
+    version = context.get("version")
+    if (
+        error.reason_code == "missing_required_content"
+        and isinstance(version, ClinicalDocumentVersion)
+        and (form := DraftForm.unfinished(version)).errors
+    ):
+        context["form"] = form
+    else:
+        context["error"] = _CONFLICT_MESSAGES.get(
+            error.reason_code, _CONFLICT_MESSAGES["precondition_failed"]
+        )
+    return context, _CONFLICT
 
 
 _HANDLERS = {

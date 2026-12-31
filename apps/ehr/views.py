@@ -334,6 +334,13 @@ def _finalize(request: HttpRequest, clinic_id: UUID, key: str) -> HttpResponseBa
         return response
     except ClinicalConflictError as error:
         version = view_version(clinic_id=clinic_id, version_id=version_id)
+        if (
+            error.reason_code == "missing_required_content"
+            and (form := DraftForm.unfinished(version)).errors
+        ):
+            context = _context(request, clinic_id, version.document.encounter)
+            context.update(version=version, form=form)
+            return render(request, "ehr/encounter.html", context, status=409)
         return _conflict(request, clinic_id, version.document.encounter, error)
     request.session[key] = str(finalized.document.encounter_id)
     messages.success(

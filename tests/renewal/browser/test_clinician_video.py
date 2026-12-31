@@ -91,6 +91,8 @@ __all__ = ("availability_staff",)
 DAYS = {1280: "2035-08-06", 768: "2035-08-07", 375: "2035-08-08"}
 NAMES = ("Paciente Sintético Um", "Paciente Sintético Dois")
 WIDE_PX = 1280
+# How the console names the two answers that the journey asks for.
+REFUSED = ("status of 409", "status of 503")
 FORBIDDEN = 403
 UNAVAILABLE = 503
 OK = 200
@@ -340,6 +342,12 @@ def _save(physician: Page, status: int = OK) -> None:
 
 def _document(physician: Page, case: _Case, version: str) -> None:
     """Type, switch panels without losing edits, save, and keep the video."""
+    # Refused while it is empty, the note leads to its first section.
+    _htmx(physician, "[data-finalize]", 409)
+    expect(physician.locator("#id_subjective")).to_be_focused()
+    expect(physician.locator("#id_subjective")).to_have_accessible_description(
+        re.compile("Preencha antes de finalizar: Subjetivo, Objetivo, Avaliação, Plano")
+    )
     _fill(physician, FIRST)
     expect(physician.locator("[data-notes-message]")).to_be_hidden()
     _capture(physician, case, "unsaved")
@@ -918,20 +926,20 @@ def test_clinician_video_journey(
             prompted = _page(contexts[-1], errors, console)
             _unanswered_prompt(prompted, case, fourth_session, fourth["name"])
             assert not errors, errors
-            # The browser logs the two deliberate failures: the rejected save
-            # (503; Firefox logs no failed response) and the offline save
-            # (htmx sendError plus its afterRequest, and the engine's own
-            # offline line where it writes one).
+            # The browser logs the three deliberate failures: the finalization of an
+            # empty note (409) and the rejected save (503; Firefox logs no failed
+            # response), and the offline save (htmx sendError plus its afterRequest,
+            # and the engine's own offline line where it writes one).
             offline = offline_console(physician.context)
             unexpected = [
                 message
                 for message in console
                 if not message.startswith(("htmx:sendError", "htmx:afterRequest"))
                 and (offline is None or offline not in message)
-                and "status of 503" not in message
+                and not any(status in message for status in REFUSED)
             ]
-            assert len([m for m in console if "status of 503" in m]) == (
-                1 if logs_failed_responses(physician.context) else 0
+            assert [sum(status in m for m in console) for status in REFUSED] == (
+                [1, 1] if logs_failed_responses(physician.context) else [0, 0]
             )
             assert len([m for m in console if m.startswith("htmx:sendError")]) == 1
             assert not unexpected, unexpected

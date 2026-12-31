@@ -3838,6 +3838,10 @@ msgstr "Manter este paciente"
 msgid "Back to the note"
 msgstr "Voltar à nota"
 
+#, python-format
+msgid "Fill in before finalizing: %(sections)s."
+msgstr "Preencha antes de finalizar: %(sections)s."
+
 msgid "No note has been finalized, and once this visit is closed none can be written."
 msgstr "Nenhuma nota foi finalizada, e depois de encerrar o atendimento não será possível escrever uma."
 

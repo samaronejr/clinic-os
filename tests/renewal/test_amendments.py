@@ -39,6 +39,7 @@ from django.core.exceptions import ValidationError
 from django.db import DatabaseError, connection, connections, transaction
 from django.http import HttpRequest
 from django.utils import timezone
+from django.utils.translation import gettext
 
 from auth.stepup_test_support import (
     clear_freshness,
@@ -68,6 +69,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
+# Nothing was found (" " is no finding) and nothing is planned.
+UNFINISHED = {**CONTENT, "objective": " ", "plan": ""}
 AMENDED: dict[str, str] = {
     "subjective": "Relato sintético retificado",
     "objective": "Exame sintético",
@@ -684,6 +687,36 @@ def _finalize_amendment(
         == 302
     )
     return amendment
+
+
+def assert_leads_to_the_empty_sections(html: str) -> None:
+    """The cursor stands in the first, whose one sentence names both."""
+    sections = f"{gettext('Objective')}, {gettext('Plan')}"
+    sentence = gettext("Fill in before finalizing: %(sections)s.")
+    assert html.count(sentence % {"sections": sections}) == 1
+    assert html.count(" autofocus") == 1
+    (field,) = re.findall(r"<textarea[^>]* autofocus[^>]*>", html)
+    assert 'name="objective"' in field
+    assert 'aria-invalid="true"' in field
+    # The note stands as it was saved: nothing on the page is unsaved.
+    assert re.search(r'id="save-state"[^>]* data-state="saved"', html)
+
+
+def test_a_refused_finalization_leads_to_the_first_empty_section(
+    rbac_graph: RbacGraph,
+) -> None:
+    appointment, template = seed(rbac_graph)
+    url = f"/ehr/clinics/{rbac_graph.clinic_a}/encounter/"
+    with physician_client(rbac_graph) as client:
+        post(client, url, action="open", appointment_id=appointment.pk)
+        post(client, url, action="template", template_id=template.pk)
+        note = {"version_id": client.get(url).context["version"].pk}
+        post(client, url, action="save", revision=1, **note, **UNFINISHED)
+        refused = client.post(url, {"action": "finalize", "revision": 2, **note})
+        assert refused.status_code == 409
+        assert_leads_to_the_empty_sections(refused.content.decode())
+        kept = client.get(url).context["version"]
+        assert (kept.state, kept.revision, kept.soap) == ("draft", 2, UNFINISHED)
 
 
 @pytest.mark.parametrize("start_visit", ["", "1"], ids=["review", "today"])
