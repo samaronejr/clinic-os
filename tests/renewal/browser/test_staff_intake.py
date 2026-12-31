@@ -1411,8 +1411,9 @@ def test_recovered_override_rechecks_the_duplicate_without_saving(
     goto_settled(page, url)
     # The bulk search fixture has no duplicate-hint rows. A real first
     # registration writes the same lookup index the second POST will query.
+    # Nobody in the fixture has this birthday, so only the second POST asks.
     name = f"{uuid4().hex[:8]} Pessoa Sintética"
-    birth = "1975-06-15"
+    birth = "1975-06-16"
     page.locator("#id_full_name").fill(name)
     page.locator("#id_birth_date").fill(birth)
     click_to_navigate(page.locator(REGISTER))
