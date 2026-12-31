@@ -308,6 +308,28 @@ def test_catalog_search_preserves_partial_input_without_save_errors_or_class(
         assert stored.category is None
 
 
+def test_a_catalog_search_alone_leaves_nothing_unsaved(
+    rbac_graph: RbacGraph, tmp_path: Path
+) -> None:
+    """The page asks before it is left when text would be lost, not after a search."""
+    load_catalog(catalog_file(tmp_path))
+    scope = seed(rbac_graph)
+    with (
+        runtime_role(),
+        tenant_context(rbac_graph.physician, rbac_graph.organization_a),
+    ):
+        draft = create_draft(**scope)
+    url = f"/prescription/clinics/{rbac_graph.clinic_a}/draft/"
+    with physician_client(rbac_graph) as client:
+        client.post(url, {"action": "open", "encounter_id": scope["encounter_id"]})
+        data = {**payload(scope, draft), "action": "save"}
+        assert client.post(url, data).status_code == 302
+        search = {**data, "action": "catalog_search", "expected_version": "2"}
+        assert client.post(url, search).context["unsaved"] is False
+        for changed in ({"items-0-duration": "5 dias"}, {"category": ""}):
+            assert client.post(url, {**search, **changed}).context["unsaved"] is True
+
+
 @pytest.mark.parametrize("defect", ["action", "empty-formset", "oversized-formset"])
 def test_catalog_post_rejects_invalid_actions_and_form_counts_without_saving(
     rbac_graph: RbacGraph, defect: str

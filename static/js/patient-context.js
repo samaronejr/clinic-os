@@ -13,10 +13,10 @@
    unsaved=discard. Nothing is stored and nothing is retargeted: the server
    runs its own switch guards again.
    Links, the browser's buttons, a reload and closing the tab are not forms:
-   while the consultation's note has text that the server has not saved, the
-   browser asks before them. What saves the note, and what was answered here,
-   goes on without a second question. Somebody who writes on while a link or a
-   tool is loading stays on the page.
+   while the consultation's note or a prescription has text that the server has
+   not saved, the browser asks before them. What saves the text, and what was
+   answered here, goes on without a second question. Somebody who writes on in
+   the note while a link or a tool is loading stays on the page.
    Finalizing and discarding take the saved version, so they leave only when
    the server has every word. Until then the same dialog, named after the
    pressed button, shows the note's own line, and its button waits for that
@@ -46,6 +46,9 @@
     + "[data-editor][data-save-state=\"unsaved\"], [data-editor][data-save-state=\"saving\"], "
     + "[data-editor][data-save-state=\"error\"], [data-editor][data-save-state=\"offline\"], "
     + "[data-editor][data-save-state=\"conflict\"]";
+
+  // A changed prescription, which has no saving of its own: its page marks the line.
+  var PRESCRIPTION = "#save-state[data-state=\"unsaved\"] ~ #prescription-form";
 
   // What the note's line says. Until the script that keeps it has started, the line is
   // still the server's, and the fields tell whether somebody typed.
@@ -199,13 +202,13 @@
 
   // Last on the way up: a save that has to go out from the page first has cancelled the event.
   document.addEventListener("submit", function (event) {
-    if (!event.defaultPrevented && event.target.matches("#soap-form, #finalize-form")) {
+    if (!event.defaultPrevented && event.target.matches("#soap-form, #finalize-form, #prescription-form")) {
       intended = true;
     }
   });
 
   window.addEventListener("beforeunload", function (event) {
-    loading = intended || noteState() === "saved";
+    loading = intended || (noteState() === "saved" && !document.querySelector(PRESCRIPTION));
     intended = false;
     if (!loading) {
       event.preventDefault();

@@ -11,9 +11,9 @@
   </div>
   <p class="lede">Registre somente o conteúdo definido por você. Cada versão renderizada é revisada por inteiro antes da assinatura.</p>
   {% if encounter %}
-  <form class="rx-back" method="post" action="{% url 'ehr:encounter' clinic_id %}">{% csrf_token %}
-    <input type="hidden" name="encounter_id" value="{{ encounter.pk }}">
-    <button class="button button--quiet" name="action" value="show" type="submit">Voltar ao atendimento</button>
+  <form class="rx-back" method="post" action="{% url 'ehr:encounter' clinic_id %}" data-context-switch>{% csrf_token %}
+    <input type="hidden" name="encounter_id" value="{{ encounter.pk }}"><input type="hidden" name="action" value="show">
+    <button class="button button--quiet" value="show" type="submit">Voltar ao atendimento</button>
   </form>
   {% else %}
   <a class="rx-back" href="{% url 'ehr:encounter' clinic_id %}">Voltar ao atendimento</a>
@@ -31,7 +31,7 @@
       <section class="panel" aria-labelledby="author-title">
         <h2 id="author-title">Conteúdo do rascunho</h2>
         <p class="meta" data-draft="{{ draft.pk }}" data-version="{{ draft.version }}">Versão salva {{ draft.version }} · sem assinatura ou emissão</p>
-        <p class="feedback {% if unsaved %}feedback--error{% endif %}" role="status" id="save-state" data-state="{% if unsaved %}unsaved{% else %}saved{% endif %}">{% if unsaved %}Alterações não salvas.{% else %}Versão salva carregada. Novas alterações precisam ser salvas.{% endif %}</p>
+        <p class="feedback {% if unsaved %}feedback--error{% endif %}" role="status" id="save-state" data-state="{% if unsaved %}unsaved{% else %}saved{% endif %}" data-text-unsaved="Alterações não salvas.">{% if unsaved %}Alterações não salvas.{% else %}Versão salva carregada. Novas alterações precisam ser salvas.{% endif %}</p>
         <p class="hint" data-class-gate="{{ eligibility.reason_code }}">{{ eligibility.label }}</p>
         <p class="hint">{% trans "The class starts unset. Only you choose it; neither the catalog nor a renewal classifies medication." %}</p>
         <form method="post" id="prescription-form" novalidate autocomplete="off">{% csrf_token %}
