@@ -103,4 +103,5 @@ only in POST bodies.
   {% if board.can_move or board.can_book or board.own_practitioner %}{% include "scheduling/partials/agenda_move_dialog.html" %}{% endif %}
   {% if board.can_book %}{% include "scheduling/partials/agenda_book_dialog.html" %}{% endif %}
 </section>
+{% include "includes/form_recovery.html" only %}
 {% endblock %}

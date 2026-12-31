@@ -3,4 +3,15 @@
 {# Error pages never show the pinned patient (no patient data on denials). #}
 {% block patient_banner %}{% endblock %}{% block context_switch_dialog %}{% endblock %}
 {% block title %}{% trans "Access unavailable" %} · Clinic Ops{% endblock %}
-{% block content %}<section class="entry"><h1>{% trans "Access unavailable" %}</h1><div class="panel"><p>{% trans "Sign in with an authorized clinic account. If the problem continues, contact the clinic administrator." %}</p><a class="button" href="/auth/login/">{% trans "Sign in" %}</a></div></section>{% endblock %}
+{% block content %}
+<section class="entry">
+  <h1>{% trans "Access unavailable" %}</h1>
+  <div class="panel">
+    {% if request.method == "POST" and request.path|slice:":12" == "/scheduling/" and not request.user.is_authenticated %}
+      <p>{% trans "Could not send. Your session ended or your access changed." %}</p>
+    {% endif %}
+    <p>{% trans "Sign in with an authorized clinic account. If the problem continues, contact the clinic administrator." %}</p>
+    <a class="button" href="/auth/login/">{% trans "Sign in" %}</a>
+  </div>
+</section>
+{% endblock %}

@@ -1956,6 +1956,46 @@ def test_filters_saved_views_and_the_month_drill(board: Board) -> None:
     board.report["checks"]["filters_saved_month"] = {"capture": capture}
 
 
+@pytest.mark.parametrize("action", ["arrive", "move", "reschedule"])
+def test_an_ended_session_is_said_where_a_visit_is_changed(
+    board: Board, action: str
+) -> None:
+    seeded = board.world.seed_day()
+    physician = board.world.physicians[0]
+    visit = seeded.by_physician[physician][0]
+    before = board.world.stored(visit)
+    with (
+        desk_day(seeded.day),
+        board.browser.new_context(
+            locale="pt-BR", storage_state=board.state, service_workers="block"
+        ) as context,
+    ):
+        page = context.new_page()
+        if action == "reschedule":
+            path = f"/scheduling/appointments/{visit}/reschedule/"
+            goto_settled(page, board.base_url + path)
+            page.locator("#id_start_local").fill(f"{seeded.day}T20:00")
+            page.locator("#id_end_local").fill(f"{seeded.day}T20:30")
+            send = page.locator('#scheduling-transition form button[type="submit"]')
+        else:
+            _open(page, board.base_url, _url(board.world, "day", seeded.day))
+            _connected(page)
+            _slot(page, visit).click()
+            box = page.locator("[data-move-dialog]")
+            expect(box).to_have_attribute("open", "")
+            box.locator("[data-move-start]").select_option(seeded.free[physician][0])
+            send = box.locator(
+                "[data-move-confirm]" if action == "move" else 'button[value="arrive"]'
+            )
+        context.clear_cookies()
+        send.click()
+        expect(page.get_by_role("heading", level=2)).to_have_text(
+            gettext("Could not send. Your session ended or your access changed.")
+        )
+    assert board.world.stored(visit) == before
+    assert board.world.status(visit) == "scheduled"
+
+
 # --------------------------------------------------------------------------
 # 6. Another unit's busy time and the remote-change banner
 # --------------------------------------------------------------------------
