@@ -1407,10 +1407,19 @@ def test_recovered_override_rechecks_the_duplicate_without_saving(
     url = f"{base}/intake/clinics/{staff['clinic_a']}/patients/new/"
     _sign_in(page, base, staff)
     goto_settled(page, url)
+    # The bulk search fixture has no duplicate-hint rows. A real first
+    # registration writes the same lookup index the second POST will query.
+    name = f"{uuid4().hex[:8]} Pessoa Sintética"
+    birth = "1975-06-15"
+    page.locator("#id_full_name").fill(name)
+    page.locator("#id_birth_date").fill(birth)
+    click_to_navigate(page.locator(REGISTER))
+    expect(page.locator("#intake-registered")).to_be_visible()
+    goto_settled(page, url)
     key = page.locator("[name=idempotency_key]").input_value()
     values = {
-        "full_name": "Marina Sintética P000",
-        "birth_date": "1975-06-15",
+        "full_name": name,
+        "birth_date": birth,
         "social_name": "Nome social sintético",
         "identifier_value": "SINT-RECUP-36",
     }
