@@ -17,7 +17,12 @@ from psycopg.types.json import Jsonb
 
 from renewal.browser._disclosure import open_form
 from renewal.browser._fixture_secrets import new_access_code
-from renewal.browser._navigation import click_to_navigate, expect_document, goto_settled
+from renewal.browser._navigation import (
+    click_to_navigate,
+    expect_document,
+    goto_settled,
+    reload_settled,
+)
 from renewal.browser._page_wait import await_autofocus, click_when_hittable, evaluate_js
 from renewal.browser._protected import decrypt, encrypt
 from renewal.browser.a11y_support import check_page
@@ -421,7 +426,7 @@ def test_a_reload_reads_the_answer_that_the_old_page_was_still_saving(
 
     page.on("dialog", lambda dialog: dialog.accept())
     page.route(path, after_the_save)
-    page.reload()
+    reload_settled(page)
     _await_revision(staff, data, 2)
     if selected_engine() != "webkit":
         _press(page, "open")
