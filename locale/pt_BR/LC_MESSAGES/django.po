@@ -2700,10 +2700,10 @@ msgid "Automated messages for this purpose were revoked."
 msgstr "As mensagens automáticas desta finalidade foram revogadas."
 
 msgid "This contact changed since you opened it. Review the current destination and save again."
-msgstr "Este contato mudou desde que você o abriu. Revise o destino atual e salve novamente."
+msgstr "Este contato mudou desde que você o abriu. Revise o contato atual e salve novamente."
 
 msgid "This destination changed since you opened it. Review the current destination and verify it again."
-msgstr "Este destino mudou desde que você o abriu. Revise o destino atual e verifique novamente."
+msgstr "Este contato mudou desde que você o abriu. Revise o contato atual e verifique novamente."
 
 msgid "Enter a valid destination for this channel."
 msgstr "Digite um telefone ou e-mail válido para este canal."
@@ -5982,10 +5982,6 @@ msgstr "Buscar horários livres"
 msgid "Other actions"
 msgstr "Outras ações"
 
-#, python-format
-msgid "Patient in context: %(name)s"
-msgstr "Paciente em contexto: %(name)s"
-
 msgid "No patient is in context. Search for the patient with Search (Ctrl K), then choose this time again."
 msgstr "Nenhum paciente em contexto. Busque o paciente em Buscar (Ctrl K) e escolha este horário de novo."
 
@@ -6043,9 +6039,6 @@ msgstr "Visão salva. Abra-a de novo em Visões salvas."
 #, python-format
 msgid "Time reserved until %(time)s. Confirm it to book the appointment."
 msgstr "Horário reservado até %(time)s. Confirme para agendar a consulta."
-
-msgid "Appointment booked."
-msgstr "Consulta agendada."
 
 msgid "Appointment cancelled. The time is free again."
 msgstr "Consulta cancelada. O horário está livre novamente."
@@ -6296,9 +6289,6 @@ msgstr "Recepção"
 
 msgid "Arrivals, readiness and rooms in one place."
 msgstr "Chegadas, pendências e salas no mesmo lugar."
-
-msgid "The queue changed. Finish this form, then refresh."
-msgstr "A fila mudou. Termine este formulário e atualize a página."
 
 msgid "Open day"
 msgstr "Abrir dia"
