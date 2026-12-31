@@ -11,7 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 import psycopg
@@ -22,31 +22,55 @@ from ops.testing.process_helpers import run_process
 from playwright.sync_api import expect
 from psycopg.types.json import Jsonb
 
+from renewal.browser._first_viewport import (
+    assert_reflows,
+    assert_seen,
+    assert_work_starts,
+)
 from renewal.browser._fixture_secrets import lock_dsn, new_totp_key
 from renewal.browser._navigation import (
     click_to_navigate,
+    expect_document,
     go_back_settled,
+    go_forward_settled,
     goto_settled,
     reload_settled,
 )
-from renewal.browser._page_wait import evaluate_js
+from renewal.browser._page_wait import evaluate_js, wait_for_js
 from renewal.browser._protected import decrypt, encrypt
 from renewal.browser._totp_devices import seed_totp_device
 from renewal.browser.a11y_support import check_page
-from renewal.browser.engines import element_box, full_page_screenshot, new_context
+from renewal.browser.engines import (
+    element_box,
+    full_page_screenshot,
+    new_context,
+    tap_by_page_clock,
+)
 from renewal.browser.support_managers import seed_ai_admin
 from renewal.browser.test_availability import (
     _sign_in_physician,
     _sign_in_receptionist,
     availability_staff,
 )
+from renewal.browser.test_patient_access import SETTLED_JS
 from renewal.browser.test_questionnaires import _seed as seed_patient
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
-    from playwright.sync_api import Browser, Locator, Page, Response, Route
+    from playwright.sync_api import (
+        Browser,
+        BrowserContext,
+        Dialog,
+        FloatRect,
+        Locator,
+        Page,
+        Request,
+        Response,
+        Route,
+        ViewportSize,
+    )
 
 __all__ = ("availability_staff",)
 FIELDS = ("subjective", "objective", "assessment", "plan")
@@ -236,6 +260,16 @@ def press(page: Page, action: str) -> None:
 def press_in_view(page: Page, action: str) -> None:
     """``press`` for a button far outside the viewport (see click_when_hittable)."""
     click_to_navigate(page.locator(f'button[value="{action}"]').first, hittable=True)
+
+
+def open_agenda_encounter(page: Page) -> None:
+    # Both readiness and denial dispatch an agenda poll. Wait for its HTMX
+    # replacement before a pointer click can span two different opening buttons.
+    expect(page.locator("#agenda-shell")).to_have_attribute(
+        "data-realtime-state", re.compile(r"^(connected|offline|denied)$")
+    )
+    wait_for_js(page, SETTLED_JS)
+    click_to_navigate(page.locator('button[value="open"]'))
 
 
 def cds_fixture(
@@ -1214,6 +1248,16 @@ def test_unscheduled_start_and_episode_states_pass_axe_and_target_checks(
             _sign_in_physician(page, base, physician)
             goto_settled(page, f"{base}/ehr/clinics/{first['clinic_a']}/encounter/")
             scene(page, root, audit, data["enrollment"])
+            # A visit without an appointment, and still without a draft.
+            expect_tools(
+                page,
+                without=(
+                    "Synthetic prescription",
+                    "Issue a document",
+                    "Review source-linked AI suggestions",
+                    "Teleconsultation",
+                ),
+            )
         assert not errors
         (root / "encounter" / "a11y-unscheduled-episodes.json").write_text(
             json.dumps({"page_errors": errors, "a11y": audit.results}, indent=2) + "\n"
@@ -1221,6 +1265,1464 @@ def test_unscheduled_start_and_episode_states_pass_axe_and_target_checks(
     finally:
         for context in contexts:
             context.close()
+
+
+# ---------------------------------------------------------------------------
+# The page opens on the note, its tools stand beside it, and nothing is lost.
+# ---------------------------------------------------------------------------
+
+MAX_TITLE_TOP_PX = 112
+MIN_LINES = 5
+DESKS: tuple[ViewportSize, ...] = (
+    {"width": 1440, "height": 900},
+    {"width": 1280, "height": 900},
+    {"width": 1024, "height": 768},
+)
+# From a desk to a phone, one with its keyboard open.
+TYPING: dict[str, ViewportSize] = {
+    "desk": {"width": 1280, "height": 900},
+    "small-desk": {"width": 1024, "height": 640},
+    "tablet": {"width": 768, "height": 1024},
+    "phone": {"width": 390, "height": 844},
+    "phone-keyboard": {"width": 390, "height": 480},
+}
+SOAP = {field: f"Registro sintético: {field}" for field in FIELDS}
+HELD = "Salve o rascunho antes de finalizar: a finalização usa somente a revisão salva."
+BACK, KEEP = "Voltar à nota", "Manter este paciente"
+LEAVE = "Leave this patient and lose unsaved changes?"
+LOST = "As alterações desta página que ainda não foram salvas serão perdidas. "
+SAVE_IN_NOTE = f"{LOST}Volte à nota para salvá-las."
+KEEP_PATIENT = f"{LOST}Mantenha este paciente para voltar e salvá-las."
+# Every tool of a scheduled visit with a draft, and where it leads.
+TOOLS = {
+    "Synthetic prescription": r"/prescription/clinics/[^/]+/draft/$",
+    "Issue a document": r"/prescription/clinics/[^/]+/clinical-documents/$",
+    "Attachments": r"/ehr/clinics/[^/]+/attachments/$",
+    "Problems and allergies": r"/ehr/clinics/[^/]+/history/$",
+    "Review transcript": r"/clinics/[^/]+/scribe/transcript/$",
+    "Review source-linked AI suggestions": r"/clinics/[^/]+/scribe/review/$",
+    "Teleconsultation": r"/teleconsult/clinics/[^/]+/$",
+}
+FINAL_ACTIONS = '#finalize-form button:is([value="finalize"], [value="discard"])'
+BOX_JS = """(element) => {
+  const {left, top, right, bottom} = element.getBoundingClientRect();
+  return {left, top, right, bottom};
+}"""
+# The field in use: its lines, and each corner of it that something else covers.
+IN_USE_JS = """() => {
+  const field = document.activeElement;
+  const {left, top, right, bottom} = field.getBoundingClientRect();
+  const {fontSize, lineHeight, paddingTop, paddingBottom} = getComputedStyle(field);
+  const line = parseFloat(lineHeight) || 1.2 * parseFloat(fontSize);
+  const inner = field.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+  const corners = [[left + 3, top + 3], [right - 3, top + 3], [left + 3, bottom - 3]];
+  return {id: field.id, lines: inner / line, covered: corners.filter(
+    ([x, y]) => document.elementFromPoint(x, y) !== field)};
+}"""
+# The line someone types on, once the page has settled: what covers it, or the state.
+TYPED_LINE_JS = """() => new Promise((done) => {
+  const measure = () => {
+    const field = document.activeElement;
+    const status = document.getElementById('save-state');
+    const style = getComputedStyle(field);
+    const zoom = parseFloat(document.documentElement.style.zoom) || 1;
+    const {left, top} = field.getBoundingClientRect();
+    const row = field.value.slice(0, field.selectionStart).split('\\n').length - 1;
+    const height = parseFloat(style.lineHeight);
+    const start = top + (parseFloat(style.borderTopWidth) - field.scrollTop
+      + parseFloat(style.paddingTop) + row * height) * zoom;
+    const at = (x, y) => document.elementFromPoint(x, y);
+    const name = (hit) => hit ? hit.id || hit.className || hit.tagName : 'the edge';
+    const line = [0.15, 0.5, 0.85].map((part) =>
+      at(left + 20 * zoom, start + part * height * zoom)
+    ).filter((hit) => hit !== field);
+    const box = status.getBoundingClientRect();
+    const state = [[box.left + 3, box.top + 3], [box.right - 3, box.bottom - 3]].map(
+      ([x, y]) => at(x, y)).filter((hit) => !status.contains(hit));
+    done({line: line.map(name), state: state.map(name)});
+  };
+  let frames = 3;
+  const next = () => frames-- ? requestAnimationFrame(next) : measure();
+  next();
+})"""
+# Whether a control is painted and nothing covers its middle.
+ON_TOP_JS = """(control) => {
+  const {left, right, top, bottom} = control.getBoundingClientRect();
+  return control.checkVisibility({opacityProperty: true, visibilityProperty: true})
+    && document.elementFromPoint((left + right) / 2, (top + bottom) / 2) === control;
+}"""
+# Where a link or the button of a form leads. A field named action hides form.action.
+LEADS_JS = """(tool) => tool.form ? tool.form.getAttribute('action') : tool.href"""
+# At every change of the save state, how far down the page the field in use stands.
+RECORD_PLACE_JS = """() => {
+  const status = document.getElementById('save-state');
+  const place = () => window.__places.push([status.dataset.state,
+    Math.round(document.activeElement.getBoundingClientRect().top + scrollY)]);
+  window.__places = [];
+  place();
+  new MutationObserver(place).observe(status, {attributes: true, childList: true});
+}"""
+
+
+@pytest.fixture
+def note_context(renewal_page: Page) -> Iterator[BrowserContext]:
+    """One signed-out context for each scene, closed also when the scene fails."""
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = browser.new_context(
+        locale="pt-BR", viewport=TYPING["desk"], service_workers="block"
+    )
+    yield context
+    context.close()
+
+
+def open_draft(page: Page, base: str, staff: dict[str, str], day: str) -> str:
+    """Sign in, start an arrived visit and create its draft; return the version."""
+    data = seed(staff, day)
+    _sign_in_physician(page, base, staff)
+    goto_settled(
+        page, f"{base}/scheduling/clinics/{staff['clinic_a']}/agenda/day/{day}/1/"
+    )
+    open_agenda_encounter(page)
+    page.locator("#template-id").select_option(data["specialty"])
+    press(page, "template")
+    version = page.locator("[data-version]").get_attribute("data-version")
+    assert version is not None
+    goto_settled(page, page.url)
+    return version
+
+
+def boxes(page: Page, *selectors: str) -> list[dict[str, float]]:
+    return [page.locator(selector).evaluate(BOX_JS) for selector in selectors]
+
+
+def expect_tools(page: Page, *, without: tuple[str, ...] = ()) -> None:
+    """Each tool that applies is in sight and leads where its name says."""
+    region = page.get_by_role("region", name=_("Note tools"))
+    controls = region.locator("li").locator('button, a[href]:not([href^="#"])')
+    offered = {control.inner_text().strip() for control in controls.all()}
+    assert offered == {_(name) for name in TOOLS if name not in without}
+    for name, target in TOOLS.items():
+        role: Literal["link", "button"] = (
+            "link" if name == "Teleconsultation" else "button"
+        )
+        tool = region.get_by_role(role, name=_(name), exact=True)
+        if name in without:
+            expect(tool).to_have_count(0)
+            continue
+        tool.scroll_into_view_if_needed()
+        assert_seen(tool)
+        leads = tool.evaluate(LEADS_JS)
+        assert re.search(target, leads), (name, leads)
+    kind = region.get_by_label(_("Clinical document kind"))
+    chip = region.locator("summary", has_text=_("Simulation"))
+    if "Issue a document" in without:
+        expect(kind).to_have_count(0)
+        expect(chip).to_have_count(0)
+        return
+    kind.scroll_into_view_if_needed()
+    expect(kind).to_be_in_viewport(ratio=1)
+    assert kind.evaluate(ON_TOP_JS)
+    chip.scroll_into_view_if_needed()
+    assert_seen(chip)
+
+
+def test_the_page_opens_on_the_note_with_its_tools_beside_it(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    page, base = note_context.new_page(), renewal_base_url
+    open_draft(page, base, availability_staff, "2035-06-10")
+    expect(page.locator("[data-work-start] #id_subjective")).to_have_count(1)
+    assert_work_starts(page)
+    assert_reflows(page)
+    tools = page.get_by_role("region", name=_("Note tools"))
+    for size in DESKS:
+        page.set_viewport_size(size)
+        width = size["width"]
+        title = page.locator("#encounter-title").evaluate(BOX_JS)
+        assert title["top"] <= MAX_TITLE_TOP_PX, (width, title)
+        note, beside = page.locator("#id_subjective"), tools.evaluate(BOX_JS)
+        box = note.evaluate(BOX_JS)
+        if width >= 1280:
+            assert beside["left"] >= box["right"], (width, beside, box)
+            # On the first screen, before anything scrolls.
+            assert_seen(tools.get_by_role("button", name=_("Synthetic prescription")))
+        else:
+            last = page.locator("#finalize-form").evaluate(BOX_JS)
+            assert beside["top"] >= last["bottom"], (width, beside, last)
+        expect_tools(page)
+        page.evaluate("() => scrollTo(0, 0)")
+    capture(page, renewal_artifact_root, "note-first", 1024)
+    # What finishes a note stands apart: after its notice, and never a slip away.
+    page.set_viewport_size(TYPING["phone"])
+    save, notice, final, discard = boxes(
+        page,
+        'button[value="save"]',
+        "#finalize-form p",
+        'button[value="finalize"]',
+        'button[value="discard"]',
+    )
+    assert final["top"] >= notice["bottom"] >= save["bottom"]
+    assert final["top"] - save["bottom"] >= 2 * MIN_TARGET_PX
+    assert discard["top"] - final["bottom"] >= MIN_TARGET_PX / 2
+    Audit(base, renewal_artifact_root, [])(page, "note-first")
+    # With large text the state takes a line of its own, and the fields stay in reach.
+    page.set_viewport_size(TYPING["phone"])
+    page.evaluate("() => { document.documentElement.style.fontSize = '200%'; }")
+    page.locator("#id_subjective").scroll_into_view_if_needed()
+    field, row = boxes(page, "#id_subjective", ".ehr-bar")
+    assert field["bottom"] <= row["top"], (field, row)
+    assert_seen(page.locator("#save-state"))
+
+
+@pytest.mark.parametrize("window", TYPING)
+def test_the_save_state_stays_in_sight_and_nothing_moves_while_someone_types(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+    window: str,
+) -> None:
+    page, staff = note_context.new_page(), availability_staff
+    day = f"2035-06-{11 + list(TYPING).index(window)}"
+    version = open_draft(page, renewal_base_url, staff, day)
+    page.set_viewport_size(TYPING[window])
+    status = page.locator("#save-state")
+    page.locator("#id_subjective").focus()
+    for revision, field in enumerate(FIELDS, start=2):
+        expect(page.locator(f"#id_{field}")).to_be_focused()
+        page.evaluate(RECORD_PLACE_JS)
+        with page.expect_response(is_autosave):
+            page.keyboard.type(SOAP[field])
+            expect(status).to_have_attribute("data-state", "unsaved")
+            assert_seen(status)
+        expect(status).to_have_text(re.compile(rf"revisão {revision}\)"))
+        assert_seen(status)
+        in_use = evaluate_js(page, IN_USE_JS)
+        assert in_use["id"] == f"id_{field}"
+        assert in_use["lines"] >= MIN_LINES, in_use
+        assert not in_use["covered"], (window, in_use)
+        places = page.evaluate("window.__places")
+        assert {"unsaved", "saving", "saved"} <= {state for state, _top in places}
+        assert len({top for _state, top in places}) == 1, (window, field, places)
+        page.keyboard.press("Tab")
+    assert stored_soap(staff, version) == (5, SOAP)
+    capture(page, renewal_artifact_root, f"typing-{window}", TYPING[window]["width"])
+
+
+def test_words_typed_during_a_save_are_asked_about_and_kept(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """The answer to a save is about the words that were sent, not about later ones."""
+    page = note_context.new_page()
+    version = open_draft(page, renewal_base_url, availability_staff, "2035-06-16")
+    note_url, plan = page.url, page.locator("#id_plan")
+    page.clock.install()
+    paused(page)
+    held = hold(page, f"**{AUTOSAVE}")
+    with page.expect_request(f"**{AUTOSAVE}"):
+        plan.fill("Última frase")
+        page.clock.fast_forward(1500)
+    plan.press("End")
+    page.keyboard.type(" ditada")
+    with page.expect_response(is_autosave):
+        held[0].continue_()
+    expect(page.locator("[data-saved-revision]")).to_have_text("2")
+    assert stored_soap(availability_staff, version)[1]["plan"] == "Última frase"
+    # A link: the browser asks. A tool: the page does. Staying keeps every word.
+    page.once("dialog", lambda question: question.dismiss())
+    with page.expect_event("dialog") as asked:
+        page.get_by_role("link", name="Voltar à agenda", exact=True).click()
+    assert asked.value.type == "beforeunload"
+    tool = page.get_by_role("button", name=_("Synthetic prescription"))
+    tool.click()
+    dialog = page.locator("#context-switch-dialog")
+    expect(dialog).to_be_visible()
+    dialog.locator("[data-context-keep]").click()
+    assert page.url == note_url
+    expect(plan).to_have_value("Última frase ditada")
+    page.unroute(f"**{AUTOSAVE}")
+    autosave_after_pause(page)
+    expect(page.locator("#save-state")).to_have_text(SAVED_TEXT)
+    click_to_navigate(tool)
+    assert page.url != note_url
+    assert stored_soap(availability_staff, version)[1]["plan"] == "Última frase ditada"
+
+
+NOT_SAVED = {"retrying": 20, "error": 21, "locked-by-other": 22, "conflict": 23}
+ONLY_HERE = "Plano que só está nesta aba"
+
+
+def drop_saves(page: Page, state: str) -> None:
+    """Let the server take no save, and bring the note into ``state``."""
+    line = {"kind": "removed", "text": "Outro plano"}
+    section = {"section": "plan", "theirs": "Outro plano", "lines": [line]}
+    answers: dict[str, tuple[int, dict[str, object]]] = {
+        "error": (403, {"code": "denied"}),
+        "locked-by-other": (423, {"code": "locked"}),
+        "conflict": (409, {"current_revision": 2, "diff": [section]}),
+    }
+
+    def answer(route: Route) -> None:
+        if state not in answers:
+            route.abort()
+            return
+        status, body = answers[state]
+        route.fulfill(status=status, json=body)
+
+    page.route("**/ehr/autosave/", answer)
+    page.locator("#id_plan").fill(ONLY_HERE)
+    expect(page.locator("#save-state")).to_have_attribute("data-state", state)
+
+
+@pytest.mark.parametrize("state", NOT_SAVED)
+def test_no_way_out_drops_text_that_the_server_does_not_have(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    state: str,
+) -> None:
+    page = note_context.new_page()
+    day = f"2035-06-{NOT_SAVED[state]}"
+    open_draft(page, renewal_base_url, availability_staff, day)
+    url, plan = page.url, page.locator("#id_plan")
+    drop_saves(page, state)
+    ways_out = page.locator("form[data-context-switch] button[type=submit]:visible")
+    # The tools that are forms, "Fechar paciente" and, where offered, the record.
+    forms = {_(name) for name in TOOLS if name != "Teleconsultation"}
+    offered = {way_out.inner_text().strip() for way_out in ways_out.all()}
+    assert offered - {_("Open longitudinal record")} == {*forms, _("Close patient")}
+    dialog = page.locator("#context-switch-dialog")
+    for way_out in ways_out.all():
+        way_out.click()
+        expect(dialog).to_be_visible()
+        dialog.locator("[data-context-keep]").click()
+        expect(dialog).to_be_hidden()
+        assert page.url == url
+        expect(plan).to_have_value(ONLY_HERE)
+
+
+@pytest.mark.parametrize("state", NOT_SAVED)
+def test_the_browser_asks_before_a_link_a_reload_or_closing_the_tab(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    state: str,
+) -> None:
+    page = note_context.new_page()
+    day = f"2035-08-{NOT_SAVED[state]}"
+    version = open_draft(page, renewal_base_url, availability_staff, day)
+    url, plan = page.url, page.locator("#id_plan")
+    drop_saves(page, state)
+
+    def dismiss(question: Dialog) -> None:
+        question.dismiss()
+
+    page.on("dialog", dismiss)
+
+    def stays(leave: Callable[[], object]) -> None:
+        with page.expect_event("dialog", timeout=5_000) as asked:
+            leave()
+        assert asked.value.type == "beforeunload"
+        assert page.url == url
+        expect(plan).to_have_value(ONLY_HERE)
+
+    main = page.get_by_role("main")
+    stays(main.get_by_role("link", name=_("Teleconsultation"), exact=True).click)
+    stays(main.get_by_role("link", name="Voltar à agenda", exact=True).click)
+    stays(page.locator('.nav-link[data-module="patients"]').click)
+    stays(page.get_by_role("link", name=_("Sign out"), exact=True).click)
+    stays(lambda: page.close(run_before_unload=True))
+    page.locator(".nav-command").click()
+    page.locator("#command-palette-input").fill("Agenda")
+    options = page.locator("#command-palette-input-listbox [role=option]")
+    stays(options.first.click)
+    page.keyboard.press("Escape")
+    page.set_viewport_size(TYPING["phone"])
+    page.locator(".nav-more-button").click()
+    stays(page.locator("#nav-more a.nav-link").first.click)
+    if state == "retrying":
+        page.unroute("**/ehr/autosave/")
+        expect(page.locator("#save-state")).to_have_text(SAVED_TEXT, timeout=40_000)
+        assert stored_soap(availability_staff, version)[1]["plan"] == ONLY_HERE
+        # Now the server has it: the same link leaves at once.
+        page.set_viewport_size(TYPING["desk"])
+        click_to_navigate(main.get_by_role("link", name="Voltar à agenda", exact=True))
+        return
+    page.remove_listener("dialog", dismiss)
+    reload_after_the_question(page)
+    expect(plan).to_have_value("")
+
+
+def reload_after_the_question(page: Page) -> None:
+    """The browser asks before a reload; going on loads what the server has."""
+    page.once("dialog", lambda question: question.accept())
+    with page.expect_event("dialog") as asked, expect_document(page):
+        page.evaluate("() => location.reload()")
+    assert asked.value.type == "beforeunload"
+
+
+def expect_every_way_asks(page: Page, words: str) -> None:
+    """A tool and a link ask, and staying keeps ``words``; then a reload asks."""
+    plan = page.locator("#id_plan")
+    expect(plan).to_have_value(words)
+    page.get_by_role("button", name=_("Attachments"), exact=True).click()
+    dialog = page.locator("#context-switch-dialog")
+    expect(dialog).to_be_visible()
+    dialog.locator("[data-context-keep]").click()
+    expect(dialog).to_be_hidden()
+    expect(plan).to_have_value(words)
+    page.once("dialog", lambda question: question.dismiss())
+    with page.expect_event("dialog") as asked:
+        page.get_by_role("link", name="Voltar à agenda", exact=True).click()
+    assert asked.value.type == "beforeunload"
+    expect(plan).to_have_value(words)
+    reload_after_the_question(page)
+
+
+def test_a_tab_that_handed_the_draft_over_is_still_asked(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """Its text was stored first; what came later stands only on the page."""
+    holder = note_context.new_page()
+    version = open_draft(holder, renewal_base_url, availability_staff, "2035-09-11")
+    holder.locator("#id_plan").fill("Primeira aba")
+    expect(holder.locator("#save-state")).to_have_text(SAVED_TEXT)
+    asker = note_context.new_page()
+    goto_settled(asker, holder.url)
+    asker.locator("#id_plan").fill("Segunda aba")
+    asker.locator("[data-request-handover]").click()
+    expect(asker.locator("#lock-panel")).to_be_hidden()
+    # The words of the tab that asks are nowhere else, so they are asked about.
+    dialog = asker.locator("#context-switch-dialog")
+    asker.get_by_role("button", name=_("Attachments"), exact=True).click()
+    expect(dialog).to_be_visible()
+    dialog.locator("[data-context-keep]").click()
+    expect(asker.locator("#id_plan")).to_have_value("Segunda aba")
+    # The first tab saves once more, and with that hands the draft over.
+    held, plan = hold(holder, "**/ehr/autosave/"), holder.locator("#id_plan")
+    with holder.expect_request("**/ehr/autosave/"):
+        plan.fill("Primeira aba, última frase")
+    expect(holder.locator("#save-state")).to_have_attribute("data-state", "saving")
+    plan.fill("Primeira aba, última frase, e mais")
+    held[0].continue_()
+    expect(plan).to_have_attribute("readonly", "")
+    expect(holder.locator("#save-state")).to_have_attribute(
+        "data-state", "locked-by-other"
+    )
+    soap = stored_soap(availability_staff, version)[1]
+    assert soap["plan"] == "Primeira aba, última frase"
+    expect_every_way_asks(holder, "Primeira aba, última frase, e mais")
+    expect(plan).to_have_value("Primeira aba, última frase")
+
+
+ENDINGS = ("finalize", "discard")
+# Where the words on the page cannot be saved from it, so that only a person can decide.
+REFUSED = [("error", "finalize"), ("locked-by-other", "discard")]
+SAVING = "Saving… Changes are not confirmed until the server acknowledges them."
+RETRYING = "Not saved - retrying"
+COMPARE = "Changed in another tab. Nothing was overwritten: compare below."
+# What somebody types while the browser waits for the next page. The console tells it,
+# for Chromium answers no question about a page that has sent a form.
+TELL_TYPED_JS = """() => document.addEventListener("input", (event) =>
+  console.log("typed " + event.target.value))"""
+# The corners and the middle of a field that something else covers.
+COVERED_JS = """(field) => {
+  const {left, right, top, bottom} = field.getBoundingClientRect();
+  const points = [[left + 3, top + 3], [right - 3, top + 3], [left + 3, bottom - 3],
+    [(left + right) / 2, (top + bottom) / 2]];
+  return points.filter(([x, y]) => document.elementFromPoint(x, y) !== field);
+}"""
+
+
+def version_state(staff: dict[str, str], version: str) -> str:
+    """Whether the server has the note as a draft, finalized or discarded."""
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant', %s, true)", [staff["organization"]]
+        )
+        row = conn.execute(
+            "SELECT state FROM clinic_app.ehr_clinicaldocumentversion WHERE id=%s",
+            [version],
+        ).fetchone()
+        assert row is not None
+        return str(row[0])
+
+
+def saved_note(page: Page, base: str, staff: dict[str, str], day: str) -> str:
+    """A draft whose four sections the server has, as revision 2."""
+    version = open_draft(page, base, staff, day)
+    save_words(page, SOAP)
+    return version
+
+
+def hold(page: Page, url: str, method: str = "POST") -> list[Route]:
+    """Leave these requests without an answer until the test gives one."""
+    held: list[Route] = []
+
+    def keep(route: Route) -> None:
+        if route.request.method == method:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(url, keep)
+    return held
+
+
+def departures(page: Page) -> list[Request]:
+    """Every page that the browser asks for from now on."""
+    left: list[Request] = []
+
+    def note(request: Request) -> None:
+        if request.is_navigation_request():
+            left.append(request)
+
+    page.on("request", note)
+    return left
+
+
+@contextmanager
+def still_a_draft(staff: dict[str, str], version: str) -> Iterator[None]:
+    """Whatever the page shows in the end, the database has the last word."""
+    try:
+        yield
+    finally:
+        assert version_state(staff, version) == "draft"
+
+
+def ending_button(page: Page, action: str) -> Locator:
+    return page.locator(f'#finalize-form button[value="{action}"]')
+
+
+def expect_line(dialog: Locator, line: str | re.Pattern[str], *, ready: bool) -> None:
+    """The dialog shows how the note stands, and its button waits for "Salvo"."""
+    expect(dialog.locator(".dialog-body")).to_have_text(line)
+    expect(dialog.locator("[data-context-discard]")).to_be_enabled(enabled=ready)
+
+
+def expect_ended(
+    page: Page,
+    staff: dict[str, str],
+    version: str,
+    *,
+    action: str,
+    note: tuple[int, dict[str, str]],
+) -> None:
+    """The note ended with exactly this revision; a discarded one keeps no text."""
+    if action == "finalize":
+        ended = page.locator("[data-version]")
+        expect(ended).to_have_attribute("data-state", "finalized")
+        assert stored_soap(staff, version) == note
+    else:
+        expect(page.locator("#template-id")).to_be_visible()
+        assert version_state(staff, version) == "discarded"
+        assert stored(staff, version) == (note[0], "")
+
+
+@pytest.mark.parametrize(
+    ("action", "answer"),
+    [("finalize", "escape"), ("finalize", "none"), ("discard", "back")],
+)
+def test_an_ending_never_waits_for_a_save_and_runs_by_itself(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    action: str,
+    answer: str,
+) -> None:
+    """Pressed while a save is under way that fails, and again before the next try."""
+    page, staff = note_context.new_page(), availability_staff
+    day = 1 + ["back", "escape", "none"].index(answer)
+    version = saved_note(page, renewal_base_url, staff, f"2035-12-{day:02}")
+    button, dialog = (
+        ending_button(page, action),
+        page.locator("#context-switch-dialog"),
+    )
+    left, held = departures(page), hold(page, f"**{AUTOSAVE}")
+    page.clock.install()
+    paused(page)
+    with page.expect_request(f"**{AUTOSAVE}"):
+        page.locator("#id_plan").fill(ONLY_HERE)
+        page.clock.fast_forward(1500)
+    button.click()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    held.pop().abort()
+    status = page.locator("#save-state")
+    expect(status).to_have_attribute("data-state", "retrying")
+    with page.expect_request(f"**{AUTOSAVE}"):
+        button.press("Space")
+        expect(dialog).to_be_visible()
+        if answer == "back":
+            dialog.locator("[data-context-keep]").click()
+        elif answer == "escape":
+            page.keyboard.press("Escape")
+        page.clock.fast_forward(30_000)
+    expect(dialog).to_be_visible(visible=answer == "none")
+    if answer == "none":
+        expect_line(dialog, _(RETRYING), ready=False)
+    held.pop().continue_()
+    expect(status).to_have_text(SAVED_TEXT)
+    # The server has the words, and nobody has said that the note is to end.
+    saved = {**SOAP, "plan": ONLY_HERE}
+    assert stored_soap(staff, version) == (3, saved)
+    assert version_state(staff, version) == "draft"
+    assert left == []
+    # Now it ends by one press: here, or in the dialog that is still open.
+    if answer == "none":
+        expect_line(dialog, SAVED_TEXT, ready=True)
+        button = dialog.locator("[data-context-discard]")
+    click_to_navigate(button)
+    expect_ended(page, staff, version, action=action, note=(3, saved))
+
+
+def test_a_save_under_way_ends_before_the_note_does(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    """The dialog says how far the words are, and waits with its button for them."""
+    page, staff = note_context.new_page(), availability_staff
+    version = saved_note(page, renewal_base_url, staff, "2035-11-18")
+    page.set_viewport_size(TYPING["phone"])
+    held = hold(page, f"**{AUTOSAVE}")
+    with page.expect_request(f"**{AUTOSAVE}"):
+        page.locator("#id_plan").fill("Última frase ditada")
+    ending_button(page, "finalize").click()
+    dialog = page.locator("#context-switch-dialog")
+    expect(dialog.locator(".dialog-title")).to_have_text("Finalizar nota?")
+    expect_line(dialog, _(SAVING), ready=False)
+    back = dialog.locator("[data-context-keep]")
+    expect(back).to_have_text(BACK)
+    expect(back).to_be_focused()
+    stood = element_box(back)
+    page.screenshot(path=renewal_artifact_root / "ending-saving.png")
+    held[0].continue_()
+    expect_line(dialog, SAVED_TEXT, ready=True)
+    # A thumb on its way back does not find the other button there.
+    assert element_box(back) == stood
+    page.screenshot(path=renewal_artifact_root / "ending-saved.png")
+    assert version_state(staff, version) == "draft"
+    click_to_navigate(dialog.locator("[data-context-discard]"))
+    saved = {**SOAP, "plan": "Última frase ditada"}
+    expect_ended(page, staff, version, action="finalize", note=(3, saved))
+
+
+def test_the_words_go_out_on_the_way_to_an_ending(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """Before the pause after typing has ended, so mostly there is nothing to ask."""
+    page, staff = note_context.new_page(), availability_staff
+    version = saved_note(page, renewal_base_url, staff, "2035-12-07")
+    page.clock.install()
+    paused(page)
+    status, button = page.locator("#save-state"), ending_button(page, "finalize")
+    # High enough that nothing scrolls, so that the pointer can rest on the button.
+    page.set_viewport_size({"width": 1280, "height": 1400})
+    expect(button).to_be_in_viewport(ratio=1)
+
+    def rest() -> None:
+        """The pointer has been there all the time, so only the press itself counts."""
+        page.mouse.down()
+        page.mouse.up()
+
+    for revision, reach in enumerate((button.focus, button.hover, rest), start=3):
+        page.locator("#id_plan").fill(f"Frase {revision}")
+        expect(status).to_have_attribute("data-state", "unsaved")
+        with page.expect_response(is_autosave):
+            reach()
+        expect(status).to_have_text(re.compile(rf"revisão {revision}\)"))
+    click_to_navigate(
+        page.locator("#context-switch-dialog").locator("[data-context-discard]")
+    )
+    note = (5, {**SOAP, "plan": "Frase 5"})
+    expect_ended(page, staff, version, action="finalize", note=note)
+
+
+def test_a_newer_version_takes_the_question_back(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """Discarding now would take a text along that this page has never shown."""
+    page, staff = note_context.new_page(), availability_staff
+    version = saved_note(page, renewal_base_url, staff, "2035-12-08")
+    held = hold(page, f"**{AUTOSAVE}")
+    with page.expect_request(f"**{AUTOSAVE}"):
+        page.locator("#id_plan").fill(ONLY_HERE)
+    ending_button(page, "discard").click()
+    dialog = page.locator("#context-switch-dialog")
+    expect(dialog).to_be_visible()
+    newer = {"plan": "Plano salvo em outra aba"}
+    with without_scripts(note_context, page.url) as other:
+        save_words(other, newer)
+    held[0].continue_()
+    expect_line(dialog, _(COMPARE), ready=False)
+    dialog.locator("[data-context-keep]").click()
+    expect(page.locator("#conflict-panel")).to_be_visible()
+    expect(page.locator("#conflict-title")).to_be_focused()
+    expect_final_actions(page, offered=False)
+    expect(page.locator("#id_plan")).to_have_value(ONLY_HERE)
+    assert version_state(staff, version) == "draft"
+    assert stored_soap(staff, version) == (3, {**SOAP, **newer})
+
+
+def press_and_be_asked(page: Page, action: str) -> Locator:
+    """The page's dialog asks in the name of the button, and stays by default."""
+    button = ending_button(page, action)
+    name = button.inner_text().strip()
+    button.click()
+    dialog = page.locator("#context-switch-dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog.locator(".dialog-title")).to_have_text(f"{name}?")
+    words = f"{HELD} {SAVE_IN_NOTE}" if action == "finalize" else SAVE_IN_NOTE
+    expect_line(dialog, words, ready=True)
+    expect(dialog.locator("[data-context-discard]")).to_have_text(name)
+    back = dialog.locator("[data-context-keep]")
+    expect(back).to_have_text(BACK)
+    expect(back).to_be_focused()
+    return dialog
+
+
+@pytest.mark.parametrize("ending", REFUSED, ids="-".join)
+def test_the_page_asks_before_a_note_ends_without_the_words_on_it(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+    ending: tuple[str, str],
+) -> None:
+    page, staff, (state, action) = note_context.new_page(), availability_staff, ending
+    day = 10 + REFUSED.index(ending)
+    version = saved_note(page, renewal_base_url, staff, f"2035-11-{day}")
+    browser_asked: list[str] = []
+
+    def note(question: Dialog) -> None:
+        browser_asked.append(question.type)
+        question.accept()
+
+    page.on("dialog", note)
+    drop_saves(page, state)
+    url = page.url
+    dialog = press_and_be_asked(page, action)
+    keep = dialog.locator("[data-context-keep]")
+    if state == "locked-by-other":
+        for size in ("desk", "phone"):
+            page.set_viewport_size(TYPING[size])
+            assert_seen(dialog.locator("[data-context-discard]"))
+            page.screenshot(path=renewal_artifact_root / f"ask-{action}-{size}.png")
+    keep.click()
+    expect(dialog).to_be_hidden()
+    # Nothing changed: the words, what the page says of them, and the draft.
+    assert page.url == url
+    expect(page.locator("#id_plan")).to_have_value(ONLY_HERE)
+    expect(page.locator("#save-state")).to_have_attribute("data-state", state)
+    expect(page.locator("[data-version]")).to_have_attribute("data-state", "draft")
+    assert stored_soap(staff, version) == (2, SOAP)
+    # A way out of the patient still asks in its own words.
+    page.get_by_role("button", name=_("Attachments"), exact=True).click()
+    expect(dialog).to_be_visible()
+    expect(dialog.locator(".dialog-title")).to_have_text(_(LEAVE))
+    expect(dialog.locator(".dialog-body")).to_have_text(KEEP_PATIENT)
+    discard = dialog.locator("[data-context-discard]")
+    expect(discard).to_have_text(_("Discard changes"))
+    expect(discard).to_be_enabled()
+    expect(keep).to_have_text(KEEP)
+    keep.click()
+    expect(dialog).to_be_hidden()
+    press_and_be_asked(page, action)
+    if state == "error":
+        # The browser's own Stop on the way out: the save button brings the page back.
+        held, there = hold(page, "**/encounter/"), element_box(discard)
+        with page.expect_request("**/encounter/"):
+            page.mouse.click(there["x"] + 20, there["y"] + 20)
+        note_context.cookies()
+        held.pop().abort("aborted")
+        page.unroute("**/encounter/")
+        with page.expect_response(is_autosave):
+            page.locator('button[value="save"]').click()
+        expect(page.locator("#save-state")).to_have_attribute("data-state", state)
+        expect(page.locator("#id_plan")).to_be_editable()
+        press_and_be_asked(page, action)
+    click_to_navigate(discard)
+    # The version that was saved, as the question said; no save came in between.
+    expect_ended(page, staff, version, action=action, note=(2, SOAP))
+    assert browser_asked == []
+
+
+def where_both_lie(
+    page: Page, button: Locator, there: FloatRect
+) -> tuple[float, float]:
+    """Scroll the page's button to where a dialog puts one; return a point of both."""
+    page.evaluate("(y) => scrollBy(0, y)", element_box(button)["y"] - there["y"])
+    here = element_box(button)
+    x = (max(here["x"], there["x"]) + there["x"] + there["width"]) / 2
+    y = there["y"] + there["height"] / 2
+    assert here["x"] < x < here["x"] + here["width"], (here, there)
+    assert here["y"] < y < here["y"] + here["height"], (here, there)
+    return x, y
+
+
+def test_the_second_click_of_a_double_click_presses_nothing(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """It meets what the first one has opened, or what stood under it."""
+    page, staff = note_context.new_page(), availability_staff
+    version = saved_note(page, renewal_base_url, staff, "2035-12-09")
+    left, discard = departures(page), ending_button(page, "discard")
+    drop_saves(page, "locked-by-other")
+    dialog = page.locator("#context-switch-dialog")
+    answers: dict[str, ViewportSize] = {
+        "discard": {"width": 1280, "height": 900},
+        "keep": {"width": 1920, "height": 1000},
+    }
+    for answer, size in answers.items():
+        page.set_viewport_size(size)
+        discard.click()
+        there = element_box(dialog.locator(f"[data-context-{answer}]"))
+        dialog.locator("[data-context-keep]").click()
+        expect(dialog).to_be_hidden()
+        x, y = where_both_lie(page, discard, there)
+        if answer == "discard":
+            page.mouse.dblclick(x, y)
+            expect(dialog).to_be_visible()
+            dialog.locator("[data-context-keep]").click()
+            continue
+        # The words are saved while the dialog is open: under it, one press discards.
+        page.unroute("**/ehr/autosave/")
+        page.mouse.click(x, y)
+        expect_line(dialog, SAVED_TEXT, ready=True)
+        page.mouse.dblclick(x, y)
+        expect(dialog).to_be_hidden()
+    expect(page.locator("#save-state")).to_have_text(SAVED_TEXT)
+    assert left == []
+    assert version_state(staff, version) == "draft"
+    assert stored_soap(staff, version) == (3, {**SOAP, "plan": ONLY_HERE})
+
+
+# The console tells that a tap has arrived, and as which click the browser counts it.
+TELL_CLICKS_JS = """window.addEventListener("click", (event) =>
+  console.log("click " + event.detail), true)"""
+
+
+def tap(page: Page, x: float, y: float) -> None:
+    """Tap so that the browser takes it for a first click, as Safari does every time."""
+    with page.expect_console_message(lambda message: message.text == "click 1"):
+        tap_by_page_clock(page, x, y)
+
+
+def test_a_double_tap_is_one_press(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """Its second tap meets the button that ends the note, behind "Voltar à nota"."""
+    signed_in, staff = note_context.new_page(), availability_staff
+    version = saved_note(signed_in, renewal_base_url, staff, "2035-12-20")
+    browser = note_context.browser
+    assert browser is not None
+    with note_window(browser, signed_in, script=True, touch=True) as page:
+        page.set_viewport_size(TYPING["phone"])
+        page.add_init_script(TELL_CLICKS_JS)
+        goto_settled(page, signed_in.url)
+        page.clock.install()
+        paused(page)
+        plan, button = page.locator("#id_plan"), ending_button(page, "finalize")
+        dialog = page.locator("#context-switch-dialog")
+        held = hold(page, f"**{AUTOSAVE}")
+        with page.expect_request(f"**{AUTOSAVE}"):
+            plan.fill("Frase 3")
+            page.clock.fast_forward(1500)
+        plan.blur()
+        button.tap()
+        back = element_box(dialog.locator("[data-context-keep]"))
+        held[0].continue_()
+        page.unroute(f"**{AUTOSAVE}")
+        expect_line(dialog, SAVED_TEXT, ready=True)
+        x, y = where_both_lie(page, button, back)
+        # By its place this one is no repeat of the tap that opened the question.
+        tap(page, x, y)
+        page.clock.fast_forward(450)
+        tap(page, x, y)
+        with still_a_draft(staff, version):
+            expect(dialog).to_be_hidden()
+            plan.fill("Frase 4")
+            autosave_after_pause(page)
+        saved = (4, {**SOAP, "plan": "Frase 4"})
+        assert stored_soap(staff, version) == saved
+        # A while later the same place takes a press of its own.
+        plan.blur()
+        x, y = where_both_lie(page, button, back)
+        with expect_document(page):
+            tap(page, x, y)
+        expect_ended(page, staff, version, action="finalize", note=saved)
+
+
+@contextmanager
+def held_key(page: Page, key: str) -> Iterator[Callable[[], None]]:
+    """Press a key and keep it down; each call is one more repeat, as of a keyboard."""
+    page.keyboard.down(key)
+    yield lambda: page.keyboard.down(key)
+    page.keyboard.up(key)
+
+
+# What opens the page's question while the last words are not saved.
+OPENERS = {
+    "discard": '#finalize-form button[value="discard"]',
+    "tool": 'form[action$="/attachments/"] button',
+}
+
+
+@pytest.mark.parametrize("opener", OPENERS)
+def test_a_held_key_answers_no_question_and_ends_no_note(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    opener: str,
+) -> None:
+    """It repeats on what its press has opened, or on the button behind the question."""
+    page, staff = note_context.new_page(), availability_staff
+    day = 21 + list(OPENERS).index(opener)
+    version = saved_note(page, renewal_base_url, staff, f"2035-12-{day}")
+    button, plan = page.locator(OPENERS[opener]), page.locator("#id_plan")
+    dialog, status = page.locator("#context-switch-dialog"), page.locator("#save-state")
+    left, held = departures(page), hold(page, f"**{AUTOSAVE}")
+    page.clock.install()
+    paused(page)
+
+    def ask(revision: int, how: str) -> None:
+        """The question opens over words on their way, and these are saved behind it."""
+        with page.expect_request(f"**{AUTOSAVE}"):
+            plan.fill(f"Frase {revision}")
+            page.clock.fast_forward(1500)
+        if how == "pointer":
+            button.click()
+        else:
+            button.focus()
+            with held_key(page, how) as repeat:
+                repeat()
+        expect(dialog.locator("[data-context-keep]")).to_be_focused()
+        held.pop().continue_()
+        expect(status).to_have_text(re.compile(rf"revisão {revision}\)"))
+
+    def expect_kept(revision: int, focus: Locator) -> None:
+        """Behind the question one press would have ended the note, or left it."""
+        words = f"Frase {revision}"
+        with still_a_draft(staff, version):
+            expect(dialog).to_be_hidden()
+            expect(focus).to_be_focused()
+            expect(plan).to_have_value(words)
+            expect(status).to_have_attribute("data-state", "saved")
+        assert stored_soap(staff, version) == (revision, {**SOAP, "plan": words})
+        assert left == []
+
+    # How the question opens, which key answers it, and where the focus goes back to: in
+    # the field that was in use, a held Enter would write empty lines.
+    ways = (
+        ("Space", "Enter", button),
+        ("pointer", "Enter", plan),
+        ("Enter", "Space", button),
+        ("Enter", "Escape", button),
+    )
+    for revision, (opens, answers, focus) in enumerate(ways, start=3):
+        ask(revision, opens)
+        with held_key(page, answers) as repeat:
+            repeat()
+        expect_kept(revision, focus)
+    # The question closes under a key, which repeats on the button and is let go there.
+    ask(7, "Enter")
+    with held_key(page, "Space") as repeat:
+        page.keyboard.press("Escape")
+        repeat()
+    expect_kept(7, button)
+    # A press of its own counts, and an ending goes out once however long it lasts.
+    with expect_document(page), held_key(page, "Enter") as repeat:
+        if opener in ENDINGS:
+            repeat()
+    if opener in ENDINGS:
+        assert [request.method for request in left].count("POST") == 1
+        note = (7, {**SOAP, "plan": "Frase 7"})
+        expect_ended(page, staff, version, action=opener, note=note)
+
+
+def test_a_held_key_saves_once(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """Sent again, the same words would meet their own revision and be compared."""
+    page, staff = note_context.new_page(), availability_staff
+    version = saved_note(page, renewal_base_url, staff, "2035-12-23")
+    left, held = departures(page), hold(page, "**/encounter/")
+    # Only the button saves: the page's own save waits for its clock.
+    page.clock.install()
+    paused(page)
+    page.locator("#id_plan").fill(ONLY_HERE)
+    page.locator('button[value="save"]').focus()
+    with expect_document(page), page.expect_request("**/encounter/") as sent:
+        with held_key(page, "Enter") as repeat:
+            # The first press has gone out before the key repeats on the waiting page.
+            assert sent.value.method == "POST"
+            repeat()
+        held[0].continue_()
+    assert [request.method for request in left].count("POST") == 1
+    assert stored_soap(staff, version) == (3, {**SOAP, "plan": ONLY_HERE})
+
+
+@pytest.mark.parametrize("action", ["save", "finalize"])
+def test_no_word_is_taken_once_the_note_has_been_sent(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    action: str,
+) -> None:
+    """The next page is slow, and somebody writes on: these words would be nowhere."""
+    page, staff = note_context.new_page(), availability_staff
+    day = 10 + ["save", "finalize"].index(action)
+    version = saved_note(page, renewal_base_url, staff, f"2035-12-{day}")
+    typed: list[str] = []
+    page.on("console", lambda message: typed.append(message.text))
+    plan = page.locator("#id_plan")
+    if action == "save":
+        plan.fill("Enviado com o botão")
+    page.evaluate(TELL_TYPED_JS)
+    # High enough for the field and what stands under the note.
+    page.set_viewport_size({"width": 1280, "height": 1400})
+    button = page.locator(f'button[value="{action}"]')
+    expect(button).to_be_in_viewport(ratio=1)
+    there, field = element_box(button), element_box(plan)
+    held = hold(page, "**/encounter/")
+
+    def press_it() -> None:
+        with page.expect_request("**/encounter/"):
+            page.mouse.click(there["x"] + 20, there["y"] + 20)
+        # One question to the browser, not to the page: then the request is held.
+        note_context.cookies()
+
+    press_it()
+    page.mouse.click(field["x"] + 20, field["y"] + 20)
+    # One word: in a field that takes none, a space or End would scroll the page.
+    page.keyboard.type("mais")
+    if action == "save":
+        # The browser's own Stop: what was sent stands there and can be sent again.
+        held.pop().abort("aborted")
+        press_it()
+    with expect_document(page):
+        held.pop().continue_()
+    assert [words for words in typed if words.startswith("typed")] == []
+    if action == "save":
+        expect(plan).to_have_value("Enviado com o botão")
+        saved = {**SOAP, "plan": "Enviado com o botão"}
+        assert stored_soap(staff, version) == (3, saved)
+        expect(plan).to_be_editable()
+    else:
+        expect_ended(page, staff, version, action=action, note=(2, SOAP))
+
+
+TROUBLES = {"offline": None, "signed out": 403, "discarded elsewhere": 412}
+
+
+@pytest.mark.parametrize("trouble", TROUBLES)
+def test_a_save_that_cannot_arrive_does_not_leave_the_page(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    trouble: str,
+) -> None:
+    """The next page would be the browser's, the sign-in or a refusal, without them."""
+    page, staff = note_context.new_page(), availability_staff
+    day = 12 + list(TROUBLES).index(trouble)
+    version = saved_note(page, renewal_base_url, staff, f"2035-12-{day}")
+    plan, status = page.locator("#id_plan"), page.locator("#save-state")
+    save, left = page.locator('button[value="save"]'), departures(page)
+    if trouble == "offline":
+        note_context.set_offline(offline=True)
+        plan.fill(ONLY_HERE)
+        save.click()
+        expect(status).to_have_attribute("data-state", "retrying")
+    else:
+        if trouble == "signed out":
+            other = note_context.new_page()
+            goto_settled(other, f"{renewal_base_url}/auth/logout/")
+            click_to_navigate(other.locator("main button[type=submit]"))
+        else:
+            with without_scripts(note_context, page.url) as elsewhere:
+                press_in_view(elsewhere, "discard")
+        with page.expect_response(is_autosave):
+            plan.fill(ONLY_HERE)
+        expect(status).to_have_attribute("data-state", "error")
+        with page.expect_response(is_autosave) as again:
+            save.click()
+        assert again.value.status == TROUBLES[trouble]
+        expect(status).to_have_attribute("data-state", "error")
+    expect(plan).to_have_value(ONLY_HERE)
+    expect(plan).to_be_editable()
+    assert left == []
+    if trouble == "offline":
+        assert stored_soap(staff, version) == (2, SOAP)
+        note_context.set_offline(offline=False)
+        press(page, "save")
+        expect(plan).to_have_value(ONLY_HERE)
+        assert stored_soap(staff, version) == (3, {**SOAP, "plan": ONLY_HERE})
+
+
+@pytest.mark.parametrize("way", ["tool", "link"])
+def test_somebody_who_writes_on_while_a_page_loads_stays(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    way: str,
+) -> None:
+    """All was saved, so nobody was asked; the next page would take the words along."""
+    page, staff = note_context.new_page(), availability_staff
+    day = 15 + ["tool", "link"].index(way)
+    version = saved_note(page, renewal_base_url, staff, f"2035-12-{day}")
+    url, main = page.url, page.get_by_role("main")
+    control, target, method = {
+        "tool": (
+            main.get_by_role("button", name=_("Attachments"), exact=True),
+            "**/attachments/",
+            "POST",
+        ),
+        "link": (
+            main.get_by_role("link", name="Voltar à agenda", exact=True),
+            "**/agenda/",
+            "GET",
+        ),
+    }[way]
+    held = hold(page, target, method)
+    there, field = element_box(control), element_box(page.locator("#id_plan"))
+    with page.expect_request(target):
+        page.mouse.click(there["x"] + 20, there["y"] + 20)
+    page.mouse.click(field["x"] + 20, field["y"] + 20)
+    page.keyboard.press("End")
+    page.keyboard.type(", e mais")
+    held.pop().continue_()
+    expect(page.locator("#save-state")).to_have_text(re.compile(r"revisão 3\)"))
+    assert page.url == url
+    saved = {**SOAP, "plan": f"{SOAP['plan']}, e mais"}
+    assert stored_soap(staff, version) == (3, saved)
+    # Nothing is open any more, so the same press leaves.
+    page.unroute(target)
+    click_to_navigate(control)
+    assert page.url != url
+
+
+def test_a_press_meets_its_button_while_a_field_is_in_use(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """On a phone the lines below a field move when it lets go, also under a finger."""
+    page = note_context.new_page()
+    open_draft(page, renewal_base_url, availability_staff, "2035-12-18")
+    page.set_viewport_size(TYPING["phone"])
+    drop_saves(page, "locked-by-other")
+    button = ending_button(page, "finalize")
+    button.scroll_into_view_if_needed()
+    expect(page.locator("#id_plan")).to_be_focused()
+    there = element_box(button)
+    page.mouse.click(there["x"] + 20, there["y"] + 10)
+    expect(page.locator("#context-switch-dialog")).to_be_visible()
+
+
+def test_the_answer_to_a_save_leaves_the_note_free(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """On a narrow phone, right after "Salvar rascunho", before a field is in use."""
+    page = note_context.new_page()
+    open_draft(page, renewal_base_url, availability_staff, "2035-12-17")
+    status = page.locator("#save-state")
+    for width in (320, 375, 390):
+        page.set_viewport_size({"width": width, "height": 640})
+        goto_settled(page, page.url)
+        alone = element_box(status)["width"]
+        save_words(page, {"plan": f"Plano a {width}"})
+        assert_seen(page.get_by_text("Rascunho salvo.", exact=True))
+        assert_seen(status)
+        assert element_box(status)["width"] == alone, width
+        first = page.locator("#id_subjective")
+        assert first.evaluate(COVERED_JS) == [], width
+
+
+def test_a_page_with_the_text_of_the_server_is_no_edit(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    page = note_context.new_page()
+    open_draft(page, renewal_base_url, availability_staff, "2035-10-17")
+    url = page.url
+    for field, words in SOAP.items():
+        page.locator(f"#id_{field}").fill(f"\n{words}\n\n  <b>&amp; segunda linha\n")
+    press(page, "save")
+    asked: list[Dialog] = []
+    page.on("dialog", lambda question: asked.extend([question]))
+    tried: list[Route] = []
+    page.route("**/ehr/autosave/", lambda route: tried.extend([route]))
+    page.clock.install()
+    agenda = page.get_by_role("link", name="Voltar à agenda", exact=True)
+    for finalized in (False, True):
+        if finalized:
+            with without_scripts(note_context, url) as other:
+                press_in_view(other, "finalize")
+        goto_settled(page, url)
+        reload_settled(page)
+        click_to_navigate(agenda)
+        go_back_settled(page)
+        state = "finalized" if finalized else "draft"
+        note = page.locator("[data-version]")
+        expect(note).to_have_attribute("data-state", state)
+        if not finalized:
+            saved = page.locator("#save-state")
+            expect(saved).to_have_attribute("data-state", "saved")
+        page.clock.run_for(5_000)
+        click_to_navigate(agenda)
+    assert tried == []
+    assert asked == []
+
+
+def test_nobody_is_asked_without_need_or_twice(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    page = note_context.new_page()
+    version = open_draft(page, renewal_base_url, availability_staff, "2035-08-24")
+    url, asked = page.url, list[str]()
+
+    def note(question: Dialog) -> None:
+        asked.append(question.type)
+        question.accept()
+
+    page.on("dialog", note)
+    agenda = page.get_by_role("link", name="Voltar à agenda", exact=True)
+    click_to_navigate(agenda)
+    goto_settled(page, url)
+    # A tool, after the page's own question was answered.
+    drop_saves(page, "locked-by-other")
+    page.get_by_role("button", name=_("Attachments"), exact=True).click()
+    click_to_navigate(page.locator("[data-context-discard]"))
+    page.unroute("**/ehr/autosave/")
+    goto_settled(page, url)
+    # Saving and finalizing, while the page has text that is not saved.
+    for field, words in SOAP.items():
+        page.locator(f"#id_{field}").fill(words)
+    press(page, "save")
+    drop_saves(page, "locked-by-other")
+    page.locator('#finalize-form button[value="finalize"]').click()
+    click_to_navigate(page.locator("[data-context-discard]"))
+    expect(page.locator("[data-version]")).to_have_attribute("data-state", "finalized")
+    click_to_navigate(agenda)
+    # The page asked once each time; the browser did not ask again.
+    assert asked == []
+    assert stored_soap(availability_staff, version)[1] == SOAP
+
+
+def expect_final_actions(page: Page, *, offered: bool) -> None:
+    """Finalize and discard use the saved version, so both wait for a safe state."""
+    actions = page.locator(FINAL_ACTIONS)
+    expect(actions).to_have_count(2)
+    for action in actions.all():
+        expect(action).to_be_visible(visible=offered)
+    # The reason shows with the hold and never without it.
+    expect(page.get_by_text(HELD)).to_be_visible(visible=not offered)
+
+
+@contextmanager
+def without_scripts(context: BrowserContext, url: str) -> Iterator[Page]:
+    """The same session in a window without JavaScript, which never autosaves."""
+    browser = context.browser
+    assert browser is not None
+    native = browser.new_context(
+        locale="pt-BR",
+        java_script_enabled=False,
+        viewport=TYPING["desk"],
+        storage_state=context.storage_state(),
+    )
+    try:
+        page = native.new_page()
+        goto_settled(page, url)
+        yield page
+    finally:
+        native.close()
+
+
+def test_without_javascript_a_refused_or_unsaved_text_is_never_finalized_away(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    first = note_context.new_page()
+    version = open_draft(first, renewal_base_url, availability_staff, "2035-06-17")
+    with without_scripts(note_context, first.url) as page:
+        expect_final_actions(page, offered=True)
+        # Past the browser's own limit, as a tool that pastes text could send it.
+        too_long = "Texto que não cabe. " * 1001
+        page.locator("#id_plan").evaluate(
+            "(field, text) => { field.value = text; }", too_long
+        )
+        press(page, "save")
+        expect(page.locator("#id_plan")).to_have_value(too_long)
+        expect_final_actions(page, offered=False)
+        summary = page.locator("[data-focus-error]")
+        expect(summary).to_be_focused()
+        expect(summary).to_have_accessible_description("")
+        full_page_screenshot(page, renewal_artifact_root / "encounter-refused.png")
+        # The summary leads to the field, and a second refusal back to the summary.
+        summary.get_by_role("link").first.click()
+        expect(page.locator("#id_plan")).to_be_focused()
+        press(page, "save")
+        expect(page.locator("[data-focus-error]")).to_be_focused()
+        for field, words in SOAP.items():
+            page.locator(f"#id_{field}").fill(words)
+        press(page, "save")
+        expect_final_actions(page, offered=True)
+        expect(page.get_by_text("Rascunho salvo.", exact=True)).to_be_visible()
+        # Typed and not saved: finalizing now would drop these words.
+        state = page.locator("#save-state")
+        just_saved = state.evaluate("(line) => getComputedStyle(line).color")
+        page.locator("#id_plan").focus()
+        page.keyboard.type(" Retorno em 30 dias.")
+        for leave_field in (False, True):
+            if leave_field:
+                page.keyboard.press("Tab")
+                expect_final_actions(page, offered=False)
+            # It says which version was loaded, not that these words are saved.
+            expect(page.get_by_text("Rascunho salvo.", exact=True)).to_be_hidden()
+            expect(state).to_have_text(re.compile(r"^\s*Versão salva carregada"))
+            expect(state).not_to_have_css("color", just_saved)
+        press(page, "save")
+        press_in_view(page, "finalize")
+        expect(page.locator("[data-version]")).to_have_attribute(
+            "data-state", "finalized"
+        )
+        expect_tools(page, without=("Review source-linked AI suggestions",))
+    # The scripted tab still shows the draft. It cannot be saved any more, so nothing
+    # there says to save it first.
+    first.locator("#id_plan").fill("Tarde demais")
+    expect(first.locator("#save-state")).to_have_attribute("data-state", "error")
+    expect_final_actions(first, offered=True)
+    revision, content = stored_soap(availability_staff, version)
+    assert revision == 3
+    assert "Retorno em 30 dias." in content["plan"]
+
+
+def test_the_comparison_stands_beside_the_note_and_holds_what_is_final(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    page, staff = note_context.new_page(), availability_staff
+    version = open_draft(page, renewal_base_url, staff, "2035-06-18")
+    with without_scripts(note_context, page.url) as other:
+        for field, words in SOAP.items():
+            other.locator(f"#id_{field}").fill(words)
+        press(other, "save")
+    with page.expect_response(is_autosave) as answer:
+        page.locator("#id_plan").fill("Plano desta aba")
+    assert answer.value.status == 409
+    expect_final_actions(page, offered=False)
+    heading = page.locator("#conflict-title")
+    expect(heading).to_be_focused()
+    expect(heading).to_have_accessible_description("")
+    assert_seen(heading)
+    for width in (1440, 1280, 1024, 390):
+        page.set_viewport_size({"width": width, "height": 900})
+        note, state, compare = boxes(
+            page, "#id_subjective", "#save-state", "#conflict-panel"
+        )
+        # The state says "compare abaixo": the comparison is below it at any width.
+        assert compare["top"] >= state["bottom"], (width, state, compare)
+        if width >= 1280:
+            assert compare["left"] >= note["right"], (width, note, compare)
+            assert compare["top"] < note["bottom"], (width, note, compare)
+        capture(page, renewal_artifact_root, "comparison", width)
+    assert_reflows(page)
+    # Someone who goes back to a field still reads the state, also in a low window.
+    for height in (900, 640):
+        page.set_viewport_size({"width": 1280, "height": height})
+        for field in FIELDS:
+            page.locator(f"#id_{field}").focus()
+            page.keyboard.press("Control+Home")
+            page.keyboard.type("x")
+            assert_seen(page.locator("#save-state"))
+            page.keyboard.press("Backspace")
+    assert stored_soap(staff, version) == (2, SOAP)
+    expect(page.locator("#id_plan")).to_have_value("Plano desta aba")
+    with page.expect_response(is_autosave) as merged:
+        page.locator("[data-merge]").click()
+    assert merged.value.status == 200
+    expect_final_actions(page, offered=True)
+    # Now this tab holds the draft: what is typed in a second one is not saved.
+    second = note_context.new_page()
+    goto_settled(second, page.url)
+    with second.expect_response(is_autosave) as locked:
+        second.locator("#id_plan").fill("Texto da aba sem a edição")
+    assert locked.value.status == 423
+    expect(second.locator("#lock-panel")).to_be_visible()
+    # Saving is not possible there, so nothing says to save first.
+    expect_final_actions(second, offered=True)
+
+
+@pytest.mark.parametrize("window", ["desk", "phone-keyboard"])
+def test_without_javascript_the_state_stays_in_sight_while_someone_types(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    window: str,
+) -> None:
+    first = note_context.new_page()
+    day = f"2035-06-{24 + list(TYPING).index(window)}"
+    open_draft(first, renewal_base_url, availability_staff, day)
+    with without_scripts(note_context, first.url) as page:
+        page.set_viewport_size(TYPING[window])
+        page.locator("#id_subjective").focus()
+        for field in FIELDS:
+            page.keyboard.type(SOAP[field])
+            assert_seen(page.locator("#save-state"))
+            in_use = evaluate_js(page, IN_USE_JS)
+            assert in_use["id"] == f"id_{field}"
+            assert not in_use["covered"], (window, in_use)
+            page.keyboard.press("Tab")
+
+
+def test_a_browser_that_cannot_tell_offers_what_the_page_always_offered(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    first = note_context.new_page()
+    open_draft(first, renewal_base_url, availability_staff, "2035-06-29")
+
+    def without_has(route: Route) -> None:
+        sheet = route.fetch()
+        route.fulfill(response=sheet, body=sheet.text().replace(":has(", ":no-has("))
+
+    with without_scripts(note_context, first.url) as page:
+        page.route("**/clinic-os-ehr.css*", without_has)
+        reload_settled(page)
+        expect_final_actions(page, offered=True)
+        page.locator("#id_plan").fill("Sem salvar")
+        page.keyboard.press("Tab")
+        expect_final_actions(page, offered=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1233,12 +2735,15 @@ ONLY_TYPED = "Plano digitado e não salvo"
 
 
 @contextmanager
-def note_window(browser: Browser, signed_in: Page, *, script: bool) -> Iterator[Page]:
+def note_window(
+    browser: Browser, signed_in: Page, *, script: bool, touch: bool = False
+) -> Iterator[Page]:
     """A window of the same session, where the test can also stop the saves."""
     context = browser.new_context(
         locale="pt-BR",
         viewport={"width": 1280, "height": 900},
         java_script_enabled=script,
+        has_touch=touch,
         service_workers="block",
         storage_state=signed_in.context.storage_state(),
     )
@@ -1311,6 +2816,11 @@ UNNAMED_EDITS_ARE_TRUSTED_JS = """(() => {
     add.call(this, type, heard, options);
   };
 })()"""
+SENT_INPUTS_JS = """() => {
+  window.sentInputs = [];
+  const note = (event) => window.sentInputs.push(event.target.name);
+  document.addEventListener("input", note, true);
+}"""
 UNNAMED_EDIT_JS = """(field, words) => {
   field.value = words;
   field.dispatchEvent(new InputEvent("input", {bubbles: true}));
@@ -1425,27 +2935,63 @@ def test_back_shows_the_newest_text_of_the_same_note(
         signed_in.context.close()
 
 
+def never_hides(route: Route) -> None:
+    """The stylesheet for a browser that cannot say whether scripts may run."""
+    sheet = route.fetch()
+    body = sheet.text().replace("(scripting: enabled)", "(unheard-of)")
+    route.fulfill(response=sheet, body=body)
+
+
+@pytest.mark.parametrize("hides", [True, False], ids=["hidden", "cannot-hide"])
 def test_words_typed_before_the_script_ran_are_saved(
-    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    *,
+    hides: bool,
 ) -> None:
+    """Until then nobody can tell what an ending would leave out, so none leaves."""
     base, staff = renewal_base_url, availability_staff
     browser = renewal_page.context.browser
     assert browser is not None
     signed_in = browser.new_context(locale="pt-BR", service_workers="block").new_page()
     try:
         _sign_in_physician(signed_in, base, staff)
-        version = new_note(signed_in, base, staff, "2035-07-15", FIRST_NOTE)
+        day = "2035-07-15" if hides else "2035-12-19"
+        version = new_note(signed_in, base, staff, day, FIRST_NOTE)
         with note_window(browser, signed_in, script=True) as page:
-            held: list[Route] = []
-            script = "**/js/ehr-autosave.js*"
-            page.route(script, lambda route: held.extend([route]))
-            with page.expect_request(script):
+            if not hides:
+                page.route("**/clinic-os-ehr.css*", never_hides)
+            guard, script = "**/js/patient-context.js*", "**/js/ehr-autosave.js*"
+            waiting = {name: hold(page, name, "GET") for name in (guard, script)}
+            with page.expect_request(guard), page.expect_request(script):
                 goto_settled(page, signed_in.url, wait_until="commit")
+            left, finalize = departures(page), ending_button(page, "finalize")
             page.locator("#id_plan").fill(ONLY_TYPED)
             state = page.locator("#save-state")
             expect(state).to_have_attribute("data-state", "saved")
-            held[0].continue_()
+            expect(finalize).to_be_visible(visible=not hides)
+            finalize.scroll_into_view_if_needed()
+            there = finalize.evaluate(BOX_JS)
+            if hides:
+                page.mouse.click(there["left"] + 20, there["top"] + 20)
+            waiting[guard][0].continue_()
+            wait_for_js(page, "() => Boolean(window.ClinicPatientContext)")
+            page.mouse.click(there["left"] + 20, there["top"] + 20)
+            # A tool and a link ask, although the line is still the one of the server.
+            page.get_by_role("button", name=_("Attachments"), exact=True).click()
+            dialog = page.locator("#context-switch-dialog")
+            expect(dialog).to_be_visible()
+            dialog.locator("[data-context-keep]").click()
+            page.once("dialog", lambda question: question.dismiss())
+            with page.expect_event("dialog") as asked:
+                page.get_by_role("link", name="Voltar à agenda", exact=True).click()
+            assert asked.value.type == "beforeunload"
+            assert left == []
+            waiting[script][0].continue_()
             expect(state).to_have_text(SAVED_TEXT)
+            expect(finalize).to_be_visible()
+        assert version_state(staff, version) == "draft"
         saved = {**FIRST_NOTE, "plan": ONLY_TYPED}
         assert stored_soap(staff, version) == (3, saved)
     finally:
@@ -1565,5 +3111,120 @@ def test_the_guard_covers_every_field_for_text(
                 field.evaluate(UNNAMED_EDIT_JS, ONLY_TYPED)
                 kept = "Digitado nesta página" if undone else ONLY_TYPED
                 expect(field).to_have_value(kept)
+    finally:
+        signed_in.context.close()
+
+
+@pytest.mark.parametrize("note", ["draft", "final"])
+def test_words_typed_before_the_guard_ran_stay(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    note: str,
+) -> None:
+    """Firefox puts the words of a closed tab back only after the script has run."""
+    base, staff = renewal_base_url, registered_physician(availability_staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    signed_in = browser.new_context(locale="pt-BR", service_workers="block").new_page()
+    try:
+        _sign_in_physician(signed_in, base, staff)
+        new_note(
+            signed_in, base, staff, f"2035-07-{19 + (note == 'final')}", FIRST_NOTE
+        )
+        if note == "final":
+            press_in_view(signed_in, "finalize")
+        typed = {
+            "plan" if note == "draft" else "reason": "Digitado antes do script",
+            "title": "Episódio desta visita",
+        }
+        with note_window(browser, signed_in, script=True) as page:
+            refuse_saves(page)
+            page.add_init_script(UNNAMED_EDITS_ARE_TRUSTED_JS)
+            held: list[Route] = []
+            script = "**/js/ehr-autosave.js*"
+            page.route(script, lambda route: held.extend([route]))
+            with page.expect_request(script):
+                goto_settled(page, signed_in.url, wait_until="commit")
+            for name, words in typed.items():
+                page.locator(f'main [name="{name}"]').fill(words)
+            page.evaluate(SENT_INPUTS_JS)
+            held[0].continue_()
+            wait_for_js(page, "() => document.readyState === 'complete'")
+            # The autosave hears of the note's own words once, and of nothing else.
+            sent = ["plan"] if note == "draft" else []
+            assert page.evaluate("() => window.sentInputs") == sent
+            undone = browser.browser_type.name == "firefox"
+            for name, words in typed.items():
+                field = page.locator(f'main [name="{name}"]')
+                field.evaluate(UNNAMED_EDIT_JS, ONLY_TYPED)
+                expect(field).to_have_value(words if undone else ONLY_TYPED)
+    finally:
+        signed_in.context.close()
+
+
+def test_back_and_forward_never_mix_two_notes(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    """Typed in one note and left; the entry in the history now leads to the other."""
+    base, staff = renewal_base_url, availability_staff
+    browser = renewal_page.context.browser
+    assert browser is not None
+    days, notes = ("2035-11-20", "2035-11-21"), (FIRST_NOTE, SECOND_NOTE)
+    signed_in = browser.new_context(locale="pt-BR", service_workers="block").new_page()
+    try:
+        _sign_in_physician(signed_in, base, staff)
+        versions = [
+            new_note(signed_in, base, staff, day, words)
+            for day, words in zip(days, notes, strict=True)
+        ]
+        clinic = f"{base}/scheduling/clinics/{staff['clinic_a']}"
+        with note_window(browser, signed_in, script=True) as page:
+            page.on("dialog", lambda question: question.accept())
+            saves = refuse_saves(page)
+            page.clock.install()
+
+            def expect_only(which: int) -> None:
+                """The note is the server's, and the page tries to save nothing."""
+                note = page.locator("[data-version]")
+                expect(note).to_have_attribute("data-version", versions[which])
+                assert shown(page) == notes[which]
+                state = page.locator("#save-state")
+                expect(state).to_have_attribute("data-state", "saved")
+                page.clock.run_for(5_000)
+                assert saves == []
+
+            for here, there in ((0, 1), (1, 0)):
+                # By its address: Firefox gives no words back to a page that followed a
+                # pressed button, and then this test could not see the fault there.
+                open_visit(signed_in, base, staff, days[here])
+                goto_settled(page, f"{clinic}/agenda/")
+                goto_settled(page, signed_in.url)
+                expect_only(here)
+                page.locator("#id_plan").fill(f"{ONLY_TYPED}, {here}")
+                go_back_settled(page)
+                open_visit(signed_in, base, staff, days[there])
+                saves.clear()
+                go_forward_settled(page)
+                expect_only(there)
+                page.locator("#id_plan").fill(f"{ONLY_TYPED}, {there}")
+                click_to_navigate(
+                    page.get_by_role("link", name="Voltar à agenda", exact=True)
+                )
+                open_visit(signed_in, base, staff, days[here])
+                saves.clear()
+                go_back_settled(page)
+                expect_only(here)
+            for which in (1, 0):
+                if which == 0:
+                    open_visit(page, base, staff, days[which])
+                    expect_only(which)
+                press_in_view(page, "finalize")
+                note = page.locator("[data-version]")
+                expect(note).to_have_attribute("data-version", versions[which])
+                expect(note).to_have_attribute("data-state", "finalized")
+        assert [stored_soap(staff, version) for version in versions] == [
+            (2, words) for words in notes
+        ]
     finally:
         signed_in.context.close()

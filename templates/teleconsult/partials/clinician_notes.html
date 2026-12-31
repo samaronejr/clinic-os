@@ -23,7 +23,7 @@
   <form method="post" action="{{ staff_url }}" id="finalize-form" autocomplete="off" hx-post="{{ staff_url }}" hx-target="#notes-panel" hx-swap="outerHTML" data-auth-form>
     {% csrf_token %}<input type="hidden" name="session_id" value="{{ session.pk }}"><input type="hidden" name="version_id" value="{{ version.pk }}"><input type="hidden" name="revision" value="{{ version.revision }}">
     <div class="actions">
-      <button class="button button--secondary" name="action" value="note-finalize" type="submit" data-finalize>Finalizar documento</button>
+      <button class="button button--secondary" name="action" value="note-finalize" type="submit" data-finalize>Finalizar nota</button>
       <button class="button button--danger" name="action" value="note-discard" type="submit" data-discard>Descartar rascunho</button>
       <span class="htmx-indicator" role="status">Processando…</span>
     </div>

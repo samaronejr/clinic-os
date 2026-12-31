@@ -48,7 +48,7 @@ COMMANDS = {
     "crm/manager.html": {1},
     "crm/public.html": {4, 5},
     "ehr/attachments.html": {2, 3, 4},
-    "ehr/encounter.html": {1, 2, 3, 4, 5, 7, 12, 13, 14},
+    "ehr/encounter.html": {1, 6, 7, 9, 10, 11, 12, 13, 14},
     "ehr/history.html": {2, 3},
     "ehr/partials/episodes.html": {1},
     "ehr/specialty_packs.html": {1, 2},

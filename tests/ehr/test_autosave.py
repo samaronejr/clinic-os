@@ -1485,6 +1485,50 @@ def test_explicit_stale_save_shows_the_compare_and_merges_explicitly(
     )
 
 
+MIN_NOTE_TOOLS = 6
+
+
+def test_the_page_opens_on_the_note_without_a_new_query(rbac_graph: RbacGraph) -> None:
+    """The note, what finishes it, its tools and details, and the AI panels last."""
+    appointment, template = seed(rbac_graph)
+    url = f"/ehr/clinics/{rbac_graph.clinic_a}/encounter/"
+    with physician_client(rbac_graph) as client:
+        client.post(url, {"action": "open", "appointment_id": appointment.pk})
+        client.post(url, {"action": "template", "template_id": template.pk})
+        client.get(url)
+        with CaptureQueriesContext(connection) as captured:
+            page = client.get(url)
+    html = page.content.decode()
+    # As many as before the page was laid out anew: the chart is not read here.
+    assert len(captured) == 156
+    order = [
+        html.index(part)
+        for part in (
+            'id="encounter-title"',
+            "data-work-start",
+            *(f'id="id_{field}"' for field in SECTIONS),
+            'id="save-state"',
+            'value="save"',
+            'value="finalize"',
+            'value="discard"',
+            'id="note-tools-title"',
+            "data-saved-revision",
+            'id="chart-panel"',
+            'id="decision-support-panel"',
+        )
+    ]
+    assert order == sorted(order)
+    assert html.count("data-work-start") == 1
+    # The guard for unsaved text submits a tool without its button. An action sent by
+    # both a hidden field and the button would be refused.
+    guarded = re.findall(r"<form[^>]* data-context-switch>.*?</form>", html, re.DOTALL)
+    tools = [form for form in guarded if 'value="open"' in form]
+    assert len(tools) >= MIN_NOTE_TOOLS
+    for form in tools:
+        assert form.count('<input type="hidden" name="action" value="open">') == 1
+        assert form.count('name="action"') == 1
+
+
 def test_unscheduled_start_through_the_workspace(rbac_graph: RbacGraph) -> None:
     registration(rbac_graph, rbac_graph.physician, rbac_graph.clinic_a)
     enrolled = enrollment(rbac_graph, rbac_graph.clinic_a)

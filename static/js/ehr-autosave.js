@@ -10,6 +10,10 @@
    an offline period retries the same command, so the server's receipt makes
    the retry a replay and the revision moves once. States (data-state):
    saved, saving, unsaved, retrying, conflict, locked-by-other, error.
+   patient-context.js reads that attribute and decides from it what may
+   leave the note or end it. Nothing waits here to end a note.
+   Once the browser has taken the form or an ending, the fields take no more
+   words until the next page: they would be in no version.
    A page restored from the back-forward cache is marked unconfirmed.
    Without JavaScript the form still posts natively. */
 (function () {
@@ -52,6 +56,7 @@
     var sessionInput = form.querySelector('[name="editor_session"]');
     var conflictPanel = document.getElementById("conflict-panel");
     var lockPanel = document.getElementById("lock-panel");
+    var finalizeForm = document.getElementById("finalize-form");
 
     var debounce = null;
     var retryTimer = null;
@@ -60,20 +65,29 @@
     var pending = null;      // the unacknowledged command, resent unchanged
     var inFlight = false;
     var dirty = false;       // edits not yet part of any command
-    var blocked = null;      // "conflict" | "locked" | "closed" | "handed-over"
+    var blocked = null;      // "conflict" | "locked" | "denied" | "closed" | "handed-over"
     var handoverWanted = false;
-    var deferred = null;     // a submit waiting for the in-flight save
-    var submitting = false;
+    var savePressed = null;  // the save button, pressed while a request was in flight
+    var leaving = false;     // the browser has taken the form, or an ending
 
     function text(key) {
       return status.getAttribute("data-text-" + key) || "";
     }
 
+    // The message takes one line or more, so each save would push what follows it down
+    // and up again. What a person has in hand stays where it is. Whole pixels, and only if
+    // it moved: WebKit drops the fraction, and there any call stops a scroll under way.
     function setState(state, message) {
+      var held = document.activeElement;
+      var before = held.getBoundingClientRect();
       status.setAttribute("data-state", state);
       status.textContent = message;
       status.classList.toggle("feedback--error", state !== "saved" && state !== "saving");
       status.classList.toggle("feedback--success", state === "saved");
+      var moved = Math.round(held.getBoundingClientRect().top - before.top);
+      if (moved && before.bottom > 0 && before.top < window.innerHeight) {
+        window.scrollBy(0, moved);
+      }
     }
 
     function revisionInputs() {
@@ -86,6 +100,10 @@
         result[field] = form.elements[field].value;
       });
       return result;
+    }
+
+    function closeFields(closed) {
+      FIELDS.forEach(function (field) { form.elements[field].readOnly = closed; });
     }
 
     function clearTimers() {
@@ -108,7 +126,7 @@
 
     function flush() {
       window.clearTimeout(debounce);
-      if (submitting || inFlight || blocked === "conflict" || blocked === "closed" ||
+      if (leaving || inFlight || blocked === "conflict" || blocked === "closed" ||
           blocked === "handed-over") {
         return;
       }
@@ -154,7 +172,8 @@
 
     function failed(sent) {
       inFlight = false;
-      if (submitting || pending !== sent) {
+      savePressed = null;
+      if (leaving || pending !== sent) {
         return;
       }
       // The save may or may not have reached the server: resend the same
@@ -184,7 +203,8 @@
       setState("saved", text("saved").replace("__TIME__", time).replace("__N__", String(data.revision)));
       if (data.lock === "handed_over") {
         blocked = "handed-over";
-        FIELDS.forEach(function (field) { form.elements[field].readOnly = true; });
+        savePressed = null;
+        closeFields(true);
         showLock(text("handed-over"));
         return;
       }
@@ -193,10 +213,10 @@
       if (lockPanel) {
         lockPanel.hidden = true;
       }
-      if (deferred) {
-        var next = deferred;
-        deferred = null;
-        next.form.requestSubmit(next.submitter);
+      if (savePressed) {
+        var button = savePressed;
+        savePressed = null;
+        form.requestSubmit(button);
         return;
       }
       if (dirty) {
@@ -208,7 +228,7 @@
 
     function handle(code, data, sent) {
       inFlight = false;
-      if (submitting || pending !== sent) {
+      if (leaving || pending !== sent) {
         return;
       }
       if (code >= 500 || code === 429) {
@@ -221,7 +241,7 @@
         acknowledged(data);
         return;
       }
-      deferred = null;
+      savePressed = null;
       if (code === 409 && typeof data.current_revision === "number") {
         showConflict(data);
         return;
@@ -236,7 +256,8 @@
         return;
       }
       dirty = true;
-      blocked = "closed";
+      // Signed out, or no draft any more: the server has no page that would show these words.
+      blocked = code === 401 || code === 403 || code === 412 ? "denied" : "closed";
       setState("error", code === 412 ? text("closed") : text("error"));
     }
 
@@ -336,6 +357,10 @@
       var heading = conflictPanel.querySelector("#conflict-title");
       if (heading) {
         heading.focus();
+        if (document.activeElement !== heading) {
+          // A question stands open in front of it.
+          document.addEventListener("close", function () { heading.focus(); }, { capture: true, once: true });
+        }
       }
     }
 
@@ -374,7 +399,7 @@
 
     document.addEventListener("click", function (event) {
       var target = event.target.closest ? event.target.closest("[data-use-saved], [data-request-handover]") : null;
-      if (!target) {
+      if (!target || leaving) {
         return;
       }
       if (target.hasAttribute("data-request-handover")) {
@@ -396,55 +421,90 @@
       }
     });
 
-    function onSubmit(event) {
-      var target = event.currentTarget;
-      var submitter = event.submitter || null;
-      if (submitter && submitter.value === "merge" && conflictPanel && !conflictPanel.hidden) {
+    // The page is here after all, after Back or after the browser's own Stop. What the
+    // server has is not known until it answers the next save.
+    function stay() {
+      leaving = false;
+      inFlight = false;
+      pending = null;
+      dirty = true;
+      closeFields(blocked === "handed-over");
+      setState("unsaved", text("unconfirmed"));
+    }
+
+    form.addEventListener("submit", function (event) {
+      if (leaving) {
+        stay();
+      }
+      var button = event.submitter || null;
+      if (button && button.value === "merge" && conflictPanel && !conflictPanel.hidden) {
         event.preventDefault();
         merge();
         return;
       }
-      if (inFlight || pending || (target.id === "finalize-form" && dirty && blocked === null)) {
-        // Finish the save first so the explicit action carries its revision
-        // (and, for finalize, the text typed since the last save).
+      // The next page would cut a recording off, so meanwhile this one saves. Only after a
+      // hand-over or a refused text it cannot, and the words go before the recording.
+      var recording = blocked !== "closed" && blocked !== "handed-over" &&
+        Boolean(document.querySelector("[data-scribe-capture]:is([data-phase=recording], " +
+          "[data-phase=paused], [data-phase=offline], [data-phase=stopping])"));
+      if (recording || inFlight || pending || blocked === "denied" || !navigator.onLine) {
+        // The form would meet the revision of the command before it, or lead to a page
+        // that has no place for these words. So they go out from here first, and the
+        // form follows once the server has them.
         event.preventDefault();
-        deferred = { form: target, submitter: submitter };
-        if (!inFlight) {
-          flush();
-        }
+        flush();
+        savePressed = inFlight && !recording ? button : null;
         return;
       }
       clearTimers();
-      submitting = true;
       setState("saving", text("saving"));
-    }
+    });
 
-    form.addEventListener("submit", onSubmit);
-    var finalizeForm = document.getElementById("finalize-form");
-    if (finalizeForm) {
-      finalizeForm.addEventListener("submit", onSubmit);
-    }
+    // Last on the way up: nobody has stopped it, so the browser takes the form.
+    document.addEventListener("submit", function (event) {
+      if (event.defaultPrevented || (event.target !== form && event.target !== finalizeForm)) {
+        return;
+      }
+      clearTimers();
+      leaving = true;
+      closeFields(true);
+      setState("saving", text("saving"));
+    });
+
+    // A press on a button or a link of this page leaves the focus in the field. On a phone
+    // what stands below a field moves when it lets go, and the press would meet nothing.
+    // The bars of the shell stay where they are, and step aside while somebody types.
+    form.closest(".ehr-page").addEventListener("mousedown", function (event) {
+      if (form.contains(document.activeElement) &&
+          event.target.closest("button, a[href], summary")) {
+        event.preventDefault();
+      }
+    });
+
+    // Somebody is about to leave the note or to end it. A save button pressed before that
+    // is forgotten, and an ending finds out at once whether the server has every word.
+    document.addEventListener("clinic:context-switch", function (event) {
+      savePressed = null;
+      if (event.detail.button && !event.detail.answered) {
+        flush();
+      }
+    });
 
     window.addEventListener("online", function () {
-      if (pending && !inFlight && !submitting) {
+      if (pending && !inFlight && !leaving) {
         send();
       }
     });
 
     window.addEventListener("offline", function () {
-      if (pending && !submitting) {
+      if (pending && !leaving) {
         setState("retrying", text("retrying"));
       }
     });
 
     window.addEventListener("pageshow", function (event) {
       if (event.persisted) {
-        // The server state is unknown after a back-forward cache restore.
-        submitting = false;
-        inFlight = false;
-        pending = null;
-        dirty = true;
-        setState("unsaved", text("unconfirmed"));
+        stay();
       }
     });
 
@@ -461,6 +521,19 @@
         field.dispatchEvent(new Event("input", { bubbles: true }));
       }
     });
+
+    // Now the page knows what is saved and can ask, so it offers the endings. On the way to
+    // them the words go out without the pause: mostly there is nothing left to ask.
+    if (finalizeForm && window.ClinicPatientContext) {
+      ["pointerenter", "focusin"].forEach(function (name) {
+        finalizeForm.addEventListener(name, function () {
+          if (blocked === null && !pending) {
+            flush();
+          }
+        });
+      });
+      finalizeForm.setAttribute("data-ready", "true");
+    }
   }
 
   // Firefox puts back the words it kept of a closed, copied or restored tab. It finds the
@@ -469,10 +542,17 @@
   // names no kind of edit, and only there: WebKit sends dictated words with the same
   // empty kind.
   if (window.CSS && CSS.supports("-moz-orient", "inline")) {
+    var GUARDED = "main [autocomplete=\"off\"]:not(form)";
     var written = new WeakMap();
+    // Words typed before this script ran: Firefox puts the old ones back only after it.
+    document.querySelectorAll(GUARDED).forEach(function (field) {
+      if (field.value !== field.defaultValue) {
+        written.set(field, field.value);
+      }
+    });
     document.addEventListener("input", function (event) {
       var field = event.target;
-      if (!field.matches("main [autocomplete=\"off\"]")) {
+      if (!field.matches(GUARDED)) {
         return;
       }
       if (event.isTrusted && event.inputType === "") {
