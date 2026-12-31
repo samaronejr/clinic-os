@@ -92,7 +92,7 @@
           <button class="button" type="submit">{% trans "Show available times" %}</button>
         </form>
         {% if not error or refresh_times %}
-        <h3 id="times-title">Horários de {{ day|day_words }}</h3>
+        <h3 id="times-title">{% blocktrans with day=day|day_words %}Times for {{ day }}{% endblocktrans %}</h3>
         <p>{% blocktrans with timezone=timezone|zone_label %}Times follow the clinic timezone: {{ timezone }}.{% endblocktrans %}{% if slots %} {% trans "Choose a time to review before confirming." %}{% endif %}</p>
         {% timezone timezone %}{% regroup slots|dictsort:"practitioner" by practitioner as groups %}
         {% for group in groups %}

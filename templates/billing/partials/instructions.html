@@ -10,14 +10,14 @@ copy text stays selectable without JavaScript; the copy button only appears
 when the browser can write to the clipboard. A refresh of the payment state
 keeps the shown code (hx-preserve), so a selection, the focus and "copied"
 survive it; another code has another expiry and so another id.
-{% endcomment %}{% load patient_portal %}
+{% endcomment %}{% load i18n patient_portal %}
 <div class="billing-instructions" data-instructions data-expired="{% if instructions.expired %}true{% else %}false{% endif %}">
   <div class="billing-instructions-head">
     <h3 id="pix-title">Código de pagamento PIX</h3>
     <span class="badge badge--muted">ensaio sintético · não pagável</span>
   </div>
   {% if instructions.expired %}
-    <p class="billing-expired" data-expiry>Este código expirou e não pode mais ser usado. {% if patient %}Peça um novo código à clínica; o valor da cobrança continua o mesmo.{% else %}A cobrança e o valor continuam os mesmos.{% endif %}</p>
+    <p class="billing-expired" data-expiry>Este código expirou e não pode mais ser usado. {% if patient %}Peça um novo código à clínica; o valor da cobrança continua o mesmo.{% else %}{% trans "The charge and amount remain the same." %}{% endif %}</p>
     {% if patient %}{% patient_clinic_contact as contact %}{% include "intake/partials/clinic_contact.html" with contact=contact id="pix-contact" only %}{% endif %}
   {% else %}
     <p class="billing-expiry" data-expiry>Válido até {{ instructions.expires_at|date:"d/m/Y H:i" }}, horário da clínica.</p>

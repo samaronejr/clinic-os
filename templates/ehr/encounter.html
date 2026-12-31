@@ -11,7 +11,7 @@
   <header class="page-head ehr-head">
     <h1 id="encounter-title">Atendimento</h1>
     <p class="page-head-context" data-encounter="{{ encounter.pk }}" data-encounter-state="{{ encounter.state }}">{% if encounter.appointment_id %}{{ encounter.appointment.start_at|day_words }} · {{ encounter.appointment.start_at|date:"H:i" }}{% else %}<span data-unscheduled-reason="{{ encounter.unscheduled_reason }}">{{ encounter.created_at|day_words }} · {% trans "Encounter without an appointment" %} · {% trans encounter.get_unscheduled_reason_display %}</span>{% endif %}</p>
-    {% if encounter.closed_at %}<p class="page-head-status">Atendimento encerrado em {{ encounter.closed_at|date:"d/m/Y H:i" }}</p>{% endif %}
+    {% if encounter.closed_at %}<p class="page-head-status">{% blocktrans with date=encounter.closed_at|date:"d/m/Y H:i" %}Encounter closed at {{ date }}{% endblocktrans %}</p>{% endif %}
     {# data-context-switch, here and on the tools: text typed but not saved yet is asked about before the page is left. That script submits the form without its button, so a hidden field has the action, and the button has no name: sent twice, the action is refused. #}
     <div class="page-head-tools">
       {% if clinical_workspace %}<form method="post" action="{% url 'ehr:patient-workspace' clinic_id %}" data-context-switch>{% csrf_token %}<input type="hidden" name="enrollment_id" value="{{ enrollment_id }}"><input type="hidden" name="action" value="open"><button class="button button--quiet" type="submit" value="open">{% trans "Open longitudinal record" %}</button></form>{% endif %}
@@ -48,12 +48,12 @@
           <form method="post" action="{% url 'ehr:encounter' clinic_id %}" id="finalize-form" autocomplete="off" data-text-back="{% trans "Back to the note" %}" data-text-lost="{% trans "Changes on this page that were not saved yet will be lost. Go back to the note to save them." %}">{% csrf_token %}
             <input type="hidden" name="version_id" value="{{ version.pk }}"><input type="hidden" name="revision" value="{{ version.revision }}">
             <p class="hint">Finalizar torna o conteúdo imutável e exige verificação recente do seu autenticador. A finalização local não é uma assinatura digital.</p>
-            <button class="button button--secondary" name="action" value="finalize" type="submit">Finalizar nota</button>
+            <button class="button button--secondary" name="action" value="finalize" type="submit">{% trans "Finalize note" %}</button>
             <button class="button button--quiet" name="action" value="discard" type="submit">Descartar rascunho</button>
           </form>
         </div>
         {% else %}
-        <h2>Documento versão {{ version.version }} · {{ version.get_state_display }}</h2>
+        <h2>Documento {% blocktrans with number=version.version %}version {{ number }}{% endblocktrans %} · {{ version.get_state_display }}</h2>
         {% for message in messages %}{% if 'ehr.saved' in message.tags %}<p class="feedback feedback--success" role="status">{{ message }}</p>{% endif %}{% endfor %}
         {% if unsaved %}
         <p class="feedback feedback--error" id="save-state" role="alert" data-state="unsaved">Alterações não salvas.</p>
@@ -133,17 +133,17 @@
           <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "Note details" %}</summary>
           <dl>
             {% if version %}
-            <div><dt>Modelo</dt><dd>{{ version.template.title }} · versão {{ version.template.version }}</dd></div>
-            <div><dt>Documento</dt><dd>versão {{ version.version }}</dd></div>
-            <div><dt>Revisão salva</dt><dd data-saved-revision>{{ version.revision }}</dd></div>
-            <div><dt>Autoria</dt><dd>você</dd></div>
+            <div><dt>{% trans "Note template" %}</dt><dd>{{ version.template.title }} · {% blocktrans with number=version.template.version %}version {{ number }}{% endblocktrans %}</dd></div>
+            <div><dt>{% trans "Document" %}</dt><dd>{% blocktrans with number=version.version %}version {{ number }}{% endblocktrans %}</dd></div>
+            <div><dt>{% trans "Saved revision" %}</dt><dd data-saved-revision>{{ version.revision }}</dd></div>
+            <div><dt>{% trans "Authorship" %}</dt><dd>{% trans "you" %}</dd></div>
             {% endif %}
-            {% if encounter.appointment_id %}<div><dt>Consulta</dt><dd>{{ encounter.appointment.start_at|day_words }} · {{ encounter.appointment.start_at|date:"H:i" }}</dd></div>{% endif %}
-            <div><dt>Atendimento iniciado em</dt><dd>{{ encounter.created_at|date:"d/m/Y H:i" }}</dd></div>
+            {% if encounter.appointment_id %}<div><dt>{% trans "Appointment" %}</dt><dd>{{ encounter.appointment.start_at|day_words }} · {{ encounter.appointment.start_at|date:"H:i" }}</dd></div>{% endif %}
+            <div><dt>{% trans "Encounter started at" %}</dt><dd>{{ encounter.created_at|date:"d/m/Y H:i" }}</dd></div>
             {% if version %}
-            <div><dt>Nota criada em</dt><dd>{{ version.created_at|date:"d/m/Y H:i" }}</dd></div>
-            <div><dt>Última gravação ao abrir a página</dt><dd>{{ version.updated_at|date:"d/m/Y H:i" }}</dd></div>
-            {% if version.content_digest %}<div><dt>Código de integridade</dt><dd><code>{{ version.content_digest }}</code></dd></div>{% endif %}
+            <div><dt>{% trans "Note created at" %}</dt><dd>{{ version.created_at|date:"d/m/Y H:i" }}</dd></div>
+            <div><dt>{% trans "Last save when the page opened" %}</dt><dd>{{ version.updated_at|date:"d/m/Y H:i" }}</dd></div>
+            {% if version.content_digest %}<div><dt>{% trans "Finalized digest" %}</dt><dd><code>{{ version.content_digest }}</code></dd></div>{% endif %}
             {% endif %}
           </dl>
         </details>
@@ -169,7 +169,7 @@
       <h2 id="review-title">Revisão da versão {{ review.version }} · {{ review.get_state_display }}</h2>
       {% if review.state == "superseded" %}<p class="feedback">Versão substituída pela versão {{ current.version }}. O conteúdo abaixo é o original preservado.</p>{% endif %}
       {% if review.finalized_at %}<p>Finalizada localmente em {{ review.finalized_at|date:"d/m/Y H:i" }} · Sem assinatura digital.</p>
-      <p class="hint">Código de integridade: <code>{{ review.content_digest }}</code></p>{% endif %}
+      <p class="hint">{% trans "Finalized digest" %}: <code>{{ review.content_digest }}</code></p>{% endif %}
       {% if review.amendment_of_id %}<p>Retificação da versão {{ review.amendment_of.version }} · Motivo: {{ review.amendment_reason }}</p>{% endif %}
       <dl class="record-review">
         <div><dt>Subjetivo</dt><dd>{{ review.subjective }}</dd></div>

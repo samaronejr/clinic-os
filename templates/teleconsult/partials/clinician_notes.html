@@ -1,4 +1,4 @@
-{% load tz %}{% timezone encounter.clinic.timezone %}
+{% load i18n tz %}{% timezone encounter.clinic.timezone %}
 <section class="panel tc-panel tc-panel--notes" id="notes-panel" data-panel="notes" data-title="notes-title" aria-labelledby="notes-title" data-encounter="{{ encounter.pk }}" data-encounter-state="{{ encounter.state }}"{% if version %} data-version="{{ version.pk }}" data-revision="{{ version.revision }}" data-state="{{ version.state }}" data-template-version="{{ version.template.version }}"{% if version.content_digest %} data-digest="{{ version.content_digest }}"{% endif %}{% if version.amendment_of_id %} data-amendment-of="{{ version.amendment_of_id }}"{% endif %}{% endif %}>
   <div class="tc-notes-head">
     <h2 id="notes-title">Anotações do atendimento</h2>
@@ -23,7 +23,7 @@
   <form method="post" action="{{ staff_url }}" id="finalize-form" autocomplete="off" hx-post="{{ staff_url }}" hx-target="#notes-panel" hx-swap="outerHTML" data-auth-form>
     {% csrf_token %}<input type="hidden" name="session_id" value="{{ session.pk }}"><input type="hidden" name="version_id" value="{{ version.pk }}"><input type="hidden" name="revision" value="{{ version.revision }}">
     <div class="actions">
-      <button class="button button--secondary" name="action" value="note-finalize" type="submit" data-finalize>Finalizar nota</button>
+      <button class="button button--secondary" name="action" value="note-finalize" type="submit" data-finalize>{% trans "Finalize note" %}</button>
       <button class="button button--danger" name="action" value="note-discard" type="submit" data-discard>Descartar rascunho</button>
       <span class="htmx-indicator" role="status">Processando…</span>
     </div>
@@ -38,7 +38,7 @@
     <div><dt>Avaliação</dt><dd>{{ version.assessment }}</dd></div>
     <div><dt>Plano</dt><dd>{{ version.plan }}</dd></div>
   </dl>
-  <p class="hint">Código de integridade: <code>{{ version.content_digest }}</code></p>
+  <p class="hint">{% trans "Finalized digest" %}: <code>{{ version.content_digest }}</code></p>
   {% if amend_form %}
   <form method="post" action="{{ staff_url }}" id="amend-form" autocomplete="off" hx-post="{{ staff_url }}" hx-target="#notes-panel" hx-swap="outerHTML" data-auth-form>
     {% csrf_token %}<input type="hidden" name="session_id" value="{{ session.pk }}">

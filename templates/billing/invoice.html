@@ -37,7 +37,7 @@
         <dl class="billing-facts">
           <div class="billing-fact"><dt>Versão do rascunho</dt><dd>{{ staff_charge.revision }}</dd></div>
           <div class="billing-fact"><dt>Referência da cobrança</dt><dd><code>{{ view.reference }}</code></dd></div>
-          <div class="billing-fact" id="charge-receipt-number"{% if not view.paid %} hidden{% endif %}><dt>Número completo do recibo</dt><dd><code>{{ view.receipt_reference|default:"" }}</code></dd></div>
+          <div class="billing-fact" id="charge-receipt-number"{% if not view.paid %} hidden{% endif %}><dt>{% trans "Full receipt number" %}</dt><dd><code>{{ view.receipt_reference|default:"" }}</code></dd></div>
         </dl>
       </details>
     </section>
@@ -59,12 +59,12 @@
     {% endif %}
     <div class="billing-controls">
       <a class="button button--secondary" href="{% url 'billing:charges' clinic_id %}?repeat_of={{ view.invoice_id }}#new-charge" data-repeat-charge>Criar outra cobrança igual</a>
-      <p class="hint">Voltar no navegador, reenviar um formulário ou repetir uma ação nunca duplica esta cobrança. Para cobrar outra vez o mesmo valor deste paciente, abra uma segunda cobrança separada.</p>
+      <p class="hint">{% trans "Going back in the browser, resubmitting a form or repeating an action never duplicates this charge. To charge this patient the same amount again, open a separate second charge." %}</p>
     </div>
     {% if staff_charge.can_cancel %}
     <details class="disclosure billing-controls billing-cancel" id="charge-cancel">
       <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}Cancelar cobrança</summary>
-      <p>O cancelamento não pode ser desfeito: a cobrança deixa de aceitar pagamento.</p>
+      <p>{% trans "Cancellation cannot be undone: the charge will stop accepting payments." %}</p>
       <form method="post" action="{% url 'billing:invoice' clinic_id view.invoice_id %}">{% csrf_token %}<button class="button button--danger" type="submit" name="action" value="cancel">Cancelar cobrança</button></form>
     </details>
     {% endif %}

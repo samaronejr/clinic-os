@@ -69,7 +69,7 @@
               <span class="badge badge--{{ row.badge_tone }}">{{ row.badge_label }}</span>
               {% if row.release and not row.revoked %}<span class="badge badge--success">liberado ao paciente</span>{% endif %}
             </div>
-            <p class="meta">Renderizado em {{ row.document.created_at|date:"d/m/Y H:i" }} · código de integridade <code class="rx-digest">{{ row.document.pdf_digest|slice:":16" }}…</code>{% if row.attempts %} · {{ row.attempts }} tentativa{{ row.attempts|pluralize }} de assinatura{% endif %}</p>
+            <p class="meta">Renderizado em {{ row.document.created_at|date:"d/m/Y H:i" }} · {% trans "Finalized digest" as integrity_label %}{{ integrity_label|lower }} <code class="rx-digest">{{ row.document.pdf_digest|slice:":16" }}…</code>{% if row.attempts %} · {{ row.attempts }} tentativa{{ row.attempts|pluralize }} de assinatura{% endif %}</p>
             <div class="rx-history-actions">
               {% if row.can_review %}
               <form method="post" data-once>{% csrf_token %}

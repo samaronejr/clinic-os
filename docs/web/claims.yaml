@@ -922,13 +922,13 @@ non_claims:
     reason: illustration
   - text: "Fictional data"
     reason: illustration
-  - text: "Tela da recepção, com o resumo do dia, a data e a fila de pacientes, com o botão para chamar para a sala."
+  - text: "Reception screen with the daily summary, date and patient queue, with the button to call a patient into the room."
     reason: illustration
-  - text: "Agenda de um dia em lista, com o horário, o paciente, o profissional e a situação de cada consulta."
+  - text: "One day’s agenda in a list, with the time, patient, professional and status of each visit."
     reason: illustration
-  - text: "Fila de pacientes com a sala e o botão para chamar, acima da lista do dia com o botão Registrar chegada."
+  - text: "Patient queue with the room and call button, above the daily list with the Register arrival button."
     reason: illustration
-  - text: "Resumo do prontuário com a pressão arterial, a origem de cada medida e o gráfico da evolução."
+  - text: "Chart summary with blood pressure, the source of each measurement and the trend chart."
     reason: illustration
   - text: "Clinical record"
     reason: heading
@@ -1152,7 +1152,7 @@ non_claims:
     reason: label
   - text: "When the note is complete, press {control}."
     reason: instruction
-  - text: "Finalizar nota"
+  - text: "Finalize note"
     reason: label
   - text: "Type a fresh authenticator code and press {control}."
     reason: instruction
