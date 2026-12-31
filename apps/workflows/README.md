@@ -154,6 +154,8 @@ is never bulk: it remains a per-version decision in the orders workspace.
 Clinician Today reads only the actor's own clinic-local appointments under
 `appointment.read_own`, the next patient (in care, arrived, then the next
 booked), arrivals, and the inbox counts when the inbox itself would open. The
+start buttons request the EHR workspace's joint encounter and visit start.
+Simply reading Today never starts care. The
 pre-visit brief slot uses todo 44's default-off, source-cited assistant. Its
 patient authority is separate from the own-appointment permission; an
 unavailable assistant never prevents manual chart work.

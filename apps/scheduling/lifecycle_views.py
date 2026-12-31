@@ -22,7 +22,9 @@ from apps.scheduling.appointment_lifecycle import (
     AppointmentLifecycleError,
     AppointmentLifecycleInputError,
     arrive,
+    book,
     complete,
+    mark_no_show,
     start,
 )
 from apps.scheduling.services import (
@@ -34,7 +36,7 @@ from apps.scheduling.timezones import format_local_minute
 if TYPE_CHECKING:
     from django.http import HttpRequest
 
-ACTIONS: Final = frozenset({"arrive", "start", "complete"})
+ACTIONS: Final = frozenset({"arrive", "start", "complete", "book", "mark_no_show"})
 CONFLICT_TEMPLATE: Final = "scheduling/lifecycle_conflict.html"
 IDEMPOTENCY_MESSAGE: Final = _(
     "This request was already used for another change. Reload the agenda."
@@ -82,6 +84,20 @@ def appointment_lifecycle_view(
         # Explicit dispatch keeps each service statically reachable (census).
         if action == "arrive":
             appointment = arrive(
+                clinic_id=clinic_id,
+                appointment_id=appointment_id,
+                expected_revision=revision,
+                command_id=command_id,
+            )
+        elif action == "book":
+            appointment = book(
+                clinic_id=clinic_id,
+                appointment_id=appointment_id,
+                expected_revision=revision,
+                command_id=command_id,
+            )
+        elif action == "mark_no_show":
+            appointment = mark_no_show(
                 clinic_id=clinic_id,
                 appointment_id=appointment_id,
                 expected_revision=revision,

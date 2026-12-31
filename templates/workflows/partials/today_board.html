@@ -10,6 +10,7 @@
       <p class="today-next-meta"><time>{{ next.start_local }}–{{ next.end_local }}</time> {% include "includes/components/visit_state.html" with status=next.status late=next.late only %}</p>
     </div>
     <form method="post" action="{% url 'ehr:encounter' clinic_id %}" hx-boost="false">
+      <input type="hidden" name="start_visit" value="1">
       {% csrf_token %}<input type="hidden" name="action" value="open"><input type="hidden" name="appointment_id" value="{{ next.appointment_id }}">
       <button type="submit" id="today-next-start-{{ next.appointment_id }}"{% if not next.can_start %} disabled aria-describedby="today-next-hint"{% endif %}>{% if next.encounter_open %}{% trans "Continue encounter" %}{% else %}{% trans "Start encounter" %}{% endif %}</button>
       {% if not next.can_start %}<p class="hint" id="today-next-hint">{% trans "Available after reception registers the arrival." %}</p>{% endif %}
@@ -43,6 +44,7 @@
           {% include "includes/components/visit_state.html" with status=row.status late=row.late only %}
           {% if row.can_start %}
           <form method="post" action="{% url 'ehr:encounter' clinic_id %}" hx-boost="false">
+            <input type="hidden" name="start_visit" value="1">
             {% csrf_token %}<input type="hidden" name="action" value="open"><input type="hidden" name="appointment_id" value="{{ row.appointment_id }}">
             <button type="submit" class="button--secondary" id="today-start-{{ row.appointment_id }}" data-worklist-primary>{% if row.encounter_open %}{% trans "Continue encounter" %}{% else %}{% trans "Start encounter" %}{% endif %}<span class="visually-hidden"> · {{ row.patient_label }}</span></button>
           </form>

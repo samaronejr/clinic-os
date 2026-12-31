@@ -1328,7 +1328,7 @@ def test_action_only_dialog_shows_remote_conflict(
         _open(page, board.base_url, _url(board.world, "day", seeded.day))
         if initial == "held":
             name = f"Sintética Reserva {_letters().title()}"
-            board.world.patient(name)
+            enrollment = board.world.patient(name)
             _pin(page, name)
             status = evaluate_js(
                 page,
@@ -1337,6 +1337,7 @@ def test_action_only_dialog_shows_remote_conflict(
                     action_url,
                     {
                         "intent": "hold",
+                        "expected_enrollment": enrollment,
                         "view": "day",
                         "day": seeded.day,
                         "practitioner": board.world.physicians[0],
@@ -1677,6 +1678,55 @@ def test_a_held_key_opens_and_closes_a_dialog_once(board: Board) -> None:
     assert world.status(visit) == "cancelled"
 
 
+def _choose_last_room(page: Page, board: Board, professional: str, slot: str) -> None:
+    room = board.world.rooms[0]
+    page.locator(
+        f'[data-grid-cell][data-book][data-lane="{room}"][data-slot="{slot}"]'
+    ).click()
+    expect(page.locator("[data-book-dialog]")).to_have_attribute("open", "")
+    expect(page.locator("#agenda-book-patient")).to_be_focused()
+    expect(page.locator(f'[data-book-resource][value="{room}"]')).to_be_checked()
+    page.locator("#agenda-book-professional").select_option(professional)
+    page.locator("#agenda-book-service").select_option(board.world.services["room"])
+
+
+def test_a_patient_switch_in_another_tab_keeps_the_original_dialog(
+    board: Board,
+) -> None:
+    day = board.world.seed_day().day
+    original = f"Sintética Primeira {_letters().title()}"
+    other = f"Sintética Segunda {_letters().title()}"
+    for name in (original, other):
+        board.world.patient(name)
+    with board.browser.new_context(
+        locale="pt-BR", storage_state=board.state
+    ) as context:
+        desk = context.new_page()
+        _open_room_for_patient(desk, board, day, original)
+        professional = board.world.physicians[2]
+        _choose_last_room(desk, board, professional, "09:30")
+        tab = context.new_page()
+        _open(tab, board.base_url, _url(board.world, "day", day))
+        _pin(tab, other)
+        for button in ("[data-book-now]", "[data-book-confirm]"):
+            with desk.expect_response(_is_post("/agenda/grid/action/")) as response:
+                desk.locator(button).click()
+            assert response.value.status == CONFLICT
+            expect(desk.locator("[data-book-error]")).to_be_focused()
+            expect(desk.locator("#agenda-book-patient")).to_contain_text(original)
+            expect(desk.locator("#agenda-book-start")).to_have_value("09:30")
+            expect(desk.locator("#agenda-book-professional")).to_have_value(
+                professional
+            )
+            expect(desk.locator("#agenda-book-service")).to_have_value(
+                board.world.services["room"]
+            )
+            room = board.world.rooms[0]
+            expect(
+                desk.locator(f'[data-book-resource][value="{room}"]')
+            ).to_be_checked()
+
+
 def test_two_receptionists_racing_the_last_room_slot_hold_it_once(
     board: Board,
 ) -> None:
@@ -1718,18 +1768,7 @@ def test_two_receptionists_racing_the_last_room_slot_hold_it_once(
             # Search runs in the clinic the shell last showed; a desk holding
             # roles in two clinics would otherwise search its first clinic.
             _open_room_for_patient(page, board, seeded.day, name)
-            page.locator(
-                f'[data-grid-cell][data-book][data-lane="{room}"][data-slot="{slot}"]'
-            ).click()
-            expect(page.locator("[data-book-dialog]")).to_have_attribute("open", "")
-            expect(page.locator("#agenda-book-patient")).to_be_focused()
-            expect(
-                page.locator(f'[data-book-resource][value="{room}"]')
-            ).to_be_checked()
-            page.locator("#agenda-book-professional").select_option(professional)
-            page.locator("#agenda-book-service").select_option(
-                board.world.services["room"]
-            )
+            _choose_last_room(page, board, professional, slot)
         with (
             second.expect_response(_is_refetch(seeded.day)),
             first.expect_response(_is_post("/agenda/grid/action/")) as won,
@@ -1741,7 +1780,10 @@ def test_two_receptionists_racing_the_last_room_slot_hold_it_once(
             second.locator("[data-book-confirm]").click()
         assert lost.value.status == CONFLICT
         expect(_notice(second)).to_contain_text(gettext(TAKEN_TEXT))
-        expect(second.locator("[data-book-dialog]")).not_to_have_attribute("open", "")
+        expect(second.locator("[data-book-dialog]")).to_have_attribute("open", "")
+        expect(second.locator("[data-book-error]")).to_contain_text(gettext(TAKEN_TEXT))
+        expect(second.locator("#agenda-book-start")).to_have_value(slot)
+        expect(second.locator(f'[data-book-resource][value="{room}"]')).to_be_checked()
         holds = board.world.holds_at(seeded.day, slot)
         loser_capture = _shot(second, board.root, "last-room-loser")
         winner_capture = _shot(first, board.root, "last-room-winner")

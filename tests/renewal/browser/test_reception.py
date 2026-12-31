@@ -10,6 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import psycopg
 import pytest
 from apps.scheduling.reception import ArrivalReadiness
 from django.template.loader import render_to_string
@@ -35,11 +36,13 @@ from renewal.browser.engines import full_page_screenshot
 from renewal.browser.test_agenda import (
     CLINIC_ZONE,
     _enrol,
+    _sign_in_physician,
     _sign_in_receptionist,
     agenda_staff,
 )
 from renewal.browser.test_agenda_grid import _set_preferences
 from renewal.browser.test_agenda_slice import SliceWorld
+from renewal.browser.test_realtime import _seed_visit, _today_scene
 from renewal.browser.test_workspace_navigation import ENLARGE_JS, MAX_TITLE_TOP_PX
 
 if TYPE_CHECKING:
@@ -300,7 +303,7 @@ def _add_room(world: SliceWorld, name: str, capacity: int) -> None:
 def _call(page: Page, form: Locator, room: str, unit: int) -> None:
     form.locator("select").select_option(label=room)
     form.locator("input[name=unit]").fill(str(unit))
-    click_to_navigate(form.get_by_role("button"))
+    click_to_navigate(form.get_by_role("button", name=gettext("Call to room")))
     _settle_board(page)
 
 
@@ -414,6 +417,7 @@ def _heaviest_board(*, waiting: bool) -> str:
                 "visit_count": 40,
                 "waiting_count": int(waiting),
                 "queue": [ticket] if waiting else [],
+                "queue_rows": [(ticket, "ana.sintetica", [])] if waiting else [],
                 "next_call": ticket.pk if waiting else None,
                 "first_call": ticket.pk if waiting else None,
                 "first_arrival": visit.pk,
@@ -461,7 +465,8 @@ def test_the_heaviest_day_keeps_the_phone_budget_and_one_row_per_visit(
         page.set_viewport_size({"width": 1440, "height": 900})
         row = page.locator(".reception-arrival")
         desk = page.get_by_label(gettext("Arrival location"), exact=True)
-        button = row.get_by_role("button")
+        button = row.get_by_role("button", name=gettext("Register arrival"))
+        expect(row.get_by_role("button", name=gettext("Mark no-show"))).to_be_visible()
         assert_seen(row.locator(".badge, button"))
         boxes = [part.bounding_box() for part in (row, desk, button)]
         whole, choice, action = (box for box in boxes if box is not None)
@@ -471,6 +476,90 @@ def test_the_heaviest_day_keeps_the_phone_budget_and_one_row_per_visit(
         assert choice["x"] + choice["width"] <= action["x"]
     finally:
         page.unroute(url, serve)
+
+
+def _call_after_rearrival(desk: Page, visit: Locator) -> None:
+    """A native desk keeps its first form while the live desk gets a new ticket."""
+    browser = desk.context.browser
+    assert browser is not None
+    with browser.new_context(
+        storage_state=desk.context.storage_state(),
+        locale="pt-BR",
+        java_script_enabled=False,
+    ) as context:
+        stale = context.new_page()
+        goto_settled(stale, desk.url)
+        old = stale.locator(".reception-ticket").inner_text()
+        click_to_navigate(desk.get_by_role("button", name=gettext("Undo arrival")))
+        _settle_board(desk)
+        click_to_navigate(visit.get_by_role("button", name=gettext("Register arrival")))
+        _settle_board(desk)
+        current = desk.locator(".reception-ticket").inner_text()
+        assert current != old
+        click_to_navigate(desk.get_by_role("button", name=gettext("Call to room")))
+        _settle_board(desk)
+        click_to_navigate(stale.get_by_role("button", name=gettext("Undo arrival")))
+        expect(stale.locator(".feedback--error")).to_contain_text(
+            "Esta chegada já foi desfeita"
+        )
+        expect(stale.locator(".reception-ticket")).to_have_text(current)
+        expect(stale.locator(".reception-queue-row")).to_contain_text(gettext("Called"))
+
+
+def test_today_releases_the_room_on_the_live_reception_desk(
+    renewal_page: Page, renewal_base_url: str, agenda_staff: dict[str, str]
+) -> None:
+    staff = _today_scene(agenda_staff)
+    _seed_visit(staff, "Sintetico Dia", after=60)
+    _seed_visit(staff, "Sintetico Outro", after=90)
+    clinic = staff["clinic_a"]
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant', %s, true),"
+            " set_config('app.current_user_id', %s, true)",
+            [staff["organization"], staff["receptionist_id"]],
+        )
+        for kind in ("location", "room"):
+            conn.execute(
+                "INSERT INTO clinic_app.scheduling_resource "
+                "(id,organization_id,clinic_id,kind,name,capacity,active) "
+                "VALUES (%s,%s,%s,%s,%s,1,true)",
+                [str(uuid4()), staff["organization"], clinic, kind, f"Dia {kind}"],
+            )
+    desk = renewal_page
+    _sign_in_receptionist(desk, renewal_base_url, staff)
+    _open_board(desk, f"{renewal_base_url}/scheduling/clinics/{clinic}/reception/")
+    wrong = desk.locator(".reception-arrival").filter(has_text="Sintetico Outro")
+    right = desk.locator(".reception-arrival").filter(has_text="Sintetico Dia")
+    click_to_navigate(wrong.get_by_role("button", name=gettext("Register arrival")))
+    _settle_board(desk)
+    first_ticket = desk.locator(".reception-ticket").inner_text()
+    undo = desk.get_by_role("button", name=gettext("Undo arrival"))
+    click_to_navigate(undo)
+    _settle_board(desk)
+    expect(desk.locator(".reception-ticket")).to_have_count(0)
+    expect(wrong.locator('[data-visit-state="scheduled"]')).to_be_visible()
+    expect(desk.locator(".feedback--success")).to_contain_text("Chegada desfeita")
+    click_to_navigate(right.get_by_role("button", name=gettext("Register arrival")))
+    _settle_board(desk)
+    expect(desk.locator(".reception-ticket")).not_to_have_text(first_ticket)
+    _call_after_rearrival(desk, right)
+    expect(undo).to_have_count(0)
+    room = desk.locator(".reception-room")
+    expect(room).to_contain_text(gettext("Occupied"))
+    browser = desk.context.browser
+    assert browser is not None
+    with browser.new_context(locale="pt-BR") as context:
+        doctor = context.new_page()
+        _sign_in_physician(doctor, renewal_base_url, staff)
+        goto_settled(doctor, f"{renewal_base_url}/clinics/{clinic}/today/")
+        click_to_navigate(doctor.locator(".today-next button"))
+        expect(desk.locator('[data-visit-state="in_progress"]')).to_be_visible()
+        click_to_navigate(doctor.locator('button[value="close"]'))
+        expect(doctor.locator('[data-encounter-state="closed"]')).to_be_visible()
+        expect(room.locator("select")).to_have_value("available")
+        expect(right).to_have_count(0)
+        expect(wrong.locator('[data-visit-state="scheduled"]')).to_be_visible()
 
 
 def test_arrive_queue_call_to_room_with_native_keyboard_forms(

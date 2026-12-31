@@ -28,7 +28,6 @@ from apps.ehr.episodes import (
 )
 from apps.ehr.finalization import (
     amend_document,
-    close_encounter,
     discard_draft,
     finalize_version,
 )
@@ -54,6 +53,7 @@ from apps.ehr.services import (
     resume_encounter,
     view_version,
 )
+from apps.ehr.visit import end_visit, start_visit
 from apps.identity.current_context import (
     CurrentActorError,
     require_current_actor_clinic_roles,
@@ -63,6 +63,7 @@ from apps.identity.models import UserClinicRole
 from apps.identity.otp import flow_redirect, privileged_totp_required, safe_next_url
 from apps.identity.stepup import StepUpRequired
 from apps.intake.models import PatientClinicEnrollment
+from apps.scheduling.access import AppointmentAccessDeniedError
 from apps.scribe.presenter import capture_panel
 from apps.tenancy.middleware import HANDLED_REJECTION_ATTR
 
@@ -365,11 +366,21 @@ def _close(request: HttpRequest, clinic_id: UUID, key: str) -> HttpResponse:
     if encounter is None:
         raise ClinicalAccessDeniedError
     try:
-        closed = close_encounter(clinic_id=clinic_id, encounter_id=encounter.pk)
+        completed = end_visit(clinic_id=clinic_id, encounter=encounter)
     except ClinicalConflictError as error:
         return _conflict(request, clinic_id, encounter, error)
-    request.session[key] = str(closed.pk)
-    messages.success(request, "Atendimento encerrado.", extra_tags="ehr.saved")
+    request.session[key] = str(encounter.pk)
+    if completed:
+        messages.success(request, "Atendimento encerrado.", extra_tags="ehr.saved")
+    else:
+        messages.warning(
+            request,
+            _(
+                "Encounter closed. The assigned physician must review and complete "
+                "the visit in the agenda."
+            ),
+            extra_tags="ehr.pending",
+        )
     return redirect(continuation(clinic_id))
 
 
@@ -528,9 +539,12 @@ def _resume(request: HttpRequest, clinic_id: UUID, key: str) -> HttpResponse:
                 template_id=UUID(request.POST.get("template_id", "")),
             )
         return redirect(continuation(clinic_id))
-    return render(
-        request, "ehr/encounter.html", _context(request, clinic_id, encounter)
-    )
+    context = _context(request, clinic_id, encounter)
+    if encounter.state == "closed":
+        for message in messages.get_messages(request):
+            if "ehr.pending" in message.tags:
+                context["error"] = str(message)
+    return render(request, "ehr/encounter.html", context)
 
 
 def _dispatch_post(
@@ -539,7 +553,8 @@ def _dispatch_post(
     """Route one POST action; ``None`` falls through to the resume handler."""
     action = request.POST.get("action")
     if action == "open":
-        encounter = open_encounter(
+        opener = start_visit if request.POST.get("start_visit") else open_encounter
+        encounter = opener(
             clinic_id=clinic_id,
             appointment_id=UUID(request.POST.get("appointment_id", "")),
         )
@@ -587,7 +602,12 @@ def encounter_workspace(request: HttpRequest, clinic_id: UUID) -> HttpResponseBa
             if response is not None:
                 return response
         return _resume(request, clinic_id, key)
-    except (ValueError, CurrentActorError, ClinicalAccessDeniedError):
+    except (
+        ValueError,
+        CurrentActorError,
+        ClinicalAccessDeniedError,
+        AppointmentAccessDeniedError,
+    ):
         return render(request, "403.html", status=403)
     except (ClinicalConflictError, ValidationError):
         return render(

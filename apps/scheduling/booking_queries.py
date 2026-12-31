@@ -68,6 +68,15 @@ class BookingPreparation:
     buffer_after: int = 0
 
 
+class MissingRoomError(SchedulingRuleError):
+    """Carry the authorized booking context back to the incomplete form."""
+
+    def __init__(self, preparation: BookingPreparation) -> None:
+        """Preserve the existing service refusal code and message."""
+        super().__init__("resource_conflict")
+        self.preparation = preparation
+
+
 def prepare_booking(
     *,
     clinic_id: UUID,
@@ -87,11 +96,15 @@ def prepare_booking(
         service, resources = booking_selection(
             clinic=clinic, service_type_id=service_type_id, resource_ids=resource_ids
         )
+        missing = (
+            set(service.required_resource_kinds) - {row.kind for row in resources}
+            if service
+            else set()
+        )
         if service is not None and (
             not service.active
             or any(not row.active for row in resources)
-            or not set(service.required_resource_kinds)
-            <= {row.kind for row in resources}
+            or (missing and "room" not in missing)
         ):
             msg = "resource_conflict"
             raise SchedulingRuleError(msg)
@@ -158,6 +171,8 @@ def prepare_booking(
                 for physician in catalog
             ),
         )
+        if "room" in missing:
+            raise MissingRoomError(result)
         record_phase1_event(
             "scheduling.booking.viewed",
             clinic_id=clinic_id,

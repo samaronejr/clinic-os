@@ -143,8 +143,8 @@ Todo 22 (D-9) widens `Appointment.Status` additively: `requested`, `held`,
 `scheduled` (booked/confirmed, shown as "Agendada") and `cancelled`. `status`
 is 16 characters. Both named slot exclusions and the buffer exclusion cover the
 capacity-consuming states `{held, scheduled, arrived, in_progress}`; `requested`
-never occupies. Legal edges (a database trigger enforces them; there is no
-regression and no hard delete):
+never occupies. The database enforces these edges. Only an uncalled arrival
+may be corrected backwards. Nothing is hard deleted.
 
 | From | To | Actor (has_permission terms) |
 |---|---|---|
@@ -155,6 +155,7 @@ regression and no hard delete):
 | requested / held | cancelled | staff `appointment.move` / own `appointment.move_own`; patient |
 | scheduled | arrived / no_show | staff move terms; no-show only once start <= DB time |
 | scheduled | cancelled | unchanged legacy authority (manager roles, patient guard) |
+| arrived | scheduled | same staff move terms as arrival; only the waiting ticket described below |
 | arrived | in_progress, in_progress -> completed | the booked clinician (`appointment.move_own`) |
 | arrived | cancelled | staff move terms |
 | held | expired | W: no human actor, and only when the deadline <= DB time |
@@ -217,7 +218,7 @@ old authorization strings stop upgrade with an aggregate preflight refusal;
 the migration never clears, guesses or silently reassigns them. Live catalog,
 upgrade and restore checks must confirm the source-derived relationships.
 
-The agenda offers arrival, start and completion exactly where
+The agenda offers arrival, late no-show, start and completion exactly where
 `authorize_transition` accepts them: the move terms record arrival (reception,
 schedulers and managers on any row, the booked clinician on their own), and
 only the booked clinician starts and completes the visit. Physicians open the
@@ -291,8 +292,11 @@ Filters live in the server-side session; saved views are
 `identity.saved_views` rows (destination `agenda`, view `grid-<view>`, and the
 catalog identifiers `professional`, `resource`, `service` plus a status slug).
 The board action POST (`.../agenda/grid/action/`) books for the patient in
-context (pinned through Search) as an expiring hold (`create_hold`, or
-`create_service_hold` with rooms and equipment), then confirms it (`book`),
+context (pinned through Search) immediately through `create_appointment` or
+`create_service_appointment`. Only an explicit reservation creates an expiring
+hold (`create_hold`, or `create_service_hold` with rooms and equipment).
+Its receipt and the agenda list offer confirmation (`book`) with the deadline.
+A refused booking keeps its dialog and entered choices. The board also
 cancels, records arrival or no-show, or finds a movable booking's free starts
 on another day (`free_move_slots`). Every selector, revision, command id and
 booking key travels in the POST body. Refusals share the unknown-clinic 404
@@ -316,7 +320,7 @@ classic ledger remains the agenda's fallback. `view_day_grid` keeps its todo
 ## Reception operations (todo 25)
 
 Reception Today is `/scheduling/clinics/<clinic_id>/reception/`. Native POST forms
-register arrivals, call tickets to rooms, change room conditions and broadcast
+register arrivals or late no-shows, call tickets to rooms, change room conditions and broadcast
 bounded clinician-delay estimates. The clinic-local date is selectable; record
 selectors stay in POST bodies. Queue hints use `clinic:<id>:queue` and contain
 only the existing closed `{kind, version}` envelope. Realtime refresh preserves
@@ -328,6 +332,20 @@ and allocates one retained location ticket. An already-arrived appointment can
 be added to its arrival-location queue without another appointment transition.
 The existing command receipt handles arrival retries; a ticket cannot be moved
 to a different location by replaying the command.
+
+`undo_arrival(*, clinic_id, queue_entry_id, expected_revision)` uses those same
+arrival terms and appointment gates. Only a waiting, uncalled ticket without
+a room qualifies. An encounter (including one with documents) or an invoice
+created since arrival prevents correction. The booked time does not move,
+even if it has passed. Migration `0012_undo_arrival` binds ticket withdrawal
+to that single status change. The old position, location, arrival time and
+transition receipts remain. Uniqueness applies to active tickets; a later
+arrival gets a new number. The original ticket's retry cannot withdraw the new
+one or report it as scheduled. Withdrawn tickets remain in the historical
+organization export, but not the daily queue, waiting display or waiting-time
+facts. The existing `scheduling.queue.progressed` audit entry identifies the old
+ticket with `reason_code=arrival_undone`. After the first withdrawal, downgrade
+requires a restore rather than discarding history.
 
 The single additive permission `reception.queue` belongs only to receptionists
 and nurses. It permits `call_to_room`, `update_room_status` and administrative
@@ -343,10 +361,11 @@ do not block arrival or care, and they expose no clinical answers, document
 values, consent text or amounts. An open charge is not described as a mandatory
 deposit when the clinic has no deposit-specific requirement.
 
-Queue states are `waiting`, `called`, `in_room` and `done`. The existing clinician
+Queue states are `waiting`, `called`, `in_room`, `done` and `withdrawn`. The existing clinician
 start/completion transaction advances its ticket; it does not transfer those
 clinical permissions to nurses. Room calls honor reservation bindings, immutable
 capacity, room conditions and an exclusive active occupancy constraint. Room
+choices follow booked units beside the professional's name. Room
 conditions are `available`, `cleaning` and `unavailable`; an occupied room cannot
 be released through the condition form. Display room numbers are allocated once,
 under the clinic write lock, and are unique per clinic and room unit.

@@ -86,7 +86,9 @@ from apps.scheduling.services import (
     arrive,
     book,
     cancel,
+    create_appointment,
     create_hold,
+    create_service_appointment,
     create_service_hold,
     mark_no_show,
     view_appointment_for_transition,
@@ -99,6 +101,7 @@ if TYPE_CHECKING:
 
     from apps.scheduling.agenda_board import AgendaBoard
     from apps.scheduling.appointment_view import AppointmentTransitionView
+    from apps.scheduling.models import Appointment
 
 PAGE_TEMPLATE: Final = "scheduling/agenda_grid.html"
 PARTIAL_TEMPLATE: Final = "scheduling/partials/agenda_grid.html"
@@ -139,6 +142,7 @@ ACTION_FIELDS: Final = frozenset(
         "service",
         "resources",
         "idempotency_key",
+        "expected_enrollment",
     }
 )
 TRANSITIONS: Final = frozenset({"confirm", "cancel", "arrive", "no_show"})
@@ -223,6 +227,7 @@ def render_board(  # noqa: PLR0913 - one render needs its full response context
     day: str,
     *,
     notice: tuple[str, str] = ("", ""),
+    held: Appointment | None = None,
     status: int = 200,
 ) -> HttpResponseBase:
     """Render the board page, or only its refetchable region for HTMX."""
@@ -263,6 +268,8 @@ def render_board(  # noqa: PLR0913 - one render needs its full response context
         "realtime_polling": settings.REALTIME_POLLING_FALLBACK,
         "notice": notice[0],
         "notice_tone": notice[1],
+        "held": held,
+        "confirm_id": uuid4() if held else None,
         "refused_title": REFUSED_TITLE,
         **navigation(clinic_id, board, today),
     }
@@ -457,21 +464,32 @@ def _booking_range(
     )
 
 
-def _hold(request: HttpRequest, clinic_id: UUID, day: date) -> str | None:
-    """Reserve a time for the patient in context; ``None`` when no one is."""
+class PatientChangedError(Exception):
+    """The dialog and the authorized patient context no longer agree."""
+
+
+class RoomNeedsServiceError(AppointmentCreateInputError):
+    """A room or equipment was selected without a service type."""
+
+
+def _booking(request: HttpRequest, clinic_id: UUID, day: date) -> Appointment | None:
+    """Book immediately unless the staff member explicitly requested a hold."""
     practitioner_id = _required_uuid(request.POST.get("practitioner"))
     idempotency_key = _required_uuid(request.POST.get("idempotency_key"))
     service_id = _optional_uuid(request.POST.get("service"))
     resource_ids = tuple(
         _required_uuid(raw) for raw in request.POST.getlist("resources")
     )
+    catalog = board_catalog(clinic_id=clinic_id)
     if service_id is None and resource_ids:
-        raise Http404
-    # A service books its own duration; an unknown one is refused by the hold.
+        if set(resource_ids) - {lane.lane_id for lane in catalog.resources}:
+            raise Http404
+        raise RoomNeedsServiceError
+    # A service books its own duration; an unknown one is refused by the service.
     service_minutes = next(
         (
             option.duration_minutes
-            for option in board_catalog(clinic_id=clinic_id).services
+            for option in catalog.services
             if option.service_type_id == service_id
         ),
         None,
@@ -480,22 +498,36 @@ def _hold(request: HttpRequest, clinic_id: UUID, day: date) -> str | None:
     enrollment_id = current_patient(request, clinic_id)
     if enrollment_id is None:
         return None
+    if request.POST.getlist("expected_enrollment") != [str(enrollment_id)]:
+        raise PatientChangedError
+    reserve = request.POST["intent"] == "hold"
     if service_id is None:
-        held = create_hold(
+        create = create_hold if reserve else create_appointment
+        return create(
             clinic_id=clinic_id,
             enrollment_id=enrollment_id,
             practitioner_id=practitioner_id,
             local_range=local_range,
             idempotency_key=idempotency_key,
         )
-    else:
-        held = create_service_hold(
-            clinic_id=clinic_id,
-            enrollment_id=enrollment_id,
-            practitioner_id=practitioner_id,
-            booking=ServiceBooking(local_range, service_id, resource_ids),
-            idempotency_key=idempotency_key,
-        )
+    create_service = create_service_hold if reserve else create_service_appointment
+    return create_service(
+        clinic_id=clinic_id,
+        enrollment_id=enrollment_id,
+        practitioner_id=practitioner_id,
+        booking=ServiceBooking(local_range, service_id, resource_ids),
+        idempotency_key=idempotency_key,
+    )
+
+
+def _booking_outcome(appointment: Appointment) -> str:
+    if appointment.status != "scheduled":
+        code = "illegal_transition"
+        raise AppointmentLifecycleError(code)
+    return str(OUTCOMES["confirm"])
+
+
+def _deadline(held: Appointment) -> str:
     deadline = held.hold_expires_at
     zone = held.clinic.timezone
     until = (
@@ -508,16 +540,25 @@ def _hold(request: HttpRequest, clinic_id: UUID, day: date) -> str | None:
 
 def _refusal(error: Exception) -> str:
     if isinstance(error, SchedulingRuleError):
+        if error.needs_room:
+            return str(error.message)
         return str(
             TAKEN_MESSAGE if error.code == "resource_conflict" else error.message
         )
     if isinstance(error, AppointmentLifecycleError):
         return str(error.message)
     messages_by_type: dict[type[Exception], Promise] = {
+        PatientChangedError: _(
+            "The selected patient changed. Select the patient shown here again "
+            "before retrying."
+        ),
         SlotConflict: TAKEN_MESSAGE,
         AppointmentAvailabilityError: WINDOW_MESSAGE,
         AppointmentPractitionerError: BOOKING_PRACTITIONER_MESSAGE,
         AppointmentIdempotencyConflictError: IDEMPOTENCY_MESSAGE,
+        RoomNeedsServiceError: _(
+            "Rooms and equipment are reserved only together with a service type."
+        ),
         AppointmentCreateInputError: INVALID_BOOKING_MESSAGE,
     }
     return str(
@@ -526,6 +567,7 @@ def _refusal(error: Exception) -> str:
 
 
 REFUSED: Final = (
+    PatientChangedError,
     SchedulingRuleError,
     AppointmentLifecycleError,
     SlotConflict,
@@ -592,16 +634,16 @@ def agenda_board_action_view(request: HttpRequest, clinic_id: UUID) -> HttpRespo
         raise Http404
     intent = request.POST.get("intent", "")
     view = request.POST.get("view", "day")
-    if intent not in {*TRANSITIONS, "hold", "find"} or view not in BOARD_VIEWS:
+    if intent not in {*TRANSITIONS, "book", "hold", "find"} or view not in BOARD_VIEWS:
         raise Http404
     day = _civil_day(request.POST.get("day"))
     try:
         authorize_grid_move(clinic_id)
         if intent == "find":
             return _find(request, clinic_id, view, day)
-        if intent == "hold":
-            outcome = _hold(request, clinic_id, day)
-            if outcome is None:
+        if intent in {"book", "hold"}:
+            appointment = _booking(request, clinic_id, day)
+            if appointment is None:
                 return render_board(
                     request,
                     clinic_id,
@@ -610,6 +652,16 @@ def agenda_board_action_view(request: HttpRequest, clinic_id: UUID) -> HttpRespo
                     notice=(str(NO_PATIENT_MESSAGE), "warning"),
                     status=CONFLICT_STATUS,
                 )
+            if appointment.status == "held":
+                return render_board(
+                    request,
+                    clinic_id,
+                    view,
+                    day.isoformat(),
+                    notice=(_deadline(appointment), "hold"),
+                    held=appointment,
+                )
+            outcome = _booking_outcome(appointment)
         else:
             outcome = _transition(intent, request, clinic_id)
     except (

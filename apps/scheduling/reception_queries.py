@@ -124,7 +124,9 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
         QueueEntry.objects.filter(
             clinic_id=clinic_id,
             appointment_id__in=[row.pk for row in appointments],
-        ).values_list("appointment_id", flat=True)
+        )
+        .exclude(state="withdrawn")
+        .values_list("appointment_id", flat=True)
     )
     arrivals = tuple(
         ReceptionArrival(
@@ -151,6 +153,7 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
             | Q(created_at__gte=lower, created_at__lt=upper),
             clinic_id=clinic_id,
         )
+        .exclude(state="withdrawn")
         .select_related("location", "room", "appointment__patient")
         .order_by("location_id", "position")
     )
@@ -160,9 +163,8 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
     }
     occupied = {
         (row.room_id, row.room_unit): row.ticket_code
-        for row in QueueEntry.objects.filter(
-            clinic_id=clinic_id, state__in=("called", "in_room")
-        )
+        for row in queue
+        if row.state in ("called", "in_room")
     }
     rooms = tuple(
         ReceptionRoom(

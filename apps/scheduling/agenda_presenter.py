@@ -23,6 +23,7 @@ from apps.scheduling.access import (
     authorized_agenda_scope,
     authorized_view_scope,
 )
+from apps.scheduling.agenda_grid import _holds
 from apps.scheduling.appointment_lifecycle import TRANSITIONS
 from apps.scheduling.models import Appointment
 from apps.scheduling.timezones import format_local_minute
@@ -50,6 +51,7 @@ class AgendaScreen:
     service_practitioner_id: UUID | None = None
     viewer_id: UUID | None = None
     lifecycle_grants: tuple[tuple[str, UUID], ...] = ()
+    clinic_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +99,7 @@ def agenda_screen(clinic_id: UUID) -> AgendaScreen:
             continue
     return AgendaScreen(
         timezone_key=timezone_key,
+        clinic_id=clinic_id,
         can_manage=can_manage,
         can_move_services=any(
             permission in grants for permission in SERVICE_MOVE_PERMISSIONS
@@ -133,12 +136,15 @@ AGENDA_ACTIONS: Final = (
     ("arrive", ARRIVE_LABEL),
     ("start", START_LABEL),
     ("complete", COMPLETE_LABEL),
+    ("book", _("Confirm booking")),
+    ("mark_no_show", _("Mark no-show")),
 )
 SERVICE_MOVE_PERMISSIONS: Final = ("appointment.move", "appointment.move_own")
 LIFECYCLE_PERMISSIONS: Final = tuple(
     dict.fromkeys(
         term.permission
         for action, _label in AGENDA_ACTIONS
+        if action != "book"
         for term in TRANSITIONS[action][2]
     )
 )
@@ -153,6 +159,8 @@ def lifecycle_actions(
         (action, str(label))
         for action, label in AGENDA_ACTIONS
         if item.status in TRANSITIONS[action][0]
+        and (action != "book" or item.status == "held")
+        and (action != "mark_no_show" or item.late)
         and any(
             term.permission in actors
             and (not term.own or actors[term.permission] == item.practitioner_id)
@@ -164,6 +172,12 @@ def lifecycle_actions(
 def presented_rows(page: AgendaPage, *, screen: AgendaScreen) -> tuple[AgendaRow, ...]:
     """Bind every visible appointment to its transition routes when allowed."""
     rows = []
+    grants = screen.lifecycle_grants
+    if screen.clinic_id and any(item.hold_until for item in page.items):
+        for term in TRANSITIONS["book"][2]:
+            actor = _holds(term.permission, screen.clinic_id)
+            if actor is not None:
+                grants = (*grants, (term.permission, actor))
     for item in page.items:
         can_transition = screen.can_manage or (
             screen.can_move_services
@@ -195,9 +209,7 @@ def presented_rows(page: AgendaPage, *, screen: AgendaScreen) -> tuple[AgendaRow
                 start_time=item.start_local[LOCAL_TIME_SLICE],
                 end_time=item.end_local[LOCAL_TIME_SLICE],
                 is_active=item.status in ACTIVE_STATUSES,
-                lifecycle_actions=lifecycle_actions(
-                    item, grants=screen.lifecycle_grants
-                ),
+                lifecycle_actions=lifecycle_actions(item, grants=grants),
                 can_open_encounter=screen.viewer_id is not None
                 and item.practitioner_id == screen.viewer_id
                 and item.status

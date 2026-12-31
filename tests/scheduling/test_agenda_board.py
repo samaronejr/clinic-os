@@ -583,7 +583,7 @@ def test_a_hold_for_the_patient_in_context_is_confirmed_from_the_board(
     with runtime_role():
         held = client.post(
             _action(setup.clinic_id),
-            _hold(setup.practitioner_id),
+            _hold(setup.practitioner_id, expected_enrollment=str(setup.enrollment_id)),
             HTTP_HX_REQUEST="true",
         )
     assert held.status_code == 200
@@ -593,6 +593,16 @@ def test_a_hold_for_the_patient_in_context_is_confirmed_from_the_board(
             clinic_id=setup.clinic_id, status=Appointment.Status.HELD
         )
     assert hold.hold_expires_at is not None
+    receipt = held.content.split(b'id="agenda-grid-announce"', 1)[1].split(
+        b'id="agenda-grid-results"', 1
+    )[0]
+    assert gettext("Saved").encode() not in receipt
+    assert b'value="confirm"' in receipt
+    with runtime_role():
+        ledger = client.get(
+            f"/scheduling/clinics/{setup.clinic_id}/agenda/day/{DAY}/1/"
+        )
+    assert f'id="agenda-book-{hold.pk}"'.encode() in ledger.content
     assert gettext("Confirm booking").encode() in held.content
     with runtime_role():
         confirmed = client.post(
@@ -624,8 +634,11 @@ def _racer(
         connections.close_all()
 
 
+@pytest.mark.parametrize(
+    ("intent", "status"), [("book", "scheduled"), ("hold", "held")]
+)
 def test_two_receptionists_racing_the_last_room_slot_book_once(
-    rbac_graph: RbacGraph, resource_clock: object
+    rbac_graph: RbacGraph, resource_clock: object, intent: str, status: str
 ) -> None:
     del resource_clock
     setup = seed_appointment_setup(rbac_graph)
@@ -641,19 +654,29 @@ def test_two_receptionists_racing_the_last_room_slot_book_once(
     gate = Barrier(2)
     outcomes: Queue[tuple[int, bytes]] = Queue()
 
-    def payload() -> dict[str, str | list[str]]:
+    def payload(enrollment: UUID) -> dict[str, str | list[str]]:
         fields: dict[str, str | list[str]] = {
-            **_hold(setup.practitioner_id, start="10:00", service=str(service.pk))
+            **_hold(setup.practitioner_id, start="10:00", service=str(service.pk)),
+            "intent": intent,
+            "expected_enrollment": str(enrollment),
         }
         fields["resources"] = [str(room.pk), str(equipment.pk)]
         return fields
 
+    url = _action(setup.clinic_id)
+    without_service = payload(setup.enrollment_id)
+    without_service["service"] = ""
+    with runtime_role():
+        refused = first.post(url, without_service, HTTP_HX_REQUEST="true")
+    assert refused.context["notice"] == gettext(
+        "Rooms and equipment are reserved only together with a service type."
+    )
     threads = [
         Thread(
             target=_racer,
-            args=(client, _action(setup.clinic_id), payload(), gate, outcomes),
+            args=(client, url, payload(enrollment), gate, outcomes),
         )
-        for client in (first, second)
+        for client, enrollment in ((first, setup.enrollment_id), (second, rival))
     ]
     for thread in threads:
         thread.start()
@@ -668,11 +691,10 @@ def test_two_receptionists_racing_the_last_room_slot_book_once(
     assert str(TAKEN_MESSAGE).encode() in loser
     with runtime_role(), tenant_context(first_user.pk, setup.organization_id):
         holds = list(
-            Appointment.objects.filter(
-                clinic_id=setup.clinic_id, status=Appointment.Status.HELD
-            )
+            Appointment.objects.filter(clinic_id=setup.clinic_id, status=status)
         )
     assert len(holds) == 1
+    assert (holds[0].hold_expires_at is None) == (intent == "book")
 
 
 def test_arrival_and_cancellation_post_body_selectors_from_the_list(

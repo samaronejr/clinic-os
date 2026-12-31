@@ -47,6 +47,7 @@ from apps.scheduling.availability_presenter import (
     practitioner_choices,
 )
 from apps.scheduling.booking_entry import _configure_resources
+from apps.scheduling.booking_queries import MissingRoomError
 from apps.scheduling.resource_booking import (
     authorized_service_clinic,
     service_practitioners,
@@ -209,7 +210,7 @@ def _booked(form: AppointmentCreateForm, clinic_id: UUID) -> bool:
             )
     except SchedulingRuleError as error:
         form.rule_code = error.code
-        form.add_error(None, str(error.message))
+        form.add_error("resource_ids" if error.needs_room else None, str(error.message))
     except AppointmentIdempotencyConflictError:
         form.add_error(None, CONFLICTING_BOOKING_KEY_MESSAGE)
     except SlotConflict:
@@ -263,7 +264,13 @@ def _created(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
     if form.is_valid() and _booked(form, clinic_id):
         return _booked_response(request, clinic_id, form.local_range().start_local[:10])
     with transaction.atomic():
-        preparation = _preparation(request, clinic_id)
+        try:
+            preparation = _preparation(request, clinic_id)
+        except MissingRoomError as error:
+            preparation = error.preparation
+            if not form.has_error("resource_ids"):
+                form.add_error("resource_ids", _("Choose a room for this service."))
+            form.rule_code = error.code
         if form.rule_code:
             transaction.set_rollback(True)
     return _render_booking(request, _booking_context(clinic_id, preparation, form))

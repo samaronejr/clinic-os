@@ -24,16 +24,19 @@ from apps.scheduling.access import AppointmentAccessDeniedError
 from apps.scheduling.appointment_lifecycle import (
     AppointmentLifecycleError,
     AppointmentLifecycleInputError,
+    mark_no_show,
 )
 from apps.scheduling.reception import (
     ReceptionAccessDeniedError,
     ReceptionConflictError,
     ReceptionInputError,
+    booked_rooms,
     broadcast_clinician_delay,
     call_to_room,
     issue_display_device,
     mark_arrived,
     revoke_display_device,
+    undo_arrival,
     update_room_status,
 )
 from apps.scheduling.reception_queries import (
@@ -54,6 +57,8 @@ DISPLAY_PATH: Final = "/waiting-display/"
 COMMON: Final = frozenset({"csrfmiddlewaretoken", "intent", "day"})
 ACTION_FIELDS: Final = {
     "view": frozenset(),
+    "undo": frozenset({"queue_entry_id", "expected_revision"}),
+    "no_show": frozenset({"appointment_id", "expected_revision", "command_id"}),
     "arrive": frozenset(
         {
             "appointment_id",
@@ -166,6 +171,18 @@ def _render(
         reverse=True,
     )
     next_call = waiting[0].pk if waiting else None
+    bindings = booked_rooms(
+        clinic_id=clinic_id,
+        appointment_ids=tuple(entry.appointment_id for entry in waiting),
+    )
+    queue_rows = [
+        (
+            entry,
+            labels.get(entry.appointment.practitioner_id),
+            bindings.get(entry.appointment_id, []),
+        )
+        for entry in (*waiting, *calls)
+    ]
     locations = {location.pk for location in screen.locations}
     locations.update(entry.location_id for entry in screen.queue)
     return render(
@@ -177,6 +194,7 @@ def _render(
             "visit_count": len(arrivals),
             "waiting_count": len(waiting),
             "queue": (*waiting, *calls),
+            "queue_rows": queue_rows,
             "older_from": len(waiting) + RECENT_CALLS,
             "older_calls": max(0, len(calls) - RECENT_CALLS),
             "first_arrival": first_arrival,
@@ -197,20 +215,46 @@ def _render(
     )
 
 
-def _perform(form: ReceptionForm, clinic_id: UUID) -> str:
+def _validate_action(form: ReceptionForm) -> None:
     data = form.cleaned_data
     intent = data["intent"]
     for name in ACTION_FIELDS[intent]:
         if data.get(name) is None or data.get(name) == "":
             raise ReceptionInputError
+
+
+def _perform(form: ReceptionForm, clinic_id: UUID) -> str:
+    _validate_action(form)
+    data = form.cleaned_data
+    intent = data["intent"]
     match intent:
-        case "view":
-            return ""
+        case "undo":
+            status = undo_arrival(
+                clinic_id=clinic_id,
+                queue_entry_id=data["queue_entry_id"],
+                expected_revision=data["expected_revision"],
+            )
+            if status != "scheduled":
+                raise ReceptionConflictError(
+                    str(
+                        _(
+                            "This arrival was already undone. The appointment has "
+                            "changed since then. Check the current queue and agenda."
+                        )
+                    )
+                )
         case "arrive":
             mark_arrived(
                 clinic_id=clinic_id,
                 appointment_id=data["appointment_id"],
                 location_id=data["location_id"],
+                expected_revision=data["expected_revision"],
+                command_id=data["command_id"],
+            )
+        case "no_show":
+            mark_no_show(
+                clinic_id=clinic_id,
+                appointment_id=data["appointment_id"],
                 expected_revision=data["expected_revision"],
                 command_id=data["command_id"],
             )
@@ -277,7 +321,11 @@ def reception_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
             return _render(
                 request, clinic_id, day=form.cleaned_data["day"], token=token
             )
-        messages.success(request, _("Reception updated."), extra_tags="reception")
+        outcome = {
+            "no_show": _("No-show recorded."),
+            "undo": _("Arrival undone. The appointment is scheduled again."),
+        }.get(intent, _("Reception updated."))
+        messages.success(request, outcome, extra_tags="reception")
         return _render(request, clinic_id, day=form.cleaned_data["day"])
     except (
         ReceptionAccessDeniedError,
