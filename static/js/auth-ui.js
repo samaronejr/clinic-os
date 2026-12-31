@@ -719,8 +719,10 @@ function revealAboveBottomBar(target) {
     // Ask once; what has been typed here meanwhile always stays. The mark that
     // tells makes Chromium come back to the list of forms, which is current too.
     async function reread() {
-      const body = new FormData(form);
-      body.set("action", "open");
+      const id = form.elements.namedItem("response_id").value;
+      const open = [...document.querySelectorAll('button[value="open"]')].find(button =>
+        button.form.elements.namedItem("response_id").value === id);
+      const body = new FormData(open.form, open);
       const response = await fetch(location.pathname, {method: "POST", body, cache: "no-store", redirect: "manual"});
       const page = await response.text();
       const panel = "[data-template-version]";
