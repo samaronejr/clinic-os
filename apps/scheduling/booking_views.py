@@ -7,11 +7,10 @@ authorized entry screen.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
 
 from django import forms
-from django.contrib import messages
 from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseBase
 from django.shortcuts import redirect, render
@@ -19,6 +18,12 @@ from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods
 
+from apps.core.patient_context import (
+    ContextSwitch,
+    bind_patient_context,
+    current_patient,
+    switch_consequences,
+)
 from apps.core.person_labels import person_label
 from apps.identity.otp import privileged_totp_required
 from apps.intake.alias_access import PatientAliasedError
@@ -48,6 +53,7 @@ from apps.scheduling.availability_presenter import (
 )
 from apps.scheduling.booking_entry import _configure_resources
 from apps.scheduling.booking_queries import MissingRoomError
+from apps.scheduling.receipts import remember
 from apps.scheduling.resource_booking import (
     authorized_service_clinic,
     service_practitioners,
@@ -67,9 +73,10 @@ from apps.scheduling.services import (
 )
 
 if TYPE_CHECKING:
-    from django.contrib.messages.storage.base import BaseStorage
     from django.http import HttpRequest
 
+    from apps.core.patient_context import SwitchConsequence
+    from apps.scheduling.models import Appointment
     from apps.scheduling.services import BookingPreparation
 
 SEE_OTHER: Final = 303
@@ -78,7 +85,6 @@ BOOK_TEMPLATE: Final = "scheduling/appointment_book.html"
 BOOK_PARTIAL: Final = "scheduling/partials/booking_panel.html"
 PREPARE_MODE: Final = "prepare"
 CREATE_MODE: Final = "create"
-BOOKED_TAG: Final = "scheduling.appointment.booked"
 
 
 def appointment_create_continuation(clinic_id: UUID) -> str:
@@ -171,7 +177,24 @@ def _preparation(request: HttpRequest, clinic_id: UUID) -> BookingPreparation:
 
 
 def _prepared(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
-    preparation = _preparation(request, clinic_id)
+    consequences: tuple[SwitchConsequence, ...] = ()
+    with transaction.atomic():
+        preparation = _preparation(request, clinic_id)
+        previous = current_patient(request, clinic_id)
+        if previous != preparation.enrollment_id:
+            consequences = switch_consequences(
+                ContextSwitch(clinic_id, previous, preparation.enrollment_id)
+            )
+        if consequences:
+            # Nobody sees this page, so its viewed event must not remain.
+            transaction.set_rollback(True)
+    if consequences:
+        return HttpResponse(
+            consequences[0].message, status=409, content_type="text/plain"
+        )
+    bind_patient_context(
+        request, clinic_id=clinic_id, enrollment_id=preparation.enrollment_id
+    )
     blank = AppointmentCreateForm(_choices(preparation))
     _configure_resources(blank, clinic_id)
     blank.initial["enrollment_id"] = str(preparation.enrollment_id)
@@ -182,14 +205,14 @@ def _prepared(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
     return _render_booking(request, _booking_context(clinic_id, preparation, blank))
 
 
-def _booked(form: AppointmentCreateForm, clinic_id: UUID) -> bool:
+def _booked(form: AppointmentCreateForm, clinic_id: UUID) -> Appointment | None:
     service_id = form.cleaned_data["service_type_id"]
     if service_id is None and form.cleaned_data["resource_ids"]:
         form.add_error(None, INVALID_BOOKING_MESSAGE)
-        return False
+        return None
     try:
         if service_id is not None:
-            create_service_appointment(
+            appointment = create_service_appointment(
                 clinic_id=clinic_id,
                 enrollment_id=form.selected_enrollment(),
                 practitioner_id=form.selected_practitioner(),
@@ -201,7 +224,7 @@ def _booked(form: AppointmentCreateForm, clinic_id: UUID) -> bool:
                 idempotency_key=form.cleaned_data["idempotency_key"],
             )
         else:
-            create_appointment(
+            appointment = create_appointment(
                 clinic_id=clinic_id,
                 enrollment_id=form.selected_enrollment(),
                 practitioner_id=form.selected_practitioner(),
@@ -222,25 +245,17 @@ def _booked(form: AppointmentCreateForm, clinic_id: UUID) -> bool:
     except AppointmentCreateInputError:
         form.add_error(None, INVALID_BOOKING_MESSAGE)
     else:
-        return True
-    return False
+        return appointment
+    return None
 
 
 def _booked_response(
     request: HttpRequest,
-    clinic_id: UUID,
+    appointment: Appointment,
     local_date: str,
 ) -> HttpResponseBase:
-    target = agenda_url(clinic_id, DAY_VIEW, local_date, 1)
-    # Completion feedback names the next step and carries no identifier. A
-    # retry whose first reply was lost resolves to the same booking, so it
-    # must not queue a second notice the agenda would show as two bookings.
-    # MessageMiddleware is installed, so the request carries real storage.
-    pending = cast("BaseStorage", messages.get_messages(request))
-    already_noticed = any(BOOKED_TAG in message.tags for message in pending)
-    pending.used = False
-    if not already_noticed:
-        messages.success(request, str(BOOKED_MESSAGE), extra_tags=BOOKED_TAG)
+    target = agenda_url(appointment.clinic_id, DAY_VIEW, local_date, 1)
+    remember(request, target, appointment, hint=str(BOOKED_MESSAGE))
     if _is_htmx(request):
         response: HttpResponseBase = HttpResponse(status=NO_CONTENT)
         response.headers["HX-Redirect"] = target
@@ -261,8 +276,11 @@ def _created(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
         choices = practitioner_choices(manager_choices(clinic_id))
     form = AppointmentCreateForm(choices, request.POST)
     _configure_resources(form, clinic_id)
-    if form.is_valid() and _booked(form, clinic_id):
-        return _booked_response(request, clinic_id, form.local_range().start_local[:10])
+    appointment = _booked(form, clinic_id) if form.is_valid() else None
+    if appointment:
+        return _booked_response(
+            request, appointment, form.local_range().start_local[:10]
+        )
     with transaction.atomic():
         try:
             preparation = _preparation(request, clinic_id)
@@ -273,6 +291,14 @@ def _created(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
             form.rule_code = error.code
         if form.rule_code:
             transaction.set_rollback(True)
+    if current_patient(request, clinic_id) == preparation.enrollment_id:
+        # A refused booking keeps its own patient in view, without a new read event.
+        bind_patient_context(
+            request,
+            clinic_id=clinic_id,
+            enrollment_id=preparation.enrollment_id,
+            record_view=False,
+        )
     return _render_booking(request, _booking_context(clinic_id, preparation, form))
 
 

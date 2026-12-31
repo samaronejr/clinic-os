@@ -58,6 +58,7 @@ from renewal.browser.test_agenda import (
     _sign_in_receptionist,
     _utc,
     agenda_staff,
+    desk_day,
 )
 from renewal.browser.test_agenda_slice import (
     CSP_ONLY_JS,
@@ -1414,9 +1415,10 @@ def test_action_only_dialog_shows_remote_conflict(
     action_url = (
         f"/scheduling/clinics/{board.world.staff['clinic_a']}/agenda/grid/action/"
     )
-    with board.browser.new_context(
-        locale="pt-BR", storage_state=board.state
-    ) as context:
+    with (
+        desk_day(seeded.day),
+        board.browser.new_context(locale="pt-BR", storage_state=board.state) as context,
+    ):
         page, remote = context.new_page(), context.new_page()
         _open(page, board.base_url, _url(board.world, "day", seeded.day))
         if initial == "held":
@@ -1627,6 +1629,7 @@ def test_a_key_never_acts_on_a_visit_that_took_the_place(
     first, second = seeded.by_physician[physician][3:5]
     time = world.stored(first)[0]
     with (
+        desk_day(seeded.day),
         board.browser.new_context(
             locale="pt-BR", viewport={"width": size[0], "height": size[1]}
         ) as context,
@@ -1730,11 +1733,14 @@ def test_a_held_key_opens_and_closes_a_dialog_once(board: Board) -> None:
     world = board.world
     seeded = world.seed_day()
     visit = seeded.by_physician[world.physicians[0]][3]
-    with board.browser.new_context(
-        locale="pt-BR",
-        storage_state=board.state,
-        viewport={"width": 320, "height": 200},
-    ) as context:
+    with (
+        desk_day(seeded.day),
+        board.browser.new_context(
+            locale="pt-BR",
+            storage_state=board.state,
+            viewport={"width": 320, "height": 200},
+        ) as context,
+    ):
         page = context.new_page()
         _open(page, board.base_url, _url(world, "day", seeded.day))
         _command(
@@ -1985,9 +1991,12 @@ def test_js_off_list_actions_and_slot_finder_post_body_selectors(
     physician = board.world.physicians[0]
     arriving, moving = seeded.by_physician[physician][:2]
     visited: list[str] = []
-    with board.browser.new_context(
-        locale="pt-BR", storage_state=board.state, java_script_enabled=False
-    ) as context:
+    with (
+        desk_day(seeded.day),
+        board.browser.new_context(
+            locale="pt-BR", storage_state=board.state, java_script_enabled=False
+        ) as context,
+    ):
         page = context.new_page()
         page.on("request", lambda request: visited.append(request.url))
         _open_native(page, board.base_url, _url(board.world, "list", seeded.day))

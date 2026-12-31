@@ -7,6 +7,7 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from threading import Barrier, Event
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -14,10 +15,18 @@ from uuid import uuid4
 import pytest
 from apps.analytics.services import refresh_metric
 from apps.audit.models import AuditEvent
+from apps.billing.models import Invoice
 from apps.billing.services import create_invoice, issue_invoice
 from apps.consent.services import publish_text
 from apps.ehr.models import Encounter
-from apps.ehr.services import ClinicalAccessDeniedError, open_encounter
+from apps.ehr.services import (
+    SOAP_FIELDS,
+    ClinicalAccessDeniedError,
+    create_draft,
+    open_encounter,
+    record_clinical_note,
+)
+from apps.ehr.services import publish_template as publish_soap_template
 from apps.ehr.visit import end_visit, start_visit
 from apps.identity.current_context import CurrentActorError, require_permission
 from apps.intake.questionnaires import assign_for_appointment, publish_template
@@ -35,6 +44,7 @@ from apps.scheduling.models import (
     RoomStatus,
 )
 from apps.scheduling.reception import (
+    OTHER_DAY_MESSAGE,
     ArrivalReadiness,
     ReceptionAccessDeniedError,
     ReceptionConflictError,
@@ -82,7 +92,10 @@ if TYPE_CHECKING:
 
     from rbac_fixtures import RbacGraph
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("visit_day"),
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +137,237 @@ def _arrival_buttons(html: str) -> list[str]:
     """Return the opening tag of each button that offers to register an arrival."""
     words = re.escape(gettext("Register arrival"))
     return re.findall(rf"(<button[^>]*>){words}</button>", html)
+
+
+def test_another_day_never_carries_or_withdraws_the_live_queue(
+    rbac_graph: RbacGraph,
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    client, _ = receptionist_client(rbac_graph)
+    url = f"/scheduling/clinics/{booking.clinic_id}/reception/"
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        entry = _arrive(setup)
+    with runtime_role():
+        viewed = client.post(url, {"intent": "view", "day": "2035-06-03"})
+        refused = client.post(
+            url,
+            {
+                "day": "2035-06-03",
+                "intent": "undo",
+                "queue_entry_id": entry.pk,
+                "expected_revision": entry.revision,
+            },
+        )
+    assert viewed.status_code == 200
+    assert not viewed.context["screen"].queue
+    assert b"reception-queue" not in viewed.content
+    assert b'name="queue_entry_id"' not in viewed.content
+    assert refused.status_code == 409
+    assert str(OTHER_DAY_MESSAGE).encode() in refused.content
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        entry.refresh_from_db()
+        setup.appointment.refresh_from_db()
+        assert (entry.state, setup.appointment.status) == ("waiting", "arrived")
+
+
+# The visit's own day, June 2, begins at these instants in each clinic.
+ZONE_DAYS = pytest.mark.parametrize(
+    ("zone", "midnight"),
+    [
+        ("America/Sao_Paulo", datetime(2035, 6, 2, 3, tzinfo=UTC)),
+        ("America/Manaus", datetime(2035, 6, 2, 4, tzinfo=UTC)),
+    ],
+    ids=["sao-paulo", "manaus"],
+)
+
+
+def _in_zone(rbac_graph: RbacGraph, zone: str) -> ReceptionSetup:
+    setup = _setup(rbac_graph)
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config('app.current_tenant', %s, true)",
+            [str(setup.booking.organization_id)],
+        )
+        cursor.execute(
+            "UPDATE clinic_app.identity_clinic SET timezone = %s WHERE id = %s",
+            [zone, setup.booking.clinic_id],
+        )
+        assert cursor.rowcount == 1
+    return setup
+
+
+@ZONE_DAYS
+@pytest.mark.parametrize("day", [1, 3])
+def test_only_the_visit_day_gives_a_ticket_at_reception(
+    rbac_graph: RbacGraph,
+    superuser_database_url: str,
+    zone: str,
+    midnight: datetime,
+    day: int,
+) -> None:
+    setup = _in_zone(rbac_graph, zone)
+    booking = setup.booking
+    client, _ = receptionist_client(rbac_graph)
+    url = f"/scheduling/clinics/{booking.clinic_id}/reception/"
+    visit = setup.appointment
+    fields = {
+        "intent": "arrive",
+        "appointment_id": visit.pk,
+        "command_id": uuid4(),
+        "location_id": setup.location.pk,
+        "expected_revision": visit.revision,
+        "day": "2035-06-02",
+    }
+    other = midnight + (timedelta(days=1) if day == 3 else -timedelta(seconds=1))
+    with pinned_clock(superuser_database_url, other):
+        with runtime_role():
+            stale = client.post(url, fields)
+            forged = client.post(url, {**fields, "day": f"2035-06-{day:02d}"})
+        assert stale.status_code == forged.status_code == 409
+        assert stale.context["visit_count"] == 1
+        assert not _arrival_buttons(stale.content.decode())
+        assert stale.context["error"] == str(OTHER_DAY_MESSAGE)
+        assert forged.context["error"] == str(
+            OTHER_DAY_MESSAGE
+            if day == 3
+            else AppointmentLifecycleError.MESSAGES["arrival_day"]
+        )
+        with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+            visit.refresh_from_db()
+            assert visit.status == "scheduled"
+            assert not QueueEntry.objects.filter(appointment_id=visit.pk).exists()
+    with pinned_clock(superuser_database_url, midnight), runtime_role():
+        accepted = client.post(url, fields)
+    assert accepted.status_code == 200
+    assert "Synthetic Booking Persona" in accepted.context["outcome"]
+
+
+def test_another_day_reads_back_its_finished_visits_without_the_queue(
+    rbac_graph: RbacGraph, superuser_database_url: str
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    client, _ = receptionist_client(rbac_graph)
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        _arrive(setup)
+    clinician = tenant_context(booking.practitioner_id, booking.organization_id)
+    with runtime_role(), clinician:
+        for step in (start, complete):
+            setup.appointment.refresh_from_db()
+            step(
+                clinic_id=booking.clinic_id,
+                appointment_id=setup.appointment.pk,
+                expected_revision=setup.appointment.revision,
+                command_id=uuid4(),
+            )
+    with (
+        pinned_clock(superuser_database_url, datetime(2035, 6, 3, 12, tzinfo=UTC)),
+        runtime_role(),
+    ):
+        past = client.post(
+            f"/scheduling/clinics/{booking.clinic_id}/reception/",
+            {"intent": "view", "day": "2035-06-02"},
+        )
+    assert past.status_code == 200
+    assert past.context["visit_count"] == 1
+    assert past.context["waiting_count"] == 0
+    page = past.content.decode()
+    assert "Synthetic Booking Persona" in page
+    assert not re.findall(r'name="intent" value="(?!view)', page)
+
+
+def _write_visit(setup: ReceptionSetup) -> None:
+    """The booked physician starts the visit and saves its note."""
+    booking = setup.booking
+    clinic = booking.clinic_id
+    clinician = tenant_context(booking.practitioner_id, booking.organization_id)
+    with runtime_role(), clinician:
+        encounter = start_visit(clinic_id=clinic, appointment_id=setup.appointment.pk)
+        version = create_draft(
+            clinic_id=clinic,
+            encounter_id=encounter.pk,
+            template_id=publish_soap_template(
+                clinic_id=clinic,
+                key="late-arrival",
+                title="Consulta",
+                prompts=dict.fromkeys(SOAP_FIELDS, "Texto"),
+            ).pk,
+        )
+        saved = record_clinical_note(
+            clinic_id=clinic,
+            version_id=version.pk,
+            expected_revision=version.revision,
+            content=dict.fromkeys(SOAP_FIELDS, "Anotado no dia seguinte"),
+        )
+        assert saved.revision == version.revision + 1
+        setup.appointment.refresh_from_db()
+        assert setup.appointment.status == "in_progress"
+
+
+@ZONE_DAYS
+@pytest.mark.parametrize("surface", ["agenda", "board"])
+def test_a_forgotten_arrival_lets_the_physician_write_without_a_ticket(
+    rbac_graph: RbacGraph,
+    superuser_database_url: str,
+    zone: str,
+    midnight: datetime,
+    surface: str,
+) -> None:
+    setup = _in_zone(rbac_graph, zone)
+    booking = setup.booking
+    client, _ = receptionist_client(rbac_graph)
+    base = f"/scheduling/clinics/{booking.clinic_id}"
+    pk = setup.appointment.pk
+    fields = {
+        "appointment_id": pk,
+        "expected_revision": setup.appointment.revision,
+        "command_id": uuid4(),
+    }
+    if surface == "agenda":
+        page, offer = f"{base}/agenda/day/2035-06-02/1/", 'name="action" value="arrive"'
+        action, fields["action"] = f"{base}/appointments/lifecycle/", "arrive"
+    else:
+        page, offer = (
+            f"{base}/agenda/board/list/2035-06-02/",
+            f'id="agenda-arrive-{pk}"',
+        )
+        action = f"{base}/agenda/grid/action/"
+        fields |= {"day": "2035-06-02", "view": "list", "intent": "arrive"}
+    sentence = str(AppointmentLifecycleError.MESSAGES["arrival_day"])
+
+    before = midnight - timedelta(seconds=1)
+    with pinned_clock(superuser_database_url, before), runtime_role():
+        early = client.get(page)
+        refused = client.post(action, fields)
+    assert "Synthetic Booking Persona" in early.content.decode()
+    assert offer not in early.content.decode()
+    assert refused.status_code == 409
+    assert sentence in refused.content.decode()
+
+    with pinned_clock(superuser_database_url, midnight + timedelta(days=1)):
+        with runtime_role():
+            late = client.get(page)
+            accepted = client.post(action, fields)
+            told = client.get(accepted["Location"])
+            desk = client.get(f"{base}/reception/")
+            past = client.post(
+                f"{base}/reception/", {"intent": "view", "day": "2035-06-02"}
+            )
+        assert offer in late.content.decode()
+        assert accepted.status_code == 303
+        answer = told.context["receipt" if surface == "agenda" else "notice"]
+        assert answer.startswith("Synthetic Booking Persona")
+        assert not desk.context["screen"].queue
+        assert not past.context["screen"].queue
+        assert not re.findall(r'name="intent" value="(?!view)', past.content.decode())
+        with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+            setup.appointment.refresh_from_db()
+            assert setup.appointment.status == "arrived"
+            with pytest.raises(ReceptionConflictError):
+                _arrive(setup)
+            assert not QueueEntry.objects.filter(appointment_id=pk).exists()
+        _write_visit(setup)
 
 
 def test_board_uses_the_existing_day_and_practitioner_queries(
@@ -593,8 +837,15 @@ def test_undo_preserves_history_and_rearrival_gets_a_fresh_ticket(
 
 
 @pytest.mark.parametrize("block", ["encounter", "charge", "call"])
-def test_undo_refuses_after_work_begins(rbac_graph: RbacGraph, block: str) -> None:
+def test_undo_refuses_after_work_begins(
+    rbac_graph: RbacGraph, block: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     setup = _setup(rbac_graph)
+    # The charge is made during the visit, on the visit's clock.
+    charged_at = setup.appointment.start_at
+    monkeypatch.setattr(
+        Invoice._meta.get_field("created_at"), "_get_default", lambda: charged_at
+    )
     booking = setup.booking
     with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
         ticket = _arrive(setup)

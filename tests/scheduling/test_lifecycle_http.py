@@ -8,7 +8,9 @@ from uuid import uuid4
 import pytest
 from apps.audit.models import AuditEvent
 from apps.scheduling.models import Appointment, AppointmentTransition
+from apps.scheduling.receipts import RECEIPT
 from apps.tenancy.db import tenant_context
+from django.utils.translation import gettext
 
 from identity.permission_support import owner_context
 from patient_http_support import receptionist_client
@@ -57,10 +59,21 @@ def _post(client: Client, url: str, data: dict[str, str]) -> _MonkeyPatchedWSGIR
     with runtime_role():
         before = dict(client.session)
         response = client.post(url, data)
-        assert dict(client.session) == before
+        after = dict(client.session)
+        if response.status_code == 303:
+            # Only the reference the next page needs to name the visit, no name.
+            assert after.pop(RECEIPT) == [
+                response["Location"],
+                data["appointment_id"],
+                gettext("Arrival recorded."),
+                "",
+            ]
+            before.pop(RECEIPT, None)
+        assert after == before
     return response
 
 
+@pytest.mark.usefixtures("visit_day")
 def test_reception_records_arrival_and_replays_the_command(
     rbac_graph: RbacGraph,
 ) -> None:

@@ -26,6 +26,7 @@ from ops.testing.ci_pytest_plugin import load_manifest
 
 from scheduling.clock_runsql import shipped_migration_loader
 from scheduling.clock_support import frozen_sql_clocks
+from scheduling.lifecycle_world import pinned_clock
 
 from .clock_catalog import live_clock_inventory
 from .worlds import Worlds
@@ -158,6 +159,20 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     factory = session.config.stash.get(WORLD_FACTORY, None)
     if factory is not None:
         factory.close()
+
+
+@pytest.fixture
+def visit_day(superuser_database_url: str) -> Iterator[None]:
+    """Open the desk on the resource fixture's civil day, before the first visit."""
+    with pinned_clock(superuser_database_url, datetime(2035, 6, 2, 10, tzinfo=UTC)):
+        yield
+
+
+@pytest.fixture
+def ledger_day(superuser_database_url: str) -> Iterator[None]:
+    """Open the legacy agenda on its appointment date."""
+    with pinned_clock(superuser_database_url, datetime(2031, 3, 4, 10, tzinfo=UTC)):
+        yield
 
 
 @pytest.fixture(autouse=True)

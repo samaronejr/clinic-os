@@ -218,6 +218,14 @@ old authorization strings stop upgrade with an aggregate preflight refusal;
 the migration never clears, guesses or silently reassigns them. Live catalog,
 upgrade and restore checks must confirm the source-derived relationships.
 
+Arrival is refused before the appointment's start date in the clinic's
+timezone, by the scheduling clock. A forgotten arrival can still be registered
+on a later day from the agenda, so the physician can write that visit; it
+creates no ticket. A ticket is created only on the visit's own date.
+Only today's reception page carries the live queue, call and undo controls,
+rooms, delays and devices. Other dates show their own appointment rows only,
+including visits already completed or marked absent.
+
 The agenda offers arrival, late no-show, start and completion exactly where
 `authorize_transition` accepts them: the move terms record arrival (reception,
 schedulers and managers on any row, the booked clinician on their own), and
@@ -291,8 +299,13 @@ Routes carry only the clinic, the civil view and the civil date
 Filters live in the server-side session; saved views are
 `identity.saved_views` rows (destination `agenda`, view `grid-<view>`, and the
 catalog identifiers `professional`, `resource`, `service` plus a status slug).
+Preparing a patient's booking binds that authorized enrollment through the
+existing patient context, respecting the switch guards. The board checks the
+enrollment named in the dialog against the current session before either
+action. Success feedback names the patient on the affected appointment,
+not a later selection; redirects keep only a server-side reference.
 The board action POST (`.../agenda/grid/action/`) books for the patient in
-context (pinned through Search) immediately through `create_appointment` or
+context immediately through `create_appointment` or
 `create_service_appointment`. Only an explicit reservation creates an expiring
 hold (`create_hold`, or `create_service_hold` with rooms and equipment).
 Its receipt and the agenda list offer confirmation (`book`) with the deadline.

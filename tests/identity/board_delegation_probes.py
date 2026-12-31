@@ -12,6 +12,7 @@ import inspect
 from datetime import date, timedelta
 from functools import partial
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -152,9 +153,14 @@ def _seed(symbol: str, graph: RbacGraph, actor: UUID) -> Seeded:
         )
         request.user = actor_user
         request.session = SessionStore()
-        response = inspect.unwrap(agenda_board_views.agenda_board_action_view)(
-            request, graph.clinic_a
-        )
+        # Arrival opens on the visit's own day; authority is what this observes.
+        with patch(
+            "apps.scheduling.appointment_lifecycle.scheduling_now",
+            return_value=booked.start_at,
+        ):
+            response = inspect.unwrap(agenda_board_views.agenda_board_action_view)(
+                request, graph.clinic_a
+            )
         assert response.status_code == 200
         return f'data-revision="{booked.revision + 1}"'.encode() in response.content
 

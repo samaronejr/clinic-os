@@ -14,7 +14,6 @@ from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 from uuid import UUID
 
-from django.contrib import messages
 from django.http import Http404, HttpResponseBase, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
@@ -40,6 +39,7 @@ from apps.scheduling.appointment_forms import (
 from apps.scheduling.appointment_lifecycle import AppointmentLifecycleError
 from apps.scheduling.appointment_values import AppointmentLocalRange
 from apps.scheduling.models import Appointment
+from apps.scheduling.receipts import named, remember
 from apps.scheduling.resource_errors import SchedulingRuleError
 from apps.scheduling.services import (
     AppointmentAccessDeniedError,
@@ -59,7 +59,6 @@ if TYPE_CHECKING:
 
 CONFLICT_STATUS: Final = 409
 SEE_OTHER: Final = 303
-MOVED_TAG: Final = "scheduling.appointment.moved"
 FIELDS: Final = frozenset(
     {
         "csrfmiddlewaretoken",
@@ -201,7 +200,7 @@ def agenda_grid_move_view(request: HttpRequest, clinic_id: UUID) -> HttpResponse
                     "grid_url": board_url(clinic_id, view, date.fromisoformat(day)),
                 },
             )
-        move_appointment(
+        appointment = move_appointment(
             clinic_id=clinic_id,
             appointment_id=appointment_id,
             expected_revision=revision,
@@ -219,12 +218,15 @@ def agenda_grid_move_view(request: HttpRequest, clinic_id: UUID) -> HttpResponse
         moved = str(MOVED_MESSAGE % {"start": local_range.start_local[11:16]})
         if _is_htmx(request):
             return render_board(
-                request, clinic_id, view, day, notice=(moved, "success")
+                request,
+                clinic_id,
+                view,
+                day,
+                notice=(named(appointment, moved), "success"),
             )
-        messages.success(request, moved, extra_tags=MOVED_TAG)
-        accepted = HttpResponseRedirect(
-            board_url(clinic_id, view, date.fromisoformat(day))
-        )
+        target = board_url(clinic_id, view, date.fromisoformat(day))
+        remember(request, target, appointment, moved)
+        accepted = HttpResponseRedirect(target)
         accepted.status_code = SEE_OTHER
         return accepted
     return render_board(

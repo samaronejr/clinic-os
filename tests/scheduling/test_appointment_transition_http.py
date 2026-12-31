@@ -10,7 +10,7 @@ import pytest
 from apps.identity.models import User, UserClinicRole
 from apps.identity.templatetags.clinic_locale import clinic_minute, day_words
 from apps.scheduling import appointment_view
-from apps.scheduling.appointment_forms import TERMINAL_MESSAGE
+from apps.scheduling.appointment_forms import CANCELLED_MESSAGE, TERMINAL_MESSAGE
 from apps.scheduling.models import Appointment
 from django.db import connection
 from django.test import Client
@@ -125,7 +125,8 @@ def _check_query_counts(
             response = client.post(book, prepare_payload(enrollment_id))
         with CaptureQueriesContext(connection) as transition:
             assert client.get(move).status_code == 200
-    assert (len(booking), len(transition)) == (76, 56)
+    # The booking page carries its own patient's banner, as every patient page does.
+    assert (len(booking), len(transition)) == (113, 56)
     assert response.content.index(b"id_service_type_id") < response.content.index(
         b"booking-windows-caption"
     )
@@ -148,6 +149,36 @@ def test_reschedule_post_moves_the_window_and_returns_to_the_same_object(
     assert moved.status == Appointment.Status.SCHEDULED
     events = audit_event_types(rbac_graph, context.actor)
     assert events.count(APPOINTMENT_RESCHEDULED_EVENT) == 1
+
+
+def test_a_waiting_answer_names_its_own_patient_on_its_own_page_only(
+    rbac_graph: RbacGraph,
+) -> None:
+    client, context, appointment_id, _enrollment = _scheduled(rbac_graph)
+    other = seed_appointment(
+        context,
+        seed_enrollment(
+            rbac_graph,
+            context.actor,
+            context.clinic_id,
+            "Vera Synthetic Testpatient",
+            6,
+        ),
+        rbac_graph.physician,
+        (INSIDE_END, BOUNDARY_END),
+    ).pk
+
+    with runtime_role():
+        client.post(cancel_url(appointment_id), {"reason": PATIENT_REQUEST})
+        elsewhere = client.get(cancel_url(other))
+        own = client.get(cancel_url(appointment_id))
+        again = client.get(cancel_url(appointment_id))
+
+    assert b'id="appointment-cancelled"' not in elsewhere.content
+    assert SYNTHETIC_PATIENT.encode() not in elsewhere.content
+    assert own.context["receipt"].startswith(SYNTHETIC_PATIENT)
+    assert str(CANCELLED_MESSAGE).encode() in own.content
+    assert b'id="appointment-cancelled"' not in again.content
 
 
 def test_htmx_reschedule_redirects_to_the_same_object_without_a_body(

@@ -262,6 +262,16 @@ def test_reception_finds_a_patient_and_links_the_verified_number(
     page = _show(client, thread)
     assert gettext("Patient linked through a verified contact.") in page
     assert _thread(graph)[0].enrollment_id == enrollment
+    booking = f"/scheduling/clinics/{graph.clinic_a}/appointments/new/"
+    assert f'action="{booking}"' not in found
+    form = page.split(f'action="{booking}"', 1)[1].split("</form>", 1)[0]
+    assert 'name="mode" value="prepare"' in form
+    assert f'name="enrollment_id" value="{enrollment}"' in form
+    assert "conversation_id" not in form
+    with runtime_role():
+        opened = client.post(booking, {"mode": "prepare", "enrollment_id": enrollment})
+    assert opened.status_code == OK
+    assert name in opened.content.decode()
 
 
 def test_an_unverified_contact_is_refused_and_offers_verification(

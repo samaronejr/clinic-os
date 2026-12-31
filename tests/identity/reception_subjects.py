@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from uuid import uuid4
 
 from apps.intake.models import PatientClinicEnrollment
@@ -70,13 +71,17 @@ def seed_reception(graph: RbacGraph, appointment: Appointment) -> ReceptionSubje
             clinic_id=booking.clinic_id,
             content=ResourceInput(name="Reception parity room", kind="room"),
         )
-        queue = mark_arrived(
-            clinic_id=booking.clinic_id,
-            appointment_id=queued.pk,
-            location_id=location.pk,
-            expected_revision=queued.revision,
-            command_id=uuid4(),
-        )
+        with patch(
+            "apps.scheduling.appointment_lifecycle.scheduling_now",
+            return_value=queued.start_at,
+        ):
+            queue = mark_arrived(
+                clinic_id=booking.clinic_id,
+                appointment_id=queued.pk,
+                location_id=location.pk,
+                expected_revision=queued.revision,
+                command_id=uuid4(),
+            )
         device = issue_display_device(clinic_id=booking.clinic_id)
     return ReceptionSubjects(
         ReceptionSetup(booking, pending, location, room), queue, device

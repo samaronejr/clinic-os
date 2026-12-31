@@ -5,15 +5,15 @@ for the patient in context (pinned through Search, kept server-side), with
 an optional expiring hold. The idempotency key and
 every selector travel in the POST body; the script renews the key per open.
 Without JavaScript the patient registry's "Book appointment" remains the path.
-{% endcomment %}<dialog class="dialog agenda-book-dialog" id="agenda-book-dialog" aria-labelledby="agenda-book-title" aria-describedby="agenda-book-patient" data-dialog data-book-dialog data-text-offline="{% trans "Nothing was sent. Reconnect, then try again." %}">
+{% endcomment %}<dialog class="dialog agenda-book-dialog" id="agenda-book-dialog" aria-labelledby="agenda-book-title"{% if not workspace.patient %} aria-describedby="agenda-book-patient"{% endif %} data-dialog data-book-dialog data-text-offline="{% trans "Nothing was sent. Reconnect, then try again." %}">
   <form class="dialog-form" method="post" action="{{ action_url }}" hx-post="{{ action_url }}" hx-target="#agenda-grid-results" hx-select="#agenda-grid-results" hx-select-oob="#agenda-grid-announce" hx-swap="outerHTML settle:0ms" data-book-form autocomplete="off">
     {% csrf_token %}
     <input type="hidden" name="view" value="{{ board.view }}">
     <input type="hidden" name="day" value="{{ board.anchor|date:'Y-m-d' }}" autocomplete="off">
     <input type="hidden" name="idempotency_key" value="{{ booking_key }}" autocomplete="off">
     <input type="hidden" name="expected_enrollment" value="{{ workspace.patient.enrollment_id }}" autocomplete="off">
-    <h2 class="dialog-title" id="agenda-book-title">{% trans "Book appointment" %}</h2>
-    {% if workspace.patient %}<p class="dialog-body" id="agenda-book-patient" tabindex="-1" autofocus>{% blocktrans with name=workspace.patient.name %}Patient in context: {{ name }}{% endblocktrans %}</p>{% else %}<p class="dialog-body agenda-book-missing" id="agenda-book-patient" tabindex="-1" autofocus>{% trans "No patient is in context. Search for the patient with Search (Ctrl K), then choose this time again." %}</p>{% endif %}
+    <h2 class="dialog-title" id="agenda-book-title">{% if workspace.patient %}<span id="agenda-book-patient" tabindex="-1" autofocus>{{ workspace.patient.name }}</span> · {% endif %}{% trans "Book appointment" %}</h2>
+    {% if not workspace.patient %}<p class="dialog-body agenda-book-missing" id="agenda-book-patient" tabindex="-1" autofocus>{% trans "No patient is in context. Search for the patient with Search (Ctrl K), then choose this time again." %}</p>{% endif %}
     <p class="hint" data-book-summary></p>
     <div class="field">
       <label for="agenda-book-professional">{% trans "Professional" %}</label>

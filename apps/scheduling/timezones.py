@@ -21,6 +21,20 @@ else:
     class _IanaTimezoneFieldBase(models.CharField): ...
 
 
+def scheduling_now() -> datetime:
+    """Read the same database clock as the lifecycle guards."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT clinic_app.scheduling_clock()")
+        moment: datetime = cursor.fetchone()[0]
+    return moment
+
+
+def days_since(start: datetime, now: datetime, timezone_key: str) -> int:
+    """Count civil days, including at daylight-saving boundaries."""
+    zone = ZoneInfo(timezone_key)
+    return (now.astimezone(zone).date() - start.astimezone(zone).date()).days
+
+
 LOCAL_MINUTE_PATTERN: Final = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
 )

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from apps.identity.models import UserClinicRole
@@ -136,12 +137,16 @@ def arrive_appointment(appointment: Appointment) -> Appointment:
     caller must hold ``appointment.move`` or be the practitioner (``move_own``).
     """
     appointment.refresh_from_db()
-    return arrive(
-        clinic_id=appointment.clinic_id,
-        appointment_id=appointment.pk,
-        expected_revision=appointment.revision,
-        command_id=uuid4(),
-    )
+    with patch(
+        "apps.scheduling.appointment_lifecycle.scheduling_now",
+        return_value=appointment.start_at,
+    ):
+        return arrive(
+            clinic_id=appointment.clinic_id,
+            appointment_id=appointment.pk,
+            expected_revision=appointment.revision,
+            command_id=uuid4(),
+        )
 
 
 def arrived_synthetic_appointment(

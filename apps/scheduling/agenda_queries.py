@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Final, Literal
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import DateTimeField, Func
 from django.utils import timezone
 
 from apps.audit.services import record_phase1_event
@@ -26,6 +27,7 @@ from apps.scheduling.resource_booking import service_practitioners
 from apps.scheduling.timezones import (
     civil_day_bounds,
     civil_week_bounds,
+    days_since,
     format_local_minute,
 )
 
@@ -48,6 +50,11 @@ class AgendaInputError(ValueError):
         super().__init__("agenda input is invalid")
 
 
+def desk_clock() -> Func:
+    """Include the lifecycle clock in a page's existing appointment read."""
+    return Func(function="clinic_app.scheduling_clock", output_field=DateTimeField())
+
+
 @dataclass(frozen=True, slots=True)
 class AgendaItem:
     """Expose one clinic-local appointment row without birth date."""
@@ -63,6 +70,7 @@ class AgendaItem:
     revision: int = 1
     late: bool = False
     hold_until: str = ""
+    arrival_open: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,10 +160,10 @@ def view_agenda(
         if scope.practitioner_id is not None:
             rows = rows.filter(practitioner_id=scope.practitioner_id)
         rows = rows.exclude(due_hold())
-        ordered = rows.select_related("patient").order_by(
-            "start_at",
-            "practitioner_id",
-            "pk",
+        ordered = (
+            rows.select_related("patient")
+            .annotate(desk_now=desk_clock())
+            .order_by("start_at", "practitioner_id", "pk")
         )
         total = ordered.count()
         offset = (selected_page - 1) * AGENDA_PAGE_SIZE
@@ -175,6 +183,7 @@ def view_agenda(
                 service_type_id=row.service_type_id,
                 revision=row.revision,
                 late=row.is_late(now),
+                arrival_open=days_since(row.start_at, row.desk_now, timezone_key) >= 0,
                 hold_until=(
                     format_local_minute(
                         row.hold_expires_at.replace(second=0, microsecond=0),

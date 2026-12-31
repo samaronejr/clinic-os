@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from django.contrib import messages
 from django.http import Http404, HttpResponse, HttpResponseBase
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.translation import gettext_lazy as _
 from django.views.decorators.http import require_http_methods
 
 from apps.identity.otp import privileged_totp_required
@@ -38,6 +38,7 @@ from apps.scheduling.appointment_forms import (
 )
 from apps.scheduling.appointment_view import authorize_transition_view
 from apps.scheduling.models import Appointment
+from apps.scheduling.receipts import remember, take_receipt
 from apps.scheduling.resource_errors import SchedulingRuleError
 from apps.scheduling.services import (
     AppointmentAccessDeniedError,
@@ -68,8 +69,8 @@ TRANSITION_TEMPLATE: Final = "scheduling/appointment_transition.html"
 TRANSITION_PARTIAL: Final = "scheduling/partials/transition_panel.html"
 RESCHEDULE_KIND: Final = "reschedule"
 CANCEL_KIND: Final = "cancel"
-RESCHEDULED_TAG: Final = "scheduling.appointment.rescheduled"
-CANCELLED_TAG: Final = "scheduling.appointment.cancelled"
+RESCHEDULED_TITLE: Final = _("Appointment rescheduled")
+CANCELLED_TITLE: Final = _("Appointment cancelled")
 
 
 def reschedule_continuation(appointment_id: UUID) -> str:
@@ -120,14 +121,21 @@ def _render(
     kind: str,
 ) -> HttpResponseBase:
     template = TRANSITION_PARTIAL if _is_htmx(request) else TRANSITION_TEMPLATE
-    return render(request, template, _context(current, form, kind))
+    context = _context(current, form, kind)
+    context["receipt"], context["receipt_hint"] = take_receipt(
+        request, current.clinic_id
+    )
+    return render(request, template, context)
 
 
 def _completed(
-    request: HttpRequest, target: str, tag: str, text: str
+    request: HttpRequest,
+    target: str,
+    appointment: Appointment,
+    sentences: tuple[str, str],
 ) -> HttpResponseBase:
-    # Completion feedback names the next step and carries no identifier.
-    messages.success(request, text, extra_tags=tag)
+    # The answer waits for this visit's own page, never another patient's.
+    remember(request, target, appointment, *sentences)
     if _is_htmx(request):
         response: HttpResponseBase = HttpResponse(status=NO_CONTENT)
         response.headers["HX-Redirect"] = target
@@ -137,9 +145,11 @@ def _completed(
     return accepted
 
 
-def _rescheduled(form: AppointmentRescheduleForm, appointment_id: UUID) -> bool:
+def _rescheduled(
+    form: AppointmentRescheduleForm, appointment_id: UUID
+) -> Appointment | None:
     try:
-        reschedule_appointment(
+        appointment = reschedule_appointment(
             appointment_id=appointment_id,
             local_range=form.local_range(),
         )
@@ -156,13 +166,13 @@ def _rescheduled(form: AppointmentRescheduleForm, appointment_id: UUID) -> bool:
     except AppointmentRescheduleInputError:
         form.add_error(None, INVALID_RESCHEDULE_MESSAGE)
     else:
-        return True
-    return False
+        return appointment
+    return None
 
 
-def _cancelled(form: AppointmentCancelForm, appointment_id: UUID) -> bool:
+def _cancelled(form: AppointmentCancelForm, appointment_id: UUID) -> Appointment | None:
     try:
-        cancel_appointment(
+        appointment = cancel_appointment(
             appointment_id=appointment_id,
             reason=form.selected_reason(),
         )
@@ -173,8 +183,8 @@ def _cancelled(form: AppointmentCancelForm, appointment_id: UUID) -> bool:
     except AppointmentTerminalError:
         form.add_error(None, TERMINAL_MESSAGE)
     else:
-        return True
-    return False
+        return appointment
+    return None
 
 
 @privileged_totp_required(reschedule_continuation)
@@ -189,12 +199,13 @@ def appointment_reschedule_view(
             # Authorize the page this POST re-renders or redirects to first.
             authorize_transition_view(appointment_id=appointment_id)
             form = AppointmentRescheduleForm(request.POST)
-            if form.is_valid() and _rescheduled(form, appointment_id):
+            changed = _rescheduled(form, appointment_id) if form.is_valid() else None
+            if changed:
                 return _completed(
                     request,
                     reschedule_continuation(appointment_id),
-                    RESCHEDULED_TAG,
-                    str(RESCHEDULED_MESSAGE),
+                    changed,
+                    (str(RESCHEDULED_TITLE), str(RESCHEDULED_MESSAGE)),
                 )
         else:
             form = AppointmentRescheduleForm()
@@ -216,12 +227,13 @@ def appointment_cancel_view(
             # Authorize the page this POST re-renders or redirects to first.
             authorize_transition_view(appointment_id=appointment_id)
             form = AppointmentCancelForm(request.POST)
-            if form.is_valid() and _cancelled(form, appointment_id):
+            changed = _cancelled(form, appointment_id) if form.is_valid() else None
+            if changed:
                 return _completed(
                     request,
                     cancel_continuation(appointment_id),
-                    CANCELLED_TAG,
-                    str(CANCELLED_MESSAGE),
+                    changed,
+                    (str(CANCELLED_TITLE), str(CANCELLED_MESSAGE)),
                 )
         else:
             form = AppointmentCancelForm()

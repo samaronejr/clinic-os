@@ -70,6 +70,7 @@ from apps.scheduling.appointment_forms import (
 )
 from apps.scheduling.appointment_values import AppointmentLocalRange
 from apps.scheduling.lifecycle_views import IDEMPOTENCY_MESSAGE
+from apps.scheduling.receipts import named, remember, take_receipt
 from apps.scheduling.resource_errors import SchedulingRuleError
 from apps.scheduling.services import (
     AgendaInputError,
@@ -159,7 +160,6 @@ HELD_MESSAGE: Final = _(
     "Time reserved until %(time)s. Confirm it to book the appointment."
 )
 OUTCOMES: Final[dict[str, Promise]] = {
-    "confirm": _("Appointment booked."),
     "cancel": _("Appointment cancelled. The time is free again."),
     "arrive": _("Arrival recorded."),
     "no_show": _("No-show recorded."),
@@ -266,8 +266,8 @@ def render_board(  # noqa: PLR0913 - one render needs its full response context
         "action_url": reverse("scheduling:agenda-grid-action", args=(clinic_id,)),
         "realtime_enabled": settings.REALTIME_ENABLED,
         "realtime_polling": settings.REALTIME_POLLING_FALLBACK,
-        "notice": notice[0],
-        "notice_tone": notice[1],
+        "notice": notice[0] or ("" if partial else take_receipt(request, clinic_id)[0]),
+        "notice_tone": notice[1] or "success",
         "held": held,
         "confirm_id": uuid4() if held else None,
         "refused_title": REFUSED_TITLE,
@@ -408,7 +408,7 @@ def apply_board_preferences(
     return _see_other(board_url(clinic_id, view, anchor))
 
 
-def _transition(intent: str, request: HttpRequest, clinic_id: UUID) -> str:
+def _transition(intent: str, request: HttpRequest, clinic_id: UUID) -> Appointment:
     """Apply one lifecycle edge; explicit dispatch keeps each service reachable."""
     appointment_id = _required_uuid(request.POST.get("appointment_id"))
     command_id = _required_uuid(request.POST.get("command_id"))
@@ -417,34 +417,32 @@ def _transition(intent: str, request: HttpRequest, clinic_id: UUID) -> str:
     except ValueError as error:
         raise Http404 from error
     if intent == "confirm":
-        book(
+        return book(
             clinic_id=clinic_id,
             appointment_id=appointment_id,
             expected_revision=revision,
             command_id=command_id,
         )
-    elif intent == "cancel":
-        cancel(
+    if intent == "cancel":
+        return cancel(
             clinic_id=clinic_id,
             appointment_id=appointment_id,
             expected_revision=revision,
             command_id=command_id,
         )
-    elif intent == "arrive":
-        arrive(
+    if intent == "arrive":
+        return arrive(
             clinic_id=clinic_id,
             appointment_id=appointment_id,
             expected_revision=revision,
             command_id=command_id,
         )
-    else:
-        mark_no_show(
-            clinic_id=clinic_id,
-            appointment_id=appointment_id,
-            expected_revision=revision,
-            command_id=command_id,
-        )
-    return str(OUTCOMES[intent])
+    return mark_no_show(
+        clinic_id=clinic_id,
+        appointment_id=appointment_id,
+        expected_revision=revision,
+        command_id=command_id,
+    )
 
 
 def _booking_range(
@@ -520,11 +518,13 @@ def _booking(request: HttpRequest, clinic_id: UUID, day: date) -> Appointment | 
     )
 
 
-def _booking_outcome(appointment: Appointment) -> str:
+def _outcome(appointment: Appointment, intent: str) -> str:
+    if intent in OUTCOMES:
+        return str(OUTCOMES[intent])
     if appointment.status != "scheduled":
         code = "illegal_transition"
         raise AppointmentLifecycleError(code)
-    return str(OUTCOMES["confirm"])
+    return ""
 
 
 def _deadline(held: Appointment) -> str:
@@ -535,7 +535,7 @@ def _deadline(held: Appointment) -> str:
         if deadline is not None and isinstance(zone, str)
         else ""
     )
-    return str(HELD_MESSAGE % {"time": until})
+    return named(held, str(HELD_MESSAGE % {"time": until}))
 
 
 def _refusal(error: Exception) -> str:
@@ -661,9 +661,9 @@ def agenda_board_action_view(request: HttpRequest, clinic_id: UUID) -> HttpRespo
                     notice=(_deadline(appointment), "hold"),
                     held=appointment,
                 )
-            outcome = _booking_outcome(appointment)
         else:
-            outcome = _transition(intent, request, clinic_id)
+            appointment = _transition(intent, request, clinic_id)
+        outcome = _outcome(appointment, intent)
     except (
         AppointmentAccessDeniedError,
         AvailabilityAccessDeniedError,
@@ -681,7 +681,12 @@ def agenda_board_action_view(request: HttpRequest, clinic_id: UUID) -> HttpRespo
         )
     if _is_htmx(request):
         return render_board(
-            request, clinic_id, view, day.isoformat(), notice=(outcome, "success")
+            request,
+            clinic_id,
+            view,
+            day.isoformat(),
+            notice=(named(appointment, outcome), "success"),
         )
-    messages.success(request, outcome, extra_tags=OUTCOME_TAG)
-    return _see_other(board_url(clinic_id, view, day))
+    target = board_url(clinic_id, view, day)
+    remember(request, target, appointment, outcome)
+    return _see_other(target)

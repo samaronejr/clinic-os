@@ -4,6 +4,13 @@ from typing import TYPE_CHECKING, Final
 from uuid import uuid4
 
 import pytest
+from apps.core.patient_context import (
+    SESSION_PREFIX,
+    ContextSwitch,
+    SwitchConsequence,
+    register_context_switch_guard,
+    unregister_context_switch_guard,
+)
 from apps.scheduling.appointment_forms import CONFLICTING_BOOKING_KEY_MESSAGE
 
 from otp_test_support import runtime_role
@@ -14,6 +21,7 @@ from scheduling.appointment_http_support import (
     BOUNDARY_START,
     INSIDE_END,
     INSIDE_START,
+    SYNTHETIC_PATIENT,
     agenda_at_url,
     appointment_create_url,
     appointment_rows,
@@ -55,6 +63,51 @@ def test_prepare_never_accepts_a_safe_method_or_a_query_string(
     assert [injected.status_code, head.status_code] == [405, 405]
 
 
+class _UnsavedWork:
+    """Work bound to the patient in context, such as a running capture."""
+
+    def check(self, switch: ContextSwitch) -> SwitchConsequence:
+        del switch
+        return SwitchConsequence(key="synthetic", message="Synthetic unsaved work")
+
+    def discard(self, switch: ContextSwitch) -> None:
+        raise AssertionError(switch)
+
+
+def test_the_booking_page_makes_its_patient_the_one_in_context(
+    rbac_graph: RbacGraph,
+) -> None:
+    client, actor, enrollment_id = _booked_clinic(rbac_graph)
+    url = appointment_create_url(rbac_graph.clinic_a)
+    seen = ("scheduling.booking.viewed", "intake.demographics.viewed")
+
+    def views() -> list[int]:
+        events = audit_event_types(rbac_graph, actor)
+        return [events.count(event) for event in seen]
+
+    pin = f"{SESSION_PREFIX}{rbac_graph.clinic_a}"
+
+    register_context_switch_guard("synthetic-work", _UnsavedWork())
+    try:
+        with runtime_role():
+            refused = client.post(url, prepare_payload(enrollment_id))
+            kept = pin in client.session
+    finally:
+        unregister_context_switch_guard("synthetic-work")
+    # Nobody saw the page, so nothing says that she did.
+    assert views() == [0, 0]
+    with runtime_role():
+        opened = client.post(url, prepare_payload(enrollment_id))
+
+    # The page and the bar with her details, once each.
+    assert views() == [1, 1]
+    assert (refused.status_code, kept) == (409, False)
+    assert b"Synthetic unsaved work" in refused.content
+    assert opened.status_code == 200
+    assert client.session[pin] == str(enrollment_id)
+    assert opened.context["workspace"].patient.enrollment_id == enrollment_id
+
+
 def test_equal_replay_of_one_booking_key_creates_exactly_one_appointment(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -90,6 +143,8 @@ def test_retry_after_a_lost_reply_shows_one_booked_notice(
         reloaded = client.get(retried.headers["HX-Redirect"])
 
     assert agenda.content.count(b'id="appointment-booked"') == 1
+    assert SYNTHETIC_PATIENT in agenda.context["receipt"]
+    assert SYNTHETIC_PATIENT not in retried.cookies.output()
     assert reloaded.content.count(b'id="appointment-booked"') == 0
 
 

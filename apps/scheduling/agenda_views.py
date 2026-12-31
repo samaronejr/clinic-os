@@ -27,6 +27,7 @@ from apps.scheduling.agenda_presenter import (
     presented_days,
 )
 from apps.scheduling.appointment_forms import AGENDA_INPUT_MESSAGE
+from apps.scheduling.receipts import take_receipt
 from apps.scheduling.services import (
     AgendaInputError,
     AgendaPage,
@@ -128,6 +129,9 @@ def agenda_view(
             context = _context(clinic_id, screen, None, str(AGENDA_INPUT_MESSAGE))
         else:
             context = _context(clinic_id, screen, agenda, "")
+            context["receipt"], context["receipt_hint"] = take_receipt(
+                request, clinic_id
+            )
             context.update(
                 navigation(clinic_id, agenda, today=today, my_patients=my_patients)
             )

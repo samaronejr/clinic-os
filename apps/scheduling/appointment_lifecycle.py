@@ -42,6 +42,7 @@ from apps.scheduling.patient_authority import (
     record_appointment_event,
 )
 from apps.scheduling.reception_progress import synchronize_queue
+from apps.scheduling.timezones import days_since, scheduling_now
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
     from django.utils.functional import Promise
 
 ILLEGAL_TRANSITION: Final = "illegal_transition"
+ARRIVAL_DAY: Final = "arrival_day"
 HOLD_EXPIRED: Final = "hold_expired"
 REVISION_CONFLICT: Final = "revision_conflict"
 
@@ -59,6 +61,9 @@ class AppointmentLifecycleError(Exception):
     MESSAGES: ClassVar[dict[str, Promise]] = {
         "illegal_transition": _("This appointment cannot move to that state."),
         "hold_expired": _("The hold on this time expired. Choose the time again."),
+        "arrival_day": _(
+            "Register arrival from the day of the appointment on, in clinic time."
+        ),
         "revision_conflict": _(
             "This appointment changed meanwhile. Reload before trying again."
         ),
@@ -221,6 +226,20 @@ def _save(current: Appointment, fields: tuple[str, ...]) -> None:
         raise
 
 
+def days_after_visit(appointment: Appointment) -> int:
+    """Count clinic days from the visit's own day; negative while it is ahead."""
+    key = appointment.clinic.timezone
+    if not key:
+        raise AppointmentLifecycleError(ARRIVAL_DAY)
+    return days_since(appointment.start_at, scheduling_now(), key)
+
+
+def require_arrival_day(appointment: Appointment) -> None:
+    """Refuse an arrival before the visit's day; a forgotten one stays possible."""
+    if days_after_visit(appointment) < 0:
+        raise AppointmentLifecycleError(ARRIVAL_DAY)
+
+
 def _transition(
     action: str,
     *,
@@ -255,6 +274,8 @@ def _transition(
             raise AppointmentLifecycleError(REVISION_CONFLICT)
         if current.status not in sources:
             raise AppointmentLifecycleError(ILLEGAL_TRANSITION)
+        if action == "arrive":
+            require_arrival_day(current)
         if target_status in ("held", "scheduled"):
             require_survivor(clinic_id=clinic_id, patient_id=current.patient_id)
         current.status = target_status

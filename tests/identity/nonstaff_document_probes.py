@@ -15,7 +15,6 @@ from apps.prescription import document_views, documents, services
 from apps.prescription.document_forms import DocumentContentForm
 from apps.prescription.documents import DocumentContentInput
 from apps.prescription.models import DocumentKind, PrescriptionDraft
-from apps.scheduling.appointment_lifecycle import arrive
 from apps.scheduling.services import (
     AppointmentLocalRange,
     create_appointment,
@@ -31,6 +30,7 @@ from identity.delegation_probes import _as_owner
 from identity.nonstaff_differential import DifferentialProbe
 from identity.permission_support import owner_context
 from otp_test_support import runtime_role
+from scheduling.appointment_service_support import arrive_appointment
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -102,12 +102,7 @@ def document_probes(
                         ),
                         idempotency_key=uuid4(),
                     )
-                    booked = arrive(
-                        clinic_id=graph.clinic_a,
-                        appointment_id=booked.pk,
-                        expected_revision=booked.revision,
-                        command_id=uuid4(),
-                    )
+                    booked = arrive_appointment(booked)
                 finally:
                     cursor.execute(
                         "SELECT set_config('app.current_user_id',%s,true)",

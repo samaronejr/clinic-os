@@ -367,10 +367,10 @@ def test_every_transition_by_every_actor_through_the_services(
 ) -> None:
     before_start = world.rows["scheduled"].start_at
     checked = _run_service_matrix(
-        world, [a for a in LEGAL if a != "mark_no_show"], None
+        world, [a for a in LEGAL if a not in {"arrive", "mark_no_show"}], None
     )
     # The no-show deadline is the booked start: legal at exact equality.
-    checked += _run_service_matrix(world, ["mark_no_show"], before_start)
+    checked += _run_service_matrix(world, ["arrive", "mark_no_show"], before_start)
     assert checked == len(LEGAL) * len(STATES) * len(world.actors)
     # One tick before the start the booked row cannot be marked absent yet.
     tick = before_start - timedelta(microseconds=1)
@@ -694,7 +694,7 @@ def test_revision_conflict_replay_and_command_reuse(world: LifecycleWorld) -> No
     row = world.rows["scheduled"]
     receptionist = world.actors["receptionist"]
     command = uuid4()
-    with acting(world, receptionist):
+    with pinned_clock(_database_url(), row.start_at), acting(world, receptionist):
         stale = _outcome(
             lambda: services.arrive(
                 clinic_id=world.setup.clinic_id,

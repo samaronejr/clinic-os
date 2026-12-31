@@ -19,6 +19,11 @@
     <p class="page-head-context">{{ view.channel_label }} · {{ view.purpose_label }}</p>
     <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
     <div class="page-head-tools">
+      {% if c.enrollment_id and view.patient_label and workspace.can_book_patient %}
+        {% url 'scheduling:appointment-create' clinic_id as book_url %}
+        {% trans "Book appointment" as book_label %}
+        {% include "intake/partials/patient_book_form.html" with item=c patient_name=view.patient_label label=book_label tone="secondary" %}
+      {% endif %}
       <details class="chip-disclosure">
         <summary><span class="badge badge--info">{% trans "Simulation" %}{% include "includes/components/icon.html" with name="chevron-right" only %}</span></summary>
         <p data-synthetic-disclosure>{% trans "Synthetic integration: messages are simulated and never reach a real provider. Sent, delivered and read states here come from simulated acknowledgements, not from real delivery." %}</p>

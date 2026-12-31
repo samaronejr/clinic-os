@@ -112,6 +112,7 @@ from patient_service_support import runtime_role
 from rbac_fixtures import RBAC_RAW_CREDENTIAL
 from renewal.test_attachments import PDF_BYTES, attachment_root, begin, upload
 from renewal.test_retention import staff_client
+from scheduling.lifecycle_world import pinned_clock
 from scheduling.test_arrivals_queue import _arrive, _race_command, _setup, _undo
 from subscriptions.support import event
 
@@ -577,10 +578,12 @@ def test_queue_export_retains_each_ticket_with_its_own_state(
     rbac_graph: RbacGraph,
     attachment_root: Path,
     dispatched: list[dict[str, object]],
+    superuser_database_url: str,
 ) -> None:
     admin = org_admin(rbac_graph)
     setup = _setup(rbac_graph)
     with (
+        pinned_clock(superuser_database_url, setup.appointment.start_at),
         runtime_role(),
         tenant_context(setup.booking.actor_id, setup.booking.organization_id),
     ):

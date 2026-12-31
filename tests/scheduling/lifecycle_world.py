@@ -237,8 +237,9 @@ def build_world(
                 local_range=_range(SLOTS[state]),
                 idempotency_key=uuid4(),
             )
-        for state in ("arrived", "in_progress", "completed"):
-            rows[state] = _step(arrive, rows[state], clinic_id=setup.clinic_id)
+        with pinned_clock(database_url, rows["arrived"].start_at):
+            for state in ("arrived", "in_progress", "completed"):
+                rows[state] = _step(arrive, rows[state], clinic_id=setup.clinic_id)
         rows["cancelled"] = _step(cancel, rows["cancelled"], clinic_id=setup.clinic_id)
     with runtime_role(), tenant_context(graph.physician, graph.organization_a):
         for state in ("in_progress", "completed"):
