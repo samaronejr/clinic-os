@@ -21,6 +21,7 @@ from django.utils.translation import ngettext
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
+from apps.core.form_recovery import check_form_owner, form_owner
 from apps.core.patient_context import bind_patient_context
 from apps.identity.otp import privileged_totp_required
 from apps.intake.access import authorized_manager_clinic
@@ -326,6 +327,7 @@ def patient_list_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase
 
 
 def _create_context(
+    request: HttpRequest,
     clinic_id: UUID,
     form: PatientCreateForm,
     idempotency_key: str,
@@ -334,6 +336,7 @@ def _create_context(
         "clinic_id": clinic_id,
         "create_url": patient_create_continuation(clinic_id),
         "form": form,
+        "form_owner": form_owner(request.user.pk),
         "idempotency_key": idempotency_key,
         "list_url": patient_list_continuation(clinic_id),
     }
@@ -382,7 +385,7 @@ def _duplicate_warning(
         return None
     if not matches and constant_time_compare(previous or "", review):
         return None
-    context = _create_context(clinic_id, form, str(inputs.idempotency_key))
+    context = _create_context(request, clinic_id, form, str(inputs.idempotency_key))
     context.update(matches=matches, confirmation=confirmation, duplicate_review=review)
     return render(request, "intake/patient_create.html", context)
 
@@ -395,6 +398,8 @@ def patient_create_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBa
         required_fields = registration_required_fields(clinic_id=clinic_id)
     except PatientAccessDeniedError as denied:
         raise Http404 from denied
+    if check := check_form_owner(request):
+        return check
     if request.method != "POST" or "prefill_name" in request.POST:
         _require_clinic(clinic_id)
         blank = PatientCreateForm(required_fields=required_fields)
@@ -402,7 +407,7 @@ def patient_create_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBa
         return render(
             request,
             "intake/patient_create.html",
-            _create_context(clinic_id, blank, str(uuid4())),
+            _create_context(request, clinic_id, blank, str(uuid4())),
         )
     return _submit_registration(request, clinic_id, required_fields)
 
@@ -452,7 +457,7 @@ def _submit_registration(
                     extra_tags=DUPLICATE_MESSAGE,
                 )
             return _created_response(request, clinic_id)
-    context = _create_context(clinic_id, form, submitted_key)
+    context = _create_context(request, clinic_id, form, submitted_key)
     if "duplicate_review" in request.POST or "confirm_duplicate" in request.POST:
         # Preserve the review requirement without reflecting untrusted data.
         context["duplicate_review"] = Signer(

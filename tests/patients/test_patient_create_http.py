@@ -53,6 +53,26 @@ def test_create_get_is_refused_outside_the_actor_clinics(
     assert b"idempotency_key" not in denied_clinic.content
 
 
+def test_registration_retry_rechecks_owner_on_the_write(rbac_graph: RbacGraph) -> None:
+    client, _ = receptionist_client(rbac_graph)
+    url = patient_create_url(rbac_graph.clinic_a)
+    with runtime_role():
+        form = client.get(url).content.decode()
+        owner = form.split('data-form-owner="')[1].split('"')[0]
+        token = client.get(url, headers={"X-Form-Owner": owner})
+        assert token.status_code == 204
+        assert token["X-CSRFToken"]
+        assert "no-store" in token["Cache-Control"]
+        assert not token.content
+        denied = client.post(
+            url,
+            {"full_name": "Nome sintético", "idempotency_key": str(uuid4())},
+            headers={"X-Form-Owner": "another"},
+        )
+    assert denied.status_code == 403
+    assert not denied.content
+
+
 def test_create_post_redirects_without_any_identifier_in_the_location(
     rbac_graph: RbacGraph,
 ) -> None:

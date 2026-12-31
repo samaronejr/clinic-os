@@ -8,6 +8,7 @@ from uuid import UUID
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.http import JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils.translation import gettext as _
@@ -188,6 +189,8 @@ def patient_questionnaires(request: HttpRequest) -> HttpResponse:
                             expected_revision=form.cleaned_data["revision"],
                             submit=action == "submit",
                         )
+                        if action == "save" and request.headers.get("X-Draft-Save"):
+                            return JsonResponse({"revision": response.revision})
                         notice = (
                             "Formulário enviado."
                             if action == "submit"
@@ -222,8 +225,7 @@ def patient_questionnaires(request: HttpRequest) -> HttpResponse:
             and row.template_id == response.template_id
         ]
     except ValidationError as error:
-        if response is not None:
-            form = ResponseForm(response)
+        form = ResponseForm(response) if response is not None else None
         failure = " ".join(error.messages)
         rows = patient_responses()
         sources = []

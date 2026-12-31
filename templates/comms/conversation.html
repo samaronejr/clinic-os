@@ -8,6 +8,7 @@
 {% block content %}
 {% with c=view.conversation %}
 {% timezone view.timezone %}
+{% include "includes/form_recovery.html" with form_owner=form_owner only %}
 <section class="messages-shell" aria-labelledby="thread-title" data-conversation="{{ c.pk }}" data-purpose="{{ c.purpose }}" data-revision="{{ c.revision }}"
   data-realtime-topic="clinic:{{ clinic_id }}:messages"
   data-realtime-enabled="{{ realtime_enabled|yesno:'true,false' }}"
@@ -162,15 +163,18 @@
       </ul>
     </section>
     {% endif %}
-    <form method="post" action="{{ request.path }}" id="free-reply" class="free-reply" novalidate autocomplete="off">{% csrf_token %}{% include "comms/_conversation_selection.html" %}<input type="hidden" name="action" value="send"><input type="hidden" name="command_id" value="{{ command_id }}">
+    <form method="post" action="{{ request.path }}" id="free-reply" class="free-reply" novalidate autocomplete="off"
+          hx-post="{{ request.path }}" hx-trigger="send-reply" data-auth-form>{% csrf_token %}{% include "comms/_conversation_selection.html" %}<input type="hidden" name="action" value="send"><input type="hidden" name="command_id" value="{{ command_id }}">
       <div class="field"><label for="reply-body">{% trans "Message" context "inbox" %}</label>
         <textarea id="reply-body" name="body" rows="4" maxlength="4096" required autocomplete="off">{% if refusal and request.POST.action != "note" and not request.POST.template_version_id %}{{ request.POST.body }}{% else %}{{ prefill }}{% endif %}</textarea>
       </div>
       <button type="submit">{% trans "Send" context "inbox" %}</button>
+      {% include "includes/network_error.html" only %}
     </form>
     {% endif %}
     {% for choice in view.templates %}
-    <form method="post" action="{{ request.path }}" novalidate data-template="{{ choice.template.pk }}" autocomplete="off">{% csrf_token %}{% include "comms/_conversation_selection.html" %}<input type="hidden" name="action" value="send"><input type="hidden" name="command_id" value="{{ command_id }}"><input type="hidden" name="template_version_id" value="{{ choice.template.pk }}">
+    <form method="post" action="{{ request.path }}" id="send-template-{{ choice.template.pk }}" novalidate data-template="{{ choice.template.pk }}" autocomplete="off"
+          hx-post="{{ request.path }}" data-auth-form>{% csrf_token %}{% include "comms/_conversation_selection.html" %}<input type="hidden" name="action" value="send"><input type="hidden" name="command_id" value="{{ command_id }}"><input type="hidden" name="template_version_id" value="{{ choice.template.pk }}">
       <h3>{% blocktrans with name=choice.template.name version=choice.template.version %}Template {{ name }} · v{{ version }}{% endblocktrans %}</h3>
       <p class="hint">{{ choice.template.body }}</p>
       {% for slot in choice.slots %}
@@ -182,6 +186,7 @@
       </div>
       {% endfor %}
       <button class="button--secondary" type="submit">{% blocktrans with name=choice.template.name %}Send template {{ name }}{% endblocktrans %}</button>
+      {% include "includes/network_error.html" only %}
     </form>
     {% endfor %}
   </section>
@@ -233,9 +238,12 @@
     <h2 id="notes-title">{% trans "Internal notes" %}</h2>
     <p class="hint">{% trans "Visible to staff only; never sent to the patient." %}</p>
     <ul>{% for note in view.notes %}<li>{{ note.created_at|date:"d/m/Y H:i" }} · {{ note.body }}</li>{% empty %}<li>{% trans "No notes." %}</li>{% endfor %}</ul>
-    <form method="post" action="{{ request.path }}" autocomplete="off">{% csrf_token %}{% include "comms/_conversation_selection.html" %}<input type="hidden" name="action" value="note">
+    <form method="post" action="{{ request.path }}" id="internal-note" autocomplete="off"
+          hx-post="{{ request.path }}" data-auth-form data-receipt="{% trans 'Internal note saved.' %}">{% csrf_token %}{% include "comms/_conversation_selection.html" %}<input type="hidden" name="action" value="note">
       <div class="field"><label for="note-body">{% trans "New note" %}</label><textarea id="note-body" name="body" rows="3" maxlength="4000" required autocomplete="off">{% if refusal and request.POST.action == "note" %}{{ request.POST.body }}{% endif %}</textarea></div>
       <button class="button--secondary" type="submit">{% trans "Save note" %}</button>
+      <input type="hidden" name="command_id" value="{{ command_id }}">
+      {% include "includes/network_error.html" only %}
     </form>
   </section>
   </div>

@@ -4,6 +4,7 @@
 {% block meta_description %}{% trans "Register a clinic patient without exposing demographics in the address bar." %}{% endblock %}
 {% block content %}
 <section class="intake-registration" aria-labelledby="intake-title">
+  {% include "includes/form_recovery.html" with form_owner=form_owner only %}
   <header class="page-head"><h1 id="intake-title">{% trans "Register a patient" %}</h1></header>
   <div class="panel" id="patient-create-panel">
     {% if matches %}

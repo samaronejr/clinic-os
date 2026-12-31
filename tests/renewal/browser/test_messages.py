@@ -38,7 +38,9 @@ from renewal.browser._navigation import (
     goto_settled,
     reload_settled,
 )
+from renewal.browser._onboarding import sign_out
 from renewal.browser._page_wait import wait_for_js
+from renewal.browser._protected import decrypt
 from renewal.browser._teleconsult import register_physician
 from renewal.browser.a11y_support import AXE_URL, check_page
 from renewal.browser.engines import full_page_screenshot, selected_engine
@@ -85,6 +87,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from playwright.sync_api import Page, Request, Route, StorageState
+
+    from renewal.browser.messages_support import Provider
 
 __all__ = ("availability_staff",)
 OK = 200
@@ -209,6 +213,281 @@ def _reply(page: Page, text: str) -> None:
             has_text=gettext("Message queued for sending.")
         )
     ).to_be_visible()
+
+
+@pytest.mark.parametrize("ending", ["logout", "revoked", "other"])
+def test_keep_text_after_access_ends(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    ending: str,
+) -> None:
+    page, base, staff = renewal_page, renewal_base_url, availability_staff
+    provider = seed_provider(staff)
+    assert provider.deliver(page, base, message_body(ADMINISTRATIVE)).ok
+    manager = seed_manager(staff)
+    if ending == "revoked":
+        sign_in_manager(page, base, staff, manager)
+    else:
+        _sign_in_receptionist(page, base, staff)
+    goto_settled(page, _inbox(staff, base))
+    _open_thread(page)
+    draft = "Vou confirmar com a equipe."
+    page.locator("#reply-body").fill(draft)
+    if ending == "revoked":
+        with psycopg.connect(staff["dsn"]) as conn:
+            conn.execute(
+                "SELECT set_config('app.current_tenant',%s,true)",
+                [staff["organization"]],
+            )
+            revoked = conn.execute(
+                "UPDATE clinic_app.identity_userclinicrole SET revoked_at=now() "
+                "WHERE user_id=%s AND clinic_id=%s",
+                [manager["id"], staff["clinic_a"]],
+            )
+            assert revoked.rowcount == 1
+    else:
+        sign_out(page.context.new_page(), base)
+    page.locator("#free-reply button").click()
+    expect(page.get_by_text("Sua sessão terminou", exact=False)).to_be_visible()
+    expect(page.locator("textarea")).to_have_value(draft)
+    expect(page.locator("textarea")).to_have_attribute("autocomplete", "off")
+    expect(page.locator(".nav, [data-conversation], input")).to_have_count(0)
+    assert ADMINISTRATIVE not in page.content()
+    assert count(provider, "comms_message", "direction='out'") == 0
+    if ending == "revoked":
+        return
+    with page.context.expect_page() as tab:
+        page.get_by_role("link", name="Entrar de novo").click()
+    retry = page.get_by_role("button", name="Tentar de novo")
+    if ending == "other":
+        sign_in_manager(tab.value, base, staff, manager)
+        retry.click()
+        expect(page.get_by_text("Outra pessoa", exact=False)).to_be_visible()
+        expect(page.locator("textarea")).to_have_value(draft)
+        assert count(provider, "comms_message", "direction='out'") == 0
+    else:
+        _sign_in_receptionist(tab.value, base, staff)
+        click_to_navigate(retry)
+        expect(page.locator(".thread__item--out")).to_contain_text(draft)
+        assert count(provider, "comms_message", "direction='out'") == 1
+
+
+def _outgoing(provider: Provider) -> list[bytes | None]:
+    staff = provider.staff
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant',%s,true)", [staff["organization"]]
+        )
+        rows = conn.execute(
+            "SELECT body FROM clinic_app.comms_message "
+            "WHERE direction='out' AND created_at >= %s ORDER BY created_at",
+            [provider.since],
+        ).fetchall()
+        return [decrypt(conn, "comms.message.body", row[0]) for row in rows]
+
+
+def _hold_reply(page: Page, inbox: str) -> list[bool]:
+    locked: list[bool] = []
+
+    def hold(route: Route) -> None:
+        response = route.fetch(max_redirects=0)
+        locked.append(
+            not page.locator("#reply-body").is_editable()
+            and page.locator("#note-body").is_editable()
+        )
+        route.fulfill(response=response)
+
+    page.route(inbox, hold, times=1)
+    return locked
+
+
+@pytest.fixture
+def prepared_reply(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> Iterator[tuple[Page, Provider, str, str]]:
+    staff, base = availability_staff, renewal_base_url
+    browser = renewal_page.context.browser
+    assert browser is not None
+    provider = seed_provider(staff)
+    quick = "Trecho da clínica"
+    slot = _template_parameter(staff)
+    title = f"Trecho {uuid4().hex[:8]}"
+    seed_quick_reply(staff, title, quick)
+    with browser.new_context(service_workers="block") as context:
+        page = context.new_page()
+        assert provider.deliver(page, base, message_body(ADMINISTRATIVE)).ok
+        _sign_in_receptionist(page, base, staff)
+        inbox = _inbox(staff, base)
+        goto_settled(page, inbox)
+        _open_thread(page)
+        click_to_navigate(page.get_by_role("button", name=title))
+        _settle_live_region(page)
+        expect(page.locator("#reply-body")).to_have_value(quick)
+        yield page, provider, f"{quick} 🙂", slot
+
+
+def _refuse_empty_template(
+    page: Page, provider: Provider, slot: str, draft: str, private: str
+) -> None:
+    form = page.locator("form").filter(has=page.locator(f"#{slot}"))
+    key = page.locator("#free-reply [name=command_id]").input_value()
+    form.get_by_role("button").click()
+    expect(page.locator("[data-focus-error]")).to_be_visible()
+    assert not _outgoing(provider)
+    assert count(provider, "comms_internalnote") == 0
+    expect(page.locator("#note-body")).to_have_value(private)
+    expect(page.locator("#reply-body")).to_have_value(draft)
+    expect(page.locator("#free-reply [name=command_id]")).to_have_value(key)
+    expect(form.locator("[data-focus-error]")).to_be_focused()
+
+
+def _send_next_template(
+    page: Page, provider: Provider, slot: str, draft: str, private: str
+) -> None:
+    field = page.locator(f"#{slot}")
+    expect(field).to_have_value("Maria")
+    form = page.locator("form").filter(has=field)
+    with page.expect_response(
+        lambda res: res.url == page.url and res.request.method == "POST"
+    ) as result:
+        form.get_by_role("button").click()
+    assert _outgoing(provider) == [draft.encode(), "Olá Maria.".encode()]
+    assert result.value.status == 204
+    expect(field).to_have_value("")
+    expect(page.locator("#note-body")).to_have_value(private)
+    assert count(provider, "comms_internalnote") == 0
+
+
+@pytest.mark.parametrize("ending", ["untouched", "server", "slow", "slow_expiry"])
+def test_keep_text_second_draft(
+    prepared_reply: tuple[Page, Provider, str, str], renewal_base_url: str, ending: str
+) -> None:
+    page, provider, draft, slot = prepared_reply
+    staff, base = provider.staff, renewal_base_url
+    inbox = _inbox(staff, base)
+    reply, note = page.locator("#reply-body"), page.locator("#note-body")
+    if ending != "untouched":
+        reply.fill(draft)
+    private = "Nota que não deve ser enviada"
+    note.fill(private)
+    send = page.locator("#free-reply button")
+    if ending in {"untouched", "slow_expiry"}:
+        sign_out(page.context.new_page(), base)
+        locked = _hold_reply(page, inbox) if ending == "slow_expiry" else []
+        send.click()
+        expect(page.locator("[data-conversation], .nav, input")).to_have_count(0)
+        assert not _outgoing(provider)
+        assert count(provider, "comms_internalnote") == 0
+        if ending == "slow_expiry":
+            assert locked == [True]
+        copies = page.get_by_role("textbox")
+        if ending == "untouched":
+            expect(copies).to_have_count(1)
+            expect(copies).to_have_value(private)
+            return
+        expect(copies).to_have_count(2)
+        expect(copies.first).to_have_value(draft)
+        expect(copies.last).to_have_value(private)
+        _sign_in_receptionist(page.context.new_page(), base, staff)
+        page.get_by_role("button", name="Tentar de novo").click()
+        expect(page.get_by_role("status")).to_contain_text("Mensagem enviada")
+        expect(copies).to_have_count(1)
+        expect(copies).to_have_value(private)
+        assert count(provider, "comms_internalnote") == 0
+        assert _outgoing(provider) == [draft.encode()]
+    elif ending == "server":
+        page.route(inbox, lambda route: route.fulfill(status=500), times=1)
+        send.click()
+        expect(reply).to_have_value(draft)
+        assert not _outgoing(provider)
+        expect(page.locator("#free-reply [role=alert]")).to_contain_text(
+            "sem enviar duas vezes"
+        )
+        expect(reply).to_be_editable()
+        _refuse_empty_template(page, provider, slot, draft, private)
+    else:
+        page.locator(f"#{slot}").fill("Maria")
+        locked = _hold_reply(page, inbox)
+        with page.expect_response(lambda res: res.url == inbox and bool(locked)):
+            send.click()
+        assert _outgoing(provider) == [draft.encode()]
+        assert locked == [True]
+        expect(note).to_have_value(private)
+        expect(reply).to_have_value("")
+        _send_next_template(page, provider, slot, draft, private)
+
+
+def _template_parameter(staff: dict[str, str]) -> str:
+    template = uuid4()
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant',%s,true)", [staff["organization"]]
+        )
+        conn.execute(
+            "INSERT INTO clinic_app.comms_templateversion "
+            "(id,organization_id,clinic_id,channel,name,language,version,category,"
+            "purpose,body,parameter_count,content_digest,approval_status,"
+            "approval_changed_at,created_by_id,created_at) VALUES "
+            "(%s,%s,%s,'whatsapp',%s,'pt_BR',1,'utility','transactional',"
+            "'Olá {{1}}.',1,%s,'approved',now(),%s,now())",
+            [
+                template,
+                staff["organization"],
+                staff["clinic_a"],
+                f"teste_{template.hex}",
+                "0" * 64,
+                staff["receptionist_id"],
+            ],
+        )
+    return f"param-{template}-1"
+
+
+@pytest.mark.parametrize("field", ["reply-body", "note-body", "template"])
+def test_keep_text_on_lost_answer(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    field: str,
+) -> None:
+    base, staff = renewal_base_url, availability_staff
+    provider = seed_provider(staff)
+    if field == "template":
+        field = _template_parameter(staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(service_workers="block") as context:
+        page = context.new_page()
+        assert provider.deliver(page, base, message_body(ADMINISTRATIVE)).ok
+        _sign_in_receptionist(page, base, staff)
+        inbox = _inbox(staff, base)
+        goto_settled(page, inbox)
+        _open_thread(page)
+        draft = "Texto sintético sem confirmação."
+        editor = page.locator(f"#{field}")
+        editor.fill(draft)
+        form = page.locator("form").filter(has=editor)
+        submit = form.get_by_role("button")
+        page.route(inbox, lambda route: route.abort(), times=1)
+        submit.click()
+        expect(form.get_by_role("alert")).to_contain_text("Sem conexão")
+        expect(editor).to_have_value(draft)
+
+        def drop_receipt(route: Route) -> None:
+            assert route.fetch(max_redirects=0).status in {204, 302}
+            route.abort()
+
+        page.route(inbox, drop_receipt, times=1)
+        with page.expect_event("requestfailed", predicate=lambda req: req.url == inbox):
+            submit.click()
+        expect(editor).to_have_value(draft)
+        click_to_navigate(submit)
+        if field != "note-body":
+            assert count(provider, "comms_message", "direction='out'") == 1
+        else:
+            assert count(provider, "comms_internalnote") == 1
 
 
 def _open_start(page: Page) -> None:
