@@ -264,7 +264,8 @@ class Day:
 
     @property
     def patient_name(self) -> str:
-        return f"{self.tag} Paciente Sintética Jornada"
+        # The days share one clinic and a birthday, so they share no name word.
+        return f"{self.tag} Sintética{self.tag}"
 
     @property
     def specialty_title(self) -> str:

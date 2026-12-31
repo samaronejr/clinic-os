@@ -836,7 +836,9 @@ def _contact(
 
 
 def _new_name() -> str:
-    return f"{uuid4().hex[:8]} Paciente Sintetico"
+    # Registration asks about a shared name word on the same birthday.
+    tag = uuid4().hex[:8]
+    return f"{tag} Sintetico{tag}"
 
 
 def test_live_press_start_conversation(

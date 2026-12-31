@@ -1293,7 +1293,7 @@ def test_native_post_books_reschedules_and_cancels_without_javascript(
     staff = agenda_staff
     root = renewal_artifact_root
     day = NATIVE_DAY
-    name = f"Otto Sintético Nativo {RUN_TAG}"
+    name = f"Otto Sintético Nativo{RUN_TAG}"
     base = renewal_base_url
     try:
         _promise(staff, staff["physician_a_id"], (day, "08:00", "12:00"))
@@ -1327,7 +1327,7 @@ def _native_book(
     assert page.url == f"{base}{_agenda_path(staff, 'day', day)}"
     expect(page.locator("#appointment-booked")).to_contain_text(
         gettext("Appointment booked for %(name)s.")
-        % {"name": f"Otto Sintético Nativo {RUN_TAG}"}
+        % {"name": f"Otto Sintético Nativo{RUN_TAG}"}
     )
     rows = _rows(page)
     assert [row["time"] for row in rows] == [_range("09:30", "10:00")]
@@ -1339,7 +1339,7 @@ def _native_transitions(
     page: Page, staff: dict[str, str], day: str, root: Path
 ) -> None:
     """Native reschedule and cancel: one POST each, redirect to the same object."""
-    name = f"Otto Sintético Nativo {RUN_TAG}"
+    name = f"Otto Sintético Nativo{RUN_TAG}"
     click_to_navigate(
         _row_of(page, name).locator("a").filter(has_text=gettext("Reschedule"))
     )
