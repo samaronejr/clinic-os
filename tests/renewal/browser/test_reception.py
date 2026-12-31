@@ -350,6 +350,15 @@ def test_a_phone_shows_the_next_caller_and_starts_with_the_work(
     _day(page, seeded.day)
     rows = page.locator(".reception-queue-row")
 
+    # Each seeded visit has its own row, including visits at the same time.
+    visits = [visit for group in seeded.by_physician.values() for visit in group]
+    arrivals = page.locator(".reception-arrival")
+    expect(arrivals).to_have_count(len(visits))
+    shown = arrivals.evaluate_all("""rows => rows.map(row =>
+        row.querySelector('form.reception-inline input[name=appointment_id]').value
+    )""")
+    assert sorted(shown) == sorted(visits)
+
     # Nobody waits, so the work is the first arrival.
     expect(rows).to_have_count(0)
     expect(page.locator("[data-work-start]")).to_have_class("reception-arrival")
@@ -453,7 +462,7 @@ def _heaviest_board(*, waiting: bool) -> str:
 
 
 @pytest.mark.parametrize("waiting", [True, False], ids=["waiting", "nobody-waiting"])
-def test_the_heaviest_day_keeps_the_phone_budget_and_one_row_per_visit(
+def test_the_heaviest_day_keeps_the_phone_budget_and_desk_row_height(
     reception_page: Page,
     reception_world: SliceWorld,
     renewal_base_url: str,

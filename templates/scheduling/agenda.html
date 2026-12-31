@@ -2,7 +2,7 @@
 {% load i18n clinic_locale static workspace ehr_ui %}
 {% block title %}{% if my_patients %}{% trans "My patients" %} · Clinic Ops{% else %}{% trans "Clinic agenda · Clinic OS" %}{% endif %}{% endblock %}
 {% block meta_description %}{% trans "Review the clinic-local day or week agenda without exposing patient identifiers in the address bar." %}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
+{% block extra_head %}{% include "includes/components/standalone_styles.html" %}
 <link rel="stylesheet" href="{% static 'css/clinic-os-agenda.css' %}">
 <script src="{% static 'js/realtime.js' %}" defer></script>{% endblock %}
 {% block content %}

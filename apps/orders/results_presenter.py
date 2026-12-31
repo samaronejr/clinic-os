@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from apps.orders.access import require_ingest
 from apps.orders.forms import UploadForm
-from apps.orders.queries import result_rows, trends
+from apps.orders.queries import review_series
 from apps.orders.values import OrdersAccessDeniedError
 
 if TYPE_CHECKING:
@@ -37,8 +37,9 @@ def prepare_reviews(
     }
     for enrollment_id, patient_name in names.items():
         try:
-            rows = result_rows(clinic_id=clinic_id, enrollment_id=enrollment_id)
-            observations = trends(clinic_id=clinic_id, enrollment_id=enrollment_id)
+            rows, observations = review_series(
+                clinic_id=clinic_id, enrollment_id=enrollment_id
+            )
         except OrdersAccessDeniedError:
             continue
         if observations:

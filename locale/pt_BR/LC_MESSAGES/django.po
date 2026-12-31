@@ -12252,9 +12252,6 @@ msgstr "Confirmar"
 msgid "Choose a time, check the appointment details and press {control}."
 msgstr "Escolha um horário, confira os dados da consulta e pressione {control}."
 
-msgid "stays booked until you confirm a new time."
-msgstr "continua marcada até você confirmar um novo horário."
-
 msgid "Choose a time to review before confirming."
 msgstr "Escolha um horário e confira os dados antes de confirmar."
 
@@ -12388,3 +12385,135 @@ msgstr "Acesso de %(name)s"
 
 msgid "Check the changed details before registering."
 msgstr "Confira os dados alterados antes de cadastrar."
+
+msgid "Full receipt number"
+msgstr "Número completo do recibo"
+
+msgid "Going back in the browser, resubmitting a form or repeating an action never duplicates this charge. To charge this patient the same amount again, open a separate second charge."
+msgstr "Voltar no navegador, reenviar um formulário ou repetir uma ação nunca duplica esta cobrança. Para cobrar outra vez o mesmo valor deste paciente, abra uma segunda cobrança separada."
+
+msgid "Cancellation cannot be undone: the charge will stop accepting payments."
+msgstr "O cancelamento não pode ser desfeito: a cobrança deixa de aceitar pagamento."
+
+msgid "The charge and amount remain the same."
+msgstr "A cobrança e o valor continuam os mesmos."
+
+msgid "The simulated payment for this charge was recorded on another screen."
+msgstr "O pagamento simulado desta cobrança foi registrado em outra tela."
+
+msgid "This charge was cancelled on another screen."
+msgstr "Esta cobrança foi cancelada em outra tela."
+
+msgid "What you filled in here was not sent."
+msgstr "O que estava preenchido aqui não foi enviado."
+
+msgid "Settings pages"
+msgstr "Páginas de configuração"
+
+msgid "Ready-made clinical templates by specialty"
+msgstr "Modelos clínicos prontos por especialidade"
+
+msgid "Rooms, visit types, availability and holidays"
+msgstr "Salas, tipos de atendimento, disponibilidade e feriados"
+
+msgid "What remains to start using the clinic"
+msgstr "O que falta para começar a usar a clínica"
+
+msgid "Invitations, current staff and authenticators"
+msgstr "Convites, equipe atual e autenticadores"
+
+msgid "Where your account is signed in"
+msgstr "Onde sua conta está aberta"
+
+msgid "No published version"
+msgstr "Nenhuma versão publicada"
+
+msgid "This setting was not saved."
+msgstr "Esta configuração não foi salva."
+
+msgid "This template was not published."
+msgstr "Este modelo não foi publicado."
+
+msgid "This text was not published."
+msgstr "Este texto não foi publicado."
+
+msgid "This questionnaire was not published."
+msgstr "Este questionário não foi publicado."
+
+msgid "Finalize note"
+msgstr "Finalizar nota"
+
+msgid "Note template"
+msgstr "Modelo"
+
+msgid "Saved revision"
+msgstr "Revisão salva"
+
+msgid "you"
+msgstr "você"
+
+msgid "Encounter started at"
+msgstr "Atendimento iniciado em"
+
+msgid "Note created at"
+msgstr "Nota criada em"
+
+msgid "Last save when the page opened"
+msgstr "Última gravação ao abrir a página"
+
+msgid "The package contains only released versions, with a manifest and integrity codes. Drafts, attachments, other clinics’ data and internal secrets never enter the package."
+msgstr "O pacote contém apenas versões liberadas, com manifesto e códigos de integridade. Rascunhos, anexos, dados de outras clínicas e segredos internos nunca entram no pacote."
+
+msgid "30-minute visits."
+msgstr "Consultas de 30 minutos."
+
+msgid "Keep the current time"
+msgstr "Manter o horário atual"
+
+msgid "From today onwards"
+msgstr "De hoje em diante"
+
+msgid "No visits from today onwards."
+msgstr "Nenhuma consulta de hoje em diante."
+
+msgid "You do not have any visits yet."
+msgstr "Você ainda não tem consultas."
+
+msgid "Reception screen with the daily summary, date and patient queue, with the button to call a patient into the room."
+msgstr "Tela da recepção, com o resumo do dia, a data e a fila de pacientes, com o botão para chamar para a sala."
+
+msgid "One day’s agenda in a list, with the time, patient, professional and status of each visit."
+msgstr "Agenda de um dia em lista, com o horário, o paciente, o profissional e a situação de cada consulta."
+
+msgid "Patient queue with the room and call button, above the daily list with the Register arrival button."
+msgstr "Fila de pacientes com a sala e o botão para chamar, acima da lista do dia com o botão Registrar chegada."
+
+msgid "Chart summary with blood pressure, the source of each measurement and the trend chart."
+msgstr "Resumo do prontuário com a pressão arterial, a origem de cada medida e o gráfico da evolução."
+
+msgid "Times for %(day)s"
+msgstr "Horários de %(day)s"
+
+msgid "Your visit on <strong>%(day)s, %(time)s</strong> stays booked until you confirm a new time."
+msgstr "Sua consulta de <strong>%(day)s, %(time)s</strong>, continua marcada até você confirmar um novo horário."
+
+msgid "%(name)s: %(minutes)s-minute visits."
+msgstr "%(name)s: atendimentos de %(minutes)s minutos."
+
+msgid "You had chosen %(day)s, %(start)s–%(end)s."
+msgstr "Você tinha escolhido %(day)s, %(start)s–%(end)s."
+
+msgid "Receipt <strong>%(number)s</strong>, issued on %(issued)s for the simulated payment of %(amount)s."
+msgstr "Recibo <strong>%(number)s</strong>, emitido em %(issued)s para o pagamento simulado de %(amount)s."
+
+msgid "Eligible since %(date)s. There is no automatic removal; disposal requires an approved process."
+msgstr "Elegível desde %(date)s. Nenhuma remoção automática existe; a eliminação exige um processo aprovado."
+
+msgid "Encounter closed at %(date)s"
+msgstr "Atendimento encerrado em %(date)s"
+
+msgid "version %(number)s"
+msgstr "versão %(number)s"
+
+msgid "Authorship"
+msgstr "Autoria"

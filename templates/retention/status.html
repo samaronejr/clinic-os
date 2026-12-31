@@ -13,7 +13,7 @@
   </p>
   {% endfor %}
   {% if error %}<div class="feedback feedback--error" role="alert" id="retention-error">{{ error }}</div>{% endif %}
-  {% if disposal %}<p class="feedback feedback--success" role="status" id="disposal-result">Elegível desde {{ disposal.eligible_at|date:"d/m/Y H:i" }}. Nenhuma remoção automática existe; a eliminação exige um processo aprovado.</p>{% endif %}
+  {% if disposal %}<p class="feedback feedback--success" role="status" id="disposal-result">{% blocktrans with date=disposal.eligible_at|date:"d/m/Y H:i" %}Eligible since {{ date }}. There is no automatic removal; disposal requires an approved process.{% endblocktrans %}</p>{% endif %}
   {% for message in messages %}<p class="feedback feedback--success" role="status">{{ message }}</p>{% endfor %}
 
   <section class="panel" aria-labelledby="policies-title">
@@ -130,7 +130,7 @@
       {% endfor %}
     </ul>
     {% endif %}
-    <p class="help-text">O pacote contém apenas versões liberadas, com manifesto e códigos de integridade. Rascunhos, anexos, dados de outras clínicas e segredos internos nunca entram no pacote.</p>
+    <p class="help-text">{% trans "The package contains only released versions, with a manifest and integrity codes. Drafts, attachments, other clinics’ data and internal secrets never enter the package." %}</p>
   </section>
   {% endif %}
 </section>

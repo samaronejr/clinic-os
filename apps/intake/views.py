@@ -1431,16 +1431,16 @@ def patient_home_view(request: HttpRequest) -> HttpResponseBase:
             {"state": "required"},
             status=403,
         )
-    context: dict[str, object] = {
-        "overview": overview,
-        "patient_timezone": patient_timezone()
-        if "booking" in overview.operations
-        else "",
-    }
+    context: dict[str, object] = {"overview": overview}
     if not settings.PATIENT_PORTAL_V2:
+        context["patient_timezone"] = (
+            patient_timezone() if "booking" in overview.operations else ""
+        )
         context["unified_at"] = patient_alias_overview()
         return render(request, "intake/patient_home_v1.html", context)
-    context["home"] = portal_home(overview.operations)
+    home = portal_home(overview.operations)
+    context["home"] = home
+    context["patient_timezone"] = home.patient_timezone
     context["first_name"] = overview.patient_name.split(maxsplit=1)[0]
     remaining = overview.expires_at - timezone.now()
     context["ending_soon"] = timedelta() < remaining <= timedelta(minutes=15)

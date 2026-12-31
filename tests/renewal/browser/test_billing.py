@@ -22,6 +22,7 @@ import json
 import re
 import secrets
 from typing import TYPE_CHECKING, Final
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 import psycopg
@@ -1197,6 +1198,7 @@ def test_a_refresh_leaves_a_page_that_has_sent_its_form(
     ) as context:
         page = context.new_page()
         page.add_init_script(REPORT_REFRESHES_JS)
+        page.clock.install()
         sign_in_manager(page, base, staff, manager)
         charge_url = create_charge(
             page, ledger_url(base, staff), payer["patient"], AMOUNT
@@ -1212,11 +1214,7 @@ def test_a_refresh_leaves_a_page_that_has_sent_its_form(
             if route.request.method != "POST":
                 route.continue_()
                 return
-            # The server has done it, and only its answer is still on the way.
-            assert route.fetch(max_redirects=0).status == FOUND
             sends.append(route)
-            for held in refreshes:
-                held.continue_()
 
         page.route(charge_url, send)
         page.locator("#id_confirmation_reference").fill(str(uuid4()))
@@ -1226,12 +1224,22 @@ def test_a_refresh_leaves_a_page_that_has_sent_its_form(
             page.route(STATUS_PATTERN, refresh)
             with page.expect_request(STATUS_PATTERN):
                 expect(page.locator("[data-poll]")).to_have_count(1)
+                page.clock.fast_forward(4000)
         word = "answered" if under_way else "refused"
         try:
             with page.expect_console_message(
                 lambda message: message.text.startswith(f"refresh {word}")
             ) as report:
-                page.evaluate(SEND_JS, action)
+                with page.expect_request(charge_url) as sent:
+                    page.evaluate(SEND_JS, action)
+                assert sent.value.method == "POST"
+                assert parse_qs(sent.value.post_data or "")["action"] == [action]
+                # Firefox can finish an interrupted poll before the POST commits.
+                # Send the held request once and wait for the actual redirect.
+                answer = context.request.fetch(sent.value, max_redirects=0)
+                assert answer.status == FOUND
+                for held in refreshes:
+                    held.continue_()
             # The page is as the person left it, until the answer replaces it.
             assert json.loads(report.value.text.split(" ", 2)[2]) == {
                 "state": "pending",
@@ -1239,6 +1247,12 @@ def test_a_refresh_leaves_a_page_that_has_sent_its_form(
                 "forms": 2,
                 "offline": False,
             }
+            assert len(sends) == 1
+            # The navigation is held, but a fresh read must see the committed action.
+            stored = context.request.get(charge_url)
+            assert stored.ok
+            expected = "paid" if action == "confirm" else "cancelled"
+            assert f'data-payment-state="{expected}"' in stored.text()
         finally:
             for held in sends:
                 held.abort()
@@ -1260,6 +1274,7 @@ def test_a_send_that_brings_no_page_does_not_freeze_the_charge(
     with browser.new_context(
         viewport=PHONE, locale="pt-BR", service_workers="block"
     ) as context:
+        grant_clipboard(context)
         other = track_background_refreshes(context.new_page())
         sign_in_manager(other, base, staff, manager)
         charge_url = create_charge(
@@ -1276,6 +1291,17 @@ def test_a_send_that_brings_no_page_does_not_freeze_the_charge(
         # A script that runs twice in one document still does its work once.
         script = page.locator('script[src*="billing-payment"]').get_attribute("src")
         page.add_script_tag(url=script)
+        page.evaluate("""() => {
+            window.copies = 0;
+            const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+            navigator.clipboard.writeText = text => {
+                window.copies++;
+                return write(text);
+            };
+        }""")
+        page.locator("[data-copy]").click()
+        expect(page.locator("[data-copy-status]")).to_have_text("Código copiado.")
+        assert page.evaluate("window.copies") == 1
         # The send never reaches the server, and no page comes back.
         page.route(
             charge_url,
@@ -1288,12 +1314,24 @@ def test_a_send_that_brings_no_page_does_not_freeze_the_charge(
         with page.expect_console_message(
             lambda message: message.text.startswith("refresh refused")
         ):
-            page.evaluate(SEND_JS, "cancel")
+            with page.expect_request(charge_url) as lost:
+                page.evaluate(SEND_JS, "cancel")
+            assert lost.value.method == "POST"
+            page.clock.fast_forward(4000)
         press(other, "release")
         expect(page.locator("[data-released]")).to_have_attribute(
             "data-released", "false"
         )
 
+        reads: list[str] = []
+        page.on(
+            "request",
+            lambda request: (
+                reads.append(request.method)
+                if STATUS_PATTERN.search(request.url)
+                else None
+            ),
+        )
         if again == "shown":
             page.evaluate(
                 "dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))"
@@ -1303,8 +1341,10 @@ def test_a_send_that_brings_no_page_does_not_freeze_the_charge(
         expect(page.locator("[data-released]")).to_have_attribute(
             "data-released", "true"
         )
+        assert reads == ["GET"]
         # Its own lost answer and another screen look the same from here.
         cancel_charge(other)
+        page.clock.fast_forward(4000)
         expect(page.locator("[data-payment-state]")).to_have_attribute(
             "data-payment-state", "cancelled", timeout=20_000
         )

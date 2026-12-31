@@ -437,7 +437,7 @@ GUIDES: Final[tuple[Guide, ...]] = (
             ),
             Step(
                 ENCOUNTER,
-                Label("Finalizar nota", translated=False),
+                Label("Finalize note"),
                 _("When the note is complete, press {control}."),
             ),
             Step(

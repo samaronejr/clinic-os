@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static i18n ai_chart %}
 {% block title %}{% trans "Permitted chart assistant" %} · Clinic Ops{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}"><script src="{% static 'js/components/drawer.js' %}" defer></script>{% endblock %}
+{% block extra_head %}{% include "includes/components/standalone_styles.html" %}<script src="{% static 'js/components/drawer.js' %}" defer></script>{% endblock %}
 {% block content %}
 <section class="shell-narrow" aria-labelledby="chart-page-title">
   <h1 id="chart-page-title">{% trans "Pre-visit brief" %}</h1>

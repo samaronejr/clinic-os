@@ -14,7 +14,7 @@ appointment, day, key (prefix of its ids), card (a panel of its own), first (it 
   {% if appointment.professional %}<p id="{{ key }}-{{ forloop.counter }}-professional">{{ appointment.professional|person_label }}</p>{% endif %}
   {% if appointment.status == "scheduled" %}
     <div class="portal-visit-cancel">
-      <p id="{{ key }}-{{ forloop.counter }}-cancel">Cancelar libera este horário e não pode ser desfeito.</p>
+      <p id="{{ key }}-{{ forloop.counter }}-cancel">{% trans "Cancelling releases this time and cannot be undone." %}</p>
       <button class="button button--quiet" type="submit" name="action" value="cancel" aria-describedby="{{ key }}-{{ forloop.counter }} {{ key }}-{{ forloop.counter }}-cancel">Cancelar consulta</button>
     </div>
   </form>

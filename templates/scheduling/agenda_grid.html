@@ -2,12 +2,12 @@
 {% load i18n static clinic_locale workspace %}
 {% block title %}{% trans "Agenda grid · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "See the clinic-local day, week or month by professional, room and equipment, and book or move appointments without exposing patient identifiers in the address bar." %}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
+{% block extra_head %}{% include "includes/components/standalone_styles.html" %}
 <link rel="stylesheet" href="{% static 'css/clinic-os-agenda.css' %}">
 {% if board.view == "day" or board.view == "week" %}<link rel="stylesheet" href="{% static 'css/clinic-os-agenda-grid.css' %}">{% endif %}
 <script src="{% static 'js/realtime.js' %}" defer></script>
 <script src="{% static 'js/components/resource-grid.js' %}" defer></script>
-<script src="{% static 'js/components/dialog.js' %}" defer></script>
+{% if not workspace.clinic %}<script src="{% static 'js/components/dialog.js' %}" defer></script>{% endif %}
 <script src="{% static 'js/agenda-grid.js' %}" defer></script>{% endblock %}
 {% block content %}{% comment %}
 Agenda board (todo 24, ADR-001 variant A): day by professional, room and
