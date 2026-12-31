@@ -2751,6 +2751,26 @@
       "reason": "Worker admission-quota projection, not a staff-role grant. Organization-wide writes use require_current_actor_org_admin; tests/core/test_fairness.py covers the resolver and admission behavior."
     },
     {
+      "symbol": "apps.core.form_recovery.check_form_owner",
+      "signals": [
+        "actor"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.core.form_recovery.check_form_owner"
+      ]
+    },
+    {
+      "symbol": "apps.core.form_recovery.form_owner",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.core.form_recovery.form_owner"
+      ]
+    },
+    {
       "symbol": "apps.core.integration._actor_has_clinic_authority",
       "signals": [
         "membership",
@@ -11474,6 +11494,8 @@
     "apps.consent.views.staff_consent",
     "apps.core.api.authentication.StepUpVerified.has_permission",
     "apps.core.api.authentication.StepUpVerified.has_permission#unverified",
+    "apps.core.form_recovery.check_form_owner",
+    "apps.core.form_recovery.form_owner",
     "apps.core.integration._actor_has_clinic_authority",
     "apps.core.integration._prepare_with_authority",
     "apps.core.integration._resolve_callback_scope",
