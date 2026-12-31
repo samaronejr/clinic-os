@@ -15,13 +15,18 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from apps.crm.models import PublicBookingProfile
+from apps.crm.services import publish_booking_profile
+from apps.identity.clinic_configuration import latest_configuration
 from apps.identity.delegates import revoke, switch_delegate
-from apps.identity.models import User
+from apps.identity.models import User, UserClinicRole
 from apps.intake import portal, services, views
+from apps.intake.clinic_contact import ClinicContact, clinic_contact
 from apps.intake.data_requests import submit_data_subject_request
 from apps.intake.models import Patient, PatientClinicEnrollment
 from apps.intake.patient_access import (
     PATIENT_SESSION_KEY,
+    end_patient_session,
     patient_session_context,
     patient_session_overview,
 )
@@ -29,21 +34,30 @@ from apps.intake.portal import DESTINATIONS, channel_preferences, delegate_optio
 from apps.intake.portal_display import PORTAL_DISPLAY_KEY
 from apps.scheduling.models import Appointment
 from apps.tenancy.db import tenant_context
-from django.db import connection
+from django.db import DatabaseError, connection, transaction
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils.html import escape
 from django.utils.translation import gettext
 
+from auth.stepup_test_support import create_role_actor
 from identity.permission_support import (
     owner_context,
     permission_actor,
     permission_context,
 )
-from otp_test_support import create_totp_device, fixed_otp_time, token_for
+from otp_test_support import (
+    OTP_RAW_CREDENTIAL,
+    create_receptionist,
+    create_totp_device,
+    fixed_otp_time,
+    token_for,
+)
 from patient_service_support import runtime_role
-from patients.delegate_support import active_grant, delegate_world
-from renewal.test_patient_access import _issue, _redeem
+from patients.delegate_support import active_grant, delegate_clock, delegate_world
+from renewal.test_clinic_settings import configuration
+from renewal.test_patient_access import _issue, _redeem, _refusal, _seed_patients
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -62,6 +76,270 @@ def _patient_client(session_id: UUID) -> Client:
     session[PATIENT_SESSION_KEY] = str(session_id)
     session.save()
     return client
+
+
+PHONE = "+5511999990000"
+EMAIL = "contato@example.invalid"
+CONTACT = ClinicContact(phone=PHONE, email=EMAIL)
+FALLBACK = gettext(
+    "This portal never answers clinical questions on its own. For anything about "
+    "your care, contact the clinic team through the channels you already use."
+)
+
+
+def _publish_contact(graph: RbacGraph, *, phone: str = PHONE, email: str = "") -> None:
+    actor = create_role_actor(graph, UserClinicRole.Role.CLINIC_ADMIN)
+    with runtime_role(), tenant_context(actor.pk, graph.organization_a):
+        current = latest_configuration(graph.clinic_a)
+        configuration(
+            graph.clinic_a,
+            expected_version=current.version if current else 0,
+            contact_phone=phone,
+            contact_email=email,
+        )
+
+
+def _publish_page(graph: RbacGraph) -> None:
+    actor = create_role_actor(graph, UserClinicRole.Role.CLINIC_MANAGER)
+    with runtime_role(), tenant_context(actor.pk, graph.organization_a):
+        publish_booking_profile(
+            clinic_id=graph.clinic_a,
+            code="synthetic-contact",
+            description="Synthetic clinic.",
+        )
+
+
+def _withdraw_page(graph: RbacGraph) -> None:
+    actor = create_role_actor(graph, UserClinicRole.Role.CLINIC_MANAGER)
+    with runtime_role(), tenant_context(actor.pk, graph.organization_a):
+        profile = PublicBookingProfile.objects.get(clinic_id=graph.clinic_a)
+        profile.active = False
+        profile.save(update_fields=["active"])
+
+
+def test_contact_belongs_to_the_live_sessions_clinic_only(
+    rbac_graph: RbacGraph, tmp_path: Path
+) -> None:
+    world = delegate_world(rbac_graph, tmp_path)
+    grant = active_grant(rbac_graph, world)
+    _publish_contact(rbac_graph, email=EMAIL)
+    with runtime_role(), patient_session_context(world.session_id):
+        assert clinic_contact() == CONTACT
+        # Naming a clinic never borrows the session: its page is not published.
+        assert clinic_contact(clinic_id=rbac_graph.clinic_a) is None
+        assert clinic_contact(clinic_id=rbac_graph.clinic_b) is None
+        switch_delegate(clinic_id=rbac_graph.clinic_a, grant_id=grant.grant_id)
+    with runtime_role(), patient_session_context(world.session_id):
+        assert clinic_contact() == CONTACT
+
+    with runtime_role():
+        assert clinic_contact() is None
+        with patient_session_context(uuid4()):
+            assert clinic_contact() is None
+    for role in UserClinicRole.Role:
+        actor = create_role_actor(rbac_graph, role)
+        with runtime_role(), tenant_context(actor.pk, rbac_graph.organization_a):
+            assert clinic_contact() is None, role
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('app.current_patient_session', %s, true)",
+                    [str(world.session_id)],
+                )
+            assert clinic_contact() is None, role
+    with runtime_role():
+        end_patient_session(world.session_id)
+    with runtime_role(), patient_session_context(world.session_id):
+        assert clinic_contact() is None
+
+
+def test_expired_representation_does_not_name_the_clinic_contact(
+    rbac_graph: RbacGraph, tmp_path: Path
+) -> None:
+    world = delegate_world(rbac_graph, tmp_path)
+    grant = active_grant(rbac_graph, world)
+    _publish_contact(rbac_graph, email=EMAIL)
+    _publish_page(rbac_graph)
+    client = _patient_client(world.session_id)
+    with runtime_role(), patient_session_context(world.session_id):
+        switch_delegate(clinic_id=rbac_graph.clinic_a, grant_id=grant.grant_id)
+    with runtime_role():
+        active = client.get("/patient/")
+    assert PHONE in active.content.decode()
+    assert EMAIL in active.content.decode()
+    with delegate_clock(world.deadline), runtime_role():
+        expired = client.get("/patient/")
+    assert expired.status_code == 403
+    assert gettext("Representation access expired").encode() in expired.content
+    assert PHONE not in expired.content.decode()
+    assert EMAIL not in expired.content.decode()
+
+
+def test_only_the_newest_contact_counts_and_a_withdrawn_one_is_gone(
+    rbac_graph: RbacGraph,
+) -> None:
+    _publish_page(rbac_graph)
+    _publish_contact(rbac_graph, phone="+551133334444", email=EMAIL)
+    _publish_contact(rbac_graph)
+    with runtime_role():
+        contact = clinic_contact(clinic_id=rbac_graph.clinic_a)
+        assert contact == ClinicContact(phone=PHONE, email="")
+    _publish_contact(rbac_graph, phone="")
+    with runtime_role():
+        assert clinic_contact(clinic_id=rbac_graph.clinic_a) is None
+    _publish_contact(rbac_graph)
+    _withdraw_page(rbac_graph)
+    with runtime_role():
+        assert clinic_contact(clinic_id=rbac_graph.clinic_a) is None
+
+
+def test_entrance_tells_unknown_unpublished_and_contactless_clinics_apart_nowhere(
+    rbac_graph: RbacGraph,
+) -> None:
+    def visit(clinic: UUID) -> tuple[object, ...]:
+        """Everything a stranger can compare, without their input and form token."""
+        address = f"/patient/access/{clinic}/"
+        seen: list[object] = []
+        with runtime_role():
+            for body in (None, {"code": "bogus-code"}):
+                client = Client()
+                with CaptureQueriesContext(connection) as queries:
+                    page = (
+                        client.get(address)
+                        if body is None
+                        else client.post(address, body)
+                    )
+                seen += [
+                    page.status_code,
+                    _refusal(page.content.decode(), "bogus-code", clinic),
+                    {
+                        name: value
+                        for name, value in page.headers.items()
+                        if name != "X-Request-ID"
+                    },
+                    [
+                        query["sql"].replace(clinic.hex, "").replace(str(clinic), "")
+                        for query in queries
+                    ],
+                ]
+        return tuple(seen)
+
+    unknown = visit(uuid4())
+    assert visit(rbac_graph.clinic_a) == unknown
+    _publish_contact(rbac_graph, email=EMAIL)
+    assert visit(rbac_graph.clinic_a) == unknown
+    _publish_page(rbac_graph)
+    published = visit(rbac_graph.clinic_a)
+    assert published != unknown
+    for page in (published[1], published[5]):
+        assert isinstance(page, str)
+        assert f'href="tel:{PHONE}"' in page
+        assert "(11) 99999-0000" in page
+        assert f'href="mailto:{EMAIL}"' in page
+    _publish_contact(rbac_graph, phone="")
+    assert visit(rbac_graph.clinic_a) == unknown
+    _publish_contact(rbac_graph, email=EMAIL)
+    _withdraw_page(rbac_graph)
+    assert visit(rbac_graph.clinic_a) == unknown
+
+
+def test_public_booking_entrance_shows_the_chosen_clinics_contact(
+    rbac_graph: RbacGraph,
+) -> None:
+    _publish_page(rbac_graph)
+    client = Client()
+    with runtime_role():
+        client.post("/book/", {"action": "select", "clinic_code": "synthetic-contact"})
+        before = client.get("/book/access/").content.decode()
+    assert "tel:" not in before
+    assert gettext("Need a new code? Talk to the clinic.") not in before
+    _publish_contact(rbac_graph)
+    with runtime_role():
+        for page in (
+            client.get("/book/access/"),
+            client.post("/book/access/", {"code": "bogus-code"}),
+        ):
+            assert f'href="tel:{PHONE}"' in page.content.decode()
+            assert "mailto:" not in page.content.decode()
+
+
+def test_portal_and_sign_out_say_whom_to_call(rbac_graph: RbacGraph) -> None:
+    access = _seed_patients(rbac_graph)
+    _, secret = _issue(rbac_graph, access.enrollment_id)
+    session = _redeem(rbac_graph.clinic_a, secret)
+    assert session is not None
+    client = _patient_client(session)
+    with (
+        runtime_role(),
+        tenant_context(rbac_graph.clinic_admin, rbac_graph.organization_a),
+    ):
+        configuration(rbac_graph.clinic_b, contact_phone="+552133334444")
+    with runtime_role(), patient_session_context(session):
+        assert clinic_contact() is None
+    with runtime_role():
+        without = client.get("/patient/").content.decode()
+    assert escape(FALLBACK) in without
+    assert "data-clinic-phone" not in without
+    assert "data-clinic-email" not in without
+
+    _publish_contact(rbac_graph)
+    with runtime_role(), patient_session_context(session):
+        assert clinic_contact() == ClinicContact(phone=PHONE, email="")
+        with transaction.atomic(), connection.cursor() as cursor:
+            with pytest.raises(DatabaseError):
+                cursor.execute("SELECT 1/0")
+            assert clinic_contact() is None
+            transaction.set_rollback(True)
+        assert clinic_contact() is not None
+    _publish_contact(rbac_graph, email=EMAIL)
+    with runtime_role():
+        home = client.get("/patient/").content.decode()
+        gate = client.post("/patient/logout/").content.decode()
+        ended = client.get("/patient/")
+    for page in (home, gate):
+        assert page.count(f'href="tel:{PHONE}"') == 1
+        assert gettext("Call %(phone)s") % {"phone": "(11) 99999-0000"} in page
+        assert f'href="mailto:{EMAIL}"' in page
+        assert 'href="tel:192"' in page
+        assert escape(FALLBACK) not in page
+    assert ended.status_code == 403
+    assert escape(FALLBACK) in ended.content.decode()
+    assert "data-clinic-phone" not in ended.content.decode()
+
+
+def test_reception_message_carries_the_phone_when_there_is_one(
+    rbac_graph: RbacGraph,
+) -> None:
+    access = _seed_patients(rbac_graph)
+    receptionist = create_receptionist(rbac_graph)
+    staff = Client()
+    address = f"/intake/clinics/{rbac_graph.clinic_a}/access/"
+
+    def message() -> str:
+        with runtime_role():
+            page = staff.post(
+                address,
+                {"action": "issue", "enrollment_id": str(access.enrollment_id)},
+            ).content.decode()
+        return page.split('id="patient-message"', 1)[1].split("</p>", 1)[0]
+
+    with runtime_role():
+        assert staff.login(username=receptionist.username, password=OTP_RAW_CREDENTIAL)
+    assert "Dúvidas?" not in message()
+    _publish_contact(rbac_graph, phone="", email=EMAIL)
+    assert "Dúvidas?" not in message()
+    _publish_contact(rbac_graph)
+    assert message().endswith("\nDúvidas? Ligue para (11) 99999-0000.")
+
+
+def test_brazilian_numbers_are_written_as_people_write_them() -> None:
+    for stored, written in (
+        ("+5511999990000", "(11) 99999-0000"),
+        ("+551133334444", "(11) 3333-4444"),
+        ("+558001234567", "+558001234567"),
+        ("+351211234567", "+351211234567"),
+        ("", ""),
+    ):
+        assert ClinicContact(phone=stored, email="").phone_label == written
 
 
 def _staff_client(user_id: UUID) -> Client:
@@ -278,8 +556,9 @@ def test_delegate_without_booking_sees_labelled_times_but_not_on_denial(
             home = client.get("/patient/")
         with CaptureQueriesContext(connection) as preference_queries:
             preferences = client.get("/patient/preferences/")
-        assert len(home_queries) == 16
-        assert len(preference_queries) == 15
+        # One of them reads the clinic's contact for "Talk to a person".
+        assert len(home_queries) == 17
+        assert len(preference_queries) == 16
         assert home.status_code == 200
         assert home.context["patient_timezone"] == ""
         assert notice not in home.content
@@ -387,8 +666,8 @@ def test_session_facts_move_and_only_the_final_quarter_hour_warns(
             home = client.get("/patient/")
         with CaptureQueriesContext(connection) as preference_queries:
             preferences = client.get("/patient/preferences/")
-    assert len(home_queries) == 26
-    assert len(preference_queries) == 17
+    assert len(home_queries) == 27
+    assert len(preference_queries) == 18
     for fact in (
         log,
         gettext("Enrolled"),

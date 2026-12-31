@@ -23,6 +23,7 @@ from apps.core.patient_context import bind_patient_context
 from apps.identity.otp import privileged_totp_required
 from apps.intake.access import authorized_manager_clinic
 from apps.intake.alias_access import patient_alias_overview, review_actor
+from apps.intake.clinic_contact import clinic_contact, staff_clinic_contact
 from apps.intake.demographics import (
     DemographicsInputError,
     DemographicsNameRequiredError,
@@ -73,6 +74,7 @@ from apps.intake.models import (
 )
 from apps.intake.patient_access import (
     PATIENT_SESSION_KEY,
+    IssuedInvitation,
     end_patient_session,
     patient_session_overview,
     redeem_invitation,
@@ -1221,14 +1223,12 @@ def _access_context(
     clinic_id: UUID,
     overview: AccessOverview | None,
     *,
-    issued_code: str = "",
     error: str = "",
 ) -> dict[str, object]:
     context: dict[str, object] = {
         "access_url": patient_access_url(clinic_id),
         "clinic_id": clinic_id,
         "error": error,
-        "issued_code": issued_code,
         "list_url": patient_list_continuation(clinic_id),
         "overview": overview,
     }
@@ -1243,21 +1243,23 @@ def _render_access(
     clinic_id: UUID,
     enrollment_id: UUID,
     *,
-    issued_code: str = "",
+    issued: IssuedInvitation | None = None,
     error: str = "",
 ) -> HttpResponseBase:
     overview = access_overview(clinic_id=clinic_id, enrollment_id=enrollment_id)
     bind_patient_context(request, clinic_id=clinic_id, enrollment_id=enrollment_id)
-    return render(
-        request,
-        ACCESS_TEMPLATE,
-        _access_context(
-            clinic_id,
-            overview,
-            issued_code=issued_code,
-            error=error,
-        ),
-    )
+    context = _access_context(clinic_id, overview, error=error)
+    if issued:
+        context.update(
+            issued_code=issued.secret,
+            issued_expiry=issued.grant.expires_at,
+            issued_zone=authorized_manager_clinic(clinic_id).timezone,
+            contact=staff_clinic_contact(clinic_id=clinic_id),
+            portal_address=request.build_absolute_uri(
+                reverse("intake:patient-access-redeem", args=(clinic_id,))
+            ),
+        )
+    return render(request, ACCESS_TEMPLATE, context)
 
 
 def _access_issue(
@@ -1277,7 +1279,7 @@ def _access_issue(
         request,
         clinic_id,
         enrollment_id,
-        issued_code=issued.secret,
+        issued=issued,
     )
 
 
@@ -1356,7 +1358,11 @@ def patient_access_redeem_view(
     return render(
         request,
         "intake/patient_access.html",
-        {"clinic_id": clinic_id, "form": form},
+        {
+            "clinic_id": clinic_id,
+            "form": form,
+            "contact": clinic_contact(clinic_id=clinic_id),
+        },
     )
 
 
@@ -1400,11 +1406,13 @@ def patient_logout_view(request: HttpRequest) -> HttpResponseBase:
         session_id = UUID(str(raw_session_id))
     except (ValueError, TypeError, AttributeError):
         session_id = None
+    # Only the live session names the clinic, so read before ending it.
+    contact = clinic_contact()
     if session_id is not None:
         end_patient_session(session_id)
     request.session.pop(PATIENT_SESSION_KEY, None)
     return render(
         request,
         "intake/patient_gate.html",
-        {"state": "signed_out"},
+        {"state": "signed_out", "contact": contact},
     )

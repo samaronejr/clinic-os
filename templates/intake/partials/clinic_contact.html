@@ -1,0 +1,5 @@
+{% comment %}
+The clinic's own phone and e-mail as links, one per line; nothing for a field
+the clinic left empty. Context: contact (ClinicContact or None), id (optional
+prefix that keeps focus where a refresh replaces the links).
+{% endcomment %}{% load i18n %}{% if contact.phone %}<p><a class="button button--quiet" href="tel:{{ contact.phone }}"{% if id %} id="{{ id }}-phone"{% endif %} data-clinic-phone>{% blocktrans with phone=contact.phone_label %}Call {{ phone }}{% endblocktrans %}</a></p>{% endif %}{% if contact.email %}<p><a class="button button--quiet" href="mailto:{{ contact.email|urlencode:"@" }}"{% if id %} id="{{ id }}-email"{% endif %} data-clinic-email>{% blocktrans with email=contact.email %}Write to {{ email }}{% endblocktrans %}</a></p>{% endif %}

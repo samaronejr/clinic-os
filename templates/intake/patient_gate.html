@@ -29,10 +29,10 @@
   {% else %}
     <h1 id="patient-gate-title">{% trans "Access required" %}</h1>
     <div class="panel">
-      <p>{% trans "Use the invitation link and access code the clinic gave you. If your code expired or was already used, ask the clinic for a new invitation." %}</p>
+      <p>{% trans "Open the portal address the clinic gave you and enter your code. If it expired or was already used, ask the clinic for a new code." %}</p>
       <p data-gate-drafts>{% trans "If your session ended while you were answering a form, the answers you saved as a draft stay with the clinic. Sign in again with a new code to continue." %}</p>
     </div>
   {% endif %}
-{% if portal_v2 %}  {% include "intake/partials/portal_help.html" only %}
+{% if portal_v2 %}  {% include "intake/partials/portal_help.html" with contact=contact only %}
 {% endif %}</section>
 {% endblock %}

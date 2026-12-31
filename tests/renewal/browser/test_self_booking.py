@@ -23,6 +23,8 @@ from renewal.browser._navigation import (
     expect_document,
     go_back_settled,
     goto_settled,
+    reload_settled,
+    settle_service_worker,
 )
 from renewal.browser._page_wait import evaluate_all_js, evaluate_js
 from renewal.browser._protected import encrypt
@@ -148,6 +150,163 @@ def _choose_day(page: Page, day: str) -> None:
 def _choose_time(page: Page, time: str) -> None:
     _end_pause(page)
     click_to_navigate(page.get_by_role("button", name=time))
+    if page.locator("[data-confirm]").count():
+        _confirm(page)
+
+
+def _confirm(page: Page) -> None:
+    _end_pause(page)
+    click_to_navigate(page.get_by_role("button", name="Confirmar", exact=True))
+
+
+def _expect_result(page: Page, text: str) -> None:
+    answer = page.locator("[data-booking-result]")
+    expect(answer).to_be_focused()
+    expect(answer).to_contain_text(text)
+    expect(page.get_by_role("alert")).to_have_count(0)
+
+
+def _review_details(page: Page, *details: str) -> None:
+    for detail in details:
+        expect(page.locator("[data-review]")).to_contain_text(detail)
+
+
+def _repeat_answer(page: Page, *, lost: bool) -> None:
+    """Deliver a double press or lose the first redirect after the real commit."""
+    _end_pause(page)
+    confirm = page.locator("[data-confirm]")
+    if not lost:
+        confirm.scroll_into_view_if_needed()
+        box = confirm.bounding_box()
+        assert box is not None
+        x = box["x"] + box["width"] / 2
+        y = box["y"] + box["height"] / 2
+        # The second submission can abort the first navigation. Await the
+        # surviving redirect's GET, not whichever navigation started first.
+        url = page.url
+        settle_service_worker(page)
+        with page.expect_response(
+            lambda response: (
+                response.url == url
+                and response.request.is_navigation_request()
+                and response.request.method == "GET"
+                and response.status == 200
+            )
+        ):
+            page.touchscreen.tap(x, y)
+            page.touchscreen.tap(x, y)
+        expect(page.locator("[data-booking-result]")).to_be_focused()
+        settle_service_worker(page)
+        return
+
+    def drop_redirect(route: Route) -> None:
+        response = route.fetch(max_redirects=0)
+        assert response.status == 303
+        # A 204 leaves the old question in the browser, without the result.
+        route.fulfill(status=204, body="")
+        # Firefox does not emit a response event for that empty navigation.
+        page.evaluate("console.debug('confirmation-redirect-dropped')")
+
+    page.route(page.url, drop_redirect, times=1)
+    with page.expect_console_message(
+        lambda message: message.text == "confirmation-redirect-dropped"
+    ):
+        confirm.tap()
+    expect(confirm).to_be_visible()
+    with expect_document(page):
+        confirm.tap()
+
+
+def _refuse_closed(page: Page, url: str, answer: dict[str, str]) -> None:
+    """Resend the old question, not the current list's new booking key."""
+    response = page.request.post(url, form={**answer})
+    assert response.status == 409
+    text = response.text()
+    assert "A consulta mudou" in text
+    assert "Consulta marcada" not in text
+    assert "data-slot" in text
+    assert answer["idempotency_key"] not in text
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [(True, False), (False, False), (True, True), (False, True)],
+    ids=["double", "double-native", "lost", "lost-native"],
+)
+def test_phone_confirms_each_change(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+    scenario: tuple[bool, bool],
+) -> None:
+    scripted, lost = scenario
+    staff = availability_staff
+    day = f"2035-09-{3 + 2 * lost + scripted:02d}"
+    data = _seed(staff, day)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = browser.new_context(
+        locale="pt-BR",
+        viewport={"width": 375, "height": 812},
+        java_script_enabled=scripted,
+        has_touch=True,
+        service_workers="block",
+        timezone_id="Asia/Tokyo",
+    )
+    page = context.new_page()
+    try:
+        _redeem(page, renewal_base_url, staff["clinic_a"], data["code"])
+        goto_settled(page, renewal_base_url + PATH)
+        _choose_day(page, day)
+        click_to_navigate(page.locator("[data-slot] button").first)
+        assert not _kept(staff, data)
+        _review_details(page, staff["physician_a"], "08:00", "Consulta geral")
+        _capture(page, renewal_artifact_root, f"review-{scripted}-{lost}", 375)
+        click_to_navigate(page.get_by_role("button", name="Voltar aos horários"))
+        assert not _kept(staff, data)
+        click_to_navigate(page.locator("[data-slot] button").first)
+        booking = _body(page.locator("[data-review] form").first)
+        _repeat_answer(page, lost=lost)
+        _expect_result(page, "Consulta marcada")
+        visit = page.locator("[data-appointment]")
+        expect(visit).to_contain_text(staff["physician_a"])
+        (original,) = _kept(staff, data)
+        assert original[2] == "scheduled"
+        reload_settled(page)
+        expect(page.locator("[data-booking-result]")).to_have_count(0)
+        click_to_navigate(visit.get_by_role("button", name="Escolher novo horário"))
+        expect(page.locator("#booking-day")).to_have_value(day)
+        click_to_navigate(page.locator("[data-slot] button").nth(2))
+        _review_details(page, "08:00", "09:00")
+        assert _kept(staff, data) == [original]
+        _repeat_answer(page, lost=lost)
+        _expect_result(page, "Consulta remarcada")
+        (moved,) = _kept(staff, data)
+        assert moved[:3] == original[:3]
+        assert moved[3] != original[3]
+        click_to_navigate(visit.get_by_role("button", name="Cancelar consulta"))
+        _review_details(page, "09:00")
+        assert _kept(staff, data) == [moved]
+        _repeat_answer(page, lost=lost)
+        _expect_result(page, "Consulta cancelada")
+        _check_closed(page, staff, data, booking, moved)
+    finally:
+        context.close()
+
+
+def _check_closed(
+    page: Page,
+    staff: dict[str, str],
+    data: dict[str, str],
+    booking: dict[str, str],
+    moved: tuple[object, ...],
+) -> None:
+    assert moved[4] == 2
+    closed = [(*moved[:2], "cancelled", moved[3], 3)]
+    assert _kept(staff, data) == closed
+    _refuse_closed(page, page.url, booking)
+    assert _kept(staff, data) == closed
 
 
 def _body(slot: Locator) -> dict[str, str]:
@@ -201,9 +360,11 @@ def test_patient_journey(
         _choose_day(page, day)
         expect(page.locator("[data-slot]")).to_have_count(8)
         _capture(page, renewal_artifact_root, "eligible", width)
-        body = _body(page.locator("[data-slot]").first)
-        body["action"] = "book"
         page.locator("[data-slot] button").first.focus()
+        with expect_document(page):
+            page.keyboard.press("Enter")
+        body = _body(page.locator("[data-review] form").first)
+        page.locator("[data-confirm]").focus()
         with expect_document(page):
             page.keyboard.press("Enter")
         expect(page.locator("[data-appointment]")).to_have_count(1)
@@ -216,9 +377,11 @@ def test_patient_journey(
         click_to_navigate(page.get_by_role("button", name="Escolher novo horário"))
         expect(page.locator('[name="action"][value="reschedule"]')).to_have_count(8)
         click_to_navigate(page.locator("[data-slot] button").nth(2))
+        _confirm(page)
         expect(page.locator("[data-appointment]")).to_have_count(1)
         _capture(page, renewal_artifact_root, "rescheduled", width)
         click_to_navigate(page.get_by_role("button", name="Cancelar consulta"))
+        _confirm(page)
         expect(page.locator('[data-status="cancelled"]')).to_have_count(1)
         expect(page.locator("[data-visit-state]")).to_have_text("Cancelada")
         _capture(page, renewal_artifact_root, "cancelled", width)
@@ -301,6 +464,15 @@ def _prepare_staff(
     )
 
 
+def _review_at_eight(patient: Page) -> dict[str, str]:
+    slot = patient.locator("[data-slot]").filter(
+        has=patient.get_by_text("08:00\N{EN DASH}08:30", exact=True)
+    )
+    expect(slot).to_have_count(1)
+    click_to_navigate(slot.get_by_role("button"))
+    return _body(patient.locator("[data-review] form").first)
+
+
 def test_staff_patient_race(
     renewal_page: Page,
     renewal_base_url: str,
@@ -326,11 +498,7 @@ def test_staff_patient_race(
     try:
         _redeem(patient, renewal_base_url, staff["clinic_a"], data["code"])
         goto_settled(patient, renewal_base_url + PATH + "?day=" + data["day"])
-        slot = patient.locator("[data-slot]").filter(
-            has=patient.get_by_text("08:00\N{EN DASH}08:30", exact=True)
-        )
-        expect(slot).to_have_count(1)
-        patient_body = {**_body(slot), "action": "book"}
+        patient_body = _review_at_eight(patient)
         staff_body = _prepare_staff(manager, renewal_base_url, staff, data)
         booking_url = (
             f"{renewal_base_url}/scheduling/clinics/"
@@ -442,6 +610,7 @@ def test_native_long_content_zoom(
         page.locator("[data-slot] button").first.focus()
         with expect_document(page):
             page.keyboard.press("Enter")
+        _confirm(page)
         expect(page.locator('[data-status="scheduled"]')).to_have_count(1)
         _capture(page, renewal_artifact_root, f"native-booked-zoom-{zoom}", width)
         assert not errors
@@ -556,6 +725,8 @@ def test_thirty_times_are_short_and_each_says_its_professional(
         # A late visit keeps the clinic's day on a device that is a day ahead.
         late = page.get_by_role("button", name="23:00\N{EN DASH}23:30")
         click_to_navigate(late)
+        _confirm(page)
+        goto_settled(page, renewal_base_url + PATH)
         visit = page.locator("[data-appointment]")
         when = visit.get_by_role("heading")
         expect(when).to_contain_text(f"{int(day[-2:])} de junho de 2035")
@@ -626,9 +797,14 @@ def test_a_time_just_taken_is_refused_in_sight_and_a_move_stays_a_move(
             goto_settled(quick, renewal_base_url + PATH + "?day=" + day)
             _choose_time(quick, time)
 
-        for time in ("08:00\N{EN DASH}08:30", "08:30\N{EN DASH}09:00"):
+        def lose_at_confirmation(time: str) -> None:
+            click_to_navigate(slow.get_by_role("button", name=time))
+            expect(slow.locator("[data-review]")).to_contain_text(time)
             take(time)
-            _choose_time(slow, time)
+            _confirm(slow)
+
+        for time in ("08:00\N{EN DASH}08:30", "08:30\N{EN DASH}09:00"):
+            lose_at_confirmation(time)
             _expect_refusal_in_sight(slow, f"{words}, {time}")
         _capture(slow, renewal_artifact_root, f"taken-{scripted}", 375)
         _choose_time(slow, "09:00\N{EN DASH}09:30")
@@ -639,8 +815,7 @@ def test_a_time_just_taken_is_refused_in_sight_and_a_move_stays_a_move(
         if scripted:
             assert_work_starts(slow, budget=316)
         for time in ("10:00\N{EN DASH}10:30", "10:30\N{EN DASH}11:00"):
-            take(time)
-            _choose_time(slow, time)
+            lose_at_confirmation(time)
             _expect_refusal_in_sight(slow, f"{words}, {time}")
             expect(slow.locator('[data-slot] [value="book"]')).to_have_count(0)
         _capture(slow, renewal_artifact_root, f"taken-move-{scripted}", 375)
@@ -699,15 +874,21 @@ def test_a_double_tap_or_back_books_once_and_cancels_nothing(
         _end_pause(page)
         with expect_document(page):
             time.dblclick()
+        assert not _kept(staff, data)
+        confirm = page.locator("[data-confirm]")
+        assert not confirm.evaluate(UNDER_A_FINGER_JS)
+        _end_pause(page)
+        assert confirm.evaluate(UNDER_A_FINGER_JS)
+        with expect_document(page):
+            confirm.dblclick()
         expect(page.locator("[data-appointment]")).to_have_count(1)
         expect(page.locator('[data-status="scheduled"]')).to_have_count(1)
-        # The second tap of a pair can land on the page that the first one opened:
-        # until the pause ends, a finger does not find "Cancelar consulta" there.
+        # Cancellation now opens a question; only its answer needs the pause.
         cancel = page.get_by_role("button", name="Cancelar consulta")
         cancel.scroll_into_view_if_needed()
-        assert not cancel.evaluate(UNDER_A_FINGER_JS)
-        cancel.evaluate("button => button.getAnimations()[0].finish()")
         assert cancel.evaluate(UNDER_A_FINGER_JS)
+        click_to_navigate(cancel)
+        assert not confirm.evaluate(UNDER_A_FINGER_JS)
         go_back_settled(page)
         with psycopg.connect(staff["dsn"]) as conn:
             conn.execute(
@@ -769,9 +950,9 @@ def _kept(staff: dict[str, str], data: dict[str, str]) -> list[tuple[object, ...
             "SELECT set_config('app.current_tenant', %s, true)", [staff["organization"]]
         )
         return conn.execute(
-            "SELECT 'visit', id::text, status, start_at "
+            "SELECT 'visit', id::text, status, start_at, revision "
             "FROM clinic_app.scheduling_appointment WHERE patient_id=%s "
-            "UNION ALL SELECT 'offer', o.id::text, o.state, o.start_at "
+            "UNION ALL SELECT 'offer', o.id::text, o.state, o.start_at, NULL "
             "FROM clinic_app.scheduling_waitlistoffer o "
             "JOIN clinic_app.scheduling_waitlistentry e ON e.id=o.entry_id "
             "WHERE e.patient_id=%s ORDER BY 1, 2",
@@ -794,6 +975,7 @@ def _book_in_another_tab(page: Page, time: str) -> None:
     other = page.context.new_page()
     goto_settled(other, page.url)
     click_to_navigate(other.get_by_role("button", name=time))
+    _confirm(other)
     other.close()
 
 
@@ -813,6 +995,14 @@ def _tap_after(control: Locator, gap: int) -> None:
         page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
 
+def _kept_after_tap(
+    page: Page, staff: dict[str, str], data: dict[str, str], gap: int, name: str
+) -> None:
+    before = _kept(staff, data)
+    _tap_after(page.get_by_role("button", name=name).first, gap)
+    assert _kept(staff, data) == before, name
+
+
 @pytest.mark.parametrize("gap", [300, 500, 800])
 def test_the_second_tap_changes_nothing_on_the_page_the_first_one_opened(
     renewal_page: Page,
@@ -822,8 +1012,8 @@ def test_the_second_tap_changes_nothing_on_the_page_the_first_one_opened(
 ) -> None:
     staff = availability_staff
     data = _seed(staff, {300: "2035-06-25", 500: "2035-06-26", 800: "2035-06-27"}[gap])
-    _offer(staff, data, "11:00", "11:30")
-    _offer(staff, data, "11:30", "12:00")
+    for start, end in (("11:00", "11:30"), ("11:30", "12:00")):
+        _offer(staff, data, start, end)
     browser = renewal_page.context.browser
     assert browser is not None
     context = browser.new_context(
@@ -839,9 +1029,11 @@ def test_the_second_tap_changes_nothing_on_the_page_the_first_one_opened(
         return page.get_by_role("button", name=name).first
 
     def second_tap(name: str) -> None:
-        before = _kept(staff, data)
-        _tap_after(button(name), gap)
-        assert _kept(staff, data) == before, name
+        _kept_after_tap(page, staff, data, gap, name)
+
+    def opens_review(name: str) -> None:
+        second_tap(name)
+        second_tap("Confirmar")
 
     try:
         _redeem(page, renewal_base_url, staff["clinic_a"], data["code"])
@@ -849,30 +1041,29 @@ def test_the_second_tap_changes_nothing_on_the_page_the_first_one_opened(
         goto_settled(page, renewal_base_url + PATH)
         page.locator("#booking-day").fill(data["day"])
         _tap_to_open(button("Ver horários"))
-        second_tap("09:00\N{EN DASH}09:30")
-
-        _tap_to_open(button("09:00\N{EN DASH}09:30"))
-        second_tap("Cancelar consulta")
+        opens_review("09:00\N{EN DASH}09:30")
+        _tap_to_open(button("Confirmar"))
+        opens_review("Cancelar consulta")
 
         goto_settled(page, chosen_day)
         _tap_to_open(button("Escolher novo horário"))
         expect(page.locator('[value="reschedule"]')).not_to_have_count(0)
-        second_tap("10:00\N{EN DASH}10:30")
-
+        opens_review("10:00\N{EN DASH}10:30")
+        _tap_to_open(button("Voltar aos horários"))
         _tap_to_open(page.get_by_role("link", name="Manter o horário atual"))
-        second_tap("Cancelar consulta")
+        opens_review("Cancelar consulta")
 
         goto_settled(page, renewal_base_url + "/patient/")
         _tap_to_open(page.locator(f'a[href="{PATH}"]').first)
-        second_tap("Cancelar consulta")
+        opens_review("Cancelar consulta")
 
         # Another tab takes the time that this page still shows.
         goto_settled(page, chosen_day)
         _book_in_another_tab(page, "10:00\N{EN DASH}10:30")
         _tap_to_open(button("10:00\N{EN DASH}10:30"))
         expect(page.get_by_role("alert")).to_be_focused()
-        second_tap("08:00\N{EN DASH}08:30")
-
+        opens_review("08:00\N{EN DASH}08:30")
+        goto_settled(page, chosen_day)
         _tap_to_open(page.get_by_role("link", name="Suas ofertas de horário"))
         second_tap("Aceitar e agendar")
         second_tap("Recusar oferta")

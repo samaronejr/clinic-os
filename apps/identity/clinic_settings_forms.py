@@ -3,6 +3,7 @@
 from typing import Any
 
 from django import forms
+from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
 from apps.identity.clinic_configuration import REMINDER_HOURS
@@ -19,7 +20,14 @@ class ClinicSettingsForm(forms.Form):
         label="Telefone de contato",
         regex=r"^\+[1-9][0-9]{7,14}$",
         required=False,
-        help_text="Formato internacional, por exemplo +5511999990000.",
+        help_text=format_lazy(
+            "Formato internacional, por exemplo +5511999990000. {}",
+            _(
+                "Patients see this phone number and this e-mail in the portal. "
+                "On the portal sign-in page they appear only while the public "
+                "booking page is published."
+            ),
+        ),
     )
     brand_token = forms.ChoiceField(
         label="Identidade visual", choices=(("navy", "Azul"), ("teal", "Verde"))

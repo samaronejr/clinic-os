@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 
 from django.core import signing
 from django.db import DatabaseError, connection, transaction
+from django.db.models import Case, CharField, F, Func, When
+from django.db.models.functions import TruncDate
 from psycopg import Error as PostgreSQLError
 
 from apps.scheduling.access import AppointmentAccessDeniedError
@@ -39,6 +41,24 @@ if TYPE_CHECKING:
 
 SLOT_SALT = "scheduling.patient-slot.v1"
 PATIENT_CANCEL_NAMESPACE = UUID("0c8f7d52-8a8e-4f7b-9b1b-5d1b3f0a9e61")
+
+
+class _VisitLabel(Func):
+    """Name a visit only through the patient's existing free-slot projection."""
+
+    output_field = CharField()
+    template = """
+        (SELECT s.display_label FROM clinic_app.patient_booking_slots(%(expressions)s) s
+         WHERE s.practitioner_id=scheduling_appointment.practitioner_id
+         AND scheduling_appointment.end_at>statement_timestamp() LIMIT 1)
+    """
+
+    def __init__(self, zone: str) -> None:
+        """For a scheduled visit the move projection includes its own time."""
+        super().__init__(
+            TruncDate("start_at", tzinfo=ZoneInfo(zone)),
+            Case(When(status=Appointment.Status.SCHEDULED, then=F("pk"))),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,6 +240,7 @@ def patient_appointments() -> tuple[Appointment, ...]:
     scope = require_patient_booking_scope()
     return tuple(
         Appointment.objects.select_related("service_type")
+        .annotate(professional=_VisitLabel(scope.timezone))
         .filter(
             organization_id=scope.organization_id,
             clinic_id=scope.clinic_id,
@@ -229,11 +250,18 @@ def patient_appointments() -> tuple[Appointment, ...]:
     )
 
 
-def patient_appointment(appointment_id: UUID) -> Appointment:
+def patient_appointment(
+    appointment_id: UUID, *, for_review: bool = False
+) -> Appointment:
     """Reject another patient's opaque identifier without disclosing existence."""
     scope = require_patient_booking_scope()
     try:
-        return Appointment.objects.get(
+        visits = Appointment.objects.all()
+        if for_review:
+            visits = visits.select_related("service_type").annotate(
+                professional=_VisitLabel(scope.timezone)
+            )
+        return visits.get(
             pk=appointment_id,
             organization_id=scope.organization_id,
             clinic_id=scope.clinic_id,

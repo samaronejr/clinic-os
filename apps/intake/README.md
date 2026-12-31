@@ -240,6 +240,21 @@ database guard rejects every other transition, deletes and direct writes, and
 a terminal answer closes the SLA task. Overdue is database time, and equality
 counts as overdue. Every other role gets the same denial as an unknown request.
 
+## Whom to call
+
+`clinic_app.clinic_public_contact(requested_clinic)` returns the phone and e-mail
+of the newest clinic configuration of one clinic, and nothing else. `NULL` means
+the clinic of the live patient session (a representative's session has the same
+clinic); a named clinic answers only while its public booking page is active.
+Staff, ended sessions, unknown and unpublished clinics and clinics without a
+contact all get no row, and `/patient/access/<clinic>/` renders the same page for
+them. `apps/intake/clinic_contact.py` is its only caller. "Talk to a person", the
+expired payment code, sign-out and both entrances show the result as `tel:` and
+`mailto:` links; without one the portal keeps its general sentence. `/patient/`
+without a session knows no clinic. The message reception copies takes the phone
+from the staff member's own read of the configuration, never the access code
+into an address.
+
 ## Preferences, representation and notifications
 
 `/patient/preferences/` keeps display choices (larger text, higher contrast)

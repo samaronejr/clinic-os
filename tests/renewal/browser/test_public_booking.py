@@ -26,7 +26,12 @@ from renewal.browser.test_self_booking import (
     HOLD_ANIMATIONS_JS,
     UNDER_A_FINGER_JS,
     _body,
+    _confirm,
     _end_pause,
+    _expect_result,
+    _kept,
+    _refuse_closed,
+    _repeat_answer,
     _seed,
 )
 
@@ -215,19 +220,22 @@ def test_native_patient_booking_reuses_existing_service(
             "button", name=f"{FIRST_TIME} {booking_profile['physician_a']}", exact=True
         )
         assert chosen.inner_text().split()[0] == "08:00"
-        again: dict[str, str | float | bool] = {
-            **_body(page.locator("[data-slot]").first),
-            "action": "book",
-        }
         _end_pause(page)
         click_to_navigate(chosen)
-        expect(page.get_by_role("status")).to_contain_text("Agendamento registrado")
-        expect(page.get_by_role("status")).to_be_focused()
+        expect(page.locator("[data-review]")).to_contain_text("08:00")
+        again: dict[str, str | float | bool] = {
+            **_body(page.locator("[data-review] form").first)
+        }
+        _confirm(page)
+        expect(page.locator("[data-booking-result]")).to_contain_text(
+            "Consulta marcada"
+        )
+        expect(page.locator("[data-booking-result]")).to_be_focused()
         assert page.url == renewal_base_url + PATH
         # What a reload, Back or a second tap sends: the same booking, not another.
         repeated = page.request.post(renewal_base_url + PATH, form=again)
         assert repeated.status == 200
-        assert "Agendamento registrado" in repeated.text()
+        assert "Consulta marcada" in repeated.text()
         screenshot = _capture(page, renewal_artifact_root, "native-booked")
         with psycopg.connect(booking_profile["dsn"]) as conn:
             conn.execute("SET ROLE clinic_app")
@@ -266,6 +274,49 @@ def _verified(page: Page, base_url: str, data: dict[str, str]) -> None:
     click_to_navigate(page.get_by_role("button", name="Verificar acesso do paciente"))
     page.locator("#booking-day").fill(data["day"])
     click_to_navigate(page.get_by_role("button", name="Ver horários disponíveis"))
+
+
+@pytest.mark.parametrize("scripted", [True, False])
+@pytest.mark.parametrize("lost", [False, True])
+def test_public_answer_after_a_cancel(
+    renewal_page: Page,
+    renewal_base_url: str,
+    booking_profile: dict[str, str],
+    *,
+    scripted: bool,
+    lost: bool,
+) -> None:
+    data = _seed(booking_profile, f"2035-10-{3 + 2 * lost + scripted:02d}")
+    browser = renewal_page.context.browser
+    assert browser is not None
+    context = browser.new_context(
+        viewport={"width": 375, "height": 812},
+        locale="pt-BR",
+        has_touch=True,
+        service_workers="block",
+        java_script_enabled=scripted,
+    )
+    page = context.new_page()
+    try:
+        _verified(page, renewal_base_url, data)
+        click_to_navigate(page.locator("[data-slot] button").first)
+        answer = _body(page.locator("[data-review] form").first)
+        assert not _kept(booking_profile, data)
+        _repeat_answer(page, lost=lost)
+        _expect_result(page, "Consulta marcada")
+        (booked,) = _kept(booking_profile, data)
+        assert booked[2] == "scheduled"
+        assert booked[4] == 1
+        goto_settled(page, renewal_base_url + "/patient/appointments/")
+        click_to_navigate(page.get_by_role("button", name="Cancelar consulta"))
+        _repeat_answer(page, lost=lost)
+        _expect_result(page, "Consulta cancelada")
+        closed = [(*booked[:2], "cancelled", booked[3], 2)]
+        assert _kept(booking_profile, data) == closed
+        _refuse_closed(page, renewal_base_url + PATH, answer)
+        assert _kept(booking_profile, data) == closed
+    finally:
+        context.close()
 
 
 @pytest.mark.parametrize("scripted", [True, False])
@@ -334,6 +385,17 @@ def test_a_refusal_keeps_the_fields_and_takes_the_focus_every_time(
         context.close()
 
 
+def _double_confirm(page: Page) -> None:
+    confirm = page.locator("[data-confirm]")
+    confirm.scroll_into_view_if_needed()
+    assert not confirm.evaluate(UNDER_A_FINGER_JS)
+    _end_pause(page)
+    assert confirm.evaluate(UNDER_A_FINGER_JS)
+    with expect_document(page):
+        confirm.dblclick()
+    expect(confirm).to_have_count(0)
+
+
 @pytest.mark.parametrize("font", ["standard", "fallback"])
 def test_the_first_field_is_in_reach_and_a_second_tap_books_nothing(
     renewal_page: Page,
@@ -382,20 +444,18 @@ def test_the_first_field_is_in_reach_and_a_second_tap_books_nothing(
         page.locator("#booking-day").fill(day)
         click_to_navigate(page.get_by_role("button", name="Ver horários disponíveis"))
         time = page.get_by_role("button", name=FIRST_TIME)
-        # The second tap of a pair does not find a time on the page that opens.
+        # Choosing a time is immediate. Only confirmation can book it.
         time.scroll_into_view_if_needed()
-        assert not time.evaluate(UNDER_A_FINGER_JS)
-        _end_pause(page)
         assert time.evaluate(UNDER_A_FINGER_JS)
         with expect_document(page):
             time.dblclick()
-        expect(page.get_by_role("status")).to_contain_text("Agendamento registrado")
+        _double_confirm(page)
+        answer = page.locator("[data-booking-result]")
+        expect(answer).to_contain_text("Consulta marcada")
+        expect(answer).to_be_focused()
         in_reach("#booking-day")
-        later = page.locator("[data-slot] button").first
-        later.scroll_into_view_if_needed()
-        assert not later.evaluate(UNDER_A_FINGER_JS)
         _capture(page, renewal_artifact_root, f"booked-phone-{font}")
-        click_to_navigate(page.get_by_role("status").get_by_role("link"))
+        click_to_navigate(answer.get_by_role("link"))
         assert page.url == renewal_base_url + "/patient/"
         with psycopg.connect(booking_profile["dsn"]) as conn:
             conn.execute(

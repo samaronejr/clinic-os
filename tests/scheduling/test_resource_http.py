@@ -196,10 +196,12 @@ def test_patient_keeps_own_service_booking_move_and_cancel_authority(
         assert moved.pk == appointment.pk
         assert moved.start_at == slot.start_at
     with runtime_role():
-        response = _client(session_id).post(
-            "/patient/appointments/",
-            {"action": "cancel", "appointment_id": str(appointment.pk)},
-        )
+        client = _client(session_id)
+        body = {"action": "cancel", "appointment_id": str(appointment.pk)}
+        review = client.post("/patient/appointments/", body)
+        assert review.status_code == 200
+        body["confirmation"] = review.context["confirmation"]
+        response = client.post("/patient/appointments/", body)
     assert response.status_code == 303
     with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
         assert not AppointmentResource.objects.filter(
@@ -287,6 +289,15 @@ def test_patient_stale_slot_after_holiday_returns_portuguese_conflict(
     client = _client(session_id)
     with runtime_role(), patient_session_context(session_id):
         stale = patient_slots(date(2035, 6, 2))[0]
+    body = {
+        "action": "book",
+        "slot": stale.token,
+        "idempotency_key": str(uuid4()),
+        "day": "2035-06-02",
+    }
+    with runtime_role():
+        review = client.post("/patient/appointments/", body)
+        body["confirmation"] = review.context["confirmation"]
     with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
         create_closure(
             clinic_id=setup.clinic_id,
@@ -301,12 +312,7 @@ def test_patient_stale_slot_after_holiday_returns_portuguese_conflict(
     with runtime_role():
         response = client.post(
             "/patient/appointments/",
-            {
-                "action": "book",
-                "slot": stale.token,
-                "idempotency_key": str(uuid4()),
-                "day": "2035-06-02",
-            },
+            body,
         )
     assert response.status_code == 409
     assert (

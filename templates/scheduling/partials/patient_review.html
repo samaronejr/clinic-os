@@ -1,0 +1,30 @@
+{% load i18n workspace clinic_locale %}
+<section class="panel" data-review data-work-start aria-labelledby="review-title">
+  <h2 id="review-title" tabindex="-1" autofocus>{% if review == "cancel" %}{% trans "Cancel this appointment?" %}{% elif review == "reschedule" %}{% trans "Move this appointment?" %}{% else %}{% trans "Confirm this appointment?" %}{% endif %}</h2>
+  <p>{{ kind }}{% if professional %} · {{ professional|person_label }}{% elif original.professional %} · {{ original.professional|person_label }}{% endif %}</p>
+  {% if original %}<p>{% trans "Current time:" %} <strong>{{ original.start_at|day_words }}, {{ original.start_at|date:"H:i" }}–{{ original.end_at|date:"H:i" }}</strong></p>{% endif %}
+  {% if selected %}<p>{% if original %}{% trans "New time:" %} {% endif %}<strong>{{ selected.start_at|day_words }}, {{ selected.start_at|date:"H:i" }}–{{ selected.end_at|date:"H:i" }}</strong></p>
+  {% else %}<p>{% trans "Cancelling releases this time and cannot be undone." %}</p>{% endif %}
+  <form method="post" action="{{ request.path }}" autocomplete="off">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="{{ review }}">
+    <input type="hidden" name="confirmation" value="{{ confirmation }}">
+    <input type="hidden" name="day" value="{{ request.POST.day }}">
+    {% if original %}<input type="hidden" name="appointment_id" value="{{ original.pk }}">{% endif %}
+    {% if selected %}<input type="hidden" name="slot" value="{{ request.POST.slot }}">{% endif %}
+    {% if request.POST.idempotency_key %}<input type="hidden" name="idempotency_key" value="{{ request.POST.idempotency_key }}">{% endif %}
+    {% if request.POST.service_type_id %}<input type="hidden" name="service_type_id" value="{{ request.POST.service_type_id }}">{% endif %}
+    <button type="submit" class="button" data-confirm>{% trans "Confirm" %}</button>
+  </form>
+  {% if review == "cancel" %}
+    <a class="button button--secondary" href="{{ request.path }}">{% trans "Keep appointment" %}</a>
+  {% else %}
+    <form method="post" action="{{ request.path }}" autocomplete="off">
+      {% csrf_token %}
+      <input type="hidden" name="day" value="{{ day }}">
+      {% if original %}<input type="hidden" name="appointment_id" value="{{ original.pk }}">{% endif %}
+      {% if selected.service_type_id %}<input type="hidden" name="service_type_id" value="{{ selected.service_type_id }}">{% endif %}
+      <button class="button button--secondary" type="submit" name="action" value="{% if original %}choose{% else %}slots{% endif %}">{% trans "Back to times" %}</button>
+    </form>
+  {% endif %}
+</section>

@@ -1216,7 +1216,9 @@ non_claims:
     reason: instruction
   - text: "Show available times"
     reason: label
-  - text: "Choose a time in your clinic's agenda, with verified patient access."
+  - text: "Confirm"
+    reason: label
+  - text: "Choose a time, check the appointment details and press {control}."
     reason: instruction
   - text: "Service status"
     reason: heading

@@ -17,6 +17,8 @@ import pytest
 from django.conf import settings
 from django.test import Client
 
+from otp_test_support import runtime_role
+
 if TYPE_CHECKING:
     from rbac_fixtures import RbacGraph
 
@@ -61,7 +63,8 @@ def test_staff_sign_in_and_refusal_send_the_exact_opener_policy() -> None:
 def test_patient_access_page_sends_the_exact_opener_policy(
     rbac_graph: RbacGraph,
 ) -> None:
-    response = Client().get(f"/patient/access/{rbac_graph.clinic_a}/")
+    with runtime_role():
+        response = Client().get(f"/patient/access/{rbac_graph.clinic_a}/")
 
     assert response.status_code == 200
     assert response.headers[COOP_HEADER] == EXPECTED_POLICY

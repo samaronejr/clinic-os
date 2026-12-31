@@ -48,6 +48,7 @@ from apps.crm.services import (
 from apps.identity.models import Clinic
 from apps.identity.otp import privileged_totp_required
 from apps.intake.access import PatientAccessDeniedError
+from apps.intake.clinic_contact import clinic_contact
 from apps.intake.forms import PatientAccessForm
 from apps.intake.models import PatientClinicEnrollment
 from apps.intake.patient_access import (
@@ -55,9 +56,9 @@ from apps.intake.patient_access import (
     patient_session_context,
     redeem_invitation,
 )
+from apps.scheduling import patient_review
 from apps.scheduling.patient_authority import require_patient_booking_scope
 from apps.scheduling.patient_booking import (
-    book_patient_slot,
     patient_appointments,
     patient_services,
     patient_slots,
@@ -69,6 +70,7 @@ from apps.scheduling.services import (
     AppointmentCreateInputError,
     AppointmentIdempotencyConflictError,
     AppointmentPractitionerError,
+    AppointmentTerminalError,
     SlotConflict,
 )
 
@@ -104,7 +106,11 @@ def public_access(request: HttpRequest) -> HttpResponse:
         return redirect("crm:public-booking")
     form = PatientAccessForm(data=request.POST if request.method == "POST" else None)
     form.fields["code"].widget = PasswordInput(attrs=form.fields["code"].widget.attrs)
-    context: dict[str, object] = {"brand": brand, "access_form": form}
+    context: dict[str, object] = {
+        "brand": brand,
+        "access_form": form,
+        "contact": clinic_contact(clinic_id=brand.clinic_id),
+    }
     if request.method == "POST" and form.is_valid():
         session_id = redeem_invitation(brand.clinic_id, form.selected_code())
         if session_id is not None:
@@ -170,12 +176,19 @@ def _public_patient_screen(
     try:
         session_id = UUID(raw_session)
         with patient_session_context(session_id):
-            _booking_fields(request, brand.clinic_id, context)
+            response = _booking_fields(request, brand.clinic_id, context)
+            if response is not None:
+                return response
             return render(request, "crm/public.html", context)
     except (PatientAccessDeniedError, AppointmentAccessDeniedError):
         context["booking_ready"] = False
         context["error"] = gettext("Verify your patient access before booking.")
         return render(request, "crm/public.html", context, status=403)
+    except AppointmentTerminalError:
+        context["error"] = gettext(
+            "The appointment changed. Check your appointments before trying again."
+        )
+        return render(request, "crm/public.html", context, status=409)
     except (
         ValueError,
         AppointmentCreateInputError,
@@ -191,7 +204,7 @@ def _public_patient_screen(
 
 def _booking_fields(
     request: HttpRequest, clinic_id: UUID, context: dict[str, object]
-) -> None:
+) -> HttpResponse | None:
     scope = require_patient_booking_scope()
     if scope.clinic_id != clinic_id or set(request.POST) - {
         "csrfmiddlewaretoken",
@@ -200,6 +213,7 @@ def _booking_fields(
         "service_type_id",
         "slot",
         "idempotency_key",
+        "confirmation",
     }:
         raise AppointmentAccessDeniedError
     context["booking_ready"] = True
@@ -208,18 +222,35 @@ def _booking_fields(
     day = date.fromisoformat(request.POST.get("day", today.isoformat()))
     context["day"] = day.isoformat()
     action = request.POST.get("action", "") if request.method == "POST" else ""
-    if action == "book":
-        book_patient_slot(
-            token=request.POST.get("slot", ""),
-            idempotency_key=UUID(request.POST.get("idempotency_key", "")),
-        )
-        context["status"] = gettext("Booking recorded. Review it in your portal.")
-    elif action not in {"", "slots"}:
-        raise AppointmentCreateInputError
     raw_service = request.POST.get("service_type_id", "")
     service_id = UUID(raw_service) if raw_service else None
-    context["slots"] = patient_slots(day, service_type_id=service_id)
     context["timezone"] = scope.timezone
+    if action == "book":
+        try:
+            if "confirmation" not in request.POST:
+                context.update(patient_review.review(request, scope, day))
+                return None
+            patient_review.check_review(request, scope)
+            visit = patient_review.book(
+                request, request.POST.get("idempotency_key", "")
+            )
+        except (
+            AppointmentAvailabilityError,
+            AppointmentTerminalError,
+            AppointmentPractitionerError,
+            SlotConflict,
+            SchedulingRuleError,
+        ):
+            context["slots"] = patient_slots(day, service_type_id=service_id)
+            context["refresh_times"] = True
+            raise
+        return patient_review.recorded(request, scope, visit)
+    if action not in {"", "slots"}:
+        raise AppointmentCreateInputError
+    if request.method == "GET":
+        context.update(patient_review.result(request, scope))
+    context["slots"] = patient_slots(day, service_type_id=service_id)
+    return None
 
 
 @sensitive_post_parameters()

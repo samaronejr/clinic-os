@@ -763,10 +763,12 @@ GUIDES: Final[tuple[Guide, ...]] = (
                 PUBLIC_BOOKING,
                 Label("Show available times"),
                 _("Choose a date and press {control}."),
-                _(
-                    "Choose a time in your clinic's agenda, with verified patient "
-                    "access."
-                ),
+            ),
+            Step(
+                PUBLIC_BOOKING,
+                Label("Confirm"),
+                _("Choose a time, check the appointment details and press {control}."),
+                control_template="scheduling/partials/patient_review.html",
             ),
         ),
         notes=(

@@ -25,11 +25,11 @@
   </header>
   <main id="booking-main">
     <div class="entry portal-page">
-      <h1 id="booking-title">{% trans "Your next visit starts here." %}</h1>
+      {% if not result %}<h1 id="booking-title">{% trans "Your next visit starts here." %}</h1>{% endif %}
       {# Without a script on this page, autofocus alone takes a person to the answer. A refused invitation points at nothing, as on the access page. #}
       {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" autofocus data-focus-error><p>{% if access_form %}{{ error }}{% else %}<a href="{% if not brand %}#clinic-code{% elif booking_ready %}#booking-day{% else %}{% url 'crm:public-access' %}{% endif %}">{{ error }}</a>{% endif %}</p></div>
       {% elif access_form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" autofocus data-focus-error>{% include "includes/error_links.html" with form=access_form only %}</div>
-      {% elif status %}<div class="feedback feedback--success" role="status" tabindex="-1" autofocus><p><a href="{% url 'intake:patient-home' %}">{{ status }}</a></p></div>{% endif %}
+      {% elif result %}{% timezone timezone %}{% include "scheduling/partials/patient_result.html" %}{% endtimezone %}{% endif %}
       {% if not brand %}
       <section class="panel" aria-labelledby="step-title">
         <h2 id="step-title">{% trans "Find your clinic" %}</h2>
@@ -57,6 +57,8 @@
           <button type="submit">{% trans "Verify patient access" %}</button>
         </form>
       </section>
+      {% if contact %}<p>{% trans "Need a new code? Talk to the clinic." %}</p>
+      {% include "intake/partials/clinic_contact.html" with contact=contact only %}{% endif %}
       {% elif not booking_ready %}
       <p>{{ brand.description }}</p>
       <section class="panel" aria-labelledby="step-title">
@@ -65,9 +67,11 @@
         <p class="hint">{% trans "Use the private invitation your clinic provided. It protects your booking and keeps other patients' information private." %}</p>
         <p class="hint">{% trans "Already verified? Return to this page to choose a time." %}</p>
       </section>
+      {% elif review %}
+      {% timezone timezone %}{% include "scheduling/partials/patient_review.html" %}{% endtimezone %}
       {% else %}
       <section class="panel" aria-labelledby="step-title">
-        <h2 id="step-title">{% trans "Choose your time" %}</h2>
+        <h2 id="step-title"{% if result %} class="visually-hidden"{% endif %}>{% trans "Choose your time" %}</h2>
         {# A refusal comes back without the day; what the person sent still has it. #}
         {% firstof day request.POST.day as chosen_day %}
         <form class="portal-day" method="post" action="{% url 'crm:public-booking' %}" autocomplete="off" novalidate>
@@ -87,9 +91,9 @@
           {% endif %}
           <button class="button" type="submit">{% trans "Show available times" %}</button>
         </form>
-        {% if not error %}
+        {% if not error or refresh_times %}
         <h3 id="times-title">Horários de {{ day|day_words }}</h3>
-        <p>{% blocktrans with timezone=timezone|zone_label %}Times follow the clinic timezone: {{ timezone }}.{% endblocktrans %}{% if slots %} Basta um toque no horário para agendar.{% endif %}</p>
+        <p>{% blocktrans with timezone=timezone|zone_label %}Times follow the clinic timezone: {{ timezone }}.{% endblocktrans %}{% if slots %} {% trans "Choose a time to review before confirming." %}{% endif %}</p>
         {% timezone timezone %}{% regroup slots|dictsort:"practitioner" by practitioner as groups %}
         {% for group in groups %}
         <div role="group" aria-labelledby="times-{{ forloop.counter }}">

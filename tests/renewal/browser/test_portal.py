@@ -77,7 +77,7 @@ from renewal.browser.test_patient_access import (
 )
 from renewal.browser.test_questionnaires import QUESTIONS
 from renewal.browser.test_retention import seed_manager, sign_in_manager
-from renewal.browser.test_self_booking import _choose_day
+from renewal.browser.test_self_booking import _choose_day, _confirm
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -477,6 +477,7 @@ def test_summaries_follow_booking_and_released_synthetic_charge(
         click_to_navigate(patient.locator("#appointments-link"))
         _choose_day(patient, day)
         click_to_navigate(patient.locator("[data-slot] button").first)
+        _confirm(patient)
         expect(patient.locator("[data-appointment]")).to_have_count(1)
         goto_settled(patient, f"{base}/patient/")
         _expect_next_visit(patient, day, staff["physician_a"])

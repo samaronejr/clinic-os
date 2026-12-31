@@ -24,7 +24,12 @@ from apps.crm.services import (
 from apps.identity.models import UserClinicRole
 from apps.intake.patient_access import patient_session_context
 from apps.scheduling.appointment_lifecycle import complete, start
-from apps.scheduling.patient_booking import patient_slots
+from apps.scheduling.models import Appointment
+from apps.scheduling.patient_booking import (
+    cancel_patient_appointment,
+    patient_appointments,
+    patient_slots,
+)
 from apps.scheduling.services import AppointmentAccessDeniedError
 from apps.tenancy.db import tenant_context
 from django.db import DatabaseError, connection, transaction
@@ -205,20 +210,23 @@ def test_public_booking_reuses_patient_slot_authority(rbac_graph: RbacGraph) -> 
     with runtime_role(), patient_session_context(session):
         slot = patient_slots(date(2035, 6, 2))[0]
     with runtime_role():
-        result = client.post(
-            "/book/",
-            {
-                "action": "book",
-                "day": "2035-06-02",
-                "slot": slot.token,
-                "idempotency_key": str(uuid4()),
-            },
-        )
+        body = {
+            "action": "book",
+            "day": "2035-06-02",
+            "slot": slot.token,
+            "idempotency_key": str(uuid4()),
+        }
+        review = client.post("/book/", body)
+        assert review.status_code == 200
+        assert b"data-review" in review.content
+        assert slot.practitioner in review.content.decode()
+        body["confirmation"] = review.context["confirmation"]
+        assert client.post("/book/", {**body, "confirmation": "bad"}).status_code == 409
+        assert client.post("/book/", body).status_code == 303
+        assert client.post("/book/", body).status_code == 303
+        result = client.get("/book/")
         assert result.status_code == 200
-        assert (
-            gettext("Booking recorded. Review it in your portal.").encode()
-            in result.content
-        )
+        assert gettext("Your appointment was booked").encode() in result.content
         # Booking it once more is the same booking; the page offers the portal.
         assert b'href="/patient/"' in result.content
         refused = client.post("/book/", {"action": "slots", "day": "2035-13-40"})
@@ -242,6 +250,57 @@ def test_public_booking_reuses_patient_slot_authority(rbac_graph: RbacGraph) -> 
             ).status_code
             == 403
         )
+
+
+@pytest.mark.parametrize("path", ["/patient/appointments/", "/book/"])
+def test_old_booking_answer_cannot_revive_a_cancelled_visit(
+    rbac_graph: RbacGraph, path: str
+) -> None:
+    setup = seed_appointment_setup(rbac_graph)
+    session = _session(setup)
+    client = _client(session)
+    if path == "/book/":
+        manager = create_role_actor(rbac_graph, UserClinicRole.Role.CLINIC_MANAGER)
+        with runtime_role(), tenant_context(manager.pk, rbac_graph.organization_a):
+            publish_booking_profile(
+                clinic_id=setup.clinic_id,
+                code="verified-clinic",
+                description="Synthetic clinic booking.",
+            )
+        with runtime_role():
+            client.post(path, {"action": "select", "clinic_code": "verified-clinic"})
+    with runtime_role(), patient_session_context(session):
+        slot = patient_slots(date(2035, 6, 2))[0]
+    body = {
+        "action": "book",
+        "day": "2035-06-02",
+        "slot": slot.token,
+        "idempotency_key": str(uuid4()),
+    }
+    with runtime_role():
+        review = client.post(path, body)
+        answer = {**body, "confirmation": review.context["confirmation"]}
+        assert client.post(path, answer).status_code == 303
+        assert b"Consulta marcada" in client.get(path).content
+        back = client.post(path, body)
+        assert back.status_code == 409
+        assert b"A consulta mudou" in back.content
+        assert "não está mais disponível" not in back.content.decode()
+    with runtime_role(), patient_session_context(session):
+        (booked,) = patient_appointments()
+        cancel_patient_appointment(booked.pk)
+    with runtime_role():
+        refused = client.post(path, answer)
+        assert refused.status_code == 409
+        assert b"A consulta mudou" in refused.content
+        assert b"Consulta marcada" not in refused.content
+        assert b"data-slot" in refused.content
+        assert body["idempotency_key"].encode() not in refused.content
+    with runtime_role(), patient_session_context(session):
+        (closed,) = patient_appointments()
+        assert closed.pk == booked.pk
+        assert closed.status == Appointment.Status.CANCELLED
+        assert closed.revision == booked.revision + 1
 
 
 def test_opt_out_is_available_without_any_prior_consent(state: CrmWorld) -> None:

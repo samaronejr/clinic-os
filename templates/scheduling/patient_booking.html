@@ -15,6 +15,10 @@
     {% if refused %}<p>Você tinha escolhido {{ refused.start_local|day_words }}, {{ refused.start_local|slice:"11:" }}–{{ refused.end_local|slice:"11:" }}.</p>{% endif %}
   </div>{% endif %}
   {% timezone scope.timezone %}
+  {% if review %}
+    {% include "scheduling/partials/patient_review.html" %}
+  {% else %}
+  {% if result %}{% include "scheduling/partials/patient_result.html" %}{% endif %}
   {% if choosing or not current %}
     {% if not choosing %}<p>{% if past %}Nenhuma consulta de hoje em diante.{% else %}Você ainda não tem consultas.{% endif %}</p>{% endif %}
     {% include "scheduling/partials/patient_times.html" with first=True %}
@@ -31,6 +35,7 @@
     <h2 id="past-title">Consultas anteriores</h2>
     {% for appointment in past %}{% include "scheduling/partials/patient_visit.html" with key="past" %}{% endfor %}
   </section>
+  {% endif %}
   {% endif %}
   {% endtimezone %}
 {% if portal_v2 %}  {% include "intake/partials/portal_help.html" only %}

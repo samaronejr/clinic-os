@@ -63,6 +63,10 @@ LONG_PATIENT = (
     "Maria Aparecida Wolfeschlegelsteinhausenbergerdorff Conceição dos "
     "Santos Oliveira Ferreira de Albuquerque Sintética Portal"
 )
+LONG_EMAIL = (
+    "atendimento.e.agendamento.de.consultas@"
+    "clinica-sintetica-de-especialidades-medicas-integradas.example.invalid"
+)
 MATRIX_WIDTHS = (1280, 768, 375)
 WIDTHS = (1280, 768, 640, 375, 320)
 ZOOM_WINDOW = 1280  # physical window width behind the 200% zoom scene
@@ -339,6 +343,12 @@ def _issue_code(page: Page) -> str:
     )
     code = page.locator("#issued-code").inner_text()
     assert code
+    message = page.locator("#patient-message").text_content()
+    assert message is not None
+    assert code in message
+    assert "/patient/access/" in message
+    assert "Válido até" in message
+    assert code not in page.title()
     return code
 
 
@@ -407,7 +417,19 @@ def test_staff_issues_and_patient_redeems_views_and_signs_out(
     assert _no_overflow(page)
     _capture(page, root, f"access-manage-{width}")
 
+    page.add_init_script(
+        """Object.defineProperty(navigator, 'clipboard', {value: {
+          writeText: async text => {
+            window.correctCopy =
+              text === document.getElementById('patient-message').textContent;
+          }
+        }});"""
+    )
     code = _issue_code(page)
+    assert page.evaluate("window.correctCopy === undefined")
+    page.get_by_role("button", name="Copiar mensagem para o paciente").click()
+    expect(page.locator("#copy-answer")).to_have_text("Mensagem copiada.")
+    assert page.evaluate("window.correctCopy === true")
     expect(page.locator(".access-issued")).to_contain_text(gettext("Invitation code"))
     expect(page.locator(".contacts-table").first).to_contain_text(gettext("Active"))
     assert code not in page.url
@@ -618,6 +640,7 @@ def test_native_post_completes_the_journey_without_javascript(
         _sign_in(page, renewal_base_url, access_staff)
         _open_access(page, renewal_base_url, access_staff, PATIENT_A, native=True)
         code = _issue_code(page)
+        expect(page.locator("#copy-patient-message")).to_be_hidden()
 
         patient_context = access_browser.new_context(
             locale="pt-BR",
@@ -698,6 +721,164 @@ def test_a_second_refused_code_returns_to_the_summary_on_a_phone(
         assert page.url == f"{renewal_base_url}/contact/#accessibility"
     finally:
         context.close()
+
+
+def _publish_contact(staff: dict[str, str]) -> tuple[str, str]:
+    """Give one new clinic a public page, a contact and one invited patient."""
+    clinic, code, roles = str(uuid4()), new_access_code(), {}
+    with psycopg.connect(staff["dsn"]) as connection:
+        connection.execute(
+            "SELECT set_config('app.current_tenant', %s, true)",
+            [staff["organization"]],
+        )
+        connection.execute(
+            "INSERT INTO clinic_app.identity_clinic "
+            "(id, organization_id, name, crm_uf, timezone) "
+            "VALUES (%s, %s, 'Clínica Contato', 'SP', 'America/Sao_Paulo')",
+            [clinic, staff["organization"]],
+        )
+        for role in ("clinic_admin", "clinic_manager"):
+            roles[role] = str(uuid4())
+            connection.execute(
+                "INSERT INTO clinic_app.identity_user "
+                "(id, username, password, email, first_name, last_name, is_active, "
+                "is_staff, is_superuser, date_joined) "
+                "VALUES (%s, %s, '!', '', '', '', true, false, false, now())",
+                [roles[role], f"{role}-{uuid4().hex[:8]}"],
+            )
+            connection.execute(
+                "INSERT INTO clinic_app.identity_userclinicrole "
+                "(id, user_id, organization_id, clinic_id, role, "
+                "workflow_bundle_version) VALUES (%s, %s, %s, %s, %s, 1)",
+                [str(uuid4()), roles[role], staff["organization"], clinic, role],
+            )
+        actor = "SELECT set_config('app.current_user_id', %s, true)"
+        connection.execute(actor, [roles["clinic_admin"]])
+        connection.execute(
+            "INSERT INTO clinic_app.identity_clinicconfiguration "
+            "(id, organization_id, clinic_id, version, display_name, contact_email, "
+            "contact_phone, brand_token, reminder_hours, queue_quotas, logo_png, "
+            "published_by_id, created_at, ai_policy) "
+            "VALUES (%s, %s, %s, 1, 'Clínica Contato', "
+            "%s, '+5511999990000', 'navy', 24, '{}', '', %s, now(), "
+            "coalesce(clinic_app.ai_organization_policy(), '{}'))",
+            [
+                str(uuid4()),
+                staff["organization"],
+                clinic,
+                LONG_EMAIL,
+                roles["clinic_admin"],
+            ],
+        )
+        connection.execute(actor, [roles["clinic_manager"]])
+        connection.execute(
+            "INSERT INTO clinic_app.crm_publicbookingprofile "
+            "(id, organization_id, clinic_id, code, description, active, created_at) "
+            "VALUES (%s, %s, %s, %s, 'Agendamento.', true, now())",
+            [
+                str(uuid4()),
+                staff["organization"],
+                clinic,
+                f"contato-{uuid4().hex[:8]}",
+            ],
+        )
+        enrollment = str(uuid4())
+        connection.execute(
+            "INSERT INTO clinic_app.intake_patientclinicenrollment "
+            "(id, organization_id, clinic_id, patient_id, idempotency_key, "
+            "create_fingerprint, created_at) VALUES (%s, %s, %s, %s, %s, %s, now())",
+            [
+                enrollment,
+                staff["organization"],
+                clinic,
+                staff["patient_b"],
+                str(uuid4()),
+                secrets.token_bytes(32),
+            ],
+        )
+        connection.execute(
+            "INSERT INTO clinic_app.intake_patientaccessgrant "
+            "(id, organization_id, clinic_id, patient_id, enrollment_id, "
+            "issued_by_id, issued_by_label, secret_hash, operations, "
+            "expires_at, created_at) VALUES (%s, %s, %s, %s, %s, %s, 'recepcao', %s, "
+            "ARRAY['enrollment_view']::varchar(32)[], now() + interval '24 hours', "
+            "now())",
+            [
+                str(uuid4()),
+                staff["organization"],
+                clinic,
+                staff["patient_b"],
+                enrollment,
+                roles["clinic_admin"],
+                hashlib.sha256(code.encode()).digest(),
+            ],
+        )
+    return clinic, code
+
+
+def _expect_contact(page: Page) -> None:
+    """Both links are in reach of a thumb and carry the exact address."""
+    for selector, target, words in (
+        ("[data-clinic-phone]", "tel:+5511999990000", "Ligar para (11) 99999-0000"),
+        ("[data-clinic-email]", f"mailto:{LONG_EMAIL}", f"Escrever para {LONG_EMAIL}"),
+    ):
+        link = page.locator(selector)
+        expect(link).to_have_count(1)
+        expect(link).to_have_text(words)
+        expect(link).to_have_attribute("href", target)
+        link.scroll_into_view_if_needed()
+        assert_seen(link)
+        box = link.bounding_box()
+        assert box is not None
+        assert min(box["width"], box["height"]) >= MIN_TARGET_PX
+    assert _no_overflow(page), _overflowing(page)
+
+
+@pytest.mark.parametrize("scripted", [True, False], ids=["scripted", "native"])
+def test_a_patient_finds_whom_to_call_on_a_phone(
+    access_browser: Browser,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    access_staff: dict[str, str],
+    *,
+    scripted: bool,
+) -> None:
+    """The entrance, a refused code, the portal and the way out name the clinic."""
+    clinic, code = _publish_contact(access_staff)
+    context = access_browser.new_context(
+        locale="pt-BR",
+        viewport={"width": 320, "height": 720},
+        reduced_motion="reduce",
+        java_script_enabled=scripted,
+        service_workers="block",
+    )
+    page = context.new_page()
+    page.set_default_timeout(20_000)
+    errors = _watch_errors(page, allowed_denials=("/patient/",))
+    name = "scripted" if scripted else "native"
+    try:
+        goto_settled(page, f"{renewal_base_url}/patient/access/{clinic}/")
+        _expect_contact(page)
+        _redeem(page, renewal_base_url, clinic, "codigo-errado")
+        expect(page.locator("#access-errors")).to_contain_text(INVALID_CODE)
+        _expect_contact(page)
+        _capture(page, renewal_artifact_root, f"contact-refused-{name}")
+        _redeem(page, renewal_base_url, clinic, code)
+        page.wait_for_url("**/patient/")
+        _expect_contact(page)
+        _capture(page, renewal_artifact_root, f"contact-portal-{name}")
+        click_to_navigate(page.locator("button", has_text=gettext("Sign out")))
+        expect(page.locator("h1")).to_have_text(gettext("You are signed out"))
+        _expect_contact(page)
+        _capture(page, renewal_artifact_root, f"contact-signed-out-{name}")
+        # Without a session the gate knows no clinic; nor does an unpublished one.
+        for address in ("/patient/", f"/patient/access/{access_staff['clinic_b']}/"):
+            goto_settled(page, renewal_base_url + address)
+            links = page.locator("[data-clinic-phone], [data-clinic-email]")
+            expect(links).to_have_count(0)
+    finally:
+        context.close()
+    assert not errors, errors
 
 
 # --------------------------------------------------------------------------

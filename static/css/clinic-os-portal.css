@@ -335,7 +335,7 @@ main:has(.portal-switch) {
   flex-wrap: wrap;
 }
 
-/* One tap books, moves, cancels or answers an offer. The second tap of a double
+/* One tap confirms a change or answers an offer. The second tap of a double
    tap can reach the page that the first one opened, so a finger does not find
    these buttons for 960 ms, longer than a slow pair of taps on a page that opens
    at once; the keyboard does. Nothing moves, so it holds with reduced motion. */
@@ -346,9 +346,8 @@ main:has(.portal-switch) {
   }
 }
 
-.portal-page
-  :is(.portal-visit-cancel, .portal-times, .portal-visit .actions)
-  .button {
+.portal-page .portal-visit .actions .button,
+[data-confirm] {
   animation: portal-visit-settle calc(4 * var(--duration-3)) !important;
 }
 

@@ -15,6 +15,13 @@ canonical clinic identity used in signed records, receipts or message templates.
 The fixed white-background banner retains text contrast above 4.5:1 and cannot
 style other UI. Logos are decorative, never warning or identity replacements.
 
+Patients see the contact email and telephone, and nothing else of this row:
+inside the portal always, on the portal sign-in pages only while the clinic's
+public booking page is active. The form says so beside the fields; settings and
+First steps ask for a contact while both are empty. The one read path is
+`clinic_app.clinic_public_contact` ([intake](../intake/README.md)).
+`configuration_read` stays staff-only.
+
 Logos reuse the attachment signature/type and scanner boundary, with tighter
 256 KiB / 1024-pixel bounds and only static JPEG/PNG input. A successful decode
 and PNG re-encode strip metadata before the bytes are stored transactionally.

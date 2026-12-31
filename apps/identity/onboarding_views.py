@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods, require_POST
 
+from apps.identity.clinic_configuration import latest_configuration
 from apps.identity.onboarding import (
     onboarding_progress,
     provider_status,
@@ -61,6 +62,7 @@ def onboarding_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
         "opening_agenda": reverse("scheduling:agenda", kwargs={"clinic_id": clinic_id}),
         "urgent_coverage": reverse("workflows:urgent-coverage", args=(clinic_id,)),
     }
+    current = latest_configuration(clinic_id)
     items = tuple(
         OnboardingItem(
             step.key,
@@ -78,6 +80,8 @@ def onboarding_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
                 "clinic_id": clinic_id,
                 "steps": items,
                 "providers": provider_status(clinic_id=clinic_id),
+                "contact_missing": current is None
+                or not (current.contact_phone or current.contact_email),
                 "refreshed": request.method == "POST",
             },
         )
