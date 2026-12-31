@@ -281,7 +281,7 @@
   var UNSAVED_TEXT = "Alterações não salvas.";
   var SAVING_TEXT = "Salvando… Aguarde a confirmação. As alterações ainda não estão confirmadas.";
   var LATE_TEXT = "O texto mudou durante o salvamento; as alterações atuais não foram salvas. Salve de novo.";
-  var OFFLINE_TEXT = "Sem conexão com a clínica. Suas alterações não foram salvas e continuam nesta página; tente de novo quando a conexão voltar.";
+  var OFFLINE_TEXT = root.querySelector("[data-note-offline]").dataset.noteOffline;
   var REFUSED_TEXT = "A clínica recusou esta gravação. Suas alterações não foram salvas; copie o texto e reabra a sala pela lista de sessões.";
 
   function saveLine() {

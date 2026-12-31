@@ -2,7 +2,7 @@
 {% load i18n static %}
 {% block title %}{% trans "Tasks" %} · Clinic Ops{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
+{% include "includes/components/standalone_styles.html" %}
 <link rel="stylesheet" href="{% static 'css/clinic-os-workflows.css' %}">
 <script src="{% static 'js/components/datetime.js' %}" defer></script>
 <script src="{% static 'js/workflows.js' %}" defer></script>

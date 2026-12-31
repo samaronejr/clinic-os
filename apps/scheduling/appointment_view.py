@@ -20,7 +20,10 @@ from apps.scheduling.access import (
     authorized_appointment_manager_clinic,
 )
 from apps.scheduling.models import Appointment
-from apps.scheduling.resource_booking import authorized_transition_clinic
+from apps.scheduling.resource_booking import (
+    authorized_transition_clinic,
+    service_practitioners,
+)
 from apps.scheduling.timezones import format_local_minute
 
 if TYPE_CHECKING:
@@ -86,7 +89,11 @@ def view_appointment_for_transition(
             timezone_key = clinic.timezone
             if not isinstance(timezone_key, str):
                 raise AppointmentAccessDeniedError
-            display_identifier = practitioner_display_label(
+            # As in the agenda she comes from; the catalog of the three legacy
+            # roles stays the second source, so nobody reads less than before.
+            display_identifier = dict(service_practitioners(clinic.pk)).get(
+                appointment.practitioner_id
+            ) or practitioner_display_label(
                 appointment.practitioner_id,
                 appointment.clinic_id,
             )

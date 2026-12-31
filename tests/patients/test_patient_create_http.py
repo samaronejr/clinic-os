@@ -206,6 +206,59 @@ def test_warned_registration_requires_review_after_last_match_disappears(
         assert str(enrollment.patient.birth_date or "") == confirmed["birth_date"]
 
 
+def test_birthday_suggestions_and_other_word_warning(rbac_graph: RbacGraph) -> None:
+    client, actor = receptionist_client(rbac_graph)
+    url = patient_create_url(rbac_graph.clinic_a)
+    registry = patient_list_url(rbac_graph.clinic_a)
+    day = "1991-04-27"
+    original = "Luiza de Sá-Oliveira"
+    edited = "Luisa dos Olivéira"
+    key = uuid4()
+    with runtime_role():
+        first = client.post(
+            url, {"full_name": original, "birth_date": day, "idempotency_key": uuid4()}
+        )
+        assert first.status_code == 303
+        assert original not in client.post(registry, {"q": edited}).content.decode()
+        suggestion = client.post(registry, {"q": edited, "birth_date": day})
+        assert original in suggestion.content.decode()
+        assert (
+            gettext("No name match; these patients share the birth date.")
+            in suggestion.content.decode()
+        )
+        warning = client.post(
+            url, {"full_name": edited, "birth_date": day, "idempotency_key": key}
+        )
+        assert warning.status_code == 200
+        assert original in warning.content.decode()
+        assert "patient-duplicate-warning" in Document(warning.content).identifiers()
+    with runtime_role(), tenant_context(actor.pk, rbac_graph.organization_a):
+        assert not PatientClinicEnrollment.objects.filter(idempotency_key=key).exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "birth"),
+    [
+        pytest.param("Luisa de Sousa", "1991-04-27", id="particle"),
+        pytest.param("Luisa dos Oliveiras", "1991-04-27", id="not-whole"),
+        pytest.param("Luisa Oliveira", "1991-04-28", id="different-day"),
+        pytest.param("Luisa Oliveira", "", id="absent-day"),
+    ],
+)
+def test_other_word_warning_requires_exact_date_and_word(
+    rbac_graph: RbacGraph, name: str, birth: str
+) -> None:
+    client, _actor = receptionist_client(rbac_graph)
+    url = patient_create_url(rbac_graph.clinic_a)
+    with runtime_role():
+        for patient, day in (("Luiza de Oliveira", "1991-04-27"), (name, birth)):
+            response = client.post(
+                url,
+                {"full_name": patient, "birth_date": day, "idempotency_key": uuid4()},
+            )
+            assert response.status_code == 303
+
+
 def test_warned_registration_survives_validation_and_a_second_edit(
     rbac_graph: RbacGraph,
 ) -> None:

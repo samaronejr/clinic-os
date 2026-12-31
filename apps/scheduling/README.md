@@ -346,6 +346,13 @@ be added to its arrival-location queue without another appointment transition.
 The existing command receipt handles arrival retries; a ticket cannot be moved
 to a different location by replaying the command.
 
+Every agenda arrival button uses the same step through `register_arrival`, and
+its answer says the ticket, with the desk's name where there are several. The clinic's only active location is used without
+asking; several locations need the choice reception also asks for, and a missing
+one records nothing. A clinic without a location has no queue, so its agenda
+still records the arrival alone, as before. So does a forgotten arrival
+registered after the visit's day; a location sent with it is ignored.
+
 `undo_arrival(*, clinic_id, queue_entry_id, expected_revision)` uses those same
 arrival terms and appointment gates. Only a waiting, uncalled ticket without
 a room qualifies. An encounter (including one with documents) or an invoice

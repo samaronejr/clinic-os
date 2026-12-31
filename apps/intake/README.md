@@ -23,6 +23,12 @@ words. A single query word still matches anywhere; `%` and `_` are literal.
 Names beginning with the query come first, then the existing name, birth
 date and patient order. The two registry functions still apply the clinic
 scope, optional exact birth date and pagination inside PostgreSQL.
+After a name miss with a birthday the registry separately offers a page
+for that exact date. They are suggestions, not name matches. Registration
+also warns on that birthday and a shared whole word after the first one
+(space or hyphen; not da, das, de, do, dos or e). Only the existing clinic
+registry function reads protected names; no variant index or fuzzy match.
+The additional warning does not change persisted duplicate signals.
 `preferred_name` is a display/demographics field and
 is not a search key; a preferred-name-only query returns no rows by
 contract, not by defect.

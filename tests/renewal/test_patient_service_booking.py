@@ -317,7 +317,12 @@ def test_booking_screen_takes_the_service_choice_in_the_post_body(
         assert _parse(screen.content, "data-service-option").values == [selector]
         chosen = client.post(
             URL,
-            {"action": "slots", "day": DAY.isoformat(), "service_type_id": selector},
+            {
+                "action": "slots",
+                "day": DAY.isoformat(),
+                "service_type_id": selector,
+                "form_owner": screen.context["request"].portal_owner,
+            },
         )
         assert chosen.status_code == 200
         page = _parse(chosen.content, "data-slot-service")
@@ -327,6 +332,7 @@ def test_booking_screen_takes_the_service_choice_in_the_post_body(
         tokens = page.slot_tokens
         assert len(tokens) == len(page.values)
         body = {
+            "form_owner": _Forms(chosen.content).slots()[0]["form_owner"],
             "action": "book",
             "slot": tokens[0],
             "idempotency_key": str(uuid4()),
@@ -468,6 +474,7 @@ def test_a_refused_move_stays_a_move_of_the_same_visit(rbac_graph: RbacGraph) ->
     client = _client(_session(setup))
     body = {"day": DAY.isoformat(), "appointment_id": str(own.pk)}
     with runtime_role():
+        body["form_owner"] = client.get(URL).context["request"].portal_owner
         chosen = _Forms(client.post(URL, {**body, "action": "choose"}).content)
     form = chosen.slots()[4]
     # A day without times still says which visit moves, and that it stands.
@@ -526,6 +533,7 @@ def test_a_refused_service_time_keeps_the_type_of_visit(
         "service_type_id": str(service.pk),
     }
     with runtime_role():
+        ask["form_owner"] = client.get(URL).context["request"].portal_owner
         offered = _Forms(client.post(URL, ask).content).slots()
     assert offered
     with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
@@ -554,11 +562,24 @@ def test_the_type_and_the_day_are_one_form_that_names_a_wrong_day(
     client = _client(_session(setup))
     with runtime_role():
         # The general visit is still there, and its choice needs no service.
+        owner = client.get(URL).context["request"].portal_owner
         general = client.post(
-            URL, {"action": "slots", "day": DAY.isoformat(), "service_type_id": ""}
+            URL,
+            {
+                "action": "slots",
+                "day": DAY.isoformat(),
+                "service_type_id": "",
+                "form_owner": owner,
+            },
         )
         wrong = client.post(
-            URL, {"action": "slots", "day": "2035-02-30", "service_type_id": ""}
+            URL,
+            {
+                "action": "slots",
+                "day": "2035-02-30",
+                "service_type_id": "",
+                "form_owner": owner,
+            },
         )
     days = [
         form
@@ -579,6 +600,8 @@ def test_the_page_costs_the_reads_it_had(rbac_graph: RbacGraph) -> None:
         visit = create_synthetic_appointment(setup)
     client = _client(_session(setup))
     day = {"day": DAY.isoformat()}
+    with runtime_role():
+        owner = client.get(URL).context["request"].portal_owner
     # Whole requests, session and tenant included, as before the page was rebuilt.
     for expected, choice in (
         (26, {}),
@@ -586,6 +609,8 @@ def test_the_page_costs_the_reads_it_had(rbac_graph: RbacGraph) -> None:
         (34, {"action": "slots", "service_type_id": str(service.pk)}),
     ):
         ask = client.post if choice else client.get
+        if choice:
+            choice["form_owner"] = owner
         with runtime_role(), CaptureQueriesContext(connection) as queries:
             assert ask(URL, {**day, **choice}).status_code == 200
         # Booking scope has the clinic name and zone, not its phone or e-mail.

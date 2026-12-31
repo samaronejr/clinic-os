@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from django.http import HttpRequest
 
 
-def form_owner(user_id: UUID | None) -> str:
+def form_owner(user_id: UUID | str | None) -> str:
     """Opaque comparison marker, not a credential or a source of authority."""
     if user_id is None:
         raise PermissionDenied
@@ -25,12 +25,14 @@ def form_owner(user_id: UUID | None) -> str:
     return digest.hexdigest()
 
 
-def check_form_owner(request: HttpRequest) -> HttpResponse | None:
+def check_form_owner(
+    request: HttpRequest, *, expected: str | None = None
+) -> HttpResponse | None:
     """Check both the token refresh and the write, even if tabs race."""
     marker = request.headers.get("X-Form-Owner")
     if marker is None:
         return None
-    if marker != form_owner(current_actor_id()):
+    if marker != (expected or form_owner(current_actor_id())):
         return HttpResponse(status=403, headers={"X-Form-Changed": "1"})
     if request.method == "GET":
         return HttpResponse(status=204, headers={"X-CSRFToken": get_token(request)})

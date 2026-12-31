@@ -43,6 +43,7 @@ from apps.identity.current_context import (
 from apps.identity.otp import privileged_totp_required
 from apps.intake.access import PatientAccessDeniedError
 from apps.intake.portal import patient_timezone
+from apps.intake.portal_forms import portal_form
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
@@ -55,6 +56,7 @@ def _private(response: HttpResponse) -> HttpResponse:
 
 @sensitive_post_parameters()
 @require_http_methods(["GET", "POST"])
+@portal_form
 def patient_consent(request: HttpRequest) -> HttpResponse:
     """Read, explicitly accept, inspect and revoke only this patient's versions."""
     context: dict[str, object] = {}

@@ -127,13 +127,15 @@ def _register(page: Page, patients: str, root: Path, mode: str) -> None:
     expect(page.locator("main")).to_have_count(1)
     expect(page.locator(".site-header")).to_have_count(1)
     _capture(page, root, f"{mode}-invalid-date")
-    page.locator("#id_birth_date").fill("1988-03-12")
+    # Both modes register this name: a birthday each, or the second one asks.
+    month = "03" if mode == "enhanced" else "04"
+    page.locator("#id_birth_date").fill(f"1988-{month}-12")
     _submit(page, "button[type=submit]")
     page.wait_for_url(patients)
     page.locator("#id_q").fill(name)
     _submit(page, "#patient-search-form button[type=submit]")
     expect(page.locator(".intake-table tbody")).to_contain_text(name)
-    expect(page.locator(".intake-table tbody")).to_contain_text("12/03/1988")
+    expect(page.locator(".intake-table tbody")).to_contain_text(f"12/{month}/1988")
     assert name not in page.url
     assert "birth_date" not in page.url
     _capture(page, root, f"{mode}-patient")

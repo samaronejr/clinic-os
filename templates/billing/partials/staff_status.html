@@ -17,7 +17,7 @@ the receipt's number. Everything else stays as the person left it.
   <span class="badge badge--{{ view.tone }}" data-payment-state="{{ view.state }}">{{ view.label }}</span>
 </div>
 {% if poll %}<div data-poll="{{ next_attempt }}" hx-get="{{ poll_url }}?attempt={{ next_attempt }}" hx-trigger="load delay:{{ poll_seconds }}s" hx-target="#payment-status" hx-swap="innerHTML" hx-indicator="#payment-status"></div>{% endif %}
-{% if request.resolver_match.url_name == "invoice-status" %}{% if view.paid or view.cancelled %}<p class="feedback feedback--muted" tabindex="-1" data-ended>{% if view.paid %}O pagamento simulado desta cobrança foi registrado em outra tela.{% else %}Esta cobrança foi cancelada em outra tela.{% endif %} O que estava preenchido aqui não foi enviado.</p>{% endif %}{% endif %}
+{% if request.resolver_match.url_name == "invoice-status" %}{% if view.paid or view.cancelled %}<p class="feedback feedback--muted" tabindex="-1" data-ended>{% if view.paid %}{% trans "The simulated payment for this charge was recorded on another screen." %}{% else %}{% trans "This charge was cancelled on another screen." %}{% endif %} {% trans "What you filled in here was not sent." %}</p>{% endif %}{% endif %}
 <p class="panel-progress" id="payment-progress">Atualizando o estado…</p>
 {% if poll_exhausted %}<p class="meta" data-poll-stopped>A atualização automática foi interrompida após várias tentativas.</p>{% endif %}
 <p class="feedback feedback--error billing-offline" role="alert" data-offline hidden>Não foi possível atualizar o estado agora. O que está na tela pode estar desatualizado; nada foi pago por causa disso.</p>
@@ -41,7 +41,7 @@ the receipt's number. Everything else stays as the person left it.
 <div class="billing-receipt" data-receipt="{{ view.receipt_reference }}" data-document-kind="receipt">
   <h3>{% trans "Receipt (not a tax invoice)" %}</h3>
   <p class="billing-receipt-disclosure" data-synthetic-receipt><strong>Recibo sintético, sem valor fiscal nem de comprovante.</strong> Nenhum dinheiro foi recebido: o código PIX deste ensaio não é pagável.</p>
-  <p>Recibo <strong>{{ view.receipt_reference|stringformat:"s"|slice:":8"|upper }}</strong>, emitido em {{ view.receipt_issued_at|date:"d/m/Y H:i" }} para o pagamento simulado de {{ view.amount|brl }}.</p>
+  <p>{% blocktrans with number=view.receipt_reference|stringformat:"s"|slice:":8"|upper issued=view.receipt_issued_at|date:"d/m/Y H:i" amount=view.amount|brl %}Receipt <strong>{{ number }}</strong>, issued on {{ issued }} for the simulated payment of {{ amount }}.{% endblocktrans %}</p>
 </div>
 {% elif view.instructions and view.state != "expired" %}
   {% include "billing/partials/instructions.html" with instructions=view.instructions patient=False %}
@@ -52,7 +52,7 @@ the receipt's number. Everything else stays as the person left it.
 <div id="charge-refusal" hx-swap-oob="innerHTML"></div>
 <section id="settlement" hx-swap-oob="delete"></section>
 <details id="charge-cancel" hx-swap-oob="delete"></details>
-<div class="billing-fact" id="charge-receipt-number" hx-swap-oob="true"{% if not view.paid %} hidden{% endif %}><dt>Número completo do recibo</dt><dd><code>{{ view.receipt_reference|default:"" }}</code></dd></div>
+<div class="billing-fact" id="charge-receipt-number" hx-swap-oob="true"{% if not view.paid %} hidden{% endif %}><dt>{% trans "Full receipt number" %}</dt><dd><code>{{ view.receipt_reference|default:"" }}</code></dd></div>
 {% endif %}
 {% endif %}
 {% endtimezone %}

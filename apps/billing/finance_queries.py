@@ -26,7 +26,11 @@ from apps.billing.models import (
 )
 from apps.billing.templatetags.billing_money import minor_brl, money_state
 from apps.core.person_labels import person_label
-from apps.identity.current_context import CurrentActorError, require_permission
+from apps.identity.current_context import (
+    CurrentActorError,
+    require_permission,
+    unnamed_practitioner_label,
+)
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -175,7 +179,9 @@ def finance_context(
             if row.kind == "percent"
             else minor_brl(row.value)
         )
-        name = names.get(str(row.practitioner_id), str(row.practitioner_id)[:8])
+        name = names.get(str(row.practitioner_id)) or unnamed_practitioner_label(
+            row.practitioner_id, clinic_id
+        )
         rule_choices.append((str(row.pk), f"{name} · {rate} · {row.policy_version}"))
     choices = {
         "invoice_ids": [

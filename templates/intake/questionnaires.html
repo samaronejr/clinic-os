@@ -12,7 +12,7 @@
   {% if response %}
   <section class="panel" aria-labelledby="form-title" data-state="{{ response.state }}" data-template-version="{{ response.template.version }}">
     <h2 id="form-title">{{ response.template.title }}</h2>
-    <p>Versão {{ response.template.version }} · Revisão <span data-revision>{{ response.revision }}</span> · {% if response.state == 'submitted' %}Enviado{% else %}<span role="status" data-draft-status data-saved="{% trans 'Draft saved' %}">Rascunho</span>{% endif %}</p>
+    <p>{% blocktrans with version=response.template.version revision=response.revision %}Form: version {{ version }} · Answers: version <span data-revision>{{ revision }}</span>{% endblocktrans %} · {% if response.state == 'submitted' %}Enviado{% else %}<span role="status" data-draft-status data-saved="{% trans 'Draft saved' %}">Rascunho</span>{% endif %}</p>
     {% if response.state == 'submitted' %}
       <p>Suas respostas foram enviadas. Somente a equipe médica pode reabrir este formulário. A versão enviada será preservada.</p>
     {% else %}
@@ -27,7 +27,7 @@
       </div>{% endif %}
       <form method="post" action="{{ request.get_full_path }}" id="questionnaire-response" novalidate data-branching-form autocomplete="off"
             hx-boost="true" hx-push-url="false" data-auth-form{% if form.errors %} data-unsaved{% endif %}>
-        {% csrf_token %}{{ form.response_id }}{{ form.revision }}
+        {% csrf_token %}{% include "intake/partials/portal_owner.html" %}{{ form.response_id }}{{ form.revision }}
         <input type="hidden" data-branch-definition value="{{ form.branch_definition }}">
         {% for row in form.question_rows %}
         {% with field=row.field %}
@@ -50,7 +50,7 @@
       </form>
       {% if carry_sources %}
       <form method="post" action="{{ request.get_full_path }}" novalidate autocomplete="off">
-        {% csrf_token %}
+        {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
         <input type="hidden" name="response_id" value="{{ response.pk }}">
         <input type="hidden" name="revision" value="{{ response.revision }}">
         <div class="field">
@@ -69,9 +69,9 @@
     <h2 id="assigned-title">Seus formulários</h2>
     {% for row in rows %}
     <form method="post" action="{{ request.get_full_path }}" class="field">
-      {% csrf_token %}<input type="hidden" name="response_id" value="{{ row.pk }}">
+      {% csrf_token %}{% include "intake/partials/portal_owner.html" %}<input type="hidden" name="response_id" value="{{ row.pk }}">
       <p>{{ row.template.title }} · Versão {{ row.template.version }} · {% if row.state == 'submitted' %}Enviado{% else %}Rascunho{% endif %}</p>
-      <button class="button button--secondary" name="action" value="open" type="submit">{% if row.state == 'submitted' %}Ver envio{% else %}Continuar formulário{% endif %}</button>
+      <button class="button button--secondary" name="action" value="open" type="submit">{% if row.state == 'submitted' %}Ver envio{% else %}{% trans "Continue form" %}{% endif %}</button>
     </form>
     {% empty %}<p>Nenhum formulário disponível para este acesso.</p>{% endfor %}
   </section>

@@ -98,6 +98,15 @@ Both return `{"status": "ok"}` when the process and database are ready.
 `/healthz` never queries the database; `/readyz` runs `SELECT 1` and returns
 HTTP 503 with `{"status": "unavailable"}` when the database probe fails.
 
+## Before releasing the booking and reception changes
+
+Have each clinic check its saved phone number and email address before release.
+Patients can use them in the portal, and a published booking page exposes them
+at the access step. Verify a restorable backup before enabling arrival
+corrections. After the first undone arrival, rolling back scheduling migration
+`0012_undo_arrival` requires restoring a backup from before that correction.
+Do not delete ticket history to reverse the migration.
+
 ## Tests and quality gates
 
 The repository gate is:

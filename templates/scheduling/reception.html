@@ -2,7 +2,7 @@
 {% load i18n static %}
 {% block title %}{% trans "Reception Today · Clinic OS" %}{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
+{% include "includes/components/standalone_styles.html" %}
 <link rel="stylesheet" href="{% static 'css/clinic-os-reception.css' %}">
 <script src="{% static 'js/realtime.js' %}" defer></script>
 <script src="{% static 'js/reception.js' %}" defer></script>
@@ -15,7 +15,7 @@
   {% csrf_token %}
   <div class="reception-status page-head-status">
     <span data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</span>
-    <span class="feedback feedback--warning" data-reception-stale role="status" hidden>{% trans "The queue changed. Finish this form, then refresh." %}</span>
+    <span class="feedback feedback--warning" data-reception-stale role="status" hidden>{% trans "This may be out of date" %}. {% trans "Refresh to see the latest version before you act." %}</span>
     <span data-reception-saving role="status" hidden>{% trans "Updating reception..." %}</span>
     <span class="feedback feedback--warning" data-reception-offline role="status" hidden>{% trans "Connection unavailable. No update has been confirmed. Refresh when you reconnect." %}</span>
     {% if outcome %}<span class="feedback feedback--success" role="status" autofocus tabindex="-1">{{ outcome }}</span>{% endif %}

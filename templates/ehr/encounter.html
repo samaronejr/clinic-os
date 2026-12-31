@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static tz i18n components ehr_ui ai_chart ai_decision scribe_review clinic_locale %}
 {% block title %}Atendimento · Clinic Ops{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}"><link rel="stylesheet" href="{% static 'css/clinic-os-scribe.css' %}"><link rel="stylesheet" href="{% static 'css/clinic-os-ehr.css' %}"><script src="{% static 'js/ehr-autosave.js' %}" defer></script><script src="{% static 'js/scribe-capture.js' %}" defer></script><script src="{% static 'js/components/drawer.js' %}" defer></script>{% endblock %}
+{% block extra_head %}{% include "includes/components/standalone_styles.html" %}<link rel="stylesheet" href="{% static 'css/clinic-os-scribe.css' %}"><link rel="stylesheet" href="{% static 'css/clinic-os-ehr.css' %}"><script src="{% static 'js/ehr-autosave.js' %}" defer></script><script src="{% static 'js/scribe-capture.js' %}" defer></script><script src="{% static 'js/components/drawer.js' %}" defer></script>{% endblock %}
 {% block content %}
 {# A followed link stays in the address, so every form names the page it posts to. #}
 <section class="ehr-page" aria-labelledby="encounter-title">
@@ -11,7 +11,7 @@
   <header class="page-head ehr-head">
     <h1 id="encounter-title">Atendimento</h1>
     <p class="page-head-context" data-encounter="{{ encounter.pk }}" data-encounter-state="{{ encounter.state }}">{% if encounter.appointment_id %}{{ encounter.appointment.start_at|day_words }} · {{ encounter.appointment.start_at|date:"H:i" }}{% else %}<span data-unscheduled-reason="{{ encounter.unscheduled_reason }}">{{ encounter.created_at|day_words }} · {% trans "Encounter without an appointment" %} · {% trans encounter.get_unscheduled_reason_display %}</span>{% endif %}</p>
-    {% if encounter.closed_at %}<p class="page-head-status">Atendimento encerrado em {{ encounter.closed_at|date:"d/m/Y H:i" }}</p>{% endif %}
+    {% if encounter.closed_at %}<p class="page-head-status">{% blocktrans with date=encounter.closed_at|date:"d/m/Y H:i" %}Encounter closed at {{ date }}{% endblocktrans %}</p>{% endif %}
     {# data-context-switch, here and on the tools: text typed but not saved yet is asked about before the page is left. That script submits the form without its button, so a hidden field has the action, and the button has no name: sent twice, the action is refused. #}
     <div class="page-head-tools">
       {% if clinical_workspace %}<form method="post" action="{% url 'ehr:patient-workspace' clinic_id %}" data-context-switch>{% csrf_token %}<input type="hidden" name="enrollment_id" value="{{ enrollment_id }}"><input type="hidden" name="action" value="open"><button class="button button--quiet" type="submit" value="open">{% trans "Open longitudinal record" %}</button></form>{% endif %}
@@ -29,12 +29,12 @@
       <section class="panel ehr-note" aria-label="{{ version.template.title }}" data-version="{{ version.pk }}" data-revision="{{ version.revision }}" data-template-version="{{ version.template.version }}" data-state="{{ version.state }}"{% if version.content_digest %} data-digest="{{ version.content_digest }}"{% endif %}{% if version.amendment_of_id %} data-amendment-of="{{ version.amendment_of_id }}"{% endif %}{% if unsaved %} data-refused{% endif %}>
         {% if version.state == "draft" %}
         {% if version.amendment_of_id %}<p class="feedback">Retificação da versão {{ version.amendment_of.version }} · Motivo: {{ version.amendment_reason }}</p>{% endif %}
-        {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden.errors }}{% endfor %}{% include "includes/error_links.html" with form=form only %}<p>{% if conflict %}<a href="#conflict-title">{% trans "Compare before saving" %}</a>{% else %}Alterações não salvas. Revise os campos abaixo.{% endif %}</p></div>{% endif %}
+        {% if unsaved and form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden.errors }}{% endfor %}{% include "includes/error_links.html" with form=form only %}<p>{% if conflict %}<a href="#conflict-title">{% trans "Compare before saving" %}</a>{% else %}Alterações não salvas. Revise os campos abaixo.{% endif %}</p></div>{% endif %}
         <form method="post" action="{% url 'ehr:encounter' clinic_id %}" id="soap-form" autocomplete="off" class="ehr-form" data-autosave="{% url 'ui_api:ehr-autosave' %}" data-clinic="{{ clinic_id }}">{% csrf_token %}
           {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}<input type="hidden" name="editor_session" value="{{ editor_session }}">
           {% for field in form.visible_fields %}<div class="field"{% if forloop.first and not capture.recording %} data-work-start{% endif %}><label for="{{ field.id_for_label }}">{{ field.label }}</label>{% if field.help_text %}<p class="hint" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</p>{% endif %}{{ field }}{% include "includes/field_errors.html" with field=field only %}</div>{% endfor %}
           <div class="ehr-bar">
-            <p class="ehr-state" id="save-state" role="status" aria-live="polite" data-state="{% if conflict %}conflict{% elif unsaved %}unsaved{% else %}saved{% endif %}" data-text-saved="{% trans "Saved at __TIME__ (revision __N__)" %}" data-text-saving="{% trans "Saving… Changes are not confirmed until the server acknowledges them." %}" data-text-unsaved="{% trans "Unsaved changes." %}" data-text-retrying="{% trans "Not saved - retrying" %}" data-text-conflict="{% trans "Changed in another tab. Nothing was overwritten: compare below." %}" data-text-locked="{% trans "Another tab is editing this draft. Changes here are not saved." %}" data-text-handover="{% trans "Editing requested. The other tab hands over on its next save, or within two minutes." %}" data-text-handed-over="{% trans "Editing moved to another tab. Reload this page to continue here." %}" data-text-unconfirmed="{% trans "Changes not confirmed. Reopen the saved version to check." %}" data-text-closed="{% trans "Not saved. This draft can no longer be edited." %}" data-text-error="{% trans "Not saved. Reload the page to continue." %}">{% if conflict %}{% trans "Changed in another tab. Nothing was overwritten: compare below." %}{% elif unsaved %}Alterações não salvas.{% else %}{% blocktrans with revision=version.revision %}Saved version loaded (revision {{ revision }}).{% endblocktrans %}{% endif %}</p>
+            <p class="ehr-state" id="save-state" role="status" aria-live="polite" data-state="{% if conflict %}conflict{% elif unsaved %}unsaved{% else %}saved{% endif %}" data-text-saved="{% trans "Saved at __TIME__ (revision __N__)" %}" data-text-saving="{% trans "Saving… Changes are not confirmed until the server acknowledges them." %}" data-text-unsaved="{% trans "Unsaved changes." %}" data-text-retrying="{% trans "Not saved - retrying" %}" data-text-conflict="{% trans "Changed in another tab. Nothing was overwritten: compare below." %}" data-text-locked="{% trans "Another tab is editing this draft. Changes here are not saved." %}" data-text-handover="{% trans "Editing requested. The other tab hands over on its next save, or within two minutes." %}" data-text-handed-over="{% trans "Editing moved to another tab. Reload this page to continue here." %}" data-text-unconfirmed="{% trans "Changes not confirmed. Reopen the saved version to check." %}" data-text-closed="{% trans "Not saved. This draft can no longer be edited." %}" data-text-error="{% trans "Not saved. Copy your text before you reload or sign in again." %}">{% if conflict %}{% trans "Changed in another tab. Nothing was overwritten: compare below." %}{% elif unsaved %}Alterações não salvas.{% else %}{% blocktrans with revision=version.revision %}Saved version loaded (revision {{ revision }}).{% endblocktrans %}{% endif %}</p>
             {% for message in messages %}{% if 'ehr.saved' in message.tags %}<p class="ehr-said" role="status">{{ message }}</p>{% endif %}{% endfor %}
             <div id="lock-panel" hidden><button class="button button--secondary" type="button" data-request-handover>{% trans "Request editing in this tab" %}</button></div>
             <button class="button" name="action" value="save" type="submit">Salvar rascunho</button>
@@ -48,12 +48,12 @@
           <form method="post" action="{% url 'ehr:encounter' clinic_id %}" id="finalize-form" autocomplete="off" data-text-back="{% trans "Back to the note" %}" data-text-lost="{% trans "Changes on this page that were not saved yet will be lost. Go back to the note to save them." %}">{% csrf_token %}
             <input type="hidden" name="version_id" value="{{ version.pk }}"><input type="hidden" name="revision" value="{{ version.revision }}">
             <p class="hint">Finalizar torna o conteúdo imutável e exige verificação recente do seu autenticador. A finalização local não é uma assinatura digital.</p>
-            <button class="button button--secondary" name="action" value="finalize" type="submit">Finalizar nota</button>
+            <button class="button button--secondary" name="action" value="finalize" type="submit">{% trans "Finalize note" %}</button>
             <button class="button button--quiet" name="action" value="discard" type="submit">Descartar rascunho</button>
           </form>
         </div>
         {% else %}
-        <h2>Documento versão {{ version.version }} · {{ version.get_state_display }}</h2>
+        <h2>Documento {% blocktrans with number=version.version %}version {{ number }}{% endblocktrans %} · {{ version.get_state_display }}</h2>
         {% for message in messages %}{% if 'ehr.saved' in message.tags %}<p class="feedback feedback--success" role="status">{{ message }}</p>{% endif %}{% endfor %}
         {% if unsaved %}
         <p class="feedback feedback--error" id="save-state" role="alert" data-state="unsaved">Alterações não salvas.</p>
@@ -95,8 +95,12 @@
       </form>
       {% endif %}
       {% if encounter.state == "open" and not draft %}
-      <form method="post" action="{% url 'ehr:encounter' clinic_id %}" id="close-form">{% csrf_token %}
+      {# A visit without a note asks before it closes: with scripts in the dialog, otherwise the server does, on this page. #}
+      {% trans "No note has been finalized, and once this visit is closed none can be written." as no_note %}
+      <form method="post" action="{% url 'ehr:encounter' clinic_id %}" id="close-form" data-text-back="{% trans "Return to the encounter" %}"{% if not current and not closing_without_note %} data-question="{{ no_note }}"{% endif %}>{% csrf_token %}
         <input type="hidden" name="encounter_id" value="{{ encounter.pk }}">
+        {% if not current %}<input type="hidden" name="without_note" value="1" data-answer{% if not closing_without_note %} disabled{% endif %}>{% endif %}
+        {% if closing_without_note %}<p class="feedback feedback--warning" role="alert" tabindex="-1" autofocus>{{ no_note }}</p>{% endif %}
         <p class="hint">O encerramento é definitivo. Retificações em documentos finalizados continuam possíveis.</p>
         <button class="button button--secondary" type="submit" name="action" value="close">Encerrar atendimento</button>
       </form>
@@ -133,17 +137,17 @@
           <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}{% trans "Note details" %}</summary>
           <dl>
             {% if version %}
-            <div><dt>Modelo</dt><dd>{{ version.template.title }} · versão {{ version.template.version }}</dd></div>
-            <div><dt>Documento</dt><dd>versão {{ version.version }}</dd></div>
-            <div><dt>Revisão salva</dt><dd data-saved-revision>{{ version.revision }}</dd></div>
-            <div><dt>Autoria</dt><dd>você</dd></div>
+            <div><dt>{% trans "Note template" %}</dt><dd>{{ version.template.title }} · {% blocktrans with number=version.template.version %}version {{ number }}{% endblocktrans %}</dd></div>
+            <div><dt>{% trans "Document" %}</dt><dd>{% blocktrans with number=version.version %}version {{ number }}{% endblocktrans %}</dd></div>
+            <div><dt>{% trans "Saved revision" %}</dt><dd data-saved-revision>{{ version.revision }}</dd></div>
+            <div><dt>{% trans "Authorship" %}</dt><dd>{% trans "you" %}</dd></div>
             {% endif %}
-            {% if encounter.appointment_id %}<div><dt>Consulta</dt><dd>{{ encounter.appointment.start_at|day_words }} · {{ encounter.appointment.start_at|date:"H:i" }}</dd></div>{% endif %}
-            <div><dt>Atendimento iniciado em</dt><dd>{{ encounter.created_at|date:"d/m/Y H:i" }}</dd></div>
+            {% if encounter.appointment_id %}<div><dt>{% trans "Appointment" %}</dt><dd>{{ encounter.appointment.start_at|day_words }} · {{ encounter.appointment.start_at|date:"H:i" }}</dd></div>{% endif %}
+            <div><dt>{% trans "Encounter started at" %}</dt><dd>{{ encounter.created_at|date:"d/m/Y H:i" }}</dd></div>
             {% if version %}
-            <div><dt>Nota criada em</dt><dd>{{ version.created_at|date:"d/m/Y H:i" }}</dd></div>
-            <div><dt>Última gravação ao abrir a página</dt><dd>{{ version.updated_at|date:"d/m/Y H:i" }}</dd></div>
-            {% if version.content_digest %}<div><dt>Código de integridade</dt><dd><code>{{ version.content_digest }}</code></dd></div>{% endif %}
+            <div><dt>{% trans "Note created at" %}</dt><dd>{{ version.created_at|date:"d/m/Y H:i" }}</dd></div>
+            <div><dt>{% trans "Last save when the page opened" %}</dt><dd>{{ version.updated_at|date:"d/m/Y H:i" }}</dd></div>
+            {% if version.content_digest %}<div><dt>{% trans "Finalized digest" %}</dt><dd><code>{{ version.content_digest }}</code></dd></div>{% endif %}
             {% endif %}
           </dl>
         </details>
@@ -169,7 +173,7 @@
       <h2 id="review-title">Revisão da versão {{ review.version }} · {{ review.get_state_display }}</h2>
       {% if review.state == "superseded" %}<p class="feedback">Versão substituída pela versão {{ current.version }}. O conteúdo abaixo é o original preservado.</p>{% endif %}
       {% if review.finalized_at %}<p>Finalizada localmente em {{ review.finalized_at|date:"d/m/Y H:i" }} · Sem assinatura digital.</p>
-      <p class="hint">Código de integridade: <code>{{ review.content_digest }}</code></p>{% endif %}
+      <p class="hint">{% trans "Finalized digest" %}: <code>{{ review.content_digest }}</code></p>{% endif %}
       {% if review.amendment_of_id %}<p>Retificação da versão {{ review.amendment_of.version }} · Motivo: {{ review.amendment_reason }}</p>{% endif %}
       <dl class="record-review">
         <div><dt>Subjetivo</dt><dd>{{ review.subjective }}</dd></div>

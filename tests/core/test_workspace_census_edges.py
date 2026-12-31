@@ -149,7 +149,13 @@ def test_teleconsult_json_conflicts_keep_real_session_authority(
     with runtime_role():
         response = patient.post(
             "/patient/teleconsult/",
-            {"action": "join", "session_id": str(video.pk)},
+            {
+                "action": "join",
+                "session_id": str(video.pk),
+                "form_owner": patient.get("/patient/teleconsult/")
+                .context["request"]
+                .portal_owner,
+            },
             headers=headers,
         )
     assert response.status_code == 409

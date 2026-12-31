@@ -2567,8 +2567,8 @@ msgstr "Salvar novo horário"
 msgid "Back to the day's agenda"
 msgstr "Voltar à agenda do dia"
 
-msgid "It is listed below under its start time. To move or cancel it, use the actions on its row."
-msgstr "Ela aparece abaixo, no horário de início. Para reagendar ou cancelar, use as ações da linha."
+msgid "To move or cancel it, use the actions on its row."
+msgstr "Para reagendar ou cancelar, use as ações da linha."
 
 msgid "The new window is recorded below. The patient and the physician did not change."
 msgstr "O novo horário está registrado abaixo. O paciente e o médico não mudaram."
@@ -2595,10 +2595,10 @@ msgid "We could not complete that action"
 msgstr "Não foi possível concluir essa ação"
 
 msgid "Destinations"
-msgstr "Destinos"
+msgstr "Telefones e e-mail"
 
 msgid "Destinations stay masked here. Open the edit screen to see or change the full value; changing it requires a new verification before automated messages can use it."
-msgstr "Os destinos ficam mascarados aqui. Abra a tela de edição para ver ou alterar o valor completo; alterá-lo exige uma nova verificação antes do envio de mensagens automáticas."
+msgstr "Aqui aparece só parte do telefone ou e-mail. Abra o contato para ver ou alterar o dado completo. Se alterar, verifique o contato de novo antes de enviar mensagens automáticas."
 
 msgid "Verified"
 msgstr "Verificado"
@@ -2607,13 +2607,13 @@ msgid "Not verified"
 msgstr "Não verificado"
 
 msgid "No destination recorded"
-msgstr "Nenhum destino cadastrado"
+msgstr "Nenhum contato cadastrado"
 
 msgid "Edit destination"
-msgstr "Editar destino"
+msgstr "Editar contato"
 
 msgid "Add destination"
-msgstr "Adicionar destino"
+msgstr "Adicionar contato"
 
 msgid "for %(channel)s"
 msgstr "para %(channel)s"
@@ -2661,25 +2661,25 @@ msgid "No contact or preference changes recorded yet."
 msgstr "Nenhuma alteração de contato ou preferência registrada ainda."
 
 msgid "Edit destination · Clinic OS"
-msgstr "Editar destino · Clinic Ops"
+msgstr "Editar contato · Clinic Ops"
 
 msgid "Edit one patient contact destination on the explicit edit screen."
 msgstr "Edite o destino de contato de um paciente na tela de edição."
 
 msgid "Edit %(channel)s destination"
-msgstr "Editar destino de %(channel)s"
+msgstr "Editar contato: %(channel)s"
 
 msgid "This is the only screen that shows the full destination for %(name)s."
 msgstr "Esta é a única tela que mostra o destino completo de %(name)s."
 
 msgid "We could not save that destination"
-msgstr "Não foi possível salvar esse destino"
+msgstr "Não foi possível salvar esse contato"
 
 msgid "Enter the full destination exactly as it should receive messages."
-msgstr "Digite o destino completo exatamente como deve receber as mensagens."
+msgstr "Digite o telefone ou e-mail completo que receberá as mensagens."
 
 msgid "Save destination"
-msgstr "Salvar destino"
+msgstr "Salvar contato"
 
 msgid "Back to contacts"
 msgstr "Voltar aos contatos"
@@ -2700,13 +2700,13 @@ msgid "Automated messages for this purpose were revoked."
 msgstr "As mensagens automáticas desta finalidade foram revogadas."
 
 msgid "This contact changed since you opened it. Review the current destination and save again."
-msgstr "Este contato mudou desde que você o abriu. Revise o destino atual e salve novamente."
+msgstr "Este contato mudou desde que você o abriu. Revise o contato atual e salve novamente."
 
 msgid "This destination changed since you opened it. Review the current destination and verify it again."
-msgstr "Este destino mudou desde que você o abriu. Revise o destino atual e verifique novamente."
+msgstr "Este contato mudou desde que você o abriu. Revise o contato atual e verifique novamente."
 
 msgid "Enter a valid destination for this channel."
-msgstr "Digite um destino válido para este canal."
+msgstr "Digite um telefone ou e-mail válido para este canal."
 
 msgid "SMS"
 msgstr "SMS"
@@ -2742,7 +2742,7 @@ msgid "Enter a valid enrollment."
 msgstr "Digite um vínculo válido."
 
 msgid "Destination"
-msgstr "Destino"
+msgstr "Telefone ou e-mail"
 
 msgid "Enter a valid version."
 msgstr "Digite uma versão válida."
@@ -3838,6 +3838,13 @@ msgstr "Manter este paciente"
 msgid "Back to the note"
 msgstr "Voltar à nota"
 
+#, python-format
+msgid "Fill in before finalizing: %(sections)s."
+msgstr "Preencha antes de finalizar: %(sections)s."
+
+msgid "No note has been finalized, and once this visit is closed none can be written."
+msgstr "Nenhuma nota foi finalizada, e depois de encerrar o atendimento não será possível escrever uma."
+
 msgid "Patient in context"
 msgstr "Paciente selecionado"
 
@@ -3948,7 +3955,7 @@ msgid "Sharing results with the national health data network (RNDS)"
 msgstr "Compartilhamento de resultados com a Rede Nacional de Dados em Saúde (RNDS)"
 
 msgid "Transactional messaging"
-msgstr "Mensagens transacionais"
+msgstr "Mensagens sobre seus atendimentos, como lembretes de consulta"
 
 msgid "Care data processing"
 msgstr "Tratamento de dados no atendimento"
@@ -4069,6 +4076,9 @@ msgstr "Paciente recusou o apoio de IA"
 
 msgid "Back to the portal"
 msgstr "Voltar ao portal"
+
+msgid "The portal is now open for someone else. Nothing was sent."
+msgstr "O portal agora está aberto para outra pessoa. Nada foi enviado."
 
 msgid "Consent choices and notices"
 msgstr "Escolhas de consentimento e avisos"
@@ -4383,7 +4393,7 @@ msgid "Choose an unambiguous clinic-local time."
 msgstr "Escolha um horário local da clínica que não seja ambíguo."
 
 msgid "A required resource is unavailable for this window."
-msgstr "Um recurso necessário está indisponível neste período."
+msgstr "Uma sala ou outro recurso necessário não está disponível nesse horário."
 
 msgid "Choose a window inside the resource availability template."
 msgstr "Escolha um período dentro do modelo de disponibilidade do recurso."
@@ -4392,7 +4402,7 @@ msgid "This window overlaps a holiday or absence."
 msgstr "Este período coincide com um feriado ou uma ausência."
 
 msgid "The service duration and buffers must fit the available window."
-msgstr "A duração do atendimento e seus intervalos devem caber no período disponível."
+msgstr "Escolha um horário com tempo suficiente para a consulta e os intervalos antes e depois dela."
 
 msgid "Enter a plain scheduling name of at most 120 characters."
 msgstr "Informe um nome de agendamento em texto simples com até 120 caracteres."
@@ -4414,6 +4424,9 @@ msgstr "Gere no máximo um ano de disponibilidade por vez."
 
 msgid "Professional"
 msgstr "Profissional"
+
+msgid "Professional who left the clinic"
+msgstr "Profissional que saiu da clínica"
 
 msgid "Service bookings require an eligible professional. Without a service, choose a physician."
 msgstr "Agendamentos com tipo de atendimento exigem um profissional habilitado. Sem um tipo de atendimento, escolha um médico."
@@ -5560,8 +5573,8 @@ msgstr "Título do novo episódio"
 msgid "No enrolled patient is available in this clinic."
 msgstr "Nenhum paciente matriculado nesta clínica."
 
-msgid "Not saved. Reload the page to continue."
-msgstr "Não salvo. Recarregue a página para continuar."
+msgid "Not saved. Copy your text before you reload or sign in again."
+msgstr "Não salvo. Copie o texto antes de recarregar ou entrar de novo."
 
 msgid "Not saved - retrying"
 msgstr "Não salvo - tentando novamente"
@@ -5576,7 +5589,7 @@ msgid "Open episode"
 msgstr "Episódio aberto"
 
 msgid "Record the visit at your own pace. With JavaScript on, the draft is saved to the server while you type; the status says it is saved only after the server confirms."
-msgstr "Registre a consulta no seu ritmo. Com JavaScript ativo, o rascunho é salvo no servidor enquanto você escreve; o status só indica salvo depois da confirmação do servidor."
+msgstr "Registre a consulta no seu ritmo. O rascunho é salvo no servidor enquanto você escreve; o status só indica salvo depois da confirmação do servidor."
 
 msgid "Request editing in this tab"
 msgstr "Solicitar edição nesta aba"
@@ -5615,7 +5628,7 @@ msgid "Use the saved text in __SECTION__"
 msgstr "Usar o texto salvo em __SECTION__"
 
 msgid "Saved version loaded (revision %(revision)s)."
-msgstr "Versão salva carregada (revisão %(revision)s)."
+msgstr "Último rascunho salvo: versão %(revision)s."
 
 msgid "Use the saved text in %(section)s"
 msgstr "Usar o texto salvo em %(section)s"
@@ -5972,10 +5985,6 @@ msgstr "Buscar horários livres"
 msgid "Other actions"
 msgstr "Outras ações"
 
-#, python-format
-msgid "Patient in context: %(name)s"
-msgstr "Paciente em contexto: %(name)s"
-
 msgid "No patient is in context. Search for the patient with Search (Ctrl K), then choose this time again."
 msgstr "Nenhum paciente em contexto. Busque o paciente em Buscar (Ctrl K) e escolha este horário de novo."
 
@@ -6034,14 +6043,15 @@ msgstr "Visão salva. Abra-a de novo em Visões salvas."
 msgid "Time reserved until %(time)s. Confirm it to book the appointment."
 msgstr "Horário reservado até %(time)s. Confirme para agendar a consulta."
 
-msgid "Appointment booked."
-msgstr "Consulta agendada."
-
 msgid "Appointment cancelled. The time is free again."
 msgstr "Consulta cancelada. O horário está livre novamente."
 
 msgid "Arrival recorded."
 msgstr "Chegada registrada."
+
+#, python-format
+msgid "Arrival recorded. Ticket %(ticket)s."
+msgstr "Chegada registrada. Senha %(ticket)s."
 
 msgid "No-show recorded."
 msgstr "Falta registrada."
@@ -6282,9 +6292,6 @@ msgstr "Recepção"
 
 msgid "Arrivals, readiness and rooms in one place."
 msgstr "Chegadas, pendências e salas no mesmo lugar."
-
-msgid "The queue changed. Finish this form, then refresh."
-msgstr "A fila mudou. Termine este formulário e atualize a página."
 
 msgid "Open day"
 msgstr "Abrir dia"
@@ -7764,6 +7771,10 @@ msgstr "Problema"
 msgid "Allergy"
 msgstr "Alergia"
 
+#, python-format
+msgid "and %(count)s more"
+msgstr "e mais %(count)s"
+
 msgid "Result"
 msgstr "Resultado"
 
@@ -7996,10 +8007,10 @@ msgid "Metric"
 msgstr "Métrica"
 
 msgid "Numerator"
-msgstr "Numerador"
+msgstr "Valor a dividir"
 
 msgid "Denominator"
-msgstr "Denominador"
+msgstr "Dividir por"
 
 msgid "Rate"
 msgstr "Taxa"
@@ -8204,7 +8215,7 @@ msgid "Choose one request type and fill in only what it asks for. A correction n
 msgstr "Escolha um tipo de solicitação e preencha apenas o que ele pede. Uma correção precisa de uma descrição de até 2.000 caracteres."
 
 msgid "Clinical records stay as the law requires. A correction never erases what was recorded: your clinician adds an amendment when one is needed."
-msgstr "Os registros clínicos são mantidos como a lei exige. Uma correção nunca apaga o que foi registrado: seu profissional de saúde acrescenta um adendo quando for necessário."
+msgstr "Os registros clínicos são mantidos como a lei exige. Uma correção nunca apaga o que foi registrado: quando necessário, seu profissional de saúde acrescenta uma nota de correção (adendo)."
 
 msgid "Closed"
 msgstr "Encerrada"
@@ -8441,7 +8452,7 @@ msgid "Take my data to another provider"
 msgstr "Levar meus dados para outro serviço"
 
 msgid "Tell the clinic what is wrong. Clinical notes change only through an amendment by your clinician."
-msgstr "Conte à clínica o que está errado. Anotações clínicas só mudam por meio de um adendo do seu profissional de saúde."
+msgstr "Conte à clínica o que está errado. Só o seu profissional de saúde pode corrigir uma anotação clínica, acrescentando uma nota de correção (adendo)."
 
 msgid "Testing without patient data"
 msgstr "Em teste, sem dados de pacientes"
@@ -9540,7 +9551,7 @@ msgid "Do not send marketing"
 msgstr "Não enviar divulgação"
 
 msgid "Allow neutral marketing on this channel"
-msgstr "Permitir divulgação neutra neste canal"
+msgstr "Permitir mensagens de divulgação da clínica sem informações sobre minha saúde neste canal"
 
 msgid "Your recorded choices"
 msgstr "Suas escolhas registradas"
@@ -10062,7 +10073,7 @@ msgid "Partial data"
 msgstr "Dados parciais"
 
 msgid "No denominator; no rate is inferred."
-msgstr "Sem denominador; nenhuma taxa é estimada."
+msgstr "Sem base para calcular a taxa."
 
 msgid "Fresh"
 msgstr "Atualizado"
@@ -10071,7 +10082,7 @@ msgid "Data as of"
 msgstr "dados de"
 
 msgid "Governed result"
-msgstr "Resultado governado"
+msgstr "Resultado do indicador"
 
 msgid "Period"
 msgstr "Período"
@@ -10443,7 +10454,7 @@ msgid "Rotate SCIM credential"
 msgstr "Renovar credencial SCIM"
 
 msgid "See when a clinician requested emergency access to your records and whether the event was reviewed."
-msgstr "Veja quando um profissional solicitou acesso emergencial aos seus registros e se o evento foi revisado."
+msgstr "Veja quando um profissional pediu para consultar seus registros em uma emergência (acesso emergencial) e se esse acesso foi revisado."
 
 msgid "Source template version ID"
 msgstr "ID da versão de origem do modelo"
@@ -10479,13 +10490,13 @@ msgid "Workflow v2 roles require prior owner issuance; directory claims never se
 msgstr "Os perfis do fluxo de trabalho v2 exigem emissão prévia pelo proprietário; declarações do diretório nunca selecionam a versão do pacote."
 
 msgid "Your emergency access history"
-msgstr "Seu histórico de acesso emergencial"
+msgstr "Histórico de acesso aos seus registros em emergências"
 
 msgid "Your emergency access log"
-msgstr "Seu registro de acesso emergencial"
+msgstr "Acesso aos seus registros em emergências"
 
 msgid "Your emergency access log | Clinic OS"
-msgstr "Seu registro de acesso emergencial | Clinic Ops"
+msgstr "Acesso aos seus registros em emergências | Clinic Ops"
 
 # Public website and help center (todo 70)
 
@@ -11252,7 +11263,7 @@ msgid "Write the note in the SOAP sections and press {control} to save it on req
 msgstr "Escreva a nota nas seções SOAP e pressione {control} para salvar quando quiser."
 
 msgid "With JavaScript on, the draft is saved on the server as you type."
-msgstr "Com JavaScript ativo, o rascunho é salvo no servidor enquanto você digita."
+msgstr "O rascunho é salvo no servidor enquanto você digita."
 
 msgid "Every statement of fact in this site's page templates and help guides is registered with its evidence; an automated test checks the templates and guides for unregistered text."
 msgstr "Toda afirmação de fato nos modelos de página e nos guias de ajuda deste site está registrada com a sua evidência; um teste automatizado verifica se há texto não registrado nos modelos e nos guias."
@@ -11794,7 +11805,13 @@ msgid "Save membership"
 msgstr "Salvar convênio"
 
 msgid "This is the only screen that shows the full destination for %(name)s. Saving a new value requires a new verification before automated messages can use it."
-msgstr "Esta é a única tela que mostra o destino completo de %(name)s. Salvar um novo valor exige uma nova verificação antes que mensagens automáticas possam usá-lo."
+msgstr "Só aqui aparece o telefone ou e-mail completo de %(name)s. Se alterar, verifique o contato de novo antes de enviar mensagens automáticas."
+
+msgid "Visible only at reception."
+msgstr "Visível só na recepção."
+
+msgid "Ask the clinic to verify and activate a representative's access."
+msgstr "Peça à clínica para verificar e ativar o acesso de um representante."
 
 msgid "Try again"
 msgstr "Tentar novamente"
@@ -12198,6 +12215,12 @@ msgstr "Entrar de novo"
 msgid "Retry this submission"
 msgstr "Tentar de novo"
 
+msgid "Sign in again with a code, come back to this tab and tap Try again."
+msgstr "Entre de novo com um código, volte a esta aba e toque em Tentar de novo."
+
+msgid "Sign in again in another tab, come back to this one and press Try again."
+msgstr "Entre de novo em outra aba, volte a esta e pressione Tentar de novo."
+
 msgid "Someone else signed in. Nothing was sent. Sign in with the original account."
 msgstr "Outra pessoa entrou. Nada foi enviado. Entre com a mesma conta de antes."
 
@@ -12251,9 +12274,6 @@ msgstr "Confirmar"
 
 msgid "Choose a time, check the appointment details and press {control}."
 msgstr "Escolha um horário, confira os dados da consulta e pressione {control}."
-
-msgid "stays booked until you confirm a new time."
-msgstr "continua marcada até você confirmar um novo horário."
 
 msgid "Choose a time to review before confirming."
 msgstr "Escolha um horário e confira os dados antes de confirmar."
@@ -12388,3 +12408,173 @@ msgstr "Acesso de %(name)s"
 
 msgid "Check the changed details before registering."
 msgstr "Confira os dados alterados antes de cadastrar."
+
+msgid "Full receipt number"
+msgstr "Número completo do recibo"
+
+msgid "Going back in the browser, resubmitting a form or repeating an action never duplicates this charge. To charge this patient the same amount again, open a separate second charge."
+msgstr "Voltar no navegador, reenviar um formulário ou repetir uma ação nunca duplica esta cobrança. Para cobrar outra vez o mesmo valor deste paciente, abra uma segunda cobrança separada."
+
+msgid "Cancellation cannot be undone: the charge will stop accepting payments."
+msgstr "O cancelamento não pode ser desfeito: a cobrança deixa de aceitar pagamento."
+
+msgid "The charge and amount remain the same."
+msgstr "A cobrança e o valor continuam os mesmos."
+
+msgid "The simulated payment for this charge was recorded on another screen."
+msgstr "O pagamento simulado desta cobrança foi registrado em outra tela."
+
+msgid "This charge was cancelled on another screen."
+msgstr "Esta cobrança foi cancelada em outra tela."
+
+msgid "What you filled in here was not sent."
+msgstr "O que estava preenchido aqui não foi enviado."
+
+msgid "Settings pages"
+msgstr "Páginas de configuração"
+
+msgid "Ready-made clinical templates by specialty"
+msgstr "Modelos clínicos prontos por especialidade"
+
+msgid "Rooms, visit types, availability and holidays"
+msgstr "Salas, tipos de atendimento, disponibilidade e feriados"
+
+msgid "What remains to start using the clinic"
+msgstr "O que falta para começar a usar a clínica"
+
+msgid "Invitations, current staff and authenticators"
+msgstr "Convites, equipe atual e autenticadores"
+
+msgid "Where your account is signed in"
+msgstr "Onde sua conta está aberta"
+
+msgid "No published version"
+msgstr "Nenhuma versão publicada"
+
+msgid "This setting was not saved."
+msgstr "Esta configuração não foi salva."
+
+msgid "This template was not published."
+msgstr "Este modelo não foi publicado."
+
+msgid "This text was not published."
+msgstr "Este texto não foi publicado."
+
+msgid "This questionnaire was not published."
+msgstr "Este questionário não foi publicado."
+
+msgid "Finalize note"
+msgstr "Finalizar nota"
+
+msgid "Note template"
+msgstr "Modelo"
+
+msgid "Saved revision"
+msgstr "Revisão salva"
+
+msgid "you"
+msgstr "você"
+
+msgid "Encounter started at"
+msgstr "Atendimento iniciado em"
+
+msgid "Note created at"
+msgstr "Nota criada em"
+
+msgid "Last save when the page opened"
+msgstr "Última gravação ao abrir a página"
+
+msgid "The package contains only released versions, with a manifest and integrity codes. Drafts, attachments, other clinics’ data and internal secrets never enter the package."
+msgstr "O pacote contém apenas versões liberadas, com manifesto e códigos de integridade. Rascunhos, anexos, dados de outras clínicas e segredos internos nunca entram no pacote."
+
+msgid "30-minute visits."
+msgstr "Consultas de 30 minutos."
+
+msgid "Keep the current time"
+msgstr "Manter o horário atual"
+
+msgid "From today onwards"
+msgstr "De hoje em diante"
+
+msgid "No visits from today onwards."
+msgstr "Nenhuma consulta de hoje em diante."
+
+msgid "You do not have any visits yet."
+msgstr "Você ainda não tem consultas."
+
+msgid "Reception screen with the daily summary, date and patient queue, with the button to call a patient into the room."
+msgstr "Tela da recepção, com o resumo do dia, a data e a fila de pacientes, com o botão para chamar para a sala."
+
+msgid "One day’s agenda in a list, with the time, patient, professional and status of each visit."
+msgstr "Agenda de um dia em lista, com o horário, o paciente, o profissional e a situação de cada consulta."
+
+msgid "Patient queue with the room and call button, above the daily list with the Register arrival button."
+msgstr "Fila de pacientes com a sala e o botão para chamar, acima da lista do dia com o botão Registrar chegada."
+
+msgid "Chart summary with blood pressure, the source of each measurement and the trend chart."
+msgstr "Resumo do prontuário com a pressão arterial, a origem de cada medida e o gráfico da evolução."
+
+msgid "Times for %(day)s"
+msgstr "Horários de %(day)s"
+
+msgid "Your visit on <strong>%(day)s, %(time)s</strong> stays booked until you confirm a new time."
+msgstr "Sua consulta de <strong>%(day)s, %(time)s</strong>, continua marcada até você confirmar um novo horário."
+
+msgid "%(name)s: %(minutes)s-minute visits."
+msgstr "%(name)s: atendimentos de %(minutes)s minutos."
+
+msgid "You had chosen %(day)s, %(start)s–%(end)s."
+msgstr "Você tinha escolhido %(day)s, %(start)s–%(end)s."
+
+msgid "Receipt <strong>%(number)s</strong>, issued on %(issued)s for the simulated payment of %(amount)s."
+msgstr "Recibo <strong>%(number)s</strong>, emitido em %(issued)s para o pagamento simulado de %(amount)s."
+
+msgid "Eligible since %(date)s. There is no automatic removal; disposal requires an approved process."
+msgstr "Elegível desde %(date)s. Nenhuma remoção automática existe; a eliminação exige um processo aprovado."
+
+msgid "Encounter closed at %(date)s"
+msgstr "Atendimento encerrado em %(date)s"
+
+msgid "version %(number)s"
+msgstr "versão %(number)s"
+
+msgid "Authorship"
+msgstr "Autoria"
+
+msgid "Open your bank’s app and choose Pix Copia e Cola."
+msgstr "Abra o aplicativo do seu banco e escolha Pix Copia e Cola."
+
+msgid "Ask the clinic for the code."
+msgstr "Peça o código à clínica."
+
+#, python-format
+msgid "View receipt<span class=\"visually-hidden\"> for the %(amount)s charge</span>"
+msgstr "Ver recibo<span class=\"visually-hidden\"> da cobrança de %(amount)s</span>"
+
+#, python-format
+msgid "View the cancelled charge<span class=\"visually-hidden\"> of %(amount)s</span>"
+msgstr "Ver a cobrança cancelada<span class=\"visually-hidden\"> de %(amount)s</span>"
+
+#, python-format
+msgid "See how to pay<span class=\"visually-hidden\"> the %(amount)s charge</span>"
+msgstr "Ver como pagar<span class=\"visually-hidden\"> a cobrança de %(amount)s</span>"
+
+msgid "Continue form"
+msgstr "Continuar formulário"
+
+#, python-format
+msgid "Form: version %(version)s · Answers: version <span data-revision>%(revision)s</span>"
+msgstr "Formulário: versão %(version)s · Respostas: versão <span data-revision>%(revision)s</span>"
+
+#, python-format
+msgid "Generate the PDF of saved version %(version)s for review"
+msgstr "Gerar PDF da versão salva %(version)s para revisão"
+
+msgid "Only documents the clinic released appear here. The package you download lists the files with integrity codes, so that you can check whether they were changed."
+msgstr "Somente os documentos liberados pela clínica aparecem aqui. Ao baixar o pacote, você recebe a lista dos arquivos e os códigos de integridade para conferir se eles foram alterados."
+
+msgid "Enter an amount of at least R$ 0.01."
+msgstr "Informe um valor a partir de R$ 0,01."
+
+msgid "No name match; these patients share the birth date."
+msgstr "Não encontramos o nome, mas estes pacientes têm a mesma data de nascimento."

@@ -234,6 +234,9 @@ def _search_context(
     birth_date: date | None,
 ) -> dict[str, object]:
     query = form.data.get("q", "") if results is not None else ""
+    suggestions = results.birthday_suggestions if results else None
+    if suggestions:
+        results = suggestions
     identifier_kind = form.cleaned_data.get("identifier_kind") if results else ""
     try:
         review_actor(clinic_id)
@@ -261,6 +264,7 @@ def _search_context(
         "query": query,
         "registration_name": "" if identifier_kind else query,
         "results": results,
+        "birthday_only": bool(suggestions),
         "status": (
             _("No patient with this document in this clinic.")
             if identifier_kind and results is not None and results.total == 0
@@ -312,7 +316,8 @@ def patient_list_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase
                 )
             # Only a standalone fragment with merge history needs a clock:
             # full pages inherit the workspace zone and birthdays are civil.
-            if _is_htmx(request) and any(item.unified_at for item in results.items):
+            shown = results.birthday_suggestions or results
+            if _is_htmx(request) and any(item.unified_at for item in shown.items):
                 results_timezone = authorized_manager_clinic(clinic_id).timezone
         except PatientAccessDeniedError as error:
             raise Http404 from error
@@ -1013,7 +1018,7 @@ def _render_edit(  # noqa: PLR0913 - the edit surface needs its full context
     )
     if form is None:
         form = ContactDestinationForm(
-            data={
+            initial={
                 "enrollment_id": str(enrollment_id),
                 "channel": channel,
                 "destination": target.destination,
@@ -1431,16 +1436,16 @@ def patient_home_view(request: HttpRequest) -> HttpResponseBase:
             {"state": "required"},
             status=403,
         )
-    context: dict[str, object] = {
-        "overview": overview,
-        "patient_timezone": patient_timezone()
-        if "booking" in overview.operations
-        else "",
-    }
+    context: dict[str, object] = {"overview": overview}
     if not settings.PATIENT_PORTAL_V2:
+        context["patient_timezone"] = (
+            patient_timezone() if "booking" in overview.operations else ""
+        )
         context["unified_at"] = patient_alias_overview()
         return render(request, "intake/patient_home_v1.html", context)
-    context["home"] = portal_home(overview.operations)
+    home = portal_home(overview.operations)
+    context["home"] = home
+    context["patient_timezone"] = home.patient_timezone
     context["first_name"] = overview.patient_name.split(maxsplit=1)[0]
     remaining = overview.expires_at - timezone.now()
     context["ending_soon"] = timedelta() < remaining <= timedelta(minutes=15)

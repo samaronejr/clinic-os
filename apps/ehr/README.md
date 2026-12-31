@@ -26,6 +26,8 @@ scheduling. Opening a record for review does not. Closing from the workspace
 completes an in-progress appointment in the request transaction, releasing
 its room. A scheduling refusal leaves the encounter closed and tells the
 assigned physician to review the agenda. Finalizing a version does neither.
+The page asks first when the visit has no finalized note, because none can be
+written afterwards; `finalization.close_encounter` itself closes it either way.
 
 `services.record_clinical_note` requires an exact version and expected revision.
 Services and FORCE RLS both enforce canonical clinical roles and care relationships;
@@ -96,6 +98,12 @@ episodes and unscheduled encounters.
 - One editor session (tab) holds the draft lock; each autosave renews it for
   two minutes. Another tab gets `locked_by_other` and may request a handover,
   which the holder's next autosave grants after saving its own text.
+- Each page load is an editor of its own, except the page that answers an
+  explicit save: it goes on as the editor that sent it, once, so the author
+  writes on without waiting. A page that is left gives its lock back
+  (`action=leave`, `autosave.release_draft`, the holder only). A page that ends
+  without a word, as in a crash, without a connection or after its session has
+  ended, keeps it until it expires.
 - The lock is advisory by design: it coordinates the author's tabs, and the
   revision compare-and-set protects the text. An explicit save (or an
   autosave naming another tab's session) can write past the lock. That write

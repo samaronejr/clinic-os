@@ -23,7 +23,7 @@ from apps.identity.models import User, UserClinicRole
 from apps.intake import portal, services, views
 from apps.intake.clinic_contact import ClinicContact, clinic_contact
 from apps.intake.data_requests import submit_data_subject_request
-from apps.intake.models import Patient, PatientClinicEnrollment
+from apps.intake.models import DataSubjectRequest, Patient, PatientClinicEnrollment
 from apps.intake.patient_access import (
     PATIENT_SESSION_KEY,
     end_patient_session,
@@ -471,17 +471,28 @@ def test_display_choices_stay_in_the_server_session_and_refusals_change_nothing(
     client = _patient_client(world.session_id)
     with runtime_role():
         page = client.get("/patient/preferences/")
+        owner = page.context["request"].portal_owner
         saved = client.post(
             "/patient/preferences/",
-            {"action": "display", "text_size": "large", "contrast": "high"},
+            {
+                "action": "display",
+                "text_size": "large",
+                "contrast": "high",
+                "form_owner": owner,
+            },
         )
         home = client.get("/patient/")
         invalid = client.post(
             "/patient/preferences/",
-            {"action": "display", "text_size": "huge", "contrast": "high"},
+            {
+                "action": "display",
+                "text_size": "huge",
+                "contrast": "high",
+                "form_owner": owner,
+            },
         )
         refusals = [
-            client.post("/patient/preferences/", body)
+            client.post("/patient/preferences/", {**body, "form_owner": owner})
             for body in ({"action": "erase"}, {"action": "push", "enable": "1"})
         ]
     assert page.status_code == 200
@@ -585,6 +596,54 @@ def test_delegate_without_booking_sees_labelled_times_but_not_on_denial(
     assert notice not in denied.content
 
 
+def test_switch_refuses_a_previous_portals_forms(
+    rbac_graph: RbacGraph, tmp_path: Path
+) -> None:
+    world = delegate_world(rbac_graph, tmp_path)
+    client = _patient_client(world.session_id)
+    with runtime_role():
+        alone = client.get("/patient/appointments/")
+        assert not alone.context["request"].booking_name
+    grant = active_grant(rbac_graph, world)
+    key = str(uuid4())
+    with runtime_role():
+        owner = client.get("/patient/appointments/").context["request"].portal_owner
+        form = {
+            "form_owner": owner,
+            "action": "submit",
+            "kind": "correction",
+            "details": "Correção sintética",
+            "idempotency_key": key,
+        }
+        switch = client.post(
+            "/patient/delegation/switch/",
+            {"clinic_id": str(rbac_graph.clinic_a), "grant_id": str(grant.grant_id)},
+        )
+        assert switch.status_code == 302
+        page = client.get("/patient/appointments/")
+        assert page.context["request"].portal_owner != owner
+        assert page.context["request"].booking_name
+        stale = client.post("/patient/data-requests/", form)
+        assert stale.status_code == 403
+        assert stale["X-Form-Changed"] == "1"
+        assert form["details"] not in stale.content.decode()
+        assert (
+            client.post(
+                "/patient/preferences/",
+                {
+                    "form_owner": owner,
+                    "action": "display",
+                    "text_size": "large",
+                    "contrast": "high",
+                },
+            ).status_code
+            == 403
+        )
+        assert PORTAL_DISPLAY_KEY not in client.session
+    with owner_context(rbac_graph.organization_a):
+        assert not DataSubjectRequest.objects.filter(idempotency_key=key).exists()
+
+
 def test_home_offers_the_switcher_only_for_verified_active_grants(
     rbac_graph: RbacGraph, tmp_path: Path
 ) -> None:
@@ -666,7 +725,9 @@ def test_session_facts_move_and_only_the_final_quarter_hour_warns(
             home = client.get("/patient/")
         with CaptureQueriesContext(connection) as preference_queries:
             preferences = client.get("/patient/preferences/")
-    assert len(home_queries) == 27
+    assert len(home_queries) == 25
+    # One display lookup, then the appointments service revalidates the session.
+    assert sum("patient_booking_scope()" in q["sql"] for q in home_queries) == 2
     assert len(preference_queries) == 18
     for fact in (
         log,

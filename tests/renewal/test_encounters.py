@@ -43,6 +43,7 @@ from apps.tenancy.db import tenant_context
 from django.db import DatabaseError, connection, connections, transaction
 from django.db.models.functions import Now
 from django.test import Client
+from django.utils.translation import gettext
 
 from otp_test_support import create_totp_device, fixed_otp_time, token_for
 from otp_test_support import runtime_role as http_runtime_role
@@ -628,6 +629,42 @@ def test_http_explicit_save_reload_stale_invalid_and_failure(
         assert failed.context["form"].data["subjective"] == "Unsaved retry"
         assert client.get(url).context["version"].revision == 2
         assert client.post(url, {"action": "invalid"}).status_code == 403
+
+
+def test_closing_a_visit_without_a_note_is_asked_about_first(
+    rbac_graph: RbacGraph,
+) -> None:
+    """A closed visit takes no first note. The page asks, and without it the server."""
+    appointment, template = seed(rbac_graph)
+    url = f"/ehr/clinics/{rbac_graph.clinic_a}/encounter/"
+    question = gettext(
+        "No note has been finalized, and once this visit is closed none can be written."
+    )
+
+    def state(client: Client) -> str:
+        return str(client.get(url).context["encounter"].state)
+
+    with physician_client(rbac_graph) as client:
+        client.post(url, {"action": "open", "appointment_id": appointment.pk})
+        page = client.get(url)
+        assert f'data-question="{question}"' in page.content.decode()
+        close = {"action": "close", "encounter_id": page.context["encounter"].pk}
+        asked = client.post(url, close)
+        assert asked.status_code == 200
+        assert f"autofocus>{question}</p>" in asked.content.decode()
+        # The next press on this page is the answer: no script asks once more.
+        assert "data-question" not in asked.content.decode()
+        assert state(client) == "open"
+        # A discarded draft is no note, and one in progress keeps the visit open.
+        client.post(url, {"action": "template", "template_id": template.pk})
+        version = client.get(url).context["version"]
+        assert client.post(url, {**close, "without_note": "1"}).status_code == 409
+        client.post(url, {"action": "discard", "version_id": version.pk})
+        assert client.post(url, close).status_code == 200
+        assert state(client) == "open"
+        assert client.post(url, {**close, "without_note": "1"}).status_code == 302
+        assert state(client) == "closed"
+        assert client.post(url, close).status_code == 302
 
 
 def test_exact_rls_acl_and_immutable_template(rbac_graph: RbacGraph) -> None:

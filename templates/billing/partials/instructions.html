@@ -10,14 +10,14 @@ copy text stays selectable without JavaScript; the copy button only appears
 when the browser can write to the clipboard. A refresh of the payment state
 keeps the shown code (hx-preserve), so a selection, the focus and "copied"
 survive it; another code has another expiry and so another id.
-{% endcomment %}{% load patient_portal %}
+{% endcomment %}{% load i18n patient_portal %}
 <div class="billing-instructions" data-instructions data-expired="{% if instructions.expired %}true{% else %}false{% endif %}">
   <div class="billing-instructions-head">
     <h3 id="pix-title">Código de pagamento PIX</h3>
     <span class="badge badge--muted">ensaio sintético · não pagável</span>
   </div>
   {% if instructions.expired %}
-    <p class="billing-expired" data-expiry>Este código expirou e não pode mais ser usado. {% if patient %}Peça um novo código à clínica; o valor da cobrança continua o mesmo.{% else %}A cobrança e o valor continuam os mesmos.{% endif %}</p>
+    <p class="billing-expired" data-expiry>Este código expirou e não pode mais ser usado. {% if patient %}Peça um novo código à clínica; o valor da cobrança continua o mesmo.{% else %}{% trans "The charge and amount remain the same." %}{% endif %}</p>
     {% if patient %}{% patient_clinic_contact as contact %}{% include "intake/partials/clinic_contact.html" with contact=contact id="pix-contact" only %}{% endif %}
   {% else %}
     <p class="billing-expiry" data-expiry>Válido até {{ instructions.expires_at|date:"d/m/Y H:i" }}, horário da clínica.</p>
@@ -25,6 +25,7 @@ survive it; another code has another expiry and so another id.
       <img class="billing-qr" src="data:image/png;base64,{{ instructions.qr_base64 }}"{% if instructions.qr_width %} width="{{ instructions.qr_width }}" height="{{ instructions.qr_height }}"{% endif %} alt="QR code com o código de pagamento desta cobrança. O mesmo código está disponível como texto abaixo." data-qr>
       <div class="billing-copy">
         <p class="field-label" id="pix-code-label">Código para copiar e colar</p>
+        {% if patient %}<p>{% trans "Open your bank’s app and choose Pix Copia e Cola." %}</p>{% endif %}
         <code class="billing-code" id="pix-code" data-code tabindex="0" aria-labelledby="pix-code-label">{{ instructions.copy_code }}</code>
         <button class="button button--secondary" type="button" id="pix-copy" data-copy="pix-code" aria-describedby="pix-copy-status" hidden>Copiar código</button>
         <p class="hint" id="pix-copy-hint">Selecione o texto acima para copiar manualmente, se preferir.</p>

@@ -1,5 +1,6 @@
 {% load i18n clinic_locale workspace %}
 <div class="feedback feedback--success" tabindex="-1" autofocus role="status" data-booking-result>
+  {% if request.booking_name %}<p>{% trans "Patient" %}: <strong>{{ request.booking_name }}</strong></p>{% endif %}
   {% if result == "cancel" %}{% trans "Appointment cancelled" as outcome %}{% elif result == "reschedule" %}{% trans "Your appointment was rescheduled" as outcome %}{% elif changed.status == "requested" %}{% trans "Appointment requested" as outcome %}{% else %}{% trans "Your appointment was booked" as outcome %}{% endif %}
   {% if brand %}<h1 id="booking-title"><a href="{% url 'intake:patient-home' %}">{{ outcome }}<span class="visually-hidden"> · {% trans "Review in the portal" %}</span></a></h1>{% else %}<strong>{{ outcome }}</strong>{% endif %}
   <p>{{ changed.start_at|day_words|capfirst }}, {{ changed.start_at|date:"H:i" }}–{{ changed.end_at|date:"H:i" }} · {% if changed.service_type %}{{ changed.service_type.name }}{% else %}{% trans "General appointment" %}{% endif %}{% if changed.professional %} · {{ changed.professional|person_label }}{% endif %}</p>

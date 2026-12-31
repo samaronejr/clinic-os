@@ -194,6 +194,7 @@ def test_enrollment_clinic_and_practitioner_tampering_is_denied(
             response = client.post(
                 URL,
                 {
+                    "form_owner": client.get(URL).context["request"].portal_owner,
                     "action": "book",
                     "slot": token,
                     "idempotency_key": str(uuid4()),
@@ -263,6 +264,15 @@ def _answer_twice(client: Client, answer: dict[str, str], message: bytes) -> Non
         assert b"data-booking-result" not in client.get(URL).content
 
 
+def _bind_booking(client: Client, body: dict[str, str]) -> None:
+    page = client.get(URL, {"day": DAY.isoformat()})
+    assert page.status_code == 200
+    owner = page.context["request"].portal_owner
+    assert client.post(URL, body).status_code == 403
+    assert client.post(URL, {**body, "form_owner": [owner, owner]}).status_code == 403
+    body["form_owner"] = owner
+
+
 def test_native_http_book_replay_view_and_cancel(rbac_graph: RbacGraph) -> None:
     setup = seed_appointment_setup(rbac_graph)
     session_id = _session(setup)
@@ -276,7 +286,7 @@ def test_native_http_book_replay_view_and_cancel(rbac_graph: RbacGraph) -> None:
         "day": DAY.isoformat(),
     }
     with runtime_role():
-        assert client.get(URL, {"day": DAY.isoformat()}).status_code == 200
+        _bind_booking(client, body)
         review = client.post(URL, body)
         assert review.status_code == 200
         assert b"data-confirm" in review.content
@@ -294,7 +304,11 @@ def test_native_http_book_replay_view_and_cancel(rbac_graph: RbacGraph) -> None:
     with runtime_role(), patient_session_context(session_id):
         (appointment,) = patient_appointments()
         second = patient_slots(DAY, appointment.pk)[1]
-    cancel = {"action": "cancel", "appointment_id": str(appointment.pk)}
+    cancel = {
+        "action": "cancel",
+        "appointment_id": str(appointment.pk),
+        "form_owner": body["form_owner"],
+    }
     move = {
         **cancel,
         "action": "reschedule",
@@ -321,7 +335,12 @@ def test_native_http_book_replay_view_and_cancel(rbac_graph: RbacGraph) -> None:
         assert (
             client.post(
                 URL,
-                {"action": "book", "slot": "invalid", "idempotency_key": str(uuid4())},
+                {
+                    "action": "book",
+                    "slot": "invalid",
+                    "idempotency_key": str(uuid4()),
+                    "form_owner": body["form_owner"],
+                },
             ).status_code
             == 409
         )
@@ -499,6 +518,7 @@ def test_invalid_native_submission_is_recoverable(
             {
                 "action": action,
                 "day": "invalid",
+                "form_owner": client.get(URL).context["request"].portal_owner,
                 "appointment_id": "invalid",
                 "idempotency_key": "invalid",
             },

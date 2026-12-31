@@ -22,7 +22,7 @@
       {{ form.channel }}
       {{ form.expected_version }}
       <div class="field{% if form.destination.errors %} field--error{% endif %}">
-        <label for="{{ form.destination.id_for_label }}">{{ form.destination.label }}</label>
+        <label for="{{ form.destination.id_for_label }}">{{ channel_label }}</label>
         {{ form.destination }}
         <p class="hint" id="contact-destination-help">{% trans "Enter the full destination exactly as it should receive messages." %}</p>
         {% include "includes/field_errors.html" with field=form.destination only %}

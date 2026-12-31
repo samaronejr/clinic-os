@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from django.core.exceptions import ValidationError
 from django.db import connection
+from django.db.models import BooleanField, F, Func
 
 from apps.audit.services import record_phase1_event
 from apps.ehr.models import Allergy, Encounter, HistoryAssessment, Problem
@@ -120,6 +121,11 @@ def _context(encounter: Encounter, kind: str) -> HistoryContext:
         (row for row in assessments if row.patient_id == encounter.patient_id), None
     )
     state = latest.state if latest else "not_assessed"
+    entries = list(current.values())
+    if any(entry.status == "active" for entry in entries):
+        # The state speaks for the person. The assessment of one merged record says
+        # nothing against an active entry of another one.
+        state = "documented"
     with connection.cursor() as cursor:
         cursor.execute("SELECT clinic_app.ehr_assigned(%s)", [encounter.pk])
         can_write = bool(cursor.fetchone()[0])
@@ -129,7 +135,7 @@ def _context(encounter: Encounter, kind: str) -> HistoryContext:
         state,
         str(HistoryAssessment.State(state).label),
         latest.revision if latest else 0,
-        list(current.values()),
+        entries,
         versions,
         assessments,
         can_write,
@@ -145,6 +151,30 @@ def entry_encounter(encounter: Encounter, kind: str, entry_id: UUID) -> UUID | N
     context = _context(encounter, kind)
     entry = next((e for e in context.entries if e.entry_id == entry_id), None)
     return None if entry is None else entry.assessment.encounter_id
+
+
+def history_encounter(*, clinic_id: UUID, patient_ids: tuple[UUID, ...]) -> UUID | None:
+    """Return the visit through which this actor may read the patient's history.
+
+    ``patient_ids`` is the patient's authorized lineage. The right is one for the
+    whole lineage in the clinic, so the newest visit answers for all of them.
+    ``read_history`` checks it again and audits the read; a page that only asks
+    whether there is something to read is no denied access.
+    """
+    newest = (
+        Encounter.objects.filter(clinic_id=clinic_id, patient_id__in=patient_ids)
+        .annotate(
+            care=Func(
+                F("pk"),
+                function="clinic_app.ehr_history_care",
+                output_field=BooleanField(),
+            )
+        )
+        .order_by("-created_at", "pk")
+        .values_list("pk", "care")
+        .first()
+    )
+    return newest[0] if newest is not None and newest[1] else None
 
 
 def read_history(*, clinic_id: UUID, encounter_id: UUID, kind: str) -> HistoryContext:

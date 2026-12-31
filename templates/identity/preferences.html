@@ -2,7 +2,7 @@
 {% load i18n static %}
 {% block title %}{% trans "Display preferences · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Choose the theme and density of your Clinic OS workspace." %}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">{% endblock %}
+{% block extra_head %}{% include "includes/components/standalone_styles.html" %}{% endblock %}
 {% block content %}
 <section class="shell-narrow" aria-labelledby="preferences-title">
   <h1 id="preferences-title">{% trans "Display preferences" %}</h1>

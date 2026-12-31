@@ -141,7 +141,7 @@ def test_public_page_has_no_selector_in_url_and_requires_patient_verification(
     with runtime_role():
         assert client.get("/book/").status_code == 200
         selected = client.post(
-            "/book/", {"action": "select", "clinic_code": "synthetic-clinic"}
+            "/book/", {"action": "select", "clinic_code": "Synthetic-CLINIC"}
         )
         assert selected.status_code == 302
         assert selected["Location"] == "/book/"
@@ -165,6 +165,8 @@ def test_public_page_has_no_selector_in_url_and_requires_patient_verification(
         assert field is not None
         assert 'value="missing"' in field.group(0)
         assert 'aria-invalid="true"' in field.group(0)
+        assert 'autocapitalize="none"' in field.group(0)
+        assert 'autocorrect="off"' in field.group(0)
 
 
 @pytest.mark.parametrize("path", ["/book/", "/book/access/"])
@@ -203,7 +205,10 @@ def test_public_booking_reuses_patient_slot_authority(rbac_graph: RbacGraph) -> 
     client = _client(session)
     with runtime_role():
         client.post("/book/", {"action": "select", "clinic_code": "verified-clinic"})
-        result = client.post("/book/", {"action": "slots", "day": "2035-06-02"})
+        owner = client.get("/book/").context["request"].portal_owner
+        result = client.post(
+            "/book/", {"action": "slots", "day": "2035-06-02", "form_owner": owner}
+        )
         assert result.status_code == 200
         assert b"data-slot" in result.content
         assert "Horários de sábado, 2 de junho de 2035".encode() in result.content
@@ -212,6 +217,7 @@ def test_public_booking_reuses_patient_slot_authority(rbac_graph: RbacGraph) -> 
     with runtime_role():
         body = {
             "action": "book",
+            "form_owner": owner,
             "day": "2035-06-02",
             "slot": slot.token,
             "idempotency_key": str(uuid4()),
@@ -229,7 +235,9 @@ def test_public_booking_reuses_patient_slot_authority(rbac_graph: RbacGraph) -> 
         assert gettext("Your appointment was booked").encode() in result.content
         # Booking it once more is the same booking; the page offers the portal.
         assert b'href="/patient/"' in result.content
-        refused = client.post("/book/", {"action": "slots", "day": "2035-13-40"})
+        refused = client.post(
+            "/book/", {"action": "slots", "day": "2035-13-40", "form_owner": owner}
+        )
         assert refused.status_code == 409
         page = refused.content.decode()
         # The date is still there, the message leads to it, and the page does not
@@ -246,7 +254,8 @@ def test_public_booking_reuses_patient_slot_authority(rbac_graph: RbacGraph) -> 
         assert nothing_free not in page
         assert (
             client.post(
-                "/book/", {"action": "slots", "enrollment_id": str(uuid4())}
+                "/book/",
+                {"action": "slots", "enrollment_id": str(uuid4()), "form_owner": owner},
             ).status_code
             == 403
         )
@@ -278,14 +287,18 @@ def test_old_booking_answer_cannot_revive_a_cancelled_visit(
         "idempotency_key": str(uuid4()),
     }
     with runtime_role():
+        body["form_owner"] = client.get(path).context["request"].portal_owner
         review = client.post(path, body)
         answer = {**body, "confirmation": review.context["confirmation"]}
         assert client.post(path, answer).status_code == 303
         assert b"Consulta marcada" in client.get(path).content
         back = client.post(path, body)
-        assert back.status_code == 409
-        assert b"A consulta mudou" in back.content
-        assert "não está mais disponível" not in back.content.decode()
+        assert back.status_code == 303
+        assert back["Location"] == path
+        receipt = client.get(path)
+        assert b"Consulta marcada" in receipt.content
+        assert b"A consulta mudou" not in receipt.content
+        assert "não está mais disponível" not in receipt.content.decode()
     with runtime_role(), patient_session_context(session):
         (booked,) = patient_appointments()
         cancel_patient_appointment(booked.pk)
@@ -307,18 +320,21 @@ def test_opt_out_is_available_without_any_prior_consent(state: CrmWorld) -> None
     client = _client(state.session)
     with runtime_role():
         page = client.get("/patient/outreach/")
+        owner = page.context["request"].portal_owner
         assert page.status_code == 200
         assert (
             gettext("No marketing channels are allowed by default.").encode()
             in page.content
         )
         result = client.post(
-            "/patient/outreach/", {"choice": "out", "channel": "email"}
+            "/patient/outreach/",
+            {"choice": "out", "channel": "email", "form_owner": owner},
         )
         assert result.status_code == 200
         assert (
             client.post(
-                "/patient/outreach/", {"choice": "bad", "channel": "email"}
+                "/patient/outreach/",
+                {"choice": "bad", "channel": "email", "form_owner": owner},
             ).status_code
             == 409
         )
@@ -473,7 +489,11 @@ def test_public_invitation_uses_fixed_url_and_generic_failures(state: CrmWorld) 
         client.post("/book/", {"action": "select", "clinic_code": "synthetic-clinic"})
         page = client.get("/book/access/")
         assert page.status_code == 200
-        assert b'type="password"' in page.content
+        field = re.search(rb'<input [^>]*name="code"[^>]*>', page.content)
+        assert field is not None
+        assert b'type="text"' in field.group()
+        assert b'autocapitalize="none"' in field.group()
+        assert b'autocorrect="off"' in field.group()
         invalid = client.post("/book/access/", {"code": "synthetic-invalid"})
         assert invalid.status_code == 200
         assert b"synthetic-invalid" not in invalid.content
@@ -530,17 +550,24 @@ def test_post_visit_score_only_for_own_completed_appointment(
             SatisfactionSurvey.objects.filter(pk=survey.pk).update(score=1)
     client = _client(session)
     with runtime_role():
-        assert client.get("/patient/feedback/").status_code == 200
+        page = client.get("/patient/feedback/")
+        assert page.status_code == 200
+        owner = page.context["request"].portal_owner
         assert (
             client.post(
                 "/patient/feedback/",
-                {"appointment_id": str(appointment.pk), "score": "9"},
+                {
+                    "appointment_id": str(appointment.pk),
+                    "score": "9",
+                    "form_owner": owner,
+                },
             ).status_code
             == 200
         )
         assert (
             client.post(
-                "/patient/feedback/", {"appointment_id": "bad", "score": "-1"}
+                "/patient/feedback/",
+                {"appointment_id": "bad", "score": "-1", "form_owner": owner},
             ).status_code
             == 409
         )

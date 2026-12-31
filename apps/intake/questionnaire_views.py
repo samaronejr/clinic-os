@@ -22,6 +22,7 @@ from apps.identity.otp import privileged_totp_required
 from apps.intake.access import PatientAccessDeniedError
 from apps.intake.branching import MAX_NUMBER, definition_parts, visible_questions
 from apps.intake.portal import patient_timezone
+from apps.intake.portal_forms import portal_form
 from apps.intake.questionnaires import (
     answer_values,
     appointment_enrollment,
@@ -167,8 +168,26 @@ def _denied(request: HttpRequest) -> HttpResponse:
     return render(request, "403.html", status=403)
 
 
+def _background_save(form: ResponseForm) -> JsonResponse:
+    """Tell a page that is behind, which no retry can help, from a wrong answer."""
+    revision = form.cleaned_data["revision"]
+    try:
+        saved = save_response(
+            response_id=form.response.pk,
+            answers=form.answers(),
+            expected_revision=revision,
+        )
+    except ValidationError as error:
+        stored = patient_response(form.response.pk)
+        if stored.state == "draft" and stored.revision == revision:
+            raise
+        return JsonResponse({"changed": " ".join(error.messages)}, status=409)
+    return JsonResponse({"revision": saved.revision})
+
+
 @sensitive_post_parameters()
 @require_http_methods(["GET", "POST"])
+@portal_form
 def patient_questionnaires(request: HttpRequest) -> HttpResponse:
     """Select, resume, save and explicitly submit a form without identifiers in URLs."""
     response = None
@@ -183,14 +202,14 @@ def patient_questionnaires(request: HttpRequest) -> HttpResponse:
                 form = ResponseForm(response, request.POST)
                 if form.is_valid():
                     try:
+                        if action == "save" and request.headers.get("X-Draft-Save"):
+                            return _background_save(form)
                         response = save_response(
                             response_id=response.pk,
                             answers=form.answers(),
                             expected_revision=form.cleaned_data["revision"],
                             submit=action == "submit",
                         )
-                        if action == "save" and request.headers.get("X-Draft-Save"):
-                            return JsonResponse({"revision": response.revision})
                         notice = (
                             "Formulário enviado."
                             if action == "submit"

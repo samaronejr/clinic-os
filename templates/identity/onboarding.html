@@ -15,7 +15,7 @@
       {% if step.key == "provider_connections" %}
       <div class="settings-providers">
         <p>{% trans "Review only. This screen does not activate a provider or authorize live use." %}</p>
-        <ul>{% for provider in providers %}<li>{{ provider.key }}: {{ provider.label }} · {% if provider.live_eligible %}{% trans "Live eligible" %}{% else %}{% trans "Not live eligible" %}{% endif %}</li>{% empty %}<li>{% trans "No provider connection is configured." %}</li>{% endfor %}</ul>
+        <ul>{% for provider in providers %}<li>{{ provider.name }}: {{ provider.label }} · {% if provider.live_eligible %}{% trans "Live eligible" %}{% else %}{% trans "Not live eligible" %}{% endif %}</li>{% empty %}<li>{% trans "No provider connection is configured." %}</li>{% endfor %}</ul>
         <form method="post" action="{% url 'identity:provider-review' clinic_id=clinic_id %}">{% csrf_token %}<button class="button button--secondary" type="submit">{% trans "Confirm status review" %}</button></form>
       </div>
       {% endif %}

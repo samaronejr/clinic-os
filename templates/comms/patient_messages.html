@@ -28,7 +28,7 @@
             {% if item.row.last_message_at %}<div><dt>{% trans "Last message" %}</dt><dd><time datetime="{{ item.row.last_message_at|date:'c' }}">{{ item.row.last_message_at|date:"d/m/Y H:i" }}</time></dd></div>{% endif %}
           </dl>
           <form method="post" novalidate>
-            {% csrf_token %}
+            {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
             <input type="hidden" name="action" value="open">
             <input type="hidden" name="conversation_id" value="{{ item.row.conversation_id }}">
             <button class="button button--secondary" type="submit" data-portal-conversation-open>{% trans "Open conversation" %}<span class="visually-hidden">: {% blocktrans with date=item.row.created_at|date:"d/m/Y" %}started on {{ date }}{% endblocktrans %}</span></button>

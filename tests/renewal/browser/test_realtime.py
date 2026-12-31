@@ -29,6 +29,7 @@ from renewal.browser._teleconsult import register_physician
 from renewal.browser._totp_devices import seed_totp_device
 from renewal.browser.engines import (
     full_page_screenshot,
+    held_contact,
     launch_selected,
     unexpected_errors,
     watch_cancelled_streams,
@@ -74,6 +75,7 @@ if TYPE_CHECKING:
     from playwright.sync_api import (
         Browser,
         ConsoleMessage,
+        Locator,
         Page,
         Request,
         Response,
@@ -239,6 +241,44 @@ def _agenda_title(page: Page) -> None:
         assert 0 <= title["y"] <= MAX_TITLE_TOP_PX, (width, title)
 
 
+def _failed_refresh_is_said(page: Page, warning: Locator) -> None:
+    """A failed refresh takes the promise back until one succeeds again."""
+    promise = gettext("Live updates are off. This page refreshes every 30 seconds.")
+    stale = (
+        f"{gettext('This may be out of date')}. "
+        f"{gettext('Refresh to see the latest version before you act.')}"
+    )
+    # Longer words can move a button: a failure that lands during a press
+    # waits for the release, and is then said.
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        held.append(route)
+
+    page.route(page.url, hold)
+    with page.expect_request(page.url):
+        page.clock.fast_forward(30000)
+    page.evaluate(
+        "() => document.addEventListener('htmx:afterRequest',"
+        " () => { window.refreshFailed = true; }, { once: true })"
+    )
+    title = page.locator("#agenda-title").bounding_box()
+    assert title is not None
+    with held_contact(page, title["x"] + 5, title["y"] + 5, mouse=True):
+        wait_for_js(page, "document.querySelector('#agenda-title:active')")
+        held[0].abort()
+        wait_for_js(page, "window.refreshFailed")
+        assert warning.text_content() == promise
+    expect(warning).to_have_text(stale)
+    page.unroute(page.url)
+    page.route(page.url, lambda route: route.fulfill(status=503))
+    page.clock.fast_forward(30000)
+    expect(warning).to_have_text(stale)
+    page.unroute(page.url)
+    page.clock.fast_forward(30000)
+    expect(warning).to_have_text(promise)
+
+
 def _degraded(page: Page, base_url: str, staff: dict[str, str], root: Path) -> None:
     _sign_in_receptionist(page, base_url, staff)
     goto_settled(page, base_url + f"/scheduling/clinics/{staff['clinic_b']}/agenda/")
@@ -272,6 +312,8 @@ def _degraded(page: Page, base_url: str, staff: dict[str, str], root: Path) -> N
     expect(stamp).to_have_text(match[1])
     expect(stamp).to_be_visible()
     full_page_screenshot(page, root / "degraded.png")
+    _failed_refresh_is_said(page, warning)
+    expect(stamp).to_be_visible()
 
 
 def _denied_after_revocation(

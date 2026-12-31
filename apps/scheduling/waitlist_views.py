@@ -18,6 +18,7 @@ from apps.core.person_labels import person_label
 from apps.identity.current_context import list_active_clinic_physicians
 from apps.identity.otp import privileged_totp_required
 from apps.intake.patient_choices import patient_choices
+from apps.intake.portal_forms import bind_portal_form
 from apps.scheduling.access import (
     AppointmentAccessDeniedError,
     authorized_appointment_manager_clinic,
@@ -83,8 +84,11 @@ def _staff_screen(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
         request.POST if action == "offer" else None, prefix="offer"
     )
     choices = [
-        (str(row.user_id), person_label(row.display_label))
-        for row in list_active_clinic_physicians(clinic_id)
+        ("", gettext("Select a physician")),
+        *(
+            (str(row.user_id), person_label(row.display_label))
+            for row in list_active_clinic_physicians(clinic_id)
+        ),
     ]
     cast("forms.ChoiceField", entry_form.fields["practitioner"]).choices = choices
     cast("forms.ChoiceField", offer_form.fields["practitioner"]).choices = choices
@@ -168,7 +172,7 @@ def _staff_submit(clinic_id: UUID, action: str, data: dict[str, object]) -> bool
 
 
 def _patient_submit(request: HttpRequest) -> WaitlistOffer:
-    if set(request.POST) - {"csrfmiddlewaretoken", "action", "offer_id"}:
+    if set(request.POST) - {"csrfmiddlewaretoken", "form_owner", "action", "offer_id"}:
         raise AppointmentAccessDeniedError
     action = request.POST.get("action")
     if action not in {"accept", "decline"}:
@@ -183,6 +187,8 @@ def patient_offers_view(request: HttpRequest) -> HttpResponse:
     """Only the invited enrollment can inspect, accept or decline its offers."""
     try:
         scope = require_patient_booking_scope()
+        if refusal := bind_portal_form(request):
+            return refusal
         error = ""
         if request.method == "POST":
             action = request.POST.get("action")

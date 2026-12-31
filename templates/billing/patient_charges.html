@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static clinic_locale patient_portal %}
+{% load i18n static clinic_locale patient_portal %}
 {% block title %}Suas cobranças · Clinic Ops{% endblock %}
 {% block meta_description %}Cobranças liberadas para você, com valor em reais e recibo.{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-billing.css' %}"><script src="{% static 'js/billing-payment.js' %}" defer></script>{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
@@ -15,7 +15,7 @@
       <p class="billing-amount" data-amount>{{ row.charge.amount|brl }}</p>
       <p><span class="badge badge--{{ row.charge.tone }}">{{ row.charge.label }}</span></p>
       <p>{{ row.detail }}</p>
-      <a class="button button--secondary" href="{% url 'billing:patient-charge' row.charge.invoice_id %}">{% if row.charge.paid %}Ver recibo{% elif row.charge.cancelled %}Ver a cobrança cancelada{% else %}Ver como pagar{% endif %}<span class="visually-hidden"> a cobrança de {{ row.charge.amount|brl }}</span></a>
+      <a class="button button--secondary" href="{% url 'billing:patient-charge' row.charge.invoice_id %}">{% if row.charge.paid %}{% blocktrans with amount=row.charge.amount|brl %}View receipt<span class="visually-hidden"> for the {{ amount }} charge</span>{% endblocktrans %}{% elif row.charge.cancelled %}{% blocktrans with amount=row.charge.amount|brl %}View the cancelled charge<span class="visually-hidden"> of {{ amount }}</span>{% endblocktrans %}{% else %}{% blocktrans with amount=row.charge.amount|brl %}See how to pay<span class="visually-hidden"> the {{ amount }} charge</span>{% endblocktrans %}{% endif %}</a>
     </li>
     {% endfor %}
   </ul>

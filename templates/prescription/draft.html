@@ -11,9 +11,9 @@
   </div>
   <p class="lede">Registre somente o conteúdo definido por você. Cada versão renderizada é revisada por inteiro antes da assinatura.</p>
   {% if encounter %}
-  <form class="rx-back" method="post" action="{% url 'ehr:encounter' clinic_id %}">{% csrf_token %}
-    <input type="hidden" name="encounter_id" value="{{ encounter.pk }}">
-    <button class="button button--quiet" name="action" value="show" type="submit">Voltar ao atendimento</button>
+  <form class="rx-back" method="post" action="{% url 'ehr:encounter' clinic_id %}" data-context-switch>{% csrf_token %}
+    <input type="hidden" name="encounter_id" value="{{ encounter.pk }}"><input type="hidden" name="action" value="show">
+    <button class="button button--quiet" value="show" type="submit">Voltar ao atendimento</button>
   </form>
   {% else %}
   <a class="rx-back" href="{% url 'ehr:encounter' clinic_id %}">Voltar ao atendimento</a>
@@ -31,7 +31,7 @@
       <section class="panel" aria-labelledby="author-title">
         <h2 id="author-title">Conteúdo do rascunho</h2>
         <p class="meta" data-draft="{{ draft.pk }}" data-version="{{ draft.version }}">Versão salva {{ draft.version }} · sem assinatura ou emissão</p>
-        <p class="feedback {% if unsaved %}feedback--error{% endif %}" role="status" id="save-state" data-state="{% if unsaved %}unsaved{% else %}saved{% endif %}">{% if unsaved %}Alterações não salvas.{% else %}Versão salva carregada. Novas alterações precisam ser salvas.{% endif %}</p>
+        <p class="feedback {% if unsaved %}feedback--error{% endif %}" role="status" id="save-state" data-state="{% if unsaved %}unsaved{% else %}saved{% endif %}" data-text-unsaved="Alterações não salvas.">{% if unsaved %}Alterações não salvas.{% else %}Versão salva carregada. Novas alterações precisam ser salvas.{% endif %}</p>
         <p class="hint" data-class-gate="{{ eligibility.reason_code }}">{{ eligibility.label }}</p>
         <p class="hint">{% trans "The class starts unset. Only you choose it; neither the catalog nor a renewal classifies medication." %}</p>
         <form method="post" id="prescription-form" novalidate autocomplete="off">{% csrf_token %}
@@ -69,7 +69,7 @@
               <span class="badge badge--{{ row.badge_tone }}">{{ row.badge_label }}</span>
               {% if row.release and not row.revoked %}<span class="badge badge--success">liberado ao paciente</span>{% endif %}
             </div>
-            <p class="meta">Renderizado em {{ row.document.created_at|date:"d/m/Y H:i" }} · código de integridade <code class="rx-digest">{{ row.document.pdf_digest|slice:":16" }}…</code>{% if row.attempts %} · {{ row.attempts }} tentativa{{ row.attempts|pluralize }} de assinatura{% endif %}</p>
+            <p class="meta">Renderizado em {{ row.document.created_at|date:"d/m/Y H:i" }} · {% trans "Finalized digest" as integrity_label %}{{ integrity_label|lower }} <code class="rx-digest">{{ row.document.pdf_digest|slice:":16" }}…</code>{% if row.attempts %} · {{ row.attempts }} tentativa{{ row.attempts|pluralize }} de assinatura{% endif %}</p>
             <div class="rx-history-actions">
               {% if row.can_review %}
               <form method="post" data-once>{% csrf_token %}
@@ -111,7 +111,7 @@
           <input type="hidden" name="encounter_id" value="{{ encounter.pk }}">
           <input type="hidden" name="expected_version" value="{{ draft.version }}">
           <div class="actions">
-            <button class="button" name="action" value="render_document" type="submit">Renderizar a versão salva {{ draft.version }}</button>
+            <button class="button" name="action" value="render_document" type="submit">{% blocktrans with version=draft.version %}Generate the PDF of saved version {{ version }} for review{% endblocktrans %}</button>
             <span class="rx-once-status" data-once-status role="status" hidden>Renderizando… a revisão abre em seguida.</span>
           </div>
           <p class="hint">A renderização congela exatamente a versão salva. Alterações não salvas não entram no documento.</p>

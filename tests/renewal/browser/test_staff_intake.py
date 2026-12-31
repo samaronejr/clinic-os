@@ -929,7 +929,8 @@ def test_only_an_explicit_override_registers_a_duplicate(
     scripts: bool,
 ) -> None:
     url = f"{renewal_base_url}/intake/clinics/{intake_staff['clinic_a']}/patients/new/"
-    name = f"{uuid4().hex[:6]} Pessoa Sintética"
+    # No word in common with the other case, whose edited day is this one.
+    name = f"{uuid4().hex[:6]} {uuid4().hex[:6]}"
     birth = "1982-06-11" if scripts else "1982-06-12"
     with intake_browser.new_context(locale="pt-BR", java_script_enabled=scripts) as ctx:
         page = ctx.new_page()
@@ -1259,7 +1260,8 @@ def _duplicate_registration(
     """One key with the same data registers once; other data is refused."""
     key = page.locator("input[name=idempotency_key]").get_attribute("value")
     assert key
-    duplicate = f"Dupla{_width(page)} Sintética {uuid4().hex[:4]}"
+    # Each width registers on this day, so no name word may repeat between them.
+    duplicate = f"Dupla{_width(page)} {uuid4().hex[:8]}"
     payload: dict[str, str | float | bool] = {
         "csrfmiddlewaretoken": _csrf(page),
         "full_name": duplicate,
@@ -1409,8 +1411,9 @@ def test_recovered_override_rechecks_the_duplicate_without_saving(
     goto_settled(page, url)
     # The bulk search fixture has no duplicate-hint rows. A real first
     # registration writes the same lookup index the second POST will query.
+    # Nobody in the fixture has this birthday, so only the second POST asks.
     name = f"{uuid4().hex[:8]} Pessoa Sintética"
-    birth = "1975-06-15"
+    birth = "1975-06-16"
     page.locator("#id_full_name").fill(name)
     page.locator("#id_birth_date").fill(birth)
     click_to_navigate(page.locator(REGISTER))

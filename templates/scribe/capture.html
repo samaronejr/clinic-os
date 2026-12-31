@@ -28,7 +28,7 @@
   {% endfor %}
   {% if capture.available %}
   <p class="help-text">{% trans "Synthetic capture. Recording consent does not authorize transcription or AI processing. Unconfirmed audio stays only in memory for at most 60 seconds; it is never saved on this device." %}</p>
-  <p class="feedback" role="status" aria-live="polite" data-capture-status>{% if capture.recording %}{% trans "A previous capture needs recovery. This browser is not recording. Recover, then resume explicitly." %}{% else %}{% trans "Microphone off. Start only when everyone is ready." %}{% endif %}</p>
+  <p class="feedback" role="status" aria-live="polite" data-capture-status tabindex="-1">{% if capture.recording %}{% trans "A previous capture needs recovery. This browser is not recording. Recover, then resume explicitly." %}{% else %}{% trans "Microphone off. Start only when everyone is ready." %}{% endif %}</p>
   <form method="post" action="{% url 'scribe:control' clinic_id %}" data-capture-form novalidate autocomplete="off">
     {% csrf_token %}
     <input type="hidden" name="encounter_token" value="{{ capture.token }}">

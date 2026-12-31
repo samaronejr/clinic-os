@@ -3,6 +3,7 @@
 {% block title %}{% if kind == "reschedule" %}{% trans "Reschedule an appointment" %}{% else %}{% trans "Cancel an appointment" %}{% endif %} · Clinic Ops{% endblock %}
 {% block meta_description %}{% trans "Change one clinic appointment without exposing patient identifiers in the address bar." %}{% endblock %}
 {% block content %}
+{% include "includes/form_recovery.html" only %}
 <section class="scheduling-task transition-shell" aria-labelledby="transition-title">
   <header class="page-head">
     <h1 id="transition-title">{% if kind == "reschedule" %}{% trans "Reschedule an appointment" %}{% else %}{% trans "Cancel an appointment" %}{% endif %}</h1>

@@ -21,6 +21,7 @@ from apps.scheduling import (
 )
 from django.contrib.auth.models import AnonymousUser
 from django.urls import resolve
+from django.utils.translation import gettext
 
 from identity.legacy_parity_support import LEGACY, MANAGERS, Boundary, has_rows
 
@@ -180,7 +181,12 @@ BOUNDARIES = (
         lambda w, ok: current_context.practitioner_display_label(
             w.actor.pk if ok else uuid4(), w.clinic
         ),
-        lambda result: isinstance(result, str) and not _uuid_text(result),
+        # Without the right to read the name the answer is words, never the id.
+        lambda result: (
+            isinstance(result, str)
+            and not _uuid_text(result)
+            and result != gettext("Professional")
+        ),
     ),
 )
 

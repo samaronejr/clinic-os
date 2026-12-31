@@ -343,7 +343,7 @@ def _step_up_intent(
             ("Paciente", subject.patient_name),
             ("Médico", subject.issuer_name),
             ("Clínica", subject.clinic_name),
-            ("Código de integridade", f"{document.pdf_digest[:16]}…"),
+            (_("Finalized digest"), f"{document.pdf_digest[:16]}…"),
         ],
     )
 
@@ -806,8 +806,13 @@ def _draft_forms(
     scope: dict[str, UUID],
     *,
     bound: bool,
-) -> tuple[PrescriptionDraftForm, BaseFormSet[PrescriptionItemForm], int, str]:
-    """Build the author forms; a bound POST is the explicit save or discard."""
+) -> tuple[PrescriptionDraftForm, BaseFormSet[PrescriptionItemForm], bool, int, str]:
+    """Build the author forms; a bound POST is the explicit save or discard.
+
+    The third value says whether the page then has something that is not saved. A
+    catalog action alone changes nothing: only text that differs from the saved
+    version counts.
+    """
     initial = {
         **scope,
         "draft_id": draft.pk,
@@ -817,7 +822,10 @@ def _draft_forms(
     data = author_data(request, draft) if bound else None
     saving = bound and request.POST.get("action") in {"save", "discard"}
     item_initial = draft_items(draft)
+    unsaved = bound
     if data is not None and not saving:
+        fields = PrescriptionItemForm.base_fields
+        saved = [{name: item.get(name, "") for name in fields} for item in item_initial]
         total = int(data.get("items-TOTAL_FORMS", "0"))
         if not 1 <= total <= MAX_ITEMS:
             raise ClinicalAccessDeniedError
@@ -825,13 +833,13 @@ def _draft_forms(
             {name: data.get(name) for name in PrescriptionDraftForm.base_fields}
         )
         entered = [
-            {
-                name: data.get(f"items-{index}-{name}", "")
-                for name in PrescriptionItemForm.base_fields
-            }
+            {name: data.get(f"items-{index}-{name}", "") for name in fields}
             for index in range(total)
         ]
         item_initial = [item for item in entered if any(item.values())]
+        unsaved = item_initial != saved or data.get("category") != (
+            draft.category or ""
+        )
     form = PrescriptionDraftForm(data if saving else None, initial=initial)
     items = PrescriptionItemFormSet(
         data if saving else None,
@@ -852,7 +860,7 @@ def _draft_forms(
     status, error = (
         _save_bound_form(request, clinic_id, form, items) if saving else (OK, "")
     )
-    return form, items, status, error
+    return form, items, unsaved, status, error
 
 
 def _workspace(
@@ -890,6 +898,7 @@ def _workspace(
     # A POST that no document action consumed is the explicit save/discard.
     bound = request.method == "POST" and outcome is None
     form = items = None
+    unsaved = bound
     status, error = (outcome.status, outcome.error) if outcome else (OK, "")
     code = outcome.code if outcome else ""
     if draft is not None and draft.state == "draft":
@@ -901,7 +910,7 @@ def _workspace(
             raise ClinicalAccessDeniedError
         with transaction.atomic():
             draft = view_draft(draft_id=draft.pk, **scope)
-            form, items, saved, save_error = _draft_forms(
+            form, items, unsaved, saved, save_error = _draft_forms(
                 request, clinic_id, draft, scope, bound=bound
             )
         if bound and saved == OK and request.POST.get("action") in {"save", "discard"}:
@@ -942,7 +951,7 @@ def _workspace(
             else (),
             "error": error,
             "error_code": code,
-            "unsaved": bound,
+            "unsaved": unsaved,
             "step": "author",
         },
         status=status,

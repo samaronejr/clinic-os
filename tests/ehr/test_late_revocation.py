@@ -500,7 +500,14 @@ def close_scene(graph: RbacGraph, root: Path) -> Scene:
         world.physician,
         world.revoke,
         model_write(Encounter),
-        posting(workspace(graph), {"action": "close", "encounter_id": world.encounter}),
+        posting(
+            workspace(graph),
+            {
+                "action": "close",
+                "encounter_id": world.encounter,
+                "without_note": "1",
+            },
+        ),
         partial(encounter_rows, graph),
     )
 

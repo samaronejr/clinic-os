@@ -233,6 +233,60 @@ def mark_arrived(
         return entry
 
 
+def arrival_locations(*, clinic_id: UUID) -> tuple[Resource, ...]:
+    """Name the active desks in the order reception offers them."""
+    return tuple(
+        Resource.objects.filter(
+            clinic_id=clinic_id, kind="location", active=True
+        ).order_by("name", "pk")
+    )
+
+
+def register_arrival(
+    *,
+    clinic_id: UUID,
+    appointment_id: UUID,
+    location_id: UUID | None,
+    expected_revision: int,
+    command_id: UUID,
+) -> tuple[Appointment, str, str]:
+    """Take reception's arrival step from the agenda; return visit, ticket and desk.
+
+    Without a choice the clinic's only desk is used; several desks need one, and
+    only then is the desk named. A clinic without a desk has no queue, and a
+    forgotten arrival registered after the visit's day joins none, so neither
+    has a ticket.
+    """
+    with _write(clinic_id):
+        visit = arrive(
+            clinic_id=clinic_id,
+            appointment_id=appointment_id,
+            expected_revision=expected_revision,
+            command_id=command_id,
+        )
+        desks = arrival_locations(clinic_id=clinic_id)
+        if not desks or days_after_visit(visit) != 0:
+            return visit, "", ""
+        if location_id is None:
+            if len(desks) > 1:
+                raise ReceptionConflictError
+            location_id = desks[0].pk
+        elif Resource.objects.filter(
+            pk=location_id, clinic_id=clinic_id, kind="location", active=False
+        ).exists():
+            # Closed while the page was open: say so, not that access ended.
+            raise ReceptionConflictError
+        entry = mark_arrived(
+            clinic_id=clinic_id,
+            appointment_id=appointment_id,
+            location_id=location_id,
+            expected_revision=expected_revision,
+            command_id=command_id,
+        )
+        desk = next(row.name for row in desks if row.pk == location_id)
+        return visit, entry.ticket_code, desk if len(desks) > 1 else ""
+
+
 def undo_arrival(
     *, clinic_id: UUID, queue_entry_id: UUID, expected_revision: int
 ) -> str:

@@ -7,13 +7,15 @@ from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+from django.db import connection
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
+from apps.intake.portal_forms import bind_portal_form
 from apps.scheduling import patient_review
 from apps.scheduling.models import Appointment
-from apps.scheduling.patient_authority import require_patient_booking_scope
+from apps.scheduling.patient_authority import PatientBookingScope
 from apps.scheduling.patient_booking import (
     cancel_patient_appointment,
     patient_appointments,
@@ -38,7 +40,6 @@ from apps.scheduling.services import (
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
 
-    from apps.scheduling.patient_authority import PatientBookingScope
 
 type Outcome = tuple[str, UUID | None] | Appointment | dict[str, object] | None
 
@@ -66,6 +67,7 @@ def patient_booking_view(request: HttpRequest) -> HttpResponse:
 FIELDS = frozenset(
     {
         "csrfmiddlewaretoken",
+        "form_owner",
         "action",
         "day",
         "slot",
@@ -156,7 +158,16 @@ def _submission_result(
 
 
 def _screen(request: HttpRequest) -> HttpResponse:
-    scope = require_patient_booking_scope()
+    # This is always a patient request: use the booking resolver directly
+    # instead of probing for a staff call before the extra family projection.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT * FROM clinic_app.patient_booking_scope()")
+        row = cursor.fetchone()
+    if row is None:
+        raise AppointmentAccessDeniedError
+    scope = PatientBookingScope(*row)
+    if refusal_page := bind_portal_form(request, screen="booking"):
+        return refusal_page
     zone = ZoneInfo(scope.timezone)
     today = timezone.now().astimezone(zone).date()
     error = refusal = ""

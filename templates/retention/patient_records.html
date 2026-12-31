@@ -8,7 +8,7 @@
   {% if portal_v2 %}{% include "intake/partials/portal_back.html" only %}{% endif %}
   <h1 id="patient-records-title">Seus registros</h1>
 {% if not portal_v2 %}  <p class="page-head-context">{% trans "Patient portal" %}</p>
-{% endif %}  <p class="lede">Somente os documentos liberados pela clínica aparecem aqui. A exportação gera um pacote com manifesto e resumos de integridade.</p>
+{% endif %}  <p class="lede">{% trans "Only documents the clinic released appear here. The package you download lists the files with integrity codes, so that you can check whether they were changed." %}</p>
   {% if records %}
   <section class="panel" aria-labelledby="released-title">
     <h2 id="released-title">Documentos liberados</h2>
@@ -23,7 +23,7 @@
         <div><dt>Plano</dt><dd>{{ record.plan }}</dd></div>
       </dl>
       {% if portal_v2 %}<details class="disclosure"><summary>{% trans "Technical details" %}</summary>{% endif %}
-      <p class="help-text">Código de integridade: <code>{{ record.content_digest }}</code></p>
+      <p class="help-text">{% trans "Finalized digest" %}: <code>{{ record.content_digest }}</code></p>
       {% if portal_v2 %}</details>{% endif %}
     </article>
     {% endfor %}

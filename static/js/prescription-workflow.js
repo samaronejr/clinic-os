@@ -37,15 +37,41 @@ document.addEventListener("submit", (event) => {
   setTimeout(() => setOnceBusy(form, true), 0);
 });
 
-window.addEventListener("pageshow", (event) => {
-  if (!event.persisted) {
-    return;
+// What is typed stands only on this page until its form is sent. The line above the form
+// says so, and patient-context.js reads there that somebody has to be asked before
+// another page takes its place. A search in the catalog is no change.
+document.addEventListener("input", (event) => {
+  const line = document.getElementById("save-state");
+  if (event.target instanceof Element && event.target.matches("#prescription-form :not([name=catalog_query])") &&
+      line && line.dataset.state === "saved") {
+    line.dataset.state = "unsaved";
+    line.classList.add("feedback--error");
+    line.textContent = line.dataset.textUnsaved || "";
   }
-  // A back-forward cache restore shows the page as it was mid-submit; the
-  // controls come back so the physician can read the true state and retry.
+});
+
+function releaseOnceForms() {
   document.querySelectorAll('form[data-once][aria-busy="true"]').forEach((form) => {
     if (form instanceof HTMLFormElement) {
       setOnceBusy(form, false);
     }
   });
+}
+
+// The browser asks before a changed draft is left. Who stays can press the button again:
+// the timer waits behind the question, and a page that is left has no use for it.
+window.addEventListener("beforeunload", (event) => {
+  setTimeout(() => {
+    if (event.defaultPrevented) {
+      releaseOnceForms();
+    }
+  }, 0);
+});
+
+window.addEventListener("pageshow", (event) => {
+  // A back-forward cache restore shows the page as it was mid-submit; the
+  // controls come back so the physician can read the true state and retry.
+  if (event.persisted) {
+    releaseOnceForms();
+  }
 });

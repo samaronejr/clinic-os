@@ -350,6 +350,15 @@ def test_a_phone_shows_the_next_caller_and_starts_with_the_work(
     _day(page, seeded.day)
     rows = page.locator(".reception-queue-row")
 
+    # Each seeded visit has its own row, including visits at the same time.
+    visits = [visit for group in seeded.by_physician.values() for visit in group]
+    arrivals = page.locator(".reception-arrival")
+    expect(arrivals).to_have_count(len(visits))
+    shown = arrivals.evaluate_all("""rows => rows.map(row =>
+        row.querySelector('form.reception-inline input[name=appointment_id]').value
+    )""")
+    assert sorted(shown) == sorted(visits)
+
     # Nobody waits, so the work is the first arrival.
     expect(rows).to_have_count(0)
     expect(page.locator("[data-work-start]")).to_have_class("reception-arrival")
@@ -441,7 +450,7 @@ def _heaviest_board(*, waiting: bool) -> str:
                 "visit_count": 40,
                 "waiting_count": int(waiting),
                 "queue": [ticket] if waiting else [],
-                "queue_rows": [(ticket, "ana.sintetica", [])] if waiting else [],
+                "queue_rows": [(ticket, "ana.sintetica", None)] if waiting else [],
                 "next_call": ticket.pk if waiting else None,
                 "first_call": ticket.pk if waiting else None,
                 "first_arrival": visit.pk,
@@ -453,7 +462,7 @@ def _heaviest_board(*, waiting: bool) -> str:
 
 
 @pytest.mark.parametrize("waiting", [True, False], ids=["waiting", "nobody-waiting"])
-def test_the_heaviest_day_keeps_the_phone_budget_and_one_row_per_visit(
+def test_the_heaviest_day_keeps_the_phone_budget_and_desk_row_height(
     reception_page: Page,
     reception_world: SliceWorld,
     renewal_base_url: str,
@@ -579,7 +588,10 @@ def test_today_releases_the_room_on_the_live_reception_desk(
         goto_settled(doctor, f"{renewal_base_url}/clinics/{clinic}/today/")
         click_to_navigate(doctor.locator(".today-next button"))
         expect(desk.locator('[data-visit-state="in_progress"]')).to_be_visible()
-        click_to_navigate(doctor.locator('button[value="close"]'))
+        doctor.locator('button[value="close"]').click()
+        # She wrote no note, so the page asks before it closes the visit.
+        answer = doctor.locator("#context-switch-dialog [data-context-discard]")
+        click_to_navigate(answer)
         expect(doctor.locator('[data-encounter-state="closed"]')).to_be_visible()
         expect(room.locator("select")).to_have_value("available")
         expect(right).to_have_count(0)
@@ -1263,6 +1275,20 @@ def test_live_press_keeps_a_focused_arrival(
     page.evaluate("document.body.dispatchEvent(new CustomEvent('rt:poll'))")
     expect(page.locator("[data-reception-stale]")).to_be_visible()
     expect(button).to_be_focused()
+    # Advance just the connected desk's clock, with no queue hint.
+    page.add_init_script("""const interval = window.setInterval;
+      window.setInterval = (fn, ms, ...args) => {
+        if (ms === 30000 && fn.name === 'updateClock') window.tickDesk = fn;
+        return interval(fn, ms, ...args);
+      };""")
+    _day(page, reception_world.seed_day().day)
+    page.locator("details:has(input[name=minutes]) > summary").click()
+    notice = page.locator("[data-reception-stale]")
+    expect(notice).to_be_hidden()
+    page.evaluate("window.tickDesk()")
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text(gettext("This may be out of date"))
+    expect(page.locator("input[name=minutes]").first).to_be_visible()
 
 
 def test_reception_refetches_after_another_desk_registers_arrival(

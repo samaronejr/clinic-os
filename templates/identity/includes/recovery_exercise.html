@@ -1,8 +1,8 @@
-{% load i18n %}
+{% load i18n clinic_locale %}
 <section class="panel" aria-labelledby="recovery-exercise-title" data-recovery-exercise="{{ recovery_exercise.state }}">
   <h2 id="recovery-exercise-title">{% trans "Recovery exercise report" %}</h2>
   {% if recovery_exercise.state == "recorded" %}
-  <p>{% blocktrans with day=recovery_exercise.finished_on revision=recovery_exercise.revision %}The latest synthetic recovery exercise passed on {{ day }} (source revision {{ revision }}).{% endblocktrans %}</p>
+  <p>{% blocktrans with day=recovery_exercise.finished_on|day_words revision=recovery_exercise.revision %}The latest synthetic recovery exercise passed on {{ day }} (source revision {{ revision }}).{% endblocktrans %}</p>
   <dl>
     <dt>{% trans "Restored together" %}</dt>
     <dd>{% blocktrans with objects=recovery_exercise.attachment_objects events=recovery_exercise.audit_events versions=recovery_exercise.tenant_key_versions %}Database rows, {{ objects }} attachment objects from the object backup and {{ versions }} tenant key versions under the KEK restored from escrow; {{ events }} audit events re-verified and purge records re-applied.{% endblocktrans %}</dd>

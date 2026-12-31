@@ -10,7 +10,7 @@ movable appointment POSTs its selector to the native move form, and the list
 view and holds panel carry the other actions as native forms. Cancel is a
 plain button closed by the script: HTMX owns this form's submit event, so a
 formmethod="dialog" submitter would never reach the browser.
-{% endcomment %}<dialog class="dialog agenda-move-dialog" id="agenda-move-dialog" aria-labelledby="agenda-move-title" aria-describedby="agenda-move-summary" data-dialog data-move-dialog data-text-offline="{% trans "Nothing was sent. Reconnect, then try again." %}" data-text-move-title="{% trans "Move appointment" %}" data-text-actions-title="{% trans "Appointment actions" %}" data-text-found="{% trans "__N__ free times on that day." %}" data-text-none="{% trans "No free time on that day. Try another day." %}">
+{% endcomment %}<dialog class="dialog agenda-move-dialog" id="agenda-move-dialog" aria-labelledby="agenda-move-title" aria-describedby="agenda-move-summary" data-dialog data-move-dialog data-text-offline="{% trans "Connection unavailable. No update has been confirmed. Refresh when you reconnect." %}" data-text-move-title="{% trans "Move appointment" %}" data-text-actions-title="{% trans "Appointment actions" %}" data-text-found="{% trans "__N__ free times on that day." %}" data-text-none="{% trans "No free time on that day. Try another day." %}">
   <div class="dialog-form">
     <h2 class="dialog-title" id="agenda-move-title">{% trans "Move appointment" %}</h2>
     <p class="dialog-body" id="agenda-move-summary" data-move-summary tabindex="-1" autofocus></p>
@@ -58,6 +58,10 @@ formmethod="dialog" submitter would never reach the browser.
     <input type="hidden" name="expected_revision" value="" autocomplete="off">
     <input type="hidden" name="command_id" value="" autocomplete="off">
     <h3 class="agenda-move-lifecycle-title">{% trans "Other actions" %}</h3>
+    {% if board.view != "list" and board.locations|length > 1 %}<div class="field" data-lifecycle="arrive" hidden>
+      <label for="agenda-move-location">{% trans "Arrival location" %}</label>
+      <select id="agenda-move-location" name="location_id" autocomplete="off">{% for location in board.locations %}<option value="{{ location.lane_id }}">{{ location.label }}</option>{% endfor %}</select>
+    </div>{% endif %}
     <div class="agenda-action-group">
       <button type="submit" name="intent" value="confirm" data-lifecycle="confirm" hidden>{% trans "Confirm booking" %}</button>
       <button type="submit" name="intent" value="arrive" class="button--secondary" data-lifecycle="arrive" hidden>{% trans "Mark arrived" %}</button>

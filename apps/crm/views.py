@@ -56,6 +56,7 @@ from apps.intake.patient_access import (
     patient_session_context,
     redeem_invitation,
 )
+from apps.intake.portal_forms import bind_portal_form, portal_form
 from apps.scheduling import patient_review
 from apps.scheduling.patient_authority import require_patient_booking_scope
 from apps.scheduling.patient_booking import (
@@ -105,7 +106,10 @@ def public_access(request: HttpRequest) -> HttpResponse:
     if brand is None:
         return redirect("crm:public-booking")
     form = PatientAccessForm(data=request.POST if request.method == "POST" else None)
-    form.fields["code"].widget = PasswordInput(attrs=form.fields["code"].widget.attrs)
+    # Show what the patient types, but never echo an invitation after refusal.
+    form.fields["code"].widget = PasswordInput(
+        attrs={**form.fields["code"].widget.attrs, "type": "text"}
+    )
     context: dict[str, object] = {
         "brand": brand,
         "access_form": form,
@@ -141,7 +145,7 @@ def public_booking(request: HttpRequest) -> HttpResponse:
         request.session.pop(PUBLIC_PROFILE_KEY, None)
         return redirect("crm:public-booking")
     if action == "select":
-        code = request.POST.get("clinic_code", "")
+        code = request.POST.get("clinic_code", "").lower()
         if len(code) > MAX_CODE or _brand(code) is None:
             return render(
                 request,
@@ -208,6 +212,7 @@ def _booking_fields(
     scope = require_patient_booking_scope()
     if scope.clinic_id != clinic_id or set(request.POST) - {
         "csrfmiddlewaretoken",
+        "form_owner",
         "action",
         "day",
         "service_type_id",
@@ -216,6 +221,8 @@ def _booking_fields(
         "confirmation",
     }:
         raise AppointmentAccessDeniedError
+    if refusal := bind_portal_form(request, screen="booking"):
+        return refusal
     context["booking_ready"] = True
     context["services"] = patient_services()
     today = timezone.now().astimezone(ZoneInfo(scope.timezone)).date()
@@ -228,8 +235,11 @@ def _booking_fields(
     if action == "book":
         try:
             if "confirmation" not in request.POST:
-                context.update(patient_review.review(request, scope, day))
-                return None
+                review = patient_review.review(request, scope, day)
+                if isinstance(review, dict):
+                    context.update(review)
+                    return None
+                return patient_review.recorded(request, scope, review)
             patient_review.check_review(request, scope)
             visit = patient_review.book(
                 request, request.POST.get("idempotency_key", "")
@@ -374,6 +384,7 @@ def _manager_command(
 
 @sensitive_post_parameters()
 @require_http_methods(["GET", "POST"])
+@portal_form
 def preferences(request: HttpRequest) -> HttpResponse:
     """Equal prominence opt-in and opt-out, neither a prerequisite for care."""
     context: dict[str, object] = {}
@@ -407,6 +418,7 @@ def _preference_command(request: HttpRequest) -> None:
 
 @sensitive_post_parameters()
 @require_http_methods(["GET", "POST"])
+@portal_form
 def satisfaction(request: HttpRequest) -> HttpResponse:
     """Collect optional feedback without changing care or marketing consent."""
     context: dict[str, object] = {}

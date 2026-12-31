@@ -12,6 +12,8 @@ from apps.core.patient_context import (
     unregister_context_switch_guard,
 )
 from apps.scheduling.appointment_forms import CONFLICTING_BOOKING_KEY_MESSAGE
+from django.urls import reverse
+from django.utils.translation import gettext
 
 from otp_test_support import runtime_role
 from patient_http_support import audit_event_types, receptionist_client
@@ -200,7 +202,7 @@ def test_htmx_booking_redirects_without_a_document_body(
 def test_booking_responses_are_private_and_uncacheable(
     rbac_graph: RbacGraph,
 ) -> None:
-    client, _actor, enrollment_id = _booked_clinic(rbac_graph)
+    client, actor, enrollment_id = _booked_clinic(rbac_graph)
 
     with runtime_role():
         response = client.post(
@@ -212,3 +214,21 @@ def test_booking_responses_are_private_and_uncacheable(
     for directive in ("private", "no-store", "no-cache", "must-revalidate"):
         assert directive in cache_control
     assert "HX-Request" in response.headers["Vary"]
+
+    # A form left open past sign-out explains the refusal without exposing
+    # the patient's identity or turning a retry into a second appointment.
+    client.cookies.clear()
+    payload = create_payload(
+        enrollment_id, rbac_graph.physician, INSIDE_START, INSIDE_END, uuid4()
+    )
+    for route in ("appointment-create", "reception", "agenda-grid-action"):
+        url = reverse(f"scheduling:{route}", args=(rbac_graph.clinic_a,))
+        with runtime_role():
+            denied = client.post(url, payload)
+        assert denied.status_code == 403
+        assert (
+            gettext("Could not send. Your session ended or your access changed.")
+            in denied.content.decode()
+        )
+        assert str(enrollment_id) not in denied.content.decode()
+    assert not appointment_rows(rbac_graph, actor)

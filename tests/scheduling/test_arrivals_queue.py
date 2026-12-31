@@ -37,6 +37,7 @@ from apps.scheduling.appointment_lifecycle import (
 )
 from apps.scheduling.models import (
     Appointment,
+    AppointmentTransition,
     ClinicianDelay,
     DisplayDevice,
     QueueEntry,
@@ -54,12 +55,17 @@ from apps.scheduling.reception import (
     call_to_room,
     issue_display_device,
     mark_arrived,
+    register_arrival,
     revoke_display_device,
     undo_arrival,
     update_room_status,
 )
 from apps.scheduling.reception_queries import view_reception_day
-from apps.scheduling.resource_services import ResourceInput, create_resource
+from apps.scheduling.resource_services import (
+    ResourceInput,
+    create_resource,
+    retire_definition,
+)
 from apps.tenancy.db import tenant_context
 from django.db import (
     DatabaseError,
@@ -368,6 +374,191 @@ def test_a_forgotten_arrival_lets_the_physician_write_without_a_ticket(
                 _arrive(setup)
             assert not QueueEntry.objects.filter(appointment_id=pk).exists()
         _write_visit(setup)
+
+
+def _agenda_arrival(
+    setup: ReceptionSetup, surface: str
+) -> tuple[str, str, dict[str, str]]:
+    """Return the page, the action and the fields of one agenda arrival button."""
+    root = f"/scheduling/clinics/{setup.booking.clinic_id}"
+    fields = {
+        "appointment_id": str(setup.appointment.pk),
+        "expected_revision": str(setup.appointment.revision),
+        "command_id": str(uuid4()),
+    }
+    if surface == "day":
+        page = f"{root}/agenda/day/2035-06-02/1/"
+        return page, f"{root}/appointments/lifecycle/", {**fields, "action": "arrive"}
+    fields |= {"intent": "arrive", "view": "list", "day": "2035-06-02"}
+    page = f"{root}/agenda/board/list/2035-06-02/"
+    if surface == "grid":
+        fields["view"] = "day"
+        page = f"{root}/agenda/grid/2035-06-02/"
+    return page, f"{root}/agenda/grid/action/", fields
+
+
+@pytest.mark.parametrize("surface", ["day", "list"])
+def test_agenda_arrival_joins_the_only_queue_once_and_says_the_number(
+    rbac_graph: RbacGraph, surface: str
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    client, _ = receptionist_client(rbac_graph)
+    page, action, fields = _agenda_arrival(setup, surface)
+    with runtime_role():
+        shown = client.get(page)
+        answers = [client.post(action, fields) for _ in range(2)]
+        receipt = client.get(answers[-1]["Location"])
+    assert b'name="location_id"' not in shown.content
+    assert [answer.status_code for answer in answers] == [303, 303]
+    with owner_context(booking.organization_id):
+        entry = QueueEntry.objects.get(appointment_id=setup.appointment.pk)
+        assert (entry.state, entry.location_id) == ("waiting", setup.location.pk)
+        assert AppointmentTransition.objects.filter(to_status="arrived").count() == 1
+        setup.appointment.refresh_from_db()
+        assert setup.appointment.status == "arrived"
+    said = gettext("Arrival recorded. Ticket %(ticket)s.") % {
+        "ticket": entry.ticket_code
+    }
+    assert f"Synthetic Booking Persona · {said}".encode() in receipt.content
+
+
+@pytest.mark.parametrize("surface", ["day", "list"])
+def test_reception_undoes_an_agenda_arrival_like_its_own(
+    rbac_graph: RbacGraph, surface: str
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    client, _ = receptionist_client(rbac_graph)
+    reception = f"/scheduling/clinics/{booking.clinic_id}/reception/"
+    _, action, fields = _agenda_arrival(setup, surface)
+    with runtime_role():
+        assert client.post(action, fields).status_code == 303
+    with owner_context(booking.organization_id):
+        first = QueueEntry.objects.get(appointment_id=setup.appointment.pk)
+    with runtime_role():
+        undone = client.post(
+            reception,
+            {
+                "intent": "undo",
+                "day": "2035-06-02",
+                "queue_entry_id": str(first.pk),
+                "expected_revision": str(first.revision),
+            },
+        )
+        # The button pressed before the undo is not a new arrival.
+        repeated = client.post(action, fields)
+    assert undone.status_code == 200
+    assert repeated.status_code == 409
+    with owner_context(booking.organization_id):
+        setup.appointment.refresh_from_db()
+        first.refresh_from_db()
+        assert (setup.appointment.status, first.state) == ("scheduled", "withdrawn")
+        assert QueueEntry.objects.count() == 1
+    _, action, fields = _agenda_arrival(setup, surface)
+    with runtime_role():
+        assert client.post(action, fields).status_code == 303
+    with owner_context(booking.organization_id):
+        second = QueueEntry.objects.exclude(state="withdrawn").get()
+        assert second.ticket_code != first.ticket_code
+
+
+@pytest.mark.parametrize("surface", ["day", "list", "grid"])
+def test_agenda_arrival_needs_a_choice_between_several_desks(
+    rbac_graph: RbacGraph, surface: str
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        second = create_resource(
+            clinic_id=booking.clinic_id,
+            content=ResourceInput(name="Upstairs desk", kind="location"),
+        )
+    client, _ = receptionist_client(rbac_graph)
+    page, action, fields = _agenda_arrival(setup, surface)
+    with runtime_role():
+        shown = client.get(page)
+        missing = client.post(action, fields)
+        # A room is no desk, and an unknown place answers like an unknown visit.
+        wrong = client.post(action, {**fields, "location_id": str(setup.room.pk)})
+        unknown = client.post(action, {**fields, "location_id": str(uuid4())})
+    assert f'<option value="{second.pk}">Upstairs desk</option>' in shown.text
+    if surface != "grid":
+        # A live redraw keeps the choice, and only for this visit.
+        kept = f'<select id="agenda-location-{setup.appointment.pk}"'
+        assert shown.text.count(kept) == 1
+        assert 'hx-preserve="true"' in shown.text.split(kept)[1].split(">")[0]
+    assert [missing.status_code, wrong.status_code, unknown.status_code] == [
+        409,
+        404,
+        404,
+    ]
+    with owner_context(booking.organization_id):
+        setup.appointment.refresh_from_db()
+        assert setup.appointment.status == "scheduled"
+        assert not AppointmentTransition.objects.filter(to_status="arrived").exists()
+        assert not QueueEntry.objects.exists()
+    with runtime_role():
+        chosen = client.post(action, {**fields, "location_id": str(second.pk)})
+        receipt = client.get(chosen["Location"])
+    assert chosen.status_code == 303
+    said = f"Synthetic Booking Persona · Upstairs desk · {gettext('Arrival recorded.')}"
+    assert said.removesuffix(".") in receipt.text
+    with owner_context(booking.organization_id):
+        entry = QueueEntry.objects.get(appointment_id=setup.appointment.pk)
+        assert entry.location_id == second.pk
+
+
+@pytest.mark.parametrize("surface", ["day", "list"])
+def test_a_desk_closed_meanwhile_is_not_an_ended_session(
+    rbac_graph: RbacGraph, surface: str
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        closed = create_resource(
+            clinic_id=booking.clinic_id,
+            content=ResourceInput(name="Upstairs desk", kind="location"),
+        )
+        Resource.objects.filter(pk=closed.pk).update(active=False)
+    client, _ = receptionist_client(rbac_graph)
+    _, action, fields = _agenda_arrival(setup, surface)
+    with runtime_role():
+        refused = client.post(action, {**fields, "location_id": str(closed.pk)})
+    assert refused.status_code == 409
+    assert ReceptionConflictError().message in refused.text
+    with owner_context(booking.organization_id):
+        setup.appointment.refresh_from_db()
+        assert setup.appointment.status == "scheduled"
+        assert not QueueEntry.objects.exists()
+
+
+@pytest.mark.parametrize("surface", ["day", "list"])
+def test_a_forgotten_agenda_arrival_asks_no_desk_and_joins_no_queue(
+    rbac_graph: RbacGraph, superuser_database_url: str, surface: str
+) -> None:
+    setup = _setup(rbac_graph)
+    booking = setup.booking
+    with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
+        create_resource(
+            clinic_id=booking.clinic_id,
+            content=ResourceInput(name="Upstairs desk", kind="location"),
+        )
+    client, _ = receptionist_client(rbac_graph)
+    page, action, fields = _agenda_arrival(setup, surface)
+    next_day = datetime(2035, 6, 3, 12, tzinfo=UTC)
+    with pinned_clock(superuser_database_url, next_day), runtime_role():
+        shown = client.get(page)
+        accepted = client.post(action, fields)
+        receipt = client.get(accepted["Location"])
+    assert f'id="agenda-arrive-{setup.appointment.pk}"' in shown.text
+    assert b'name="location_id"' not in shown.content
+    said = gettext("Arrival recorded.")
+    assert f"Synthetic Booking Persona · {said}<" in receipt.text
+    with owner_context(booking.organization_id):
+        setup.appointment.refresh_from_db()
+        assert setup.appointment.status == "arrived"
+        assert not QueueEntry.objects.exists()
 
 
 def test_board_uses_the_existing_day_and_practitioner_queries(
@@ -1191,6 +1382,15 @@ def test_nurse_cannot_register_arrival_for_known_or_unknown_appointment(
                     expected_revision=1,
                     command_id=uuid4(),
                 )
+            for location_id in (None, setup.location.pk):
+                with pytest.raises(ReceptionAccessDeniedError):
+                    register_arrival(
+                        clinic_id=setup.booking.clinic_id,
+                        appointment_id=appointment_id,
+                        location_id=location_id,
+                        expected_revision=1,
+                        command_id=uuid4(),
+                    )
     with owner_context(setup.booking.organization_id):
         setup.appointment.refresh_from_db()
         assert setup.appointment.status == "scheduled"
@@ -1325,8 +1525,11 @@ def test_today_two_tabs_progress_once_and_release_the_called_unit(
 
 
 @pytest.mark.usefixtures("resource_clock")
+@pytest.mark.parametrize("retired", [False, True])
 def test_the_ticket_offers_only_the_reserved_room_and_explains_a_mismatch(
     rbac_graph: RbacGraph,
+    *,
+    retired: bool,
 ) -> None:
     setup = _setup(rbac_graph)
     booking = setup.booking
@@ -1335,6 +1538,10 @@ def test_the_ticket_offers_only_the_reserved_room_and_explains_a_mismatch(
         reserved = catalog[0]
         appointment = book(booking, catalog, start="10:30")
         ticket = _arrive(replace(setup, appointment=appointment))
+        if retired:
+            retire_definition(
+                clinic_id=booking.clinic_id, kind="resource", record_id=reserved.pk
+            )
     client, _ = receptionist_client(rbac_graph)
     url = f"/scheduling/clinics/{booking.clinic_id}/reception/"
     payload = {
@@ -1345,6 +1552,39 @@ def test_the_ticket_offers_only_the_reserved_room_and_explains_a_mismatch(
         "unit": "1",
         "expected_revision": str(ticket.revision),
     }
+    if retired:
+        with runtime_role():
+            board = client.post(url, {"intent": "view", "day": "2035-06-02"})
+        assert board.status_code == 200
+        assert gettext("Room unavailable").encode() in board.content
+        assert gettext("Call to room").encode() not in board.content
+        assert gettext("Undo arrival").encode() in board.content
+        # A desk that opened the page earlier still has the old button.
+        condition = {
+            "intent": "room",
+            "day": "2035-06-02",
+            "room_id": str(reserved.pk),
+            "unit": "1",
+            "state": "cleaning",
+            "expected_revision": "0",
+        }
+        with runtime_role():
+            late = client.post(url, {**payload, "room_id": str(reserved.pk)})
+            assert client.post(url, condition).status_code == 409
+            unknown = client.post(
+                url,
+                {
+                    **payload,
+                    "room_id": str(reserved.pk),
+                    "queue_entry_id": str(uuid4()),
+                },
+            )
+        assert late.status_code == 409
+        assert "data-focus-error" in late.content.decode()
+        summary = late.content.decode().split("data-focus-error")[1].split("</div>")[0]
+        assert gettext("Room unavailable") in summary
+        assert unknown.status_code == 404
+        return
     with runtime_role():
         refused = client.post(url, payload)
         accepted = client.post(url, {**payload, "room_id": str(reserved.pk)})
@@ -1357,6 +1597,7 @@ def test_the_ticket_offers_only_the_reserved_room_and_explains_a_mismatch(
     assert options.split("</select>")[0].strip() == (
         f'<option value="{reserved.pk}" selected>{reserved.name}</option>'
     )
+    assert 'type="hidden" name="unit" value="1"' in options.split("</form>")[0]
     assert accepted.status_code == 200
     with runtime_role(), tenant_context(booking.actor_id, booking.organization_id):
         ticket.refresh_from_db()

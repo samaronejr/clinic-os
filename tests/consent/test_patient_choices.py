@@ -55,15 +55,23 @@ def test_patient_refusal_is_explicit_and_bound_to_the_offered_purpose(
     browser_session["patient_session_id"] = str(patient_session_id)
     browser_session.save()
     with http_runtime_role():
+        owner = client.get("/patient/consent/").context["request"].portal_owner
         offered = client.post(
-            "/patient/consent/", {"action": "read", "text_id": str(text.pk)}
+            "/patient/consent/",
+            {"action": "read", "text_id": str(text.pk), "form_owner": owner},
         )
     assert offered.status_code == 200
     offer = offered.context["form"].initial["offer"]
     with http_runtime_role():
         rejected = client.post(
             "/patient/consent/",
-            {"action": "refuse", "offer": offer, "purpose": purpose, "accepted": "on"},
+            {
+                "action": "refuse",
+                "offer": offer,
+                "purpose": purpose,
+                "accepted": "on",
+                "form_owner": owner,
+            },
         )
     assert rejected.status_code == 400
     with setup_context(graph.organization_a):
@@ -74,7 +82,12 @@ def test_patient_refusal_is_explicit_and_bound_to_the_offered_purpose(
     with http_runtime_role():
         refused = client.post(
             "/patient/consent/",
-            {"action": "refuse", "offer": offer, "purpose": purpose},
+            {
+                "action": "refuse",
+                "offer": offer,
+                "purpose": purpose,
+                "form_owner": owner,
+            },
         )
     assert refused.status_code == 200
     with setup_context(graph.organization_a):
@@ -88,12 +101,14 @@ def test_patient_refusal_is_explicit_and_bound_to_the_offered_purpose(
         ).exists()
     with http_runtime_role():
         offered_again = client.post(
-            "/patient/consent/", {"action": "read", "text_id": str(text.pk)}
+            "/patient/consent/",
+            {"action": "read", "text_id": str(text.pk), "form_owner": owner},
         )
         accepted = client.post(
             "/patient/consent/",
             {
                 "action": "accept",
+                "form_owner": owner,
                 "offer": offered_again.context["form"].initial["offer"],
                 "purpose": purpose,
                 "accepted": "on",

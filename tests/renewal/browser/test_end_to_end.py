@@ -35,7 +35,6 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
-from uuid import uuid4
 
 import psycopg
 import pytest
@@ -265,7 +264,8 @@ class Day:
 
     @property
     def patient_name(self) -> str:
-        return f"{self.tag} Paciente Sintética Jornada"
+        # The days share one clinic and a birthday, so they share no name word.
+        return f"{self.tag} Sintética{self.tag}"
 
     @property
     def specialty_title(self) -> str:
@@ -687,7 +687,7 @@ def verified_contact(case: Day, reception: Page) -> None:
     )
     click_to_navigate(item.locator("form").first.locator("button"))
     reception.locator("#id_destination").fill(f"jornada-{case.tag}@example.invalid")
-    click_to_navigate(reception.get_by_role("button", name="Salvar destino"))
+    click_to_navigate(reception.get_by_role("button", name=gettext("Save destination")))
     item = reception.locator(
         ".contacts-item", has=reception.locator("h3", has_text="E-mail")
     )
@@ -1156,9 +1156,8 @@ def settle(case: Day, reception: Page, invoice: str) -> None:
     """Attest one settlement; the recovery run drops the reply and replays."""
     invoice_url = case.url(f"/billing/clinics/{case.clinic}/charges/{invoice}/")
     goto_settled(reception, invoice_url)
-    reference = str(uuid4())
     if case.recovery:
-        reception.locator("#id_confirmation_reference").fill(reference)
+        expect(reception.locator("[name=confirmation_reference]")).to_have_count(0)
         reception.locator("#settlement-form #id_amount").fill(AMOUNT)
         reception.locator("#id_attested").check()
         commit_then_drop(
@@ -1169,13 +1168,12 @@ def settle(case: Day, reception: Page, invoice: str) -> None:
         # The settlement committed; reloading shows it instead of a retry form.
         goto_settled(reception, invoice_url)
         expect_state(reception, "paid")
-        # Replaying the same attested reference converges on the one receipt.
+        # Replaying the same desk confirmation converges on the one receipt.
         status = post_action(
             reception,
             invoice_url,
             {
                 "action": "confirm",
-                "confirmation_reference": reference,
                 "amount": AMOUNT,
                 "attested": "on",
             },

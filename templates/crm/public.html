@@ -37,7 +37,7 @@
           {% csrf_token %}<input type="hidden" name="action" value="select">
           <div class="field{% if error and request.POST.action == "select" %} field--error{% endif %}" data-work-start>
             <label for="clinic-code">{% trans "Clinic booking code" %}</label>
-            <input id="clinic-code" name="clinic_code" value="{{ request.POST.clinic_code }}" maxlength="40" required autocomplete="off" aria-describedby="clinic-code-help"{% if error and request.POST.action == "select" %} aria-invalid="true"{% endif %}>
+            <input id="clinic-code" name="clinic_code" value="{{ request.POST.clinic_code }}" maxlength="40" required autocomplete="off" autocapitalize="none" autocorrect="off" aria-describedby="clinic-code-help"{% if error and request.POST.action == "select" %} aria-invalid="true"{% endif %}>
             <p class="hint" id="clinic-code-help">{% trans "The clinic supplies this code. It is not your patient access code." %}</p>
           </div>
           <button type="submit">{% trans "See clinic page" %}</button>
@@ -72,10 +72,11 @@
       {% else %}
       <section class="panel" aria-labelledby="step-title">
         <h2 id="step-title"{% if result %} class="visually-hidden"{% endif %}>{% trans "Choose your time" %}</h2>
+        {% if request.booking_name and not result %}<p>{% trans "Patient" %}: <strong>{{ request.booking_name }}</strong></p>{% endif %}
         {# A refusal comes back without the day; what the person sent still has it. #}
         {% firstof day request.POST.day as chosen_day %}
         <form class="portal-day" method="post" action="{% url 'crm:public-booking' %}" autocomplete="off" novalidate>
-          {% csrf_token %}<input type="hidden" name="action" value="slots">
+          {% csrf_token %}{% include "intake/partials/portal_owner.html" %}<input type="hidden" name="action" value="slots">
           <div class="field" data-work-start>
             <label for="booking-day">{% trans "Date" %}</label>
             <input id="booking-day" name="day" type="date" value="{{ chosen_day }}" required autocomplete="off">
@@ -92,7 +93,7 @@
           <button class="button" type="submit">{% trans "Show available times" %}</button>
         </form>
         {% if not error or refresh_times %}
-        <h3 id="times-title">Horários de {{ day|day_words }}</h3>
+        <h3 id="times-title">{% blocktrans with day=day|day_words %}Times for {{ day }}{% endblocktrans %}</h3>
         <p>{% blocktrans with timezone=timezone|zone_label %}Times follow the clinic timezone: {{ timezone }}.{% endblocktrans %}{% if slots %} {% trans "Choose a time to review before confirming." %}{% endif %}</p>
         {% timezone timezone %}{% regroup slots|dictsort:"practitioner" by practitioner as groups %}
         {% for group in groups %}
@@ -101,6 +102,7 @@
           <div class="portal-times">
             {% for slot in group.list %}
             <form method="post" action="{% url 'crm:public-booking' %}" data-slot>
+              {% include "intake/partials/portal_owner.html" %}
               {% csrf_token %}
               <input type="hidden" name="slot" value="{{ slot.token }}">
               <input type="hidden" name="idempotency_key" value="{{ command_id }}">

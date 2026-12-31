@@ -428,6 +428,7 @@ def test_patient_http_save_submit_errors_and_csrf(rbac_graph: RbacGraph) -> None
     payload = {"response_id": str(response.pk), "revision": "1"}
     with http_runtime_role():
         page = client.get(url)
+        payload["form_owner"] = page.context["request"].portal_owner
         assert page.status_code == 200
         assert "no-store" in page.headers["Cache-Control"]
         assert (
@@ -442,6 +443,19 @@ def test_patient_http_save_submit_errors_and_csrf(rbac_graph: RbacGraph) -> None
         assert saved.context["response"].revision == 2
         stale = client.post(url, {**payload, "action": "save"})
         assert stale.context["form"].non_field_errors()
+        # The page saves by itself: only an outdated page is told apart from a
+        # field to correct, and neither changes what is stored.
+        draft = {**payload, "action": "save", "q_text": "Later"}
+        changed = client.post(url, draft, headers={"X-Draft-Save": "1"})
+        assert changed.status_code == 409
+        assert changed.json() == {"changed": stale.context["form"].errors["__all__"][0]}
+        field = client.post(
+            url,
+            {**draft, "revision": "2", "q_text": "x" * 41},
+            headers={"X-Draft-Save": "1"},
+        )
+        assert field.status_code == 200
+        assert "q_text" in field.context["form"].errors
         sent = client.post(
             url,
             {
@@ -457,12 +471,14 @@ def test_patient_http_save_submit_errors_and_csrf(rbac_graph: RbacGraph) -> None
         assert sent.context["response"].answers["q_bool"] is False
         assert client.post(url, {**payload, "action": "delete"}).status_code == 403
         assert (
-            client.post(url, {"response_id": "invalid", "action": "open"}).status_code
+            client.post(
+                url, {**payload, "response_id": "invalid", "action": "open"}
+            ).status_code
             == 403
         )
         assert (
             client.post(
-                url, {"response_id": str(uuid4()), "action": "open"}
+                url, {**payload, "response_id": str(uuid4()), "action": "open"}
             ).status_code
             == 403
         )

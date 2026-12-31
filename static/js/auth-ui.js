@@ -357,7 +357,10 @@ function revealAboveBottomBar(target) {
       const form = authFormFor(event.detail.elt);
       if (form instanceof HTMLFormElement) {
         setAuthBusy(form, false);
-        const words = document.getElementById("form-recovery")?.dataset;
+        // A visit may be booked or changed although no answer came. These forms
+        // say to check the agenda first; the page's general words do not.
+        const own = form.closest("#scheduling-booking, #scheduling-transition");
+        const words = own ? null : document.getElementById("form-recovery")?.dataset;
         showAuthNetworkNotice(form, event.detail.xhr?.status >= 500 ? words?.server : words?.offline);
       }
     });
@@ -412,8 +415,11 @@ function revealAboveBottomBar(target) {
   if (!template) return;
   const words = template.dataset;
   const registration = "#patient-registration";
-  const staff = `${registration}, [data-conversation] form[data-auth-form]`;
-  const editors = `${staff}, [data-branching-form]`;
+  const portal = '[data-portal-reply-form], [data-data-request-form="correction"]';
+  const retryable = `${registration}, [data-conversation] form[data-auth-form], ${portal}`;
+  const editors = `${retryable}, [data-branching-form]`;
+  // Scheduling can report a denial, but must not replay a stale slot or arrival.
+  const scheduling = "#scheduling-booking form, #scheduling-transition form, form[data-book-form], form[data-board-action], form[data-move-lifecycle], form[data-move-form]";
   const textField = 'textarea, input[type=text], input[type=date], input[type=email], input[type=tel], input[type=number]';
   const owner = words.formOwner;
   let stopped = false;
@@ -432,6 +438,21 @@ function revealAboveBottomBar(target) {
   document.addEventListener("htmx:beforeSwap", event => {
     const swap = event.detail;
     const form = swap.requestConfig?.elt;
+    // Portal sends return the whole freshly authorized page, not a redirect.
+    if (form?.matches(`${portal}, [data-retry-portal]`)) {
+      if (swap.xhr.status !== 200) return;
+      const page = new DOMParser().parseFromString(swap.serverResponse, "text/html");
+      if (page.getElementById("form-recovery")?.dataset.formOwner !== owner ||
+          !page.querySelector("[data-portal-reply-sent], [data-request-sent]")) {
+        event.preventDefault();
+        if (stopped) document.querySelector("[role=status]").textContent = words.unconfirmed;
+        else showAuthNetworkNotice(form, words.unconfirmed);
+        return;
+      }
+      stopped = false;
+      document.body.className = page.body.className;
+      return;
+    }
     const retry = form?.matches("[data-retry-registration]");
     if ((!retry && !form?.matches(editors)) || swap.xhr.status !== 200) return;
     const page = new DOMParser().parseFromString(swap.serverResponse, "text/html");
@@ -470,7 +491,10 @@ function revealAboveBottomBar(target) {
     const record = form.querySelector("[name=conversation_id], [name=response_id], [name=idempotency_key]");
     if (!error || !record || next?.elements?.namedItem(record.name)?.value !== record.value) {
       event.preventDefault();
-      endAccess(form);
+      const closed = record?.name === "conversation_id" &&
+        page.querySelector(".messages-shell")?.dataset.conversation === record.value &&
+        page.querySelector('[data-thread-state="closed"]');
+      endAccess(form, null, null, closed && words.conversationChanged);
       return;
     }
     next.prepend(error);
@@ -482,7 +506,7 @@ function revealAboveBottomBar(target) {
     swap.serverResponse = next.outerHTML;
   });
 
-  function endAccess(form, command, changed) {
+  function endAccess(form, command, changed, heading) {
     if (stopped) return;
     stopped = true;
     const main = template.content.firstElementChild.cloneNode(true);
@@ -512,20 +536,43 @@ function revealAboveBottomBar(target) {
       row.before(copy);
       section.hidden = false;
     }
+    if (heading) main.querySelector("h2").textContent = heading;
+    // A questionnaire that is only behind has a session: no new code, a way back.
+    const behind = heading && form.matches("[data-branching-form]");
+    main.querySelectorAll(behind ? "[data-ended]" : "[data-behind]").forEach(part => part.remove());
+    if (!command) main.querySelector("[data-retry-form]")?.remove();
     document.body.replaceChildren(main);
     document.body.className = "";
     document.title = main.querySelector("h2").textContent;
     main.querySelector("h2").focus();
     if (changed) status.textContent = words.changed;
-    if (command && form.matches(staff)) offerRetry(main, status, command, form);
+    if (command && form.matches(retryable)) offerRetry(main, status, command, form);
   }
 
   function denied(status, redirect) {
     return [401, 403, 404].includes(status) || redirect?.startsWith("/auth/");
   }
 
+  // Signing in mends an ended session, not a lost role or a changed person.
+  // A staff refusal can be only an old token: ask where the page leads now.
+  async function hintSignIn(form, answer) {
+    const hint = document.querySelector("[data-retry-hint]");
+    if (form.matches(portal)) {
+      hint.hidden = !answer.includes('data-patient-gate="required"');
+      return;
+    }
+    try {
+      const check = await fetch(location.pathname, {
+        cache: "no-store", redirect: "manual", headers: {"X-Form-Owner": owner}
+      });
+      hint.hidden = check.type !== "opaqueredirect" &&
+        (check.status !== 403 || check.headers.has("X-Form-Changed"));
+    } catch { /* Offline: a retry says so. */ }
+  }
+
   function offerRetry(main, status, command, form) {
     const retry = main.querySelector("[data-retry-form]");
+    if (form.matches(portal)) retry.dataset.retryPortal = "";
     if (form.matches(registration)) {
       retry.dataset.retryRegistration = "";
       // A retry may recheck the details, never replay an earlier override or
@@ -545,6 +592,8 @@ function revealAboveBottomBar(target) {
           cache: "no-store", redirect: "manual", headers: {"X-Form-Owner": owner}
         });
         const token = check.headers.get("X-CSRFToken");
+        if (token || check.headers.has("X-Form-Changed"))
+          document.querySelector("[data-retry-hint]").hidden = true;
         if (check.status !== 204 || !token) {
           status.textContent = check.status >= 500 ? words.server :
             check.headers.has("X-Form-Changed") ? words.changed : document.title;
@@ -583,7 +632,7 @@ function revealAboveBottomBar(target) {
 
   document.addEventListener("htmx:configRequest", event => {
     const {elt, headers, formData, triggeringEvent} = event.detail;
-    if (elt.matches(`${staff}, [data-retry-form]`)) headers["X-Form-Owner"] = owner;
+    if (elt.matches(`${retryable}, [data-retry-form]`)) headers["X-Form-Owner"] = owner;
     if (elt.matches("[data-branching-form]")) {
       const button = triggeringEvent.submitter || elt.querySelector("button");
       formData.set(button.name, button.value);
@@ -593,7 +642,7 @@ function revealAboveBottomBar(target) {
   document.addEventListener("htmx:beforeOnLoad", event => {
     const {xhr, elt} = event.detail;
     const retry = elt.matches("[data-retry-form]");
-    if (!retry && !elt.matches(`${editors}, #thread-region`)) return;
+    if (!retry && !elt.matches(`${editors}, #thread-region, ${scheduling}`)) return;
     const redirect = xhr.getResponseHeader("HX-Redirect");
     const command = event.detail.requestConfig.formData;
     if (stopped && !retry) return event.preventDefault();
@@ -605,9 +654,10 @@ function revealAboveBottomBar(target) {
         document.querySelector("[role=status]").textContent = changed ? words.changed : document.title;
       } else {
         endAccess(elt, command, changed);
+        if (elt.matches(retryable)) hintSignIn(elt, xhr.responseText);
       }
     } else if (retry && !redirect) {
-      if (xhr.status === 200 && elt.hasAttribute("data-retry-registration")) return;
+      if (xhr.status === 200 && elt.matches("[data-retry-registration], [data-retry-portal]")) return;
       event.preventDefault();
       document.querySelector("[role=status]").textContent = xhr.status >= 500 ? words.server : words.unconfirmed;
     } else if (redirect && xhr.status === 204) {
@@ -623,6 +673,7 @@ function revealAboveBottomBar(target) {
         elt.querySelectorAll("[data-edited]").forEach(field => field.removeAttribute("data-edited"));
         if (!drafts().length) return;
         event.preventDefault();
+        elt.querySelector("[data-focus-error]")?.remove();
         elt.querySelectorAll("textarea, input[type=text]").forEach(field => { field.value = ""; });
         elt.elements.command_id.value = crypto.randomUUID();
         elt.querySelector("[data-receipt-text]").textContent = receipt;
@@ -631,6 +682,12 @@ function revealAboveBottomBar(target) {
   });
 
   let unsaved = () => false;
+  let saveOnHide;
+  let asked = false;
+  window.addEventListener("pagehide", () => saveOnHide?.());
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) saveOnHide?.();
+  });
   function questionnaire() {
     const form = document.querySelector("[data-branching-form]");
     if (!form || form.dataset.draftReady) return;
@@ -656,13 +713,13 @@ function revealAboveBottomBar(target) {
       status.textContent = draft;
       error.hidden = true;
     });
-    async function write() {
+    async function write(keepalive) {
       const snapshot = answers();
       let failure = words.offline;
       try {
         const response = await fetch(location.pathname, {
           method: "POST", body: new FormData(form, save), cache: "no-store",
-          headers: {"X-Draft-Save": "1"}, redirect: "manual"
+          headers: {"X-Draft-Save": "1"}, redirect: "manual", keepalive
         });
         if (denied(response.status) || response.type === "opaqueredirect") {
           endAccess(form);
@@ -670,6 +727,10 @@ function revealAboveBottomBar(target) {
         }
         failure = response.status >= 500 ? words.server : words.unconfirmed;
         const receipt = await response.json();
+        if (receipt.changed) {
+          endAccess(form, null, null, receipt.changed);
+          return false;
+        }
         if (!response.ok || receipt.revision !== Number(revision.value) + 1) throw new Error(failure);
         document.querySelector("[data-revision]").textContent = revision.value = receipt.revision;
         saved = snapshot;
@@ -683,17 +744,36 @@ function revealAboveBottomBar(target) {
       }
     }
 
-    async function flush() {
+    async function flush(keepalive = false) {
       if (pending && !await pending) return false;
-      if (stopped || form.inert || !dirty() || !edited) return false;
+      if (stopped || !form.isConnected || form.inert || !dirty() || !edited) return false;
       if (form.matches(":invalid")) {
         error.textContent = words.unconfirmed;
         error.hidden = false;
         return false;
       }
-      if (!pending) pending = write().finally(() => { pending = null; });
+      if (!pending) pending = write(keepalive).finally(() => { pending = null; });
       return pending;
     }
+    saveOnHide = () => flush(true);
+
+    // A reload or Back can show the draft from before the last page saved it.
+    // Ask once; what has been typed here meanwhile always stays. The mark that
+    // tells makes Chromium come back to the list of forms, which is current too.
+    async function reread() {
+      const id = form.elements.namedItem("response_id").value;
+      const open = [...document.querySelectorAll('button[value="open"]')].find(button =>
+        button.form.elements.namedItem("response_id").value === id);
+      const body = new FormData(open.form, open);
+      const response = await fetch(location.pathname, {method: "POST", body, cache: "no-store", redirect: "manual"});
+      const page = await response.text();
+      const panel = "[data-template-version]";
+      if (response.ok && !edited && form.isConnected)
+        window.htmx.swap(form.closest(panel), page, {swapStyle: "outerHTML"}, {select: panel});
+    }
+    if (!asked && history.state?.draftShown && saved !== null) reread().catch(() => {});
+    asked = true;
+    history.replaceState({...history.state, draftShown: true}, "");
 
     // Safari doesn't focus a pressed button. Explicit actions own that blur.
     form.addEventListener("pointerdown", event => {

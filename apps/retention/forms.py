@@ -5,7 +5,7 @@ from __future__ import annotations
 from django import forms
 
 from apps.core.forms import PatientBoundField
-from apps.retention.models import RECORD_CLASSES
+from apps.retention.models import RECORD_CLASS_LABELS
 
 MAX_TEXT = 255
 
@@ -15,7 +15,7 @@ class PolicyForm(forms.Form):
 
     record_class = forms.ChoiceField(
         label="Classe de registro",
-        choices=[(value, value) for value in RECORD_CLASSES],
+        choices=list(RECORD_CLASS_LABELS.items()),
     )
     retention_days = forms.IntegerField(
         label="Prazo de retenção (dias)",
@@ -32,7 +32,7 @@ class HoldForm(forms.Form):
 
     record_class = forms.ChoiceField(
         label="Classe de registro",
-        choices=[(value, value) for value in RECORD_CLASSES],
+        choices=list(RECORD_CLASS_LABELS.items()),
     )
     record_id = forms.UUIDField(
         label="Identificador do registro",
@@ -88,7 +88,7 @@ class DisposalForm(forms.Form):
 
     record_class = forms.ChoiceField(
         label="Classe de registro",
-        choices=[(value, value) for value in RECORD_CLASSES],
+        choices=list(RECORD_CLASS_LABELS.items()),
     )
     record_id = forms.UUIDField(
         label="Identificador do registro",

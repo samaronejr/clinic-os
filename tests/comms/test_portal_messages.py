@@ -707,7 +707,15 @@ def test_messages_page_opens_and_replies_with_selectors_only_in_post_bodies(
     with runtime_role():
         home = client.get("/patient/")
         listing = client.get(URL)
-        opened = client.post(URL, {"action": "open", "conversation_id": str(thread)})
+        reply["form_owner"] = listing.context["request"].portal_owner
+        opened = client.post(
+            URL,
+            {
+                "action": "open",
+                "conversation_id": str(thread),
+                "form_owner": reply["form_owner"],
+            },
+        )
         sent = client.post(URL, reply)
         reloaded = client.post(URL, reply)
     assert home.status_code == OK
@@ -749,9 +757,11 @@ def test_messages_page_refusals_are_one_gate_and_a_closed_thread_keeps_the_text(
     _accepted(graph, graph.clinic_a, thread, staff, STAFF_TEXT)
     client = _patient_client(portal.session)
     with runtime_role():
+        owner = client.get(URL).context["request"].portal_owner
         empty = client.post(
             URL,
             {
+                "form_owner": owner,
                 "action": "reply",
                 "conversation_id": str(thread),
                 "idempotency_key": str(uuid4()),
@@ -767,6 +777,7 @@ def test_messages_page_refusals_are_one_gate_and_a_closed_thread_keeps_the_text(
         closed = client.post(
             URL,
             {
+                "form_owner": owner,
                 "action": "reply",
                 "conversation_id": str(thread),
                 "idempotency_key": str(uuid4()),
@@ -774,7 +785,7 @@ def test_messages_page_refusals_are_one_gate_and_a_closed_thread_keeps_the_text(
             },
         )
         refusals = [
-            client.post(URL, body)
+            client.post(URL, {**body, "form_owner": owner})
             for body in (
                 {"action": "open", "conversation_id": str(foreign)},
                 {"action": "open", "conversation_id": str(uuid4())},

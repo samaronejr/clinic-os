@@ -2,12 +2,12 @@
 {% load i18n static clinic_locale workspace %}
 {% block title %}{% trans "Agenda grid · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "See the clinic-local day, week or month by professional, room and equipment, and book or move appointments without exposing patient identifiers in the address bar." %}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
+{% block extra_head %}{% include "includes/components/standalone_styles.html" %}
 <link rel="stylesheet" href="{% static 'css/clinic-os-agenda.css' %}">
 {% if board.view == "day" or board.view == "week" %}<link rel="stylesheet" href="{% static 'css/clinic-os-agenda-grid.css' %}">{% endif %}
 <script src="{% static 'js/realtime.js' %}" defer></script>
 <script src="{% static 'js/components/resource-grid.js' %}" defer></script>
-<script src="{% static 'js/components/dialog.js' %}" defer></script>
+{% if not workspace.clinic %}<script src="{% static 'js/components/dialog.js' %}" defer></script>{% endif %}
 <script src="{% static 'js/agenda-grid.js' %}" defer></script>{% endblock %}
 {% block content %}{% comment %}
 Agenda board (todo 24, ADR-001 variant A): day by professional, room and
@@ -20,7 +20,7 @@ only in POST bodies.
   {% csrf_token %}
   <header class="page-head agenda-head">
     <h1 id="agenda-title">{% trans "Clinic agenda" %}</h1>
-    <p class="page-head-status" data-realtime-unavailable role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
+    <p class="page-head-status" data-realtime-unavailable data-text-stale="{% trans "This may be out of date" %}. {% trans "Refresh to see the latest version before you act." %}" role="status" hidden>{% if realtime_polling %}{% trans "Live updates are off. This page refreshes every 30 seconds." %}{% else %}{% trans "Realtime updates unavailable" %}{% endif %}</p>
     <nav class="agenda-nav" aria-label="{% trans "Agenda navigation" %}">
       <ul class="agenda-steps">
         <li><a class="button button--quiet agenda-step" href="{{ previous_url }}">{% include "includes/components/icon.html" with name="chevron-left" only %}<span class="visually-hidden">{% if board.view == "day" %}{% trans "Previous day" %}{% elif board.view == "month" %}{% trans "Previous month" %}{% else %}{% trans "Previous week" %}{% endif %}</span></a></li>
@@ -42,6 +42,7 @@ only in POST bodies.
     </div>
   </header>
   {% for message in messages %}{% if "scheduling.board.outcome" in message.tags %}{% if message.level_tag == "warning" %}{% include "includes/components/state.html" with state="conflict" message=message only %}{% else %}{% include "includes/components/state.html" with state="success" message=message only %}{% endif %}{% endif %}{% endfor %}
+  <p class="feedback feedback--error" data-board-lost role="alert" tabindex="-1" hidden>{% trans "Connection unavailable. No update has been confirmed. Refresh when you reconnect." %}</p>
   {% if board.view != "day" %}<div class="agenda-remote-change" id="agenda-remote-change" aria-live="polite" data-remote-change></div>{% endif %}
   <template id="agenda-remote-change-note">{% trans "Agenda updated" as remote_title %}{% trans "Someone else changed this agenda. It now shows their change." as remote_message %}{% trans "Dismiss" as remote_action %}{% include "includes/components/state.html" with state="stale" title=remote_title message=remote_message action_label=remote_action only %}</template>
   {% if board.view == "day" and not filtered %}{% include "scheduling/partials/agenda_grid.html" %}{% endif %}
@@ -103,4 +104,5 @@ only in POST bodies.
   {% if board.can_move or board.can_book or board.own_practitioner %}{% include "scheduling/partials/agenda_move_dialog.html" %}{% endif %}
   {% if board.can_book %}{% include "scheduling/partials/agenda_book_dialog.html" %}{% endif %}
 </section>
+{% include "includes/form_recovery.html" only %}
 {% endblock %}

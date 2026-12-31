@@ -6,7 +6,7 @@ appointment_id, idempotency_key; first when it opens the page.
   <h2 id="slots-title">{% if appointment_id %}Reagendar consulta{% else %}Agendar consulta{% endif %}</h2>
   {% if portal_v2 and services and not appointment_id %}
   <form class="portal-day" method="post" action="{{ request.get_full_path }}" data-service-form autocomplete="off">
-    {% csrf_token %}
+    {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
     <input type="hidden" name="action" value="slots">
     <div class="field">
       <label for="booking-service">{% translate "Type of visit" %}</label>
@@ -18,7 +18,7 @@ appointment_id, idempotency_key; first when it opens the page.
     </div>
   {% elif appointment_id %}
   <form class="portal-day" method="post" action="{{ request.get_full_path }}" autocomplete="off">
-    {% csrf_token %}
+    {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
     <input type="hidden" name="appointment_id" value="{{ appointment_id }}">
     <input type="hidden" name="action" value="choose">
   {% else %}
@@ -30,8 +30,8 @@ appointment_id, idempotency_key; first when it opens the page.
     </div>
     <button class="button" type="submit">Ver horários</button>
   </form>
-  <h3>Horários de {{ day|day_words }}</h3>
-  {% if moving %}<p>Sua consulta de <strong>{{ moving.start_at|day_words }}, {{ moving.start_at|date:"H:i" }}</strong>, {% trans "stays booked until you confirm a new time." %}</p>{% elif slots %}<p>{% if service %}<span data-selected-service>{{ service.name }}: atendimentos de {{ service.duration_min }} minutos.</span>{% else %}Consultas de 30 minutos.{% endif %} {% trans "Choose a time to review before confirming." %}</p>{% endif %}
+  <h3>{% blocktrans with day=day|day_words %}Times for {{ day }}{% endblocktrans %}</h3>
+  {% if moving %}<p>{% blocktrans with day=moving.start_at|day_words time=moving.start_at|date:"H:i" %}Your visit on <strong>{{ day }}, {{ time }}</strong> stays booked until you confirm a new time.{% endblocktrans %}</p>{% elif slots %}<p>{% if service %}<span data-selected-service>{% blocktrans with name=service.name minutes=service.duration_min %}{{ name }}: {{ minutes }}-minute visits.{% endblocktrans %}</span>{% else %}{% trans "30-minute visits." %}{% endif %} {% trans "Choose a time to review before confirming." %}</p>{% endif %}
   {% if slots %}
   {% regroup slots|dictsort:"practitioner" by practitioner as groups %}
   {% for group in groups %}
@@ -40,7 +40,7 @@ appointment_id, idempotency_key; first when it opens the page.
     <div class="portal-times">
       {% for slot in group.list %}
       <form method="post" action="{{ request.get_full_path }}" data-slot{% if slot.service_type_id %} data-slot-service="{{ slot.service_type_id }}"{% endif %}>
-        {% csrf_token %}
+        {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
         <input type="hidden" name="day" value="{{ day }}">
         <input type="hidden" name="slot" value="{{ slot.token }}">
         <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
@@ -52,5 +52,5 @@ appointment_id, idempotency_key; first when it opens the page.
   </div>
   {% endfor %}
   {% else %}<p role="status">Não há horários disponíveis nesta data. Escolha outra data ou fale com a clínica.</p>{% endif %}
-  {% if moving %}<a class="button button--secondary" href="{% url 'scheduling:patient-booking' %}">Manter o horário atual</a>{% endif %}
+  {% if moving %}<a class="button button--secondary" href="{% url 'scheduling:patient-booking' %}">{% trans "Keep the current time" %}</a>{% endif %}
 </section>

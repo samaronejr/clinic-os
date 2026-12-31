@@ -2,7 +2,7 @@
 {% load i18n static %}
 {% block title %}{% trans "Specialty packs · Clinic OS" %}{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{% static 'css/clinic-os-components.css' %}">
+{% include "includes/components/standalone_styles.html" %}
 {% endblock %}
 {% block content %}
 <section aria-labelledby="packs-title" hx-history="false">

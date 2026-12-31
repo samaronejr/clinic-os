@@ -62,6 +62,7 @@ from renewal.browser.test_encounter import (
     seed,
     still_a_draft,
     version_state,
+    visit_state,
     where_both_lie,
     without_scripts,
 )
@@ -1182,6 +1183,30 @@ def test_an_ending_settles_the_recording_before_the_note(
     assert recording_state(staff, session) == "stopped"
 
 
+def test_closing_a_visit_settles_the_recording_and_asks_about_the_missing_note(
+    capture_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    base, staff = renewal_base_url, availability_staff
+    with recorded_note(capture_page, base, staff, "2036-08-09") as (page, _version):
+        if not supported(page):
+            return
+        click_to_navigate(ending_button(page, "discard"))
+        page.locator('[data-capture-action="start"]').click()
+        panel = page.locator("[data-scribe-capture]")
+        expect(panel).to_have_attribute("data-phase", "recording")
+        session = page.locator("[data-capture-form] [name=session_id]").input_value()
+        page.locator('button[value="close"]').click()
+        audio = page.locator("[data-capture-dialog]")
+        expect(audio).to_be_visible()
+        audio.locator('[data-capture-choice="stop"]').click()
+        closing = page.locator("#context-switch-dialog [data-context-discard]")
+        expect(closing).to_be_visible()
+        assert recording_state(staff, session) == "stopped"
+        assert visit_state(staff, page) == "open"
+        click_to_navigate(closing)
+        assert visit_state(staff, page) == "closed"
+
+
 def test_an_ending_taken_back_while_the_recording_stops_does_not_follow(
     capture_page: Page,
     renewal_base_url: str,
@@ -1330,6 +1355,14 @@ def test_consent_withdrawal_turns_the_microphone_off_and_retains_manual_care(
     expect(panel).to_have_attribute("data-state", "permission-denied")
     assert page.evaluate("() => window.__scribeStops") >= 1
     assert inspect_capture(page, availability_staff)["state"] == "stopped_revoked"
+    page.set_viewport_size({"width": 390, "height": 480})
+    panel.locator('[data-capture-action="cancel"]').click()
+    panel.locator('[data-capture-choice="cancel"]').click()
+    expect(panel.locator("[data-capture-dialog]")).to_be_hidden()
+    reason = panel.locator("[data-capture-status]")
+    expect(reason).to_be_focused()
+    expect(panel).to_have_attribute("data-state", "permission-denied")
+    assert_seen(reason)
     save_manual_note(page)
 
 

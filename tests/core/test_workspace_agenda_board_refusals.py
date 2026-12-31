@@ -13,6 +13,11 @@ from typing import TYPE_CHECKING, Final
 from uuid import uuid4
 
 import pytest
+from apps.core.patient_context import (
+    SESSION_PREFIX,
+    register_context_switch_guard,
+    unregister_context_switch_guard,
+)
 from apps.identity.models import UserClinicRole
 from apps.scheduling.access import AvailabilityAccessDeniedError
 from apps.scheduling.agenda_board import AgendaFilters, view_agenda_board
@@ -26,7 +31,11 @@ from auth.stepup_test_support import create_role_actor
 from core.test_ui_api import ApiSession, _error, _signed_in
 from otp_test_support import OTP_RAW_CREDENTIAL, runtime_role
 from patient_http_support import audit_event_types
-from scheduling.appointment_http_support import seed_enrollment
+from scheduling.appointment_http_support import (
+    appointment_create_url,
+    prepare_payload,
+    seed_enrollment,
+)
 from scheduling.test_agenda_board import (
     BOARD_API,
     DAY,
@@ -40,6 +49,7 @@ from scheduling.test_agenda_board import (
     _values,
     _world,
 )
+from scheduling.test_appointment_booking_http import _UnsavedWork
 from scheduling.test_resource_role_matrix import _verified_client
 
 if TYPE_CHECKING:
@@ -80,6 +90,7 @@ def _board_refusals(
         "preference day": ("post", _grid(clinic, "x"), {"intent": "clear"}),
         "noncanonical day": ("post", _grid(clinic, "20350602"), {"intent": "clear"}),
         "unknown intent": ("post", _grid(clinic), {"intent": "delete"}),
+        "unknown columns": ("post", _grid(clinic), {"intent": "lanes", "lanes": "x"}),
         "foreign clinic": ("post", _grid(graph.clinic_b), {"intent": "clear"}),
         "malformed unit": ("post", _grid(clinic), {"intent": "unit", "unit": "x"}),
         "unknown saved view": (
@@ -171,6 +182,34 @@ def test_a_nurse_choosing_the_columns_gets_the_unknown_clinic_404(
     assert "sessionid" not in refused.cookies
     assert not refused.wsgi_request.session.modified
     assert audit_event_types(rbac_graph, nurse.pk) == before_events
+
+
+def test_unsaved_work_keeps_the_booking_page_closed_and_unread(
+    rbac_graph: RbacGraph,
+) -> None:
+    """Work bound to the patient in context refuses the switch; nothing is written."""
+    client, receptionist, setup, booked = _world(rbac_graph)
+    with runtime_role():
+        # The first request after sign-in may rotate the session; refuse after it.
+        client.get("/auth/protected/")
+    before_events = audit_event_types(rbac_graph, receptionist.pk)
+    register_context_switch_guard("synthetic-work", _UnsavedWork())
+    try:
+        with runtime_role():
+            refused = client.post(
+                appointment_create_url(setup.clinic_id),
+                prepare_payload(setup.enrollment_id),
+            )
+    finally:
+        unregister_context_switch_guard("synthetic-work")
+    assert refused.status_code == 409
+    assert refused.content == b"Synthetic unsaved work"
+    assert "sessionid" not in refused.cookies
+    assert not refused.wsgi_request.session.modified
+    assert f"{SESSION_PREFIX}{setup.clinic_id}" not in client.session
+    assert audit_event_types(rbac_graph, receptionist.pk) == before_events
+    with runtime_role(), tenant_context(receptionist.pk, setup.organization_id):
+        assert list(Appointment.objects.values_list("pk", flat=True)) == [booked.pk]
 
 
 @pytest.mark.parametrize("intent", ["book", "hold"])

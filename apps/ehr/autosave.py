@@ -14,7 +14,8 @@ compare-and-set on ``expected_revision`` is the only way a revision moves.
   must merge explicitly (last-write-wins does not exist).
 - One editor session (browser tab) holds the draft lock. Each autosave renews
   it for two minutes; another session is refused as ``locked_by_other`` and
-  may request a handover, which the holder's next autosave grants.
+  may request a handover, which the holder's next autosave grants. A page that
+  is left gives its lock back (``release_draft``).
 - ``section_edit_epochs`` counts acknowledged edits per section (todo 42).
 
 Nothing here is stored in the browser, and no clinical text reaches audit,
@@ -402,6 +403,29 @@ def autosave_draft(  # noqa: PLR0913 - the command's exact keyword contract
         msg = "precondition_failed"
         raise ClinicalConflictError(msg) from None
     return result
+
+
+def release_draft(
+    *, clinic_id: UUID, version_id: UUID, editor_session_id: UUID
+) -> None:
+    """Give the lock back when its editor leaves the page.
+
+    Only the holder has something to give: for any other session, as after a
+    handover, no row changes. Authorized like the autosave that took the lock.
+    """
+    decide = partial(
+        _author_scope, clinic_id=clinic_id, version_id=version_id, for_autosave=True
+    )
+    decide()
+    with decided(decide):
+        DraftEditState.objects.filter(
+            version_id=version_id, lock_holder=editor_session_id
+        ).update(
+            lock_holder=None,
+            lock_expires_at=None,
+            handover_requested_by=None,
+            updated_at=utc_now(),
+        )
 
 
 def section_edit_epochs(*, clinic_id: UUID, version_id: UUID) -> dict[str, int]:
