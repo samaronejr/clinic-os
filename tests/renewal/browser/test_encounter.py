@@ -1376,6 +1376,20 @@ def note_context(renewal_page: Page) -> Iterator[BrowserContext]:
     context.close()
 
 
+def visit_state(staff: dict[str, str], page: Page) -> str:
+    """What the database says about the visit on the page."""
+    encounter = page.locator("[data-encounter]").get_attribute("data-encounter")
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant', %s, true)", [staff["organization"]]
+        )
+        row = conn.execute(
+            "SELECT state FROM clinic_app.ehr_encounter WHERE id=%s", [encounter]
+        ).fetchone()
+    assert row is not None
+    return str(row[0])
+
+
 def open_draft(page: Page, base: str, staff: dict[str, str], day: str) -> str:
     """Sign in, start an arrived visit and create its draft; return the version."""
     data = seed(staff, day)
@@ -1554,6 +1568,7 @@ def test_words_typed_during_a_save_are_asked_about_and_kept(
     assert stored_soap(availability_staff, version)[1]["plan"] == "Última frase ditada"
 
 
+LOCKED = 423
 NOT_SAVED = {"retrying": 20, "error": 21, "locked-by-other": 22, "conflict": 23}
 ONLY_HERE = "Plano que só está nesta aba"
 
@@ -1721,6 +1736,109 @@ def test_a_tab_that_handed_the_draft_over_is_still_asked(
     assert soap["plan"] == "Primeira aba, última frase"
     expect_every_way_asks(holder, "Primeira aba, última frase, e mais")
     expect(plan).to_have_value("Primeira aba, última frase")
+
+
+def test_one_person_writes_on_after_saving_and_after_coming_back(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """Each page is a new one, and the page before it is gone. A second tab is not."""
+    page, staff = note_context.new_page(), availability_staff
+    version = open_draft(page, renewal_base_url, staff, "2035-10-04")
+    note_url, status = page.url, "#save-state"
+    page.clock.install()
+
+    def write(tab: Page, words: str) -> int:
+        """Let the tab save by itself, and return the server's answer to it."""
+        tab.locator("#id_plan").fill(words)
+        return autosave_after_pause(tab).status
+
+    def write_on(words: str) -> None:
+        assert write(page, words) == 200
+        expect(page.locator(status)).to_have_text(SAVED_TEXT)
+        assert stored_soap(staff, version)[1]["plan"] == words
+
+    def look_at_the_attachments() -> None:
+        tool = page.get_by_role("button", name=_("Attachments"), exact=True)
+        click_to_navigate(tool)
+        goto_settled(page, note_url)
+
+    write_on("Primeira frase")
+    press(page, "save")
+    write_on("Depois de salvar")
+    look_at_the_attachments()
+    write_on("De volta dos anexos")
+    # The page that answers a save has the lock before anybody types on it.
+    press(page, "save")
+    look_at_the_attachments()
+    write_on("De volta, sem uma palavra na resposta")
+    other = note_context.new_page()
+    goto_settled(other, note_url)
+    assert write(other, "Outra aba") == LOCKED
+    expect(other.locator(status)).to_have_attribute("data-state", "locked-by-other")
+    press(page, "save")
+    write_on("A primeira aba continua")
+    assert write(other, "Outra aba, de novo") == LOCKED
+    assert stored_soap(staff, version)[1]["plan"] == "A primeira aba continua"
+
+
+def test_a_visit_without_a_note_asks_before_it_closes(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """A closed visit takes no first note. The page asks, without scripts the server."""
+    page, staff = note_context.new_page(), availability_staff
+    seed(staff, "2035-10-05")
+    _sign_in_physician(page, renewal_base_url, staff)
+    open_visit(page, renewal_base_url, staff, "2035-10-05")
+    question = _(
+        "No note has been finalized, and once this visit is closed none can be written."
+    )
+    close, dialog = 'button[value="close"]', page.locator("#context-switch-dialog")
+    # A double click is one press: it opens the question and answers nothing.
+    page.locator(close).dblclick()
+    expect(dialog).to_contain_text(question)
+    assert_seen(dialog.locator("[data-context-discard]"))
+    dialog.locator("[data-context-keep]").click()
+    expect(dialog).to_be_hidden()
+    page.locator(close).focus()
+    with held_key(page, "Enter") as repeat:
+        expect(dialog).to_be_visible()
+        repeat()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    assert visit_state(staff, page) == "open"
+    with without_scripts(note_context, page.url) as native:
+        click_to_navigate(native.locator(close))
+        expect(native.get_by_text(question, exact=True)).to_be_focused()
+        assert visit_state(staff, native) == "open"
+        click_to_navigate(native.locator(close))
+        assert visit_state(staff, native) == "closed"
+
+
+def test_a_refused_finalization_leads_to_the_empty_section(
+    note_context: BrowserContext,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """On a phone, where the sentence stands between the field and the saving row."""
+    page, staff = note_context.new_page(), availability_staff
+    version = open_draft(page, renewal_base_url, staff, "2035-10-06")
+    save_words(page, {**SOAP, "plan": ""})
+    page.set_viewport_size(TYPING["phone"])
+    click_to_navigate(ending_button(page, "finalize"))
+    sentence = _("Fill in before finalizing: %(sections)s.") % {"sections": _("Plan")}
+    plan = page.locator("#id_plan")
+    expect(plan).to_be_focused()
+    expect(plan).to_have_accessible_description(re.compile(re.escape(sentence)))
+    assert_seen(page.get_by_text(sentence, exact=True))
+    assert version_state(staff, version) == "draft"
+    page.keyboard.type("Escrito onde o cursor já estava")
+    expect(page.locator("#save-state")).to_have_text(SAVED_TEXT)
+    click_to_navigate(ending_button(page, "finalize"))
+    assert version_state(staff, version) == "finalized"
 
 
 ENDINGS = ("finalize", "discard")

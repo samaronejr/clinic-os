@@ -6,6 +6,7 @@ import json
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
+import psycopg
 import pytest
 from playwright.sync_api import expect
 
@@ -16,6 +17,7 @@ from renewal.browser._navigation import (
     reload_settled,
 )
 from renewal.browser._page_wait import evaluate_js
+from renewal.browser._protected import decrypt
 from renewal.browser.engines import full_page_screenshot
 from renewal.browser.test_attachments import cookie_csrf, csrf
 from renewal.browser.test_availability import (
@@ -343,3 +345,76 @@ def test_back_keeps_other_patients_words_out(
         expect(entry).to_have_value("")
     finally:
         context.close()
+
+
+def stored_duration(staff: dict[str, str], page: Page) -> str:
+    """What the database has last for the first item of the draft on the page."""
+    draft = page.locator("[data-draft]").get_attribute("data-draft")
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant', %s, true)", [staff["organization"]]
+        )
+        row = conn.execute(
+            "SELECT duration FROM clinic_app.prescription_prescriptionitem "
+            "WHERE draft_id=%s AND position=1 ORDER BY version DESC LIMIT 1",
+            [draft],
+        ).fetchone()
+        assert row is not None
+        text = decrypt(conn, "prescription.prescriptionitem.duration", bytes(row[0]))
+    assert text is not None
+    return text.decode()
+
+
+def test_a_changed_prescription_is_asked_about_before_it_is_left(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    """Before a link the browser asks, before the way back the page does."""
+    base, staff = renewal_base_url, registered_physician(availability_staff)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(locale="pt-BR") as context:
+        page = context.new_page()
+        _sign_in_physician(page, base, staff)
+        _open_record(page, base, staff, "2037-09-05", "prescription")
+        for field, value in ITEM.items():
+            page.locator(f"#id_items-0-{field}").fill(value)
+        press(page, "save")
+        url, line = page.url, page.locator("#save-state")
+        duration = page.locator("#id_items-0-duration")
+        back = page.get_by_role("button", name="Voltar ao atendimento", exact=True)
+        dialog = page.locator("#context-switch-dialog")
+        # A search in the catalog changes no prescription, so nobody is asked after it.
+        page.locator("#id_catalog_query").fill("Dipirona")
+        expect(line).to_have_attribute("data-state", "saved")
+        press(page, "catalog_search")
+        expect(line).to_have_attribute("data-state", "saved")
+        reopen = page.get_by_role("link", name="Reabrir versão salva", exact=True)
+        click_to_navigate(reopen)
+        duration.fill("5 dias")
+        expect(line).to_have_text("Alterações não salvas.")
+        page.once("dialog", lambda question: question.dismiss())
+        with page.expect_event("dialog") as asked:
+            reopen.click()
+        assert asked.value.type == "beforeunload"
+        # Who stays can press the page's own button again.
+        render = page.locator('button[value="render_document"]')
+        page.once("dialog", lambda question: question.dismiss())
+        with page.expect_event("dialog"):
+            render.click()
+        expect(render).to_be_enabled()
+        back.click()
+        expect(dialog).to_be_visible()
+        dialog.locator("[data-context-keep]").click()
+        assert page.url == url
+        expect(duration).to_have_value("5 dias")
+        # Nobody is asked about saving, nor about what is saved.
+        press(page, "save")
+        assert stored_duration(staff, page) == "5 dias"
+        click_to_navigate(back)
+        click_to_navigate(page.locator('form[action$="/draft/"] button'))
+        duration.fill("7 dias")
+        back.click()
+        click_to_navigate(dialog.locator("[data-context-discard]"))
+        click_to_navigate(page.locator('form[action$="/draft/"] button'))
+        expect(duration).to_have_value("5 dias")
+        assert stored_duration(staff, page) == "5 dias"

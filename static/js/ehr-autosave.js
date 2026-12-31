@@ -14,6 +14,9 @@
    leave the note or end it. Nothing waits here to end a note.
    Once the browser has taken the form or an ending, the fields take no more
    words until the next page: they would be in no version.
+   The server lets one page save at a time. The page that answers the form goes
+   on as this one's editor, and a page that is left says so, which gives the
+   editing back. Without that word it ends two minutes after the last save.
    A page restored from the back-forward cache is marked unconfirmed.
    Without JavaScript the form still posts natively. */
 (function () {
@@ -69,6 +72,7 @@
     var handoverWanted = false;
     var savePressed = null;  // the save button, pressed while a request was in flight
     var leaving = false;     // the browser has taken the form, or an ending
+    var handedOn = false;    // the page that answers the form goes on with it
 
     function text(key) {
       return status.getAttribute("data-text-" + key) || "";
@@ -425,6 +429,7 @@
     // server has is not known until it answers the next save.
     function stay() {
       leaving = false;
+      handedOn = false;
       inFlight = false;
       pending = null;
       dirty = true;
@@ -467,9 +472,29 @@
       }
       clearTimers();
       leaving = true;
+      handedOn = event.target === form;
       closeFields(true);
       setState("saving", text("saving"));
     });
+
+    // A page that is left gives the editing back, so that the next one can save at once.
+    // Also when nobody wrote on it: the page that answers a save has the editing from its
+    // start, and only the server knows. It says so twice: WebKit drops the word of a page
+    // that begins to leave, Firefox that of a tab that closes. Who stays after all takes it
+    // again with the next save.
+    function giveBack() {
+      if (handedOn) {
+        return;
+      }
+      var goodbye = new FormData();
+      ["csrfmiddlewaretoken", "version_id", "editor_session"].forEach(function (name) {
+        goodbye.append(name, form.elements[name].value);
+      });
+      goodbye.append("action", "leave");
+      navigator.sendBeacon(form.getAttribute("action"), goodbye);
+    }
+    window.addEventListener("beforeunload", giveBack);
+    window.addEventListener("pagehide", giveBack);
 
     // A press on a button or a link of this page leaves the focus in the field. On a phone
     // what stands below a field moves when it lets go, and the press would meet nothing.

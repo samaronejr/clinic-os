@@ -17,6 +17,7 @@ from apps.consent.services import (
     revoke_consent,
 )
 from apps.core.integration import register_send_adapter
+from apps.ehr.models import SpecialtyTemplate
 from apps.ehr.services import open_encounter
 from apps.identity.models import UserClinicRole
 from apps.intake.access import PatientAccessDeniedError
@@ -50,14 +51,20 @@ from apps.teleconsult.services import (
 )
 from apps.tenancy.db import tenant_context
 from django.db import DatabaseError, connection, transaction
+from django.urls import reverse
 from django.utils import timezone
 from psycopg import sql
 
 from auth.stepup_test_support import create_role_actor
 from patient_service_support import runtime_role
+from renewal.test_amendments import (
+    UNFINISHED,
+    assert_leads_to_the_empty_sections,
+    post,
+)
 from renewal.test_consent import accept as accept_text
+from renewal.test_encounters import physician_client, setup_context
 from renewal.test_encounters import seed as clinical_seed
-from renewal.test_encounters import setup_context
 from renewal.test_retention import admin
 from scheduling.appointment_service_support import arrive_appointment
 from teleconsult_support import seed_video_versions
@@ -777,3 +784,29 @@ def test_revoked_credential_cannot_be_unrevoked(
         credential.refresh_from_db()
         assert credential.revoked_at is not None
         assert credential.first_used_at is not None
+
+
+@pytest.mark.usefixtures("synthetic_provider")
+@pytest.mark.parametrize("enhanced", ["true", "false"], ids=["panel", "page"])
+def test_the_video_page_leads_to_the_first_empty_section_too(
+    rbac_graph: RbacGraph, enhanced: str
+) -> None:
+    _, encounter, *_ = seed(rbac_graph)
+    visit = {"session_id": _create(rbac_graph, encounter).pk}
+    url = reverse("teleconsult:staff", args=(rbac_graph.clinic_a,))
+    with setup_context(rbac_graph.organization_a):
+        template = SpecialtyTemplate.objects.get(clinic_id=rbac_graph.clinic_a)
+    with physician_client(rbac_graph) as client:
+        started = client.post(
+            url, {"action": "note-template", "template_id": template.pk, **visit}
+        )
+        note = {"version_id": started.context["version"].pk, **visit}
+        post(client, url, action="note-save", revision=1, **note, **UNFINISHED)
+        refused = client.post(
+            url,
+            {"action": "note-finalize", "revision": 2, **note},
+            HTTP_HX_REQUEST=enhanced,
+        )
+    assert refused.status_code == 409
+    assert_leads_to_the_empty_sections(refused.content.decode())
+    assert refused.context["version"].state == "draft"

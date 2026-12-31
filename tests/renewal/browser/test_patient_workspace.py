@@ -666,9 +666,9 @@ def test_the_records_numbers_start_on_the_first_screen(
         expect(page.locator(".patient-banner-name")).to_have_text(social)
         expect(page.locator(".patient-banner-legal")).to_be_visible()
         expect(page.locator(".patient-banner-legal")).to_contain_text(legal)
-        expect(page.locator(".patient-banner-flags")).to_contain_text(
-            gettext("Encounter in progress")
-        )
+        flags = page.locator(".patient-banner-flags")
+        expect(flags).to_contain_text("Alergia: Dipirona sintética")
+        expect(flags).to_contain_text(gettext("Encounter in progress"))
         # The app's service worker could otherwise serve cached fonts past the route.
         browser = page.context.browser
         assert browser is not None

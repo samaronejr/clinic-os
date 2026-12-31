@@ -395,7 +395,7 @@ BANNER_JS: Final = """() => {
     const {left, top, right, bottom, width, height} = el.getBoundingClientRect();
     // An inline box has no width of its own to run out of.
     const fits = !el.clientWidth || el.scrollWidth <= el.clientWidth;
-    return {text: el.textContent.trim(), left, top, right, bottom, width, height, fits};
+    return {text: el.innerText.trim(), left, top, right, bottom, width, height, fits};
   };
   return {name: part(banner.querySelector('.patient-banner-name')),
     age: part(banner.querySelector('.patient-banner-meta')),
@@ -2042,26 +2042,35 @@ def open_hardest_patient(
 
 def _assert_two_line_banner(page: Page, width: int) -> None:
     """At an ordinary text size: who first, then the allergy beside the cross."""
-    assert_seen(page.locator(".patient-banner-meta, .patient-banner .badge"))
+    assert_seen(page.locator(".patient-banner-meta, .patient-banner .badge--error"))
     banner = evaluate_js(page, BANNER_JS)
-    name, age, flags, close = (
-        banner[part] for part in ("name", "age", "flags", "close")
-    )
+    name, age, close = (banner[part] for part in ("name", "age", "close"))
+    allergy, visit = banner["flags"]
     assert name["text"] == LONG_NAME
-    assert [flag["text"] for flag in flags] == [
-        "2 alergias ativas",
-        gettext("Encounter in progress"),
-    ]
+    assert allergy["text"] == "Alergias: Látex sintético e mais 1"
+    # The page is the visit in progress, so only a screen reader is told so here.
+    assert visit["text"] == gettext("Encounter in progress")
     # All of it, in the window: who first, then the allergy with the cross.
-    for part in (name, age, *flags, close):
+    for part in (name, age, allergy, close):
         assert part["fits"], (width, part)
         assert part["left"] >= 0, (width, part)
         assert part["right"] <= width, (width, part)
-    assert max(name["bottom"], age["bottom"]) <= flags[0]["top"], banner
-    assert flags[0]["right"] <= close["left"], banner
-    assert close["top"] < flags[0]["bottom"], banner
-    assert flags[0]["top"] < close["bottom"], banner
+    assert max(name["bottom"], age["bottom"]) <= allergy["top"], banner
+    assert allergy["right"] <= close["left"], banner
+    assert close["top"] < allergy["bottom"], banner
+    assert allergy["top"] < close["bottom"], banner
     assert min(close["width"], close["height"]) >= MIN_TARGET_PX, banner
+
+
+def _assert_the_line_opens_every_allergy(page: Page) -> None:
+    """A phone's line counts what it has no room for; behind it stands each by name."""
+    page.locator(".patient-banner-allergies > summary").focus()
+    names = page.locator('.patient-banner-allergies [role="listitem"]')
+    page.keyboard.press("Space")
+    assert assert_seen(names)
+    expect(names).to_have_text(["Látex sintético", "Dipirona sintética"])
+    page.keyboard.press("Space")
+    expect(names.first).to_be_hidden()
 
 
 def _assert_toast_shows_with_both(page: Page) -> None:
@@ -2113,6 +2122,7 @@ def test_the_phone_patient_bar_never_cuts_a_name_or_an_allergy(
         for width in (320, 375, 390):
             page.set_viewport_size({"width": width, "height": 640})
             _assert_two_line_banner(page, width)
+        _assert_the_line_opens_every_allergy(page)
         # The list of clinics opens over the patient.
         switch = page.locator(".nav-switch-summary")
         switch.click()
@@ -2125,6 +2135,9 @@ def test_the_phone_patient_bar_never_cuts_a_name_or_an_allergy(
         assert _axe(page, base) == []
         # Paper is as narrow as a phone, and prints the allergy as large as a desk.
         page.set_viewport_size(DESK)
+        assert evaluate_js(page, BANNER_JS)["flags"][0]["text"] == (
+            "Alergias: Látex sintético; Dipirona sintética"
+        )
         desk = _flag_sizes(page)
         page.emulate_media(media="print")
         page.set_viewport_size(PAPER)

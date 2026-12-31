@@ -12,7 +12,7 @@
   <form method="post" action="{{ staff_url }}" id="soap-form" autocomplete="off" hx-post="{{ staff_url }}" hx-target="#notes-panel" hx-swap="outerHTML" hx-indicator="#notes-progress" data-auth-form>
     {% csrf_token %}<input type="hidden" name="session_id" value="{{ session.pk }}"><input type="hidden" name="surface" value="workspace">
     {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
-    {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus data-save-error>{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden.errors }}{% endfor %}<p>Nada foi gravado; o texto abaixo continua como você digitou.</p></div>{% endif %}
+    {% if unsaved and form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus data-save-error>{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden.errors }}{% endfor %}<p>Nada foi gravado; o texto abaixo continua como você digitou.</p></div>{% endif %}
     {% for field in form.visible_fields %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{% if field.help_text %}<p id="{{ field.auto_id }}_helptext" class="hint">{{ field.help_text }}</p>{% endif %}{{ field }}{{ field.errors }}</div>{% endfor %}
     <div class="actions">
       <button class="button" name="action" value="note-save" type="submit">Salvar rascunho</button>

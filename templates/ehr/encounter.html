@@ -29,7 +29,7 @@
       <section class="panel ehr-note" aria-label="{{ version.template.title }}" data-version="{{ version.pk }}" data-revision="{{ version.revision }}" data-template-version="{{ version.template.version }}" data-state="{{ version.state }}"{% if version.content_digest %} data-digest="{{ version.content_digest }}"{% endif %}{% if version.amendment_of_id %} data-amendment-of="{{ version.amendment_of_id }}"{% endif %}{% if unsaved %} data-refused{% endif %}>
         {% if version.state == "draft" %}
         {% if version.amendment_of_id %}<p class="feedback">Retificação da versão {{ version.amendment_of.version }} · Motivo: {{ version.amendment_reason }}</p>{% endif %}
-        {% if form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden.errors }}{% endfor %}{% include "includes/error_links.html" with form=form only %}<p>{% if conflict %}<a href="#conflict-title">{% trans "Compare before saving" %}</a>{% else %}Alterações não salvas. Revise os campos abaixo.{% endif %}</p></div>{% endif %}
+        {% if unsaved and form.errors %}<div class="feedback feedback--error" role="alert" tabindex="-1" data-focus-error autofocus>{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden.errors }}{% endfor %}{% include "includes/error_links.html" with form=form only %}<p>{% if conflict %}<a href="#conflict-title">{% trans "Compare before saving" %}</a>{% else %}Alterações não salvas. Revise os campos abaixo.{% endif %}</p></div>{% endif %}
         <form method="post" action="{% url 'ehr:encounter' clinic_id %}" id="soap-form" autocomplete="off" class="ehr-form" data-autosave="{% url 'ui_api:ehr-autosave' %}" data-clinic="{{ clinic_id }}">{% csrf_token %}
           {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}<input type="hidden" name="editor_session" value="{{ editor_session }}">
           {% for field in form.visible_fields %}<div class="field"{% if forloop.first and not capture.recording %} data-work-start{% endif %}><label for="{{ field.id_for_label }}">{{ field.label }}</label>{% if field.help_text %}<p class="hint" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</p>{% endif %}{{ field }}{% include "includes/field_errors.html" with field=field only %}</div>{% endfor %}
@@ -95,8 +95,12 @@
       </form>
       {% endif %}
       {% if encounter.state == "open" and not draft %}
-      <form method="post" action="{% url 'ehr:encounter' clinic_id %}" id="close-form">{% csrf_token %}
+      {# A visit without a note asks before it closes: with scripts in the dialog, otherwise the server does, on this page. #}
+      {% trans "No note has been finalized, and once this visit is closed none can be written." as no_note %}
+      <form method="post" action="{% url 'ehr:encounter' clinic_id %}" id="close-form" data-text-back="{% trans "Return to the encounter" %}"{% if not current and not closing_without_note %} data-question="{{ no_note }}"{% endif %}>{% csrf_token %}
         <input type="hidden" name="encounter_id" value="{{ encounter.pk }}">
+        {% if not current %}<input type="hidden" name="without_note" value="1" data-answer{% if not closing_without_note %} disabled{% endif %}>{% endif %}
+        {% if closing_without_note %}<p class="feedback feedback--warning" role="alert" tabindex="-1" autofocus>{{ no_note }}</p>{% endif %}
         <p class="hint">O encerramento é definitivo. Retificações em documentos finalizados continuam possíveis.</p>
         <button class="button button--secondary" type="submit" name="action" value="close">Encerrar atendimento</button>
       </form>

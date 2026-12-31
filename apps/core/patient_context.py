@@ -23,13 +23,15 @@ from typing import TYPE_CHECKING, Final, Protocol
 from uuid import UUID
 
 from django.http import Http404
+from django.utils.text import Truncator
 from django.utils.translation import gettext, ngettext
 
 from apps.core.navigation import PATIENT_ACTIONS, Destination, allows
-from apps.ehr.history import read_history
+from apps.ehr.history import history_encounter, read_history
 from apps.ehr.models import Encounter
 from apps.ehr.services import ClinicalAccessDeniedError
 from apps.identity.current_context import CurrentActorError, require_permission
+from apps.identity.models import UserClinicRole
 from apps.intake.alias_access import patient_alias_set
 from apps.intake.demographics import demographics_profile
 from apps.intake.models import PatientClinicEnrollment
@@ -45,6 +47,7 @@ SESSION_PREFIX: Final = "workspace.patient."
 BOUND_ATTRIBUTE: Final = "_clinic_workspace_bound_patient"
 AUDIT_ATTRIBUTE: Final = "_clinic_workspace_patient_audit"
 DEMOGRAPHICS_READ: Final = "demographics.read"
+CHART_VIEW: Final = "ehr:patient-workspace"
 # Every staff view that renders one patient's record. A view listed here
 # shows the banner only for the patient it bound in the same request.
 PATIENT_BOUND_VIEWS: Final = frozenset(
@@ -247,6 +250,48 @@ class MaskedIdentifier:
     masked: str
 
 
+# The letters that one line of the bar holds: on a phone, and where the bar is wide.
+PHONE_LETTERS: Final = 42
+WIDE_LETTERS: Final = 70
+
+
+@dataclass(frozen=True, slots=True)
+class AllergyLine:
+    """The active allergies, in the physician's words, as the bar's line shows them.
+
+    ``everything`` is the whole list, for a line that shows less than all of it.
+    """
+
+    label: str
+    phone: str
+    wide: str
+    everything: tuple[str, ...] = ()
+
+
+def _names_on_line(names: tuple[str, ...], letters: int) -> str:
+    """Name as many as the line holds and count the others; never name none."""
+    rest = ""
+    for count in range(len(names), 0, -1):
+        others = len(names) - count
+        rest = " " + gettext("and %(count)s more") % {"count": others} if others else ""
+        line = "; ".join(names[:count]) + rest
+        if len(line) <= letters:
+            return line
+    return Truncator(names[0]).chars(letters - len(rest), truncate="…") + rest
+
+
+def allergy_line(names: tuple[str, ...]) -> AllergyLine | None:
+    """Lay the active allergies out for the bar; ``None`` when there is none."""
+    if not names:
+        return None
+    label = gettext("Allergy") if len(names) == 1 else gettext("Allergies")
+    room = len(label) + 2
+    phone = _names_on_line(names, PHONE_LETTERS - room)
+    wide = _names_on_line(names, WIDE_LETTERS - room)
+    complete = phone == wide == "; ".join(names)
+    return AllergyLine(label, phone, wide, () if complete else names)
+
+
 @dataclass(frozen=True, slots=True)
 class PatientBanner:
     """Minimum-necessary identity of the patient in context."""
@@ -258,6 +303,7 @@ class PatientBanner:
     identifiers: tuple[MaskedIdentifier, ...]
     allergy_state: str
     allergy_label: str
+    allergies: AllergyLine | None
     active_encounter: bool
     delegate: bool
     restricted: bool
@@ -277,29 +323,36 @@ def age_label(birth_date: date | None, today: date) -> str:
     return ngettext("%(age)s year", "%(age)s years", years) % {"age": years}
 
 
-def _allergy_flag(clinic_id: UUID, encounter_id: UUID | None) -> tuple[str, str]:
+def _allergy_flag(
+    clinic_id: UUID, encounter_id: UUID | None
+) -> tuple[str, str, AllergyLine | None]:
     """Read the allergy assessment through the audited clinical history service.
 
-    Only an encounter-bound banner (the assigned physician on the record)
-    carries the flag; everyone else gets no allergy statement at all, so an
-    unreadable history is never presented as an absence.
+    Only a banner with a visit that lets the actor read the history carries the
+    flag; everyone else gets no allergy statement at all, so an unreadable
+    history is never presented as an absence.
     """
     if encounter_id is None:
-        return "", ""
+        return "", "", None
     try:
         history = read_history(
             clinic_id=clinic_id, encounter_id=encounter_id, kind="allergy"
         )
     except ClinicalAccessDeniedError:
-        return "", ""
+        return "", "", None
     if history.state == "documented":
-        active = sum(1 for entry in history.entries if entry.status == "active")
-        return "documented", ngettext(
-            "%(count)s active allergy", "%(count)s active allergies", active
-        ) % {"count": active}
+        active = tuple(
+            " ".join(entry.description.split())
+            for entry in history.entries
+            if entry.status == "active"
+        )
+        label = ngettext(
+            "%(count)s active allergy", "%(count)s active allergies", len(active)
+        ) % {"count": len(active)}
+        return "documented", label, allergy_line(active)
     if history.state == "none_documented":
-        return "none_documented", gettext("No allergy documented")
-    return "not_assessed", gettext("Allergies not assessed")
+        return "none_documented", gettext("No allergy documented"), None
+    return "not_assessed", gettext("Allergies not assessed"), None
 
 
 def _bound(request: HttpRequest, clinic_id: UUID) -> tuple[UUID, UUID | None] | None:
@@ -356,7 +409,14 @@ def resolve_patient_banner(  # noqa: PLR0913 - the banner needs the whole shell 
         clear_patient_context(request, clinic_id=clinic_id)
         return None
     today = date.fromisoformat(clinic_local_today(timezone))
-    allergy_state, allergy_text = _allergy_flag(clinic_id, encounter_id)
+    aliases = patient_alias_set(clinic_id=clinic_id, patient_id=profile.patient_id)
+    history_through = encounter_id
+    if view_name == CHART_VIEW and UserClinicRole.Role.PHYSICIAN in roles:
+        # The chart is no visit, so it reads through one that the actor may open.
+        history_through = history_encounter(
+            clinic_id=clinic_id, patient_ids=aliases.patient_ids
+        )
+    allergy_state, allergy_text, allergies = _allergy_flag(clinic_id, history_through)
     active_encounter = (
         Encounter.objects.filter(
             pk=encounter_id, clinic_id=clinic_id, state=Encounter.State.OPEN
@@ -383,6 +443,7 @@ def resolve_patient_banner(  # noqa: PLR0913 - the banner needs the whole shell 
         ),
         allergy_state=allergy_state,
         allergy_label=allergy_text,
+        allergies=allergies,
         active_encounter=active_encounter,
         delegate=False,
         restricted=False,
@@ -393,7 +454,5 @@ def resolve_patient_banner(  # noqa: PLR0913 - the banner needs the whole shell 
             and allows(action, roles=roles, granted=granted)
         ),
         bound=bound is not None,
-        unified_at=patient_alias_set(
-            clinic_id=clinic_id, patient_id=profile.patient_id
-        ).unified_at,
+        unified_at=aliases.unified_at,
     )

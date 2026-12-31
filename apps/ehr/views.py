@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from functools import partial
 from typing import TYPE_CHECKING, Final
@@ -10,6 +11,7 @@ from uuid import UUID, uuid4
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.translation import gettext as _
@@ -18,7 +20,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
 from apps.core.patient_context import bind_patient_context, enrollment_for_patient
-from apps.ehr.autosave import section_diff
+from apps.ehr.autosave import release_draft, section_diff
 from apps.ehr.episodes import (
     EncounterEpisodes,
     close_episode,
@@ -70,7 +72,7 @@ from apps.tenancy.middleware import HANDLED_REJECTION_ATTR
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from django.http import HttpRequest, HttpResponse, HttpResponseBase
+    from django.http import HttpRequest, HttpResponseBase
 
 logger = logging.getLogger(__name__)
 OK = 200
@@ -103,6 +105,24 @@ def _unscheduled_options(clinic_id: UUID) -> list[PatientClinicEnrollment] | Non
         .select_related("patient")
         .order_by("-created_at", "pk")[:MAX_UNSCHEDULED_PATIENTS]
     )
+
+
+def _editor_session(
+    request: HttpRequest, clinic_id: UUID, draft: ClinicalDocumentVersion | None
+) -> str:
+    """Name this page's editor: a new one, or the one whose save it answers.
+
+    Two tabs must never pass for one editor, so each page load is an editor of
+    its own. The page that answers a save takes the place of the page that sent
+    it, and goes on with the lock of that one (``apps.ehr.autosave``).
+    """
+    with contextlib.suppress(ValueError):
+        return str(UUID(request.POST.get("editor_session", "")))
+    key = f"ehr.editor.{clinic_id}"
+    if draft is not None and request.session.get(key, [""])[0] == str(draft.pk):
+        # Once: a second tab opened after this one is another editor.
+        return str(request.session.pop(key)[1])
+    return str(uuid4())
 
 
 def _context(
@@ -145,7 +165,7 @@ def _context(
     context: dict[str, object] = {
         "clinic_id": clinic_id,
         "enrollment_id": enrollment_id,
-        "editor_session": uuid4(),
+        "editor_session": _editor_session(request, clinic_id, draft),
         "episodes": _episodes(clinic_id, encounter),
         "encounter": encounter,
         "capture": capture_panel(
@@ -272,11 +292,25 @@ def _save(request: HttpRequest, clinic_id: UUID, key: str) -> HttpResponse:
             status = 503
         else:
             request.session[key] = str(version.document.encounter_id)
+            request.session[f"ehr.editor.{clinic_id}"] = [
+                str(version.pk),
+                _editor_session(request, clinic_id, None),
+            ]
             messages.success(request, "Rascunho salvo.", extra_tags="ehr.saved")
             return redirect(continuation(clinic_id))
     context = _context(request, clinic_id, version.document.encounter)
     context.update(version=version, form=form, unsaved=True, conflict=conflict)
     return render(request, "ehr/encounter.html", context, status=status)
+
+
+def _leave(request: HttpRequest, clinic_id: UUID, _key: str) -> HttpResponse:
+    """Take the goodbye of a page that is left; no page reads the answer."""
+    release_draft(
+        clinic_id=clinic_id,
+        version_id=UUID(request.POST.get("version_id", "")),
+        editor_session_id=UUID(request.POST.get("editor_session", "")),
+    )
+    return HttpResponse(status=204)
 
 
 def _finalize(request: HttpRequest, clinic_id: UUID, key: str) -> HttpResponseBase:
@@ -300,6 +334,13 @@ def _finalize(request: HttpRequest, clinic_id: UUID, key: str) -> HttpResponseBa
         return response
     except ClinicalConflictError as error:
         version = view_version(clinic_id=clinic_id, version_id=version_id)
+        if (
+            error.reason_code == "missing_required_content"
+            and (form := DraftForm.unfinished(version)).errors
+        ):
+            context = _context(request, clinic_id, version.document.encounter)
+            context.update(version=version, form=form)
+            return render(request, "ehr/encounter.html", context, status=409)
         return _conflict(request, clinic_id, version.document.encounter, error)
     request.session[key] = str(finalized.document.encounter_id)
     messages.success(
@@ -359,12 +400,29 @@ def _discard(request: HttpRequest, clinic_id: UUID, key: str) -> HttpResponse:
 
 
 def _close(request: HttpRequest, clinic_id: UUID, key: str) -> HttpResponse:
-    """Close the encounter only when no live draft remains; retries are safe."""
+    """Close the encounter only when no live draft remains; retries are safe.
+
+    A closed encounter takes no first note, so closing one without any is asked
+    about before. The page's dialog asks; this does it for a page without it.
+    """
     encounter = Encounter.objects.filter(
         pk=UUID(request.POST.get("encounter_id", "")), clinic_id=clinic_id
     ).first()
     if encounter is None:
         raise ClinicalAccessDeniedError
+    if (
+        encounter.state == Encounter.State.OPEN
+        and not request.POST.get("without_note")
+        and not ClinicalDocumentVersion.objects.filter(document__encounter=encounter)
+        .exclude(state="discarded")
+        .exists()
+    ):
+        # The question stands on the record's page, so only its physician gets it.
+        encounter = _selected(clinic_id, encounter.pk)
+        context = _context(request, clinic_id, encounter)
+        context["closing_without_note"] = True
+        request.session[key] = str(encounter.pk)
+        return render(request, "ehr/encounter.html", context)
     try:
         completed = end_visit(clinic_id=clinic_id, encounter=encounter)
     except ClinicalConflictError as error:
@@ -570,6 +628,7 @@ def _dispatch_post(
 POST_HANDLERS: dict[str, Callable[[HttpRequest, UUID, str], HttpResponseBase]] = {
     "save": _save,
     "merge": _save,
+    "leave": _leave,
     "open_unscheduled": _open_unscheduled,
     "episode_open": _episode,
     "episode_link": _episode,

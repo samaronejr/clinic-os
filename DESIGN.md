@@ -1009,10 +1009,13 @@ name, so a page that repeats one keeps every landmark name unique.
   Identity first: the social name when recorded (then "Nome de registro"),
   the name at Heading weight in body size, then age in completed years and
   masked identifiers in Small Navy Gray. Indicators are worded badges: the
-  allergy assessment (Error tint when allergies are documented, Warning when
-  not assessed, muted when none is documented; shown only on the assigned
-  physician's encounter, never inferred), "Atendimento em andamento" (Info),
-  delegate context and restricted record (Warning with a lock glyph). Patient
+  active allergies by name in the Error tint ("Alergias: Dipirona e mais 2"; a line
+  that does not hold them all opens the list), or their assessment (Warning when
+  not assessed, muted when none is documented), shown only to a physician who may
+  read the history, on a visit and in the record, never inferred; "Atendimento em
+  andamento" (Info; on the consultation, which is that visit, it leaves its room to
+  named allergies and stays for a screen reader), delegate context and restricted
+  record (Warning with a lock glyph). Patient
   actions are quiet buttons ending in "Fechar paciente". The banner never
   reaches the page title, a URL, a toast or browser storage, and a record
   page for another patient suppresses it rather than show a mismatch.

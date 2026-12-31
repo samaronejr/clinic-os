@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -38,6 +39,7 @@ from django.core.exceptions import ValidationError
 from django.db import DatabaseError, connection, connections, transaction
 from django.http import HttpRequest
 from django.utils import timezone
+from django.utils.translation import gettext
 
 from auth.stepup_test_support import (
     clear_freshness,
@@ -67,6 +69,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
+# Nothing was found (" " is no finding) and nothing is planned.
+UNFINISHED = {**CONTENT, "objective": " ", "plan": ""}
 AMENDED: dict[str, str] = {
     "subjective": "Relato sintético retificado",
     "objective": "Exame sintético",
@@ -620,7 +624,7 @@ def post(client: Client, url: str, **fields: object) -> int:
 
 def _assert_unsaved_conflict(
     client: Client, url: str, version: ClinicalDocumentVersion, sentinel: str
-) -> None:
+) -> str:
     """A stale save over a non-draft version renders the edits as unsaved."""
     response = client.post(
         url,
@@ -641,6 +645,7 @@ def _assert_unsaved_conflict(
     assert CONTENT["subjective"] in html
     assert 'id="soap-form"' not in html
     assert 'data-finalization="local"' not in html
+    return html
 
 
 def _finalize_amendment(
@@ -682,6 +687,36 @@ def _finalize_amendment(
         == 302
     )
     return amendment
+
+
+def assert_leads_to_the_empty_sections(html: str) -> None:
+    """The cursor stands in the first, whose one sentence names both."""
+    sections = f"{gettext('Objective')}, {gettext('Plan')}"
+    sentence = gettext("Fill in before finalizing: %(sections)s.")
+    assert html.count(sentence % {"sections": sections}) == 1
+    assert html.count(" autofocus") == 1
+    (field,) = re.findall(r"<textarea[^>]* autofocus[^>]*>", html)
+    assert 'name="objective"' in field
+    assert 'aria-invalid="true"' in field
+    # The note stands as it was saved: nothing on the page is unsaved.
+    assert re.search(r'id="save-state"[^>]* data-state="saved"', html)
+
+
+def test_a_refused_finalization_leads_to_the_first_empty_section(
+    rbac_graph: RbacGraph,
+) -> None:
+    appointment, template = seed(rbac_graph)
+    url = f"/ehr/clinics/{rbac_graph.clinic_a}/encounter/"
+    with physician_client(rbac_graph) as client:
+        post(client, url, action="open", appointment_id=appointment.pk)
+        post(client, url, action="template", template_id=template.pk)
+        note = {"version_id": client.get(url).context["version"].pk}
+        post(client, url, action="save", revision=1, **note, **UNFINISHED)
+        refused = client.post(url, {"action": "finalize", "revision": 2, **note})
+        assert refused.status_code == 409
+        assert_leads_to_the_empty_sections(refused.content.decode())
+        kept = client.get(url).context["version"]
+        assert (kept.state, kept.revision, kept.soap) == ("draft", 2, UNFINISHED)
 
 
 @pytest.mark.parametrize("start_visit", ["", "1"], ids=["review", "today"])
@@ -753,8 +788,12 @@ def test_http_finalize_step_up_amend_review_and_close(
         )
         # A stale save over the finalized version is a 409, never a 500, and
         # the rendered page keeps the failed edits visible as unsaved.
-        _assert_unsaved_conflict(
-            client, url, current, "Edição não salva sobre versão finalizada"
+        # Closing the visit from there asks about these edits, with a way back.
+        assert re.search(
+            r'id="close-form" data-text-back="[^"]+"',
+            _assert_unsaved_conflict(
+                client, url, current, "Edição não salva sobre versão finalizada"
+            ),
         )
         # Amendments need a reason; the base is preserved and linked.
         assert (

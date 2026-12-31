@@ -13,16 +13,18 @@
    unsaved=discard. Nothing is stored and nothing is retargeted: the server
    runs its own switch guards again.
    Links, the browser's buttons, a reload and closing the tab are not forms:
-   while the consultation's note has text that the server has not saved, the
-   browser asks before them. What saves the note, and what was answered here,
-   goes on without a second question. Somebody who writes on while a link or a
-   tool is loading stays on the page.
+   while the consultation's note or a prescription has text that the server has
+   not saved, the browser asks before them. What saves the text, and what was
+   answered here, goes on without a second question. Somebody who writes on in
+   the note while a link or a tool is loading stays on the page.
    Finalizing and discarding take the saved version, so they leave only when
    the server has every word. Until then the same dialog, named after the
    pressed button, shows the note's own line, and its button waits for that
    line. Where these words cannot be saved from here (another tab has the
    draft, or the server refused them), it asks whether to end without them.
    No ending is kept for later: each one leaves by a press, or not at all.
+   Closing the visit is an ending too. Without a note that somebody finalized the
+   dialog asks first, in the form's own words (data-question).
    One press is one press, also when it is a double click, a double tap or a key held
    down. */
 (function () {
@@ -44,6 +46,9 @@
     + "[data-editor][data-save-state=\"unsaved\"], [data-editor][data-save-state=\"saving\"], "
     + "[data-editor][data-save-state=\"error\"], [data-editor][data-save-state=\"offline\"], "
     + "[data-editor][data-save-state=\"conflict\"]";
+
+  // A changed prescription, which has no saving of its own: its page marks the line.
+  var PRESCRIPTION = "#save-state[data-state=\"unsaved\"] ~ #prescription-form";
 
   // What the note's line says. Until the script that keeps it has started, the line is
   // still the server's, and the fields tell whether somebody typed.
@@ -125,12 +130,14 @@
       say(confirm.querySelector(".dialog-title"), name + "?");
       say(confirm.querySelector("[data-context-discard]"), name);
       say(confirm.querySelector("[data-context-keep]"), form.getAttribute("data-text-back"));
-      say(body, "");
-      body.setAttribute("aria-live", "polite");
-      tell();
-      watcher.observe(document.getElementById("save-state"), {
-        attributes: true, attributeFilter: ["data-state"]
-      });
+      say(body, form.getAttribute("data-question") || "");
+      if (!form.hasAttribute("data-question")) {
+        body.setAttribute("aria-live", "polite");
+        tell();
+        watcher.observe(document.getElementById("save-state"), {
+          attributes: true, attributeFilter: ["data-state"]
+        });
+      }
     }
     confirm.showModal();
     var keep = confirm.querySelector("[data-context-keep]");
@@ -140,6 +147,11 @@
   }
 
   function leave(form, button, unsaved) {
+    // What the server asks itself where no script has asked.
+    var answer = unsaved && form.querySelector("[data-answer]");
+    if (answer) {
+      answer.disabled = false;
+    }
     if (button) {
       sending = true;
       form.requestSubmit(button);
@@ -157,14 +169,15 @@
   // The one door for a tool and for an ending (then with its button): may it leave as the
   // note stands now? If not, somebody is asked, or nobody can tell yet what would be lost.
   function mayLeave(form, button) {
-    if (button && !form.hasAttribute("data-ready")) {
+    if (form.matches("#finalize-form") && !form.hasAttribute("data-ready")) {
       return false;
     }
     var decision = held(form, button, false);
-    if (!decision.handled && decision.blocked) {
+    var blocked = decision.blocked || form.hasAttribute("data-question");
+    if (!decision.handled && blocked) {
       ask(form, button);
     }
-    return !decision.handled && !decision.blocked;
+    return !decision.handled && !blocked;
   }
 
   // A feature with richer choices owns an attempt that it handled. Its continuation comes
@@ -177,7 +190,8 @@
 
   document.addEventListener("submit", function (event) {
     var form = event.target;
-    var ending = form.matches("#finalize-form") && document.querySelector(NOTE) ? event.submitter : null;
+    var ending = form.matches("#close-form") || (form.matches("#finalize-form") && document.querySelector(NOTE))
+      ? event.submitter : null;
     if (ending && !sending && !mayLeave(form, ending)) {
       event.preventDefault();
     } else if (form.matches("form[data-context-switch]")) {
@@ -188,13 +202,13 @@
 
   // Last on the way up: a save that has to go out from the page first has cancelled the event.
   document.addEventListener("submit", function (event) {
-    if (!event.defaultPrevented && event.target.matches("#soap-form, #finalize-form")) {
+    if (!event.defaultPrevented && event.target.matches("#soap-form, #finalize-form, #prescription-form")) {
       intended = true;
     }
   });
 
   window.addEventListener("beforeunload", function (event) {
-    loading = intended || noteState() === "saved";
+    loading = intended || (noteState() === "saved" && !document.querySelector(PRESCRIPTION));
     intended = false;
     if (!loading) {
       event.preventDefault();

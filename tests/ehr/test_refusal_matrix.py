@@ -231,6 +231,7 @@ URL_VARIABLES: dict[str, Callable[[UUID], str]] = {
 # clinician poller reads ``data-status-url``, rendered from ``staff_url``).
 DEVICE_ACTION_TARGET = "{{ device_url }}"
 SCRIPT_TARGETS = {
+    "js/ehr-autosave.js": "{% url 'ehr:encounter' clinic_id %}",
     "js/teleconsult-clinician.js": "{{ staff_url }}",
     "js/teleconsult-patient.js": "{% url 'teleconsult:patient' %}",
     "js/teleconsult-devices.js": DEVICE_ACTION_TARGET,
@@ -619,6 +620,7 @@ def world(graph: RbacGraph) -> World:
             "entry_id": str(entry_id),
             "revision": "2",
             "merge_revision": "2",
+            "editor_session": str(uuid4()),
             "title": "Sintetico episodio",
             "kind": "problem",
             "state": "documented",

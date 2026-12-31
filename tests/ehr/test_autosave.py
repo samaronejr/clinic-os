@@ -27,6 +27,7 @@ from apps.ehr.autosave import (
     AutosaveIdempotencyError,
     AutosaveStatus,
     autosave_draft,
+    release_draft,
     section_diff,
     section_edit_epochs,
 )
@@ -593,6 +594,49 @@ def test_handover_moves_the_lock_after_the_holder_saves(
         state.refresh_from_db(fields=("lock_holder", "handover_requested_by"))
         assert (state.lock_holder, state.handover_requested_by) == (TAB_B, None)
         assert events.filter(event_type="ehr.draft.handed_over").count() == 1
+
+
+def test_a_page_that_is_left_gives_its_lock_back(
+    rbac_graph: RbacGraph,
+    editor_draft: ClinicalDocumentVersion,
+    clock: Callable[[timedelta], datetime],
+) -> None:
+    version_id = editor_draft.pk
+
+    def leave(session: UUID) -> None:
+        release_draft(
+            clinic_id=rbac_graph.clinic_a,
+            version_id=version_id,
+            editor_session_id=session,
+        )
+
+    clock(timedelta(0))
+    with as_actor(rbac_graph, rbac_graph.physician):
+        save(rbac_graph, version_id, 1)
+        save(rbac_graph, version_id, 2, session=TAB_B, handover=True)
+    audit_before = len(audit_types(rbac_graph))
+    colleague, _ = permission_actor(rbac_graph, "physician")
+    with (
+        permission_context(rbac_graph, colleague),
+        pytest.raises(ClinicalAccessDeniedError),
+    ):
+        leave(TAB_A)
+    with as_actor(rbac_graph, rbac_graph.physician):
+        # A tab without the lock has nothing to give.
+        leave(TAB_B)
+    with owner_context(rbac_graph.organization_a):
+        state = DraftEditState.objects.get(version_id=version_id)
+        assert (state.lock_holder, state.handover_requested_by) == (TAB_A, TAB_B)
+    with as_actor(rbac_graph, rbac_graph.physician):
+        leave(TAB_A)
+    # Leaving reads and writes no clinical text: only the refusal is on record.
+    assert set(audit_types(rbac_graph)[audit_before:]) <= {"ehr.access.denied"}
+    assert stored(rbac_graph, version_id) == (2, SECTIONS)
+    with as_actor(rbac_graph, rbac_graph.physician):
+        # The clock stands still: nobody waits for the lock to expire.
+        taken = save(rbac_graph, version_id, 2, session=TAB_B)
+        assert taken.status == AutosaveStatus.SAVED
+        assert save(rbac_graph, version_id, 3).status == AutosaveStatus.LOCKED_BY_OTHER
 
 
 @pytest.mark.parametrize("unscheduled", [False, True], ids=["scheduled", "unscheduled"])
@@ -1483,6 +1527,37 @@ def test_explicit_stale_save_shows_the_compare_and_merges_explicitly(
         3,
         {**SECTIONS, "plan": "Plano combinado"},
     )
+
+
+def test_the_page_that_answers_a_save_goes_on_as_its_editor(
+    rbac_graph: RbacGraph,
+) -> None:
+    appointment, template = seed(rbac_graph)
+    url = f"/ehr/clinics/{rbac_graph.clinic_a}/encounter/"
+    with physician_client(rbac_graph) as client:
+        client.post(url, {"action": "open", "appointment_id": appointment.pk})
+        client.post(url, {"action": "template", "template_id": template.pk})
+        page = client.get(url)
+        version, editor = page.context["version"], page.context["editor_session"]
+        payload = {
+            "action": "save",
+            "version_id": version.pk,
+            "revision": 1,
+            "editor_session": editor,
+            **SECTIONS,
+        }
+        assert client.post(url, payload).status_code == 302
+        assert client.get(url).context["editor_session"] == editor
+        # Once: every other page is a tab of its own.
+        assert client.get(url).context["editor_session"] != editor
+        stale = client.post(url, {**payload, "plan": "Plano antigo"})
+        assert (stale.status_code, stale.context["editor_session"]) == (409, editor)
+        # An id that is none does not turn a done save into a refusal.
+        odd = {**payload, "revision": 2, "editor_session": "x", "plan": "Plano novo"}
+        assert client.post(url, odd).status_code == 302
+        gone = {"action": "leave", "version_id": version.pk, "editor_session": editor}
+        assert client.post(url, gone).status_code == 204
+    assert stored(rbac_graph, version.pk) == (3, {**SECTIONS, "plan": "Plano novo"})
 
 
 MIN_NOTE_TOOLS = 6
