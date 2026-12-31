@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% load i18n workspace %}
+{% load i18n workspace static tz clinic_locale %}
+{% block extra_head %}{% if issued_code %}<script defer src="{% static 'js/patient-invitation.js' %}"></script>{% endif %}{% endblock %}
 {% block title %}{% trans "Patient access · Clinic OS" %}{% endblock %}
 {% block meta_description %}{% trans "Issue and revoke single-use patient invitations without exposing patient data in the address bar." %}{% endblock %}
 {% block content %}
@@ -27,7 +28,13 @@
       <div class="feedback feedback--success access-issued" role="status">
         <h2>{% trans "Invitation code" %}</h2>
         <p>{% trans "Share this code with the patient now. It is shown only once, works a single time and expires in 24 hours." %}</p>
-        <p><code class="access-code" id="issued-code">{{ issued_code }}</code></p>
+        {% timezone issued_zone %}
+        <p id="patient-message" tabindex="0">{% trans "Hello! Open your patient portal:" %} <code translate="no">{{ portal_address }}</code>
+{% trans "Enter this single-use code:" %} <code class="access-code" id="issued-code">{{ issued_code }}</code>
+{% blocktrans with expiry=issued_expiry|date:"d/m/Y H:i" zone=issued_zone|zone_label %}Valid until {{ expiry }}. {{ zone }}. Do not share this code.{% endblocktrans %}</p>
+        {% endtimezone %}
+        <span hidden id="copy-control"><button type="button" class="button button--secondary" id="copy-patient-message" aria-describedby="copy-answer" data-copied="{% trans 'Message copied.' %}" data-failed="{% trans 'Select the message above and copy it manually.' %}">{% trans "Copy message for the patient" %}</button></span>
+        <p class="hint" id="copy-answer" role="status"></p>
       </div>
     {% endif %}
 

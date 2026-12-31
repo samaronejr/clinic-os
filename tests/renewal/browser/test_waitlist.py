@@ -19,7 +19,7 @@ from renewal.browser.engines import (
 )
 from renewal.browser.test_availability import _sign_in_receptionist, availability_staff
 from renewal.browser.test_patient_access import _redeem
-from renewal.browser.test_self_booking import _choose_day, _seed
+from renewal.browser.test_self_booking import _choose_day, _confirm, _seed
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -279,8 +279,10 @@ def _cancel_opening(patient: Page, case: _Case) -> None:
     patient.get_by_role("link", name="Consultar outros horários").click()
     _choose_day(patient, case.first["day"])
     click_to_navigate(patient.locator("[data-slot] button").first)
+    _confirm(patient)
     expect(patient.locator('[data-status="scheduled"]')).to_have_count(1)
     click_to_navigate(patient.get_by_role("button", name="Cancelar consulta"))
+    _confirm(patient)
     expect(patient.locator('[data-status="cancelled"]')).to_have_count(1)
     _capture(patient, case.root, "cancelled-opening", case.width)
 
@@ -332,6 +334,7 @@ def _stale_and_decline(pages: tuple[Page, Page, Page], case: _Case) -> None:
         has=other.get_by_text("09:00\N{EN DASH}09:30", exact=True)
     )
     click_to_navigate(slot.get_by_role("button"))
+    _confirm(other)
     expect(other.locator('[data-status="scheduled"]')).to_have_count(1)
     assert _post(patient, stale) == 409
     expect(patient.locator('[data-state="unavailable"]')).to_have_count(1)

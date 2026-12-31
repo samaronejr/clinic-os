@@ -2871,7 +2871,7 @@ msgid "Enter your access code"
 msgstr "Digite seu código de acesso"
 
 msgid "Enter the single-use code the clinic gave you. Codes expire 24 hours after they are issued."
-msgstr "Digite o código de uso único que a clínica forneceu. Os códigos expiram 24 horas após a emissão."
+msgstr "Digite o código que a clínica passou. Ele vale por 24 horas e só pode ser usado uma vez."
 
 msgid "Continue"
 msgstr "Continuar"
@@ -8466,7 +8466,7 @@ msgid "See times for this visit"
 msgstr "Ver horários deste atendimento"
 
 msgid "Some visits need a room or equipment; the times shown already reserve them."
-msgstr "Alguns atendimentos precisam de sala ou equipamento; os horários mostrados já os reservam."
+msgstr "Alguns atendimentos precisam de sala ou equipamento. A reserva só é feita quando você confirma."
 
 msgid "Type of visit"
 msgstr "Tipo de atendimento"
@@ -12160,3 +12160,75 @@ msgstr "Ver mensagens disponíveis para você"
 
 msgid "A clinic administrator requested a reset of your authenticator. The reset can be performed only after a full 24 hours following delivery of this notification. Contact your clinic administrator if you did not request this change."
 msgstr "Um administrador da clínica solicitou a redefinição do seu aplicativo autenticador. A redefinição só pode ser feita depois de 24 horas completas, contadas da entrega desta notificação. Se você não pediu esta mudança, procure o administrador da clínica."
+
+msgid "Open the portal address the clinic gave you and enter your code. If it expired or was already used, ask the clinic for a new code."
+msgstr "Abra o endereço do portal e digite o código que a clínica passou. Se o código venceu ou já foi usado, peça outro à clínica."
+
+msgid "Hello! Open your patient portal:"
+msgstr "Olá! Acesse o portal do paciente:"
+
+msgid "Enter this single-use code:"
+msgstr "Digite este código de uso único:"
+
+msgid "Valid until %(expiry)s. %(zone)s. Do not share this code."
+msgstr "Válido até %(expiry)s. %(zone)s. Não compartilhe este código."
+
+msgid "Message copied."
+msgstr "Mensagem copiada."
+
+msgid "Select the message above and copy it manually."
+msgstr "Selecione a mensagem acima e copie manualmente."
+
+msgid "Copy message for the patient"
+msgstr "Copiar mensagem para o paciente"
+
+msgid "Confirm"
+msgstr "Confirmar"
+
+msgid "Choose a time, check the appointment details and press {control}."
+msgstr "Escolha um horário, confira os dados da consulta e pressione {control}."
+
+msgid "stays booked until you confirm a new time."
+msgstr "continua marcada até você confirmar um novo horário."
+
+msgid "Choose a time to review before confirming."
+msgstr "Escolha um horário e confira os dados antes de confirmar."
+
+msgid "Confirm this appointment?"
+msgstr "Confirmar esta consulta?"
+
+msgid "Move this appointment?"
+msgstr "Remarcar esta consulta?"
+
+msgid "Cancel this appointment?"
+msgstr "Cancelar esta consulta?"
+
+msgid "Current time:"
+msgstr "Horário atual:"
+
+msgid "New time:"
+msgstr "Novo horário:"
+
+msgid "Cancelling releases this time and cannot be undone."
+msgstr "Cancelar libera este horário e não pode ser desfeito."
+
+msgid "Keep appointment"
+msgstr "Manter consulta"
+
+msgid "Back to times"
+msgstr "Voltar aos horários"
+
+msgid "Your appointment was booked"
+msgstr "Consulta marcada"
+
+msgid "Your appointment was rescheduled"
+msgstr "Consulta remarcada"
+
+msgid "Appointment requested"
+msgstr "Consulta solicitada"
+
+msgid "Review in the portal"
+msgstr "Ver no portal"
+
+msgid "The appointment changed. Check your appointments before trying again."
+msgstr "A consulta mudou. Confira suas consultas antes de tentar novamente."

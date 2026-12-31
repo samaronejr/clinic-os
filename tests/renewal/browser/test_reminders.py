@@ -22,7 +22,7 @@ from renewal.browser._protected import encrypt
 from renewal.browser.engines import full_page_screenshot
 from renewal.browser.test_availability import _sign_in_receptionist, availability_staff
 from renewal.browser.test_patient_access import _redeem
-from renewal.browser.test_self_booking import _choose_day, _seed
+from renewal.browser.test_self_booking import _choose_day, _confirm, _seed
 
 if TYPE_CHECKING:
     from playwright.sync_api import Page
@@ -81,6 +81,7 @@ def _book(page: Page, base: str, staff: dict[str, str], data: dict[str, str]) ->
     goto_settled(page, base + "/patient/appointments/")
     _choose_day(page, data["day"])
     click_to_navigate(page.locator("[data-slot] button").first)
+    _confirm(page)
     expect(page.locator('[data-status="scheduled"]')).to_have_count(1)
     with psycopg.connect(staff["dsn"]) as conn:
         conn.execute(
@@ -258,6 +259,7 @@ def _journey_states(
             _capture(manager, root, "opt-out-contact", width)
         elif outcome == "cancelled":
             click_to_navigate(patient.get_by_role("button", name="Cancelar consulta"))
+            _confirm(patient)
             expect(patient.locator('[data-status="cancelled"]')).to_have_count(1)
         _worker(operation, outcome, root)
         goto_settled(manager, url)
