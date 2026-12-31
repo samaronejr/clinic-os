@@ -960,9 +960,22 @@ SPOKEN_JS = """() => {
 
 
 def _hint_used(page: Page, url: str) -> None:
-    """The page has used the answer: the next refresh starts only after the last."""
+    """Wait for consumption, not just the arrival of response headers."""
+    if url.endswith("/today/"):
+        # A held Today board has no counts or timestamp change to observe.
+        _hint(page, url)
+        _hint(page, url)
+        return
+    # A held inbox replaces the counts; an unchanged one rewrites the minute.
+    # Replacing the entire board detaches both, even within the same minute.
+    page.evaluate("""() => {
+        const counts = document.querySelector('#inbox-board .worklist-alerts');
+        const stamp = document.querySelector('#inbox-board [data-refreshed-at]');
+        const minute = stamp.firstChild;
+        window.inboxUpdated = () => !counts.isConnected || !minute.isConnected;
+    }""")
     _hint(page, url)
-    _hint(page, url)
+    wait_for_js(page, "() => window.inboxUpdated()")
 
 
 def test_a_critical_result_never_arrives_unnoticed(
@@ -1316,7 +1329,33 @@ def test_a_ticked_box_stays_uncovered_where_it_was(
             page.close()
 
 
-def test_every_control_in_the_inbox_keeps_the_focus_in_every_state(
+def _free_controls(page: Page, rows: int) -> list[str]:
+    """Pin every visible id outside forms; each repeated kind restores by id."""
+    board = page.locator("#inbox-board")
+    controls = board.evaluate(CONTROLS_JS)
+    assert all(control for control, _in_form in controls), controls
+    free = [control for control, in_form in controls if not in_form]
+    keys: list[str] = board.locator("li[data-worklist-item]").evaluate_all(
+        "items => items.map(item => item.dataset.inboxKey)"
+    )
+    assert len(set(keys)) == rows
+    expected = ["inbox-items-title", "inbox-list"]
+    if rows:
+        # One normal result follows any critical arrivals. Only it is selectable.
+        expected.append(f"inbox-select-{keys[-1]}")
+        if rows > 1:
+            expected.append("inbox-to-critical")
+    focused = expected.copy()
+    for key in keys:
+        expected.extend((f"inbox-item-{key}", f"inbox-values-{key}"))
+    assert sorted(free) == sorted(expected)
+    # Exercise restoration on the original row as new rows move it down the list.
+    if keys:
+        focused.extend((f"inbox-item-{keys[-1]}", f"inbox-values-{keys[-1]}"))
+    return focused
+
+
+def test_free_inbox_control_kinds_keep_focus_across_arrivals(
     renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
 ) -> None:
     staff, base = _today_scene(availability_staff), renewal_base_url
@@ -1339,10 +1378,7 @@ def test_every_control_in_the_inbox_keeps_the_focus_in_every_state(
             first = own.new_page()
             show(first, kind)
             expect(first.locator("li[data-worklist-item]")).to_have_count(rows)
-            controls = first.locator("#inbox-board").evaluate(CONTROLS_JS)
-            assert "" not in [control for control, _in_form in controls], controls
-            free = [control for control, in_form in controls if not in_form]
-            assert {"inbox-items-title", "inbox-list"} <= set(free)
+            free = _free_controls(first, rows)
             pages = [first, *(own.new_page() for _control in free[1:])]
             for page, control in zip(pages, free, strict=True):
                 if page is not first:

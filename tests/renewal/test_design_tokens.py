@@ -581,16 +581,6 @@ APPROVED_TILES: Final = (
     '<path d="M0 96V48a48 48 0 0 1 48 48z" fill="#00b894" fill-opacity=".55"/>'
     "</svg>\n"
 )
-# The screens a person meets on the way in and out.
-SPLIT_SCREENS: Final = (
-    "login.html",
-    "verify.html",
-    "step_up.html",
-    "enroll.html",
-    "recovery.html",
-    "recovery_codes.html",
-    "logout.html",
-)
 
 
 def _asset_text(path: str) -> str:
@@ -610,27 +600,6 @@ def test_board_stylesheets_are_not_precached() -> None:
         assert f"static '{asset}'" in board
         assert _pure_lines(_asset_text(asset)) <= 600
         assert asset not in SHELL_STATIC_ASSETS
-
-
-@pytest.mark.parametrize("name", [*SPLIT_SCREENS, "protected.html"])
-def test_every_form_names_the_address_it_posts_to(name: str) -> None:
-    source = (TEMPLATES / "identity" / name).read_text(encoding="utf-8")
-
-    # A form without one posts to the page's own address, with the "#field" of a link
-    # that was followed: the browser then goes to that field, not to the message.
-    for form in re.findall(r"<form\b[^>]*>", source):
-        assert re.search(r""" method="post" action="{% url '[^']+'[^%"]* %}\"""", form)
-
-
-@pytest.mark.parametrize("name", SPLIT_SCREENS)
-def test_the_way_in_and_out_shares_one_layout(name: str) -> None:
-    source = (TEMPLATES / "identity" / name).read_text(encoding="utf-8")
-    motto = '<p class="auth-motto">{% trans "More time for what matters." %}</p>'
-
-    assert source.count('<section class="auth-shell auth-shell--split"') == 1
-    # The motto comes last, so nobody has to listen to it before the form.
-    assert source.count(motto) == 1
-    assert source.split(motto, 1)[1].split() == ["</section>", "{%", "endblock", "%}"]
 
 
 def test_the_tiles_are_the_approved_drawing_and_only_a_stylesheet_asks_for_them() -> (

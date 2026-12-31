@@ -4,9 +4,28 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Final
+from uuid import uuid4
 
+import pytest
+from apps.identity.forms import ClinicAuthenticationForm
 from django import forms
+from django.http import QueryDict
+from django.template import Context, Template
 from django.template.loader import render_to_string
+from django.test.html import Element, parse_html
+from django.utils.translation import gettext
+
+# The screens a person meets on the way in and out.
+SPLIT_SCREENS: Final = (
+    "login.html",
+    "verify.html",
+    "step_up.html",
+    "enroll.html",
+    "recovery.html",
+    "recovery_codes.html",
+    "logout.html",
+)
 
 
 class _ContactForm(forms.Form):
@@ -32,40 +51,104 @@ def test_error_links_lead_to_each_visible_control_with_an_error() -> None:
     assert html.count("<p>") == len(targets)
 
 
-def test_templates_write_their_labels_without_djangos_colon() -> None:
+def test_linked_summaries_and_post_destinations() -> None:
     templates = Path(__file__).resolve().parents[2] / "templates"
-    assert [
-        path.relative_to(templates).as_posix()
-        for path in templates.rglob("*.html")
-        if ".label_tag" in path.read_text(encoding="utf-8")
-    ] == []
-
-
-def test_a_summary_with_links_takes_the_focus_without_a_script() -> None:
-    templates = Path(__file__).resolve().parents[2] / "templates"
-    summary = re.compile(
-        r'<([^<>]*data-focus-error[^<>]*)>(?:(?!data-focus-error).)*?"includes/error_link',
-        re.DOTALL,
+    auth = {f"identity/{name}" for name in (*SPLIT_SCREENS, "protected.html")}
+    # Render every opening tag, including forms in mutually exclusive branches.
+    values = dict.fromkeys(
+        (
+            "access_url",
+            "action_url",
+            "book_url",
+            "contacts_url",
+            "create_url",
+            "list_url",
+        ),
+        "/submit/",
     )
-    assert [
-        path.relative_to(templates).as_posix()
-        for path in sorted(templates.rglob("*.html"))
-        for attributes in summary.findall(path.read_text(encoding="utf-8"))
-        if "autofocus" not in attributes
-    ] == []
+    context = Context(
+        {
+            **values,
+            "request": {"path": "/here/", "get_full_path": "/here/?day=1"},
+            "clinic_id": uuid4(),
+            "clinic": {"pk": uuid4()},
+            "view": {"invoice_id": uuid4()},
+        }
+    )
+    for path in templates.rglob("*.html"):
+        source = path.read_text(encoding="utf-8")
+        assert ".label_tag" not in source, path
+        assert not re.search(
+            r"<label\b[^>]*>(?:(?!</label>).)*:\s*</label>", source, re.DOTALL
+        ), path
+        links = list(
+            re.finditer(
+                r"""{%\s*include\s+['"]includes/error_links?\.html['"]""", source
+            )
+        )
+        if not links and path.relative_to(templates).as_posix() not in auth:
+            continue
+        if path.name != "error_links.html":
+            for link in links:
+                # Start at the link, not at the very marker being tested.
+                opening = source[: link.start()].rsplit("<div", 1)[-1].split(">", 1)[0]
+                tag = Template("<div" + opening + "></div>").render(context)
+                attrs = dict(parse_html(tag).attributes)
+                assert attrs.get("role") == "alert", path
+                assert attrs.get("tabindex") == "-1", path
+                assert {"autofocus", "data-focus-error"} <= attrs.keys(), path
+        for tag in re.findall(r"<form\b[^>]*>", source):
+            form = Template("{% load i18n %}" + tag + "</form>").render(context)
+            attrs = dict(parse_html(form).attributes)
+            assert attrs.get("method") == "post", path
+            action = attrs.get("action")
+            assert action, (path, tag)
+            assert action.startswith("/"), (path, tag)
+            assert "#" not in action, (path, tag)
 
 
-def test_a_page_with_a_linked_summary_names_the_address_of_each_form() -> None:
-    # A followed link stays in the address. A form without an action would send
-    # it along, and the browser would focus that field instead of the summary.
-    templates = Path(__file__).resolve().parents[2] / "templates"
-    assert [
-        f"{path.relative_to(templates).as_posix()}: {tag}"
-        for path in sorted(templates.rglob("*.html"))
-        if '"includes/error_link' in (html := path.read_text(encoding="utf-8"))
-        for tag in re.findall(r"<form\b[^>]*>", html)
-        if not re.search(r"\saction=", tag)
-    ] == []
+def _elements(root: Element) -> list[Element]:
+    result = [root]
+    for child in root.children:
+        if isinstance(child, Element):
+            result.extend(_elements(child))
+    return result
+
+
+@pytest.mark.parametrize("name", SPLIT_SCREENS)
+def test_the_way_in_and_out_shares_one_layout(name: str) -> None:
+    html = render_to_string(
+        f"identity/{name}", {"clinic_id": uuid4(), "csrf_token": "synthetic"}
+    )
+    (shell,) = [
+        node
+        for node in _elements(parse_html(html))
+        if node.name == "section"
+        and dict(node.attributes).get("class") == "auth-shell auth-shell--split"
+    ]
+    motto = parse_html(
+        f'<p class="auth-motto">{gettext("More time for what matters.")}</p>'
+    )
+    assert shell.count(motto) == 1
+    assert shell.children[-1] == motto
+
+
+def test_rendered_field_and_refused_login_are_keyboard_ready() -> None:
+    form = _ContactForm(data={})
+    field = render_to_string("includes/field.html", {"field": form["full_name"]})
+    assert '<label for="id_full_name">Patient name</label>' in field
+    login = ClinicAuthenticationForm(data=QueryDict())
+    html = render_to_string(
+        "identity/login.html", {"form": login, "csrf_token": "synthetic"}
+    )
+    (summary,) = [
+        node
+        for node in _elements(parse_html(html))
+        if dict(node.attributes).get("id") == "auth-errors"
+    ]
+    assert {"autofocus", "data-focus-error"} <= dict(summary.attributes).keys()
+    assert 'href="#id_username"' in str(summary)
+    assert 'id="id_username"' in html
 
 
 def test_an_error_link_adds_no_colon_to_a_label_that_is_a_sentence() -> None:
