@@ -12523,3 +12523,41 @@ msgstr "versão %(number)s"
 
 msgid "Authorship"
 msgstr "Autoria"
+
+msgid "Open your bank’s app and choose Pix Copia e Cola."
+msgstr "Abra o aplicativo do seu banco e escolha Pix Copia e Cola."
+
+msgid "Ask the clinic for the code."
+msgstr "Peça o código à clínica."
+
+#, python-format
+msgid "View receipt<span class=\"visually-hidden\"> for the %(amount)s charge</span>"
+msgstr "Ver recibo<span class=\"visually-hidden\"> da cobrança de %(amount)s</span>"
+
+#, python-format
+msgid "View the cancelled charge<span class=\"visually-hidden\"> of %(amount)s</span>"
+msgstr "Ver a cobrança cancelada<span class=\"visually-hidden\"> de %(amount)s</span>"
+
+#, python-format
+msgid "See how to pay<span class=\"visually-hidden\"> the %(amount)s charge</span>"
+msgstr "Ver como pagar<span class=\"visually-hidden\"> a cobrança de %(amount)s</span>"
+
+msgid "Continue form"
+msgstr "Continuar formulário"
+
+#, python-format
+msgid "Form: version %(version)s · Answers: version <span data-revision>%(revision)s</span>"
+msgstr "Formulário: versão %(version)s · Respostas: versão <span data-revision>%(revision)s</span>"
+
+#, python-format
+msgid "Generate the PDF of saved version %(version)s for review"
+msgstr "Gerar PDF da versão salva %(version)s para revisão"
+
+msgid "Only documents the clinic released appear here. The package you download lists the files with integrity codes, so that you can check whether they were changed."
+msgstr "Somente os documentos liberados pela clínica aparecem aqui. Ao baixar o pacote, você recebe a lista dos arquivos e os códigos de integridade para conferir se eles foram alterados."
+
+msgid "Enter an amount of at least R$ 0.01."
+msgstr "Informe um valor a partir de R$ 0,01."
+
+msgid "Enter the complete proof identifier."
+msgstr "Informe o identificador completo da comprovação."

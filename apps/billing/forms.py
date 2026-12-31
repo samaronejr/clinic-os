@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, ClassVar, Final
 from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext
+from django.utils.translation import gettext_lazy as _
 
 from apps.core.forms import PatientBoundField
 
@@ -34,7 +35,7 @@ class ReaisField(forms.DecimalField):
     """Only remove thousands dots in an unambiguous Brazilian amount."""
 
     default_error_messages: ClassVar = {
-        "min_value": "Informe um valor a partir de R$ 0,01."
+        "min_value": _("Enter an amount of at least R$ 0.01.")
     }
 
     def clean(self, value: object) -> Decimal | None:
@@ -100,7 +101,7 @@ class SettlementForm(forms.Form):
 
     confirmation_reference = forms.UUIDField(
         label="Identificador da comprovação",
-        error_messages={"invalid": "Informe o identificador completo da comprovação."},
+        error_messages={"invalid": _("Enter the complete proof identifier.")},
         help_text=(
             "Identificador da evidência guardada fora do sistema. "
             "Repetir o mesmo identificador devolve o mesmo recibo."

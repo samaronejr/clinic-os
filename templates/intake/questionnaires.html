@@ -12,7 +12,7 @@
   {% if response %}
   <section class="panel" aria-labelledby="form-title" data-state="{{ response.state }}" data-template-version="{{ response.template.version }}">
     <h2 id="form-title">{{ response.template.title }}</h2>
-      <p>Formulário: versão {{ response.template.version }} · Respostas: versão <span data-revision>{{ response.revision }}</span> · {% if response.state == 'submitted' %}Enviado{% else %}<span role="status" data-draft-status data-saved="{% trans 'Draft saved' %}">Rascunho</span>{% endif %}</p>
+    <p>{% blocktrans with version=response.template.version revision=response.revision %}Form: version {{ version }} · Answers: version <span data-revision>{{ revision }}</span>{% endblocktrans %} · {% if response.state == 'submitted' %}Enviado{% else %}<span role="status" data-draft-status data-saved="{% trans 'Draft saved' %}">Rascunho</span>{% endif %}</p>
     {% if response.state == 'submitted' %}
       <p>Suas respostas foram enviadas. Somente a equipe médica pode reabrir este formulário. A versão enviada será preservada.</p>
     {% else %}
@@ -71,7 +71,7 @@
     <form method="post" action="{{ request.get_full_path }}" class="field">
       {% csrf_token %}<input type="hidden" name="response_id" value="{{ row.pk }}">
       <p>{{ row.template.title }} · Versão {{ row.template.version }} · {% if row.state == 'submitted' %}Enviado{% else %}Rascunho{% endif %}</p>
-      <button class="button button--secondary" name="action" value="open" type="submit">{% if row.state == 'submitted' %}Ver envio{% else %}Continuar formulário{% endif %}</button>
+      <button class="button button--secondary" name="action" value="open" type="submit">{% if row.state == 'submitted' %}Ver envio{% else %}{% trans "Continue form" %}{% endif %}</button>
     </form>
     {% empty %}<p>Nenhum formulário disponível para este acesso.</p>{% endfor %}
   </section>

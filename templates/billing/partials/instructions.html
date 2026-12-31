@@ -25,7 +25,7 @@ survive it; another code has another expiry and so another id.
       <img class="billing-qr" src="data:image/png;base64,{{ instructions.qr_base64 }}"{% if instructions.qr_width %} width="{{ instructions.qr_width }}" height="{{ instructions.qr_height }}"{% endif %} alt="QR code com o código de pagamento desta cobrança. O mesmo código está disponível como texto abaixo." data-qr>
       <div class="billing-copy">
         <p class="field-label" id="pix-code-label">Código para copiar e colar</p>
-        {% if patient %}<p>Abra o aplicativo do seu banco e escolha Pix Copia e Cola.</p>{% endif %}
+        {% if patient %}<p>{% trans "Open your bank’s app and choose Pix Copia e Cola." %}</p>{% endif %}
         <code class="billing-code" id="pix-code" data-code tabindex="0" aria-labelledby="pix-code-label">{{ instructions.copy_code }}</code>
         <button class="button button--secondary" type="button" id="pix-copy" data-copy="pix-code" aria-describedby="pix-copy-status" hidden>Copiar código</button>
         <p class="hint" id="pix-copy-hint">Selecione o texto acima para copiar manualmente, se preferir.</p>
