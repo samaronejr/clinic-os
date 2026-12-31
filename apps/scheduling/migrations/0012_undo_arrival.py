@@ -4,7 +4,12 @@ from typing import ClassVar
 
 from django.db import migrations, models
 
-from apps.scheduling.migrations._arrival_sql import REVERSE, SQL
+from apps.scheduling.migrations._arrival_sql import (
+    DROP_VISIT_UNIQUENESS,
+    RESTORE_VISIT_UNIQUENESS,
+    REVERSE,
+    SQL,
+)
 
 
 class Migration(migrations.Migration):
@@ -18,10 +23,8 @@ class Migration(migrations.Migration):
         # AlterField alone restores uniqueness under a different index name,
         # breaking the exact preflight fingerprint on an empty rollback.
         migrations.RunSQL(
-            "ALTER TABLE clinic_app.scheduling_queueentry DROP CONSTRAINT "
-            "scheduling_queueentry_appointment_id_key",
-            "ALTER TABLE clinic_app.scheduling_queueentry ADD CONSTRAINT "
-            "scheduling_queueentry_appointment_id_key UNIQUE (appointment_id)",
+            DROP_VISIT_UNIQUENESS,
+            RESTORE_VISIT_UNIQUENESS,
             state_operations=[
                 migrations.AlterField(
                     model_name="queueentry",

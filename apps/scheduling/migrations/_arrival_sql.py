@@ -5,6 +5,15 @@ from apps.insurance.migrations._scheduling_sql import _LIFECYCLE
 from apps.scheduling.migrations._lifecycle_sql import _GUARD_V1_V2
 from apps.scheduling.migrations._reception_sql import GUARD_SQL
 
+DROP_VISIT_UNIQUENESS = (
+    "ALTER TABLE clinic_app.scheduling_queueentry DROP CONSTRAINT "
+    "scheduling_queueentry_appointment_id_key"
+)
+RESTORE_VISIT_UNIQUENESS = (
+    "ALTER TABLE clinic_app.scheduling_queueentry ADD CONSTRAINT "
+    "scheduling_queueentry_appointment_id_key UNIQUE (appointment_id)"
+)
+
 _ROOM = (
     "CREATE OR REPLACE FUNCTION clinic_app.reception_guard()"
     + GUARD_SQL.split("CREATE FUNCTION clinic_app.reception_guard()", 1)[1].split(
