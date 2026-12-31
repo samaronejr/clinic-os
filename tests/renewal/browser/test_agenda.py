@@ -1078,7 +1078,7 @@ def _reschedule(
     _assert_busy(busy, gettext("Saving…"))
     notice = page.locator("#appointment-rescheduled")
     expect(notice).to_have_attribute("role", "status")
-    expect(notice).to_contain_text(gettext("Appointment rescheduled"))
+    expect(notice).to_contain_text(f"{name} · {gettext('Appointment rescheduled')}")
     expect(summary).to_contain_text(f"{_short_date(day)} {_range('10:00', '10:30')}")
     expect(summary.locator("time").first).to_have_attribute("datetime", f"{day}T10:00")
     assert _no_overflow(page)
@@ -1141,7 +1141,7 @@ def _cancel(
     _assert_busy(busy, gettext("Saving…"))
     notice = page.locator("#appointment-cancelled")
     expect(notice).to_have_attribute("role", "status")
-    expect(notice).to_contain_text(gettext("Appointment cancelled"))
+    expect(notice).to_contain_text(f"{name} · {gettext('Appointment cancelled')}")
     summary = page.locator(".transition-summary")
     expect(summary.locator(".badge")).to_have_text(gettext("Cancelled"))
     expect(summary).to_contain_text(gettext("Patient request"))
@@ -1325,7 +1325,10 @@ def _native_book(
     page.locator("#id_end_local").fill(f"{day}T10:00")
     click_to_navigate(page.locator(BOOKING_SUBMIT))
     assert page.url == f"{base}{_agenda_path(staff, 'day', day)}"
-    expect(page.locator("#appointment-booked")).to_be_visible()
+    expect(page.locator("#appointment-booked")).to_contain_text(
+        gettext("Appointment booked for %(name)s.")
+        % {"name": f"Otto Sintético Nativo {RUN_TAG}"}
+    )
     rows = _rows(page)
     assert [row["time"] for row in rows] == [_range("09:30", "10:00")]
     assert _no_overflow(page)
@@ -1345,7 +1348,9 @@ def _native_transitions(
     page.locator("#id_end_local").fill(f"{day}T11:30")
     click_to_navigate(page.locator(TRANSITION_SUBMIT))
     assert page.url == appointment_url
-    expect(page.locator("#appointment-rescheduled")).to_be_visible()
+    expect(page.locator("#appointment-rescheduled")).to_contain_text(
+        f"{name} · {gettext('Appointment rescheduled')}"
+    )
     expect(page.locator(".transition-summary")).to_contain_text(
         _range("11:00", "11:30")
     )
@@ -1354,7 +1359,9 @@ def _native_transitions(
     goto_settled(page, appointment_url.replace("/reschedule/", "/cancel/"))
     page.locator("#id_reason").select_option("clinic_request")
     click_to_navigate(page.locator(TRANSITION_SUBMIT))
-    expect(page.locator("#appointment-cancelled")).to_be_visible()
+    expect(page.locator("#appointment-cancelled")).to_contain_text(
+        f"{name} · {gettext('Appointment cancelled')}"
+    )
     expect(page.locator("form")).to_have_count(0)
     _capture(page, root, "native-cancelled-768", full_page=False)
     click_to_navigate(page.locator("#scheduling-transition a.button"))
@@ -1682,7 +1689,7 @@ def _replayed_booking_key(
     second = _failure_names(page)[1]
     _open_booking(page, base_url, staff, second)
     key = page.locator("input[name=idempotency_key]").get_attribute("value")
-    enrollment = page.locator("input[name=enrollment_id]").get_attribute("value")
+    enrollment = page.locator("#id_enrollment_id").get_attribute("value")
     assert key
     assert enrollment
     form: dict[str, str | float | bool] = {
@@ -1709,6 +1716,11 @@ def _replayed_booking_key(
     assert [first.status, replay.status] == [SEE_OTHER, SEE_OTHER]
     at_eleven = [row for row in _stored(staff, day) if row[0] == _utc(day, "11:00")]
     assert at_eleven == [(_utc(day, "11:00"), _utc(day, "11:30"), "scheduled")]
+    # Both replies led here: one answer, and it names the patient booked.
+    goto_settled(page, f"{base_url}{_agenda_path(staff, 'day', day)}")
+    expect(page.locator("#appointment-booked")).to_contain_text(
+        gettext("Appointment booked for %(name)s.") % {"name": second}
+    )
     # The same key with other details is a conflict, not a second booking.
     changed = page.request.post(
         f"{base_url}{_book_path(staff)}",

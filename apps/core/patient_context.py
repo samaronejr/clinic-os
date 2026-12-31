@@ -324,10 +324,12 @@ def resolve_patient_banner(  # noqa: PLR0913 - the banner needs the whole shell 
         return None
     bound = _bound(request, clinic_id)
     encounter_id: UUID | None = None
-    if bound is not None:
+    if bound is not None and view_name != "scheduling:appointment-create":
         enrollment_id, encounter_id = bound
     elif view_name in PATIENT_BOUND_VIEWS or view_name in {
         "intake:patient-list",
+        # It names its own patient under the title, where a phone has no room
+        # for the bar as well; the next page shows the bar.
         "scheduling:appointment-create",
         "scheduling:appointment-reschedule",
         "scheduling:appointment-cancel",

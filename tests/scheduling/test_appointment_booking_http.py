@@ -99,13 +99,18 @@ def test_the_booking_page_makes_its_patient_the_one_in_context(
     with runtime_role():
         opened = client.post(url, prepare_payload(enrollment_id))
 
-    # The page and the bar with her details, once each.
-    assert views() == [1, 1]
+    # The page names her itself; the bar with her details follows on the next one.
+    assert views() == [1, 0]
+    assert opened.context["workspace"].patient is None
+    assert SYNTHETIC_PATIENT in opened.content.decode()
     assert (refused.status_code, kept) == (409, False)
     assert b"Synthetic unsaved work" in refused.content
     assert opened.status_code == 200
     assert client.session[pin] == str(enrollment_id)
-    assert opened.context["workspace"].patient.enrollment_id == enrollment_id
+    with runtime_role():
+        following = client.get(agenda_at_url(rbac_graph.clinic_a, "day", FUTURE_DATE))
+    assert following.context["workspace"].patient.enrollment_id == enrollment_id
+    assert views() == [1, 1]
 
 
 def test_equal_replay_of_one_booking_key_creates_exactly_one_appointment(

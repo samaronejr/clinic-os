@@ -291,14 +291,6 @@ def _created(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
             form.rule_code = error.code
         if form.rule_code:
             transaction.set_rollback(True)
-    if current_patient(request, clinic_id) == preparation.enrollment_id:
-        # A refused booking keeps its own patient in view, without a new read event.
-        bind_patient_context(
-            request,
-            clinic_id=clinic_id,
-            enrollment_id=preparation.enrollment_id,
-            record_view=False,
-        )
     return _render_booking(request, _booking_context(clinic_id, preparation, form))
 
 
