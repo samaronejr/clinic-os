@@ -786,19 +786,17 @@ def _register_patient(
     expect(page.locator("h1")).to_have_text(gettext("Register a patient"))
     page.locator("#id_full_name").fill(name)
     page.locator("#id_birth_date").fill("1990-05-17")
+    submit = page.locator(REGISTER)
     if confirm_duplicate:
         with page.expect_response(
             lambda r: r.url == page.url and r.request.method == "POST"
         ) as checked:
-            page.locator(REGISTER).click()
+            submit.click()
         assert checked.value.status == OK
         warning = page.locator("#patient-duplicate-warning")
         expect(warning).to_contain_text(name)
-        click_to_navigate(
-            warning.get_by_role("button", name=gettext("Register anyway"))
-        )
-    else:
-        click_to_navigate(page.locator(REGISTER))
+        submit = warning.get_by_role("button", name=gettext("Register anyway"))
+    click_to_navigate(submit)
     page.wait_for_url(f"**{patients}")
     return latest_enrollment(staff)
 
