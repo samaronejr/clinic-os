@@ -34,7 +34,7 @@
       </div>
     </dl>
     <form method="post" class="tele-join" data-join-form>
-      {% csrf_token %}<input type="hidden" name="session_id" value="{{ row.session.pk }}">
+      {% csrf_token %}{% include "intake/partials/portal_owner.html" %}<input type="hidden" name="session_id" value="{{ row.session.pk }}">
       <div class="actions">
         <button class="button" name="action" value="join" type="submit">Entrar na sala</button>
       </div>

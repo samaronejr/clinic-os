@@ -5755,6 +5755,16 @@
       "reason": "Task-50 portal read oracles execute this patient-session resolver boundary (original identity, verified grant state and staff-context refusal) through the cut1 census."
     },
     {
+      "symbol": "apps.intake.portal_forms.bind_portal_form",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.intake.portal_forms.bind_portal_form#cut1"
+      ]
+    },
+    {
       "symbol": "apps.intake.questionnaire_views._denied",
       "signals": [
         "denial",
@@ -8418,6 +8428,17 @@
       "differential": true,
       "enforced_by": [
         "apps.scheduling.patient_authority.authorized_appointment_clinic"
+      ]
+    },
+    {
+      "symbol": "apps.scheduling.patient_views._screen",
+      "signals": [
+        "denial",
+        "resolver"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.scheduling.patient_views._screen#cut1"
       ]
     },
     {
@@ -11746,6 +11767,7 @@
     "apps.intake.portal._session_clinic#cut1",
     "apps.intake.portal.channel_preferences#cut1",
     "apps.intake.portal.delegate_options#cut1",
+    "apps.intake.portal_forms.bind_portal_form#cut1",
     "apps.intake.questionnaire_views._denied",
     "apps.intake.questionnaire_views.patient_questionnaires#observed",
     "apps.intake.questionnaire_views.staff_questionnaires",
@@ -11931,6 +11953,7 @@
     "apps.scheduling.patient_authority.require_patient_booking_scope#observed",
     "apps.scheduling.patient_booking._slot#observed",
     "apps.scheduling.patient_booking.patient_appointment#observed",
+    "apps.scheduling.patient_views._screen#cut1",
     "apps.scheduling.reception.arrival_readiness",
     "apps.scheduling.reception.broadcast_clinician_delay",
     "apps.scheduling.reception.call_to_room",

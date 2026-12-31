@@ -217,9 +217,11 @@ def test_scope_denial_and_patient_http_recovery(rbac_graph: RbacGraph) -> None:
     with runtime_role():
         client = _client(session)
         assert client.get(URL).status_code == 200
+        owner = client.get(URL).context["request"].portal_owner
         assert (
             client.post(
-                URL, {"action": "accept", "offer_id": str(offer.pk)}
+                URL,
+                {"action": "accept", "offer_id": str(offer.pk), "form_owner": owner},
             ).status_code
             == 403
         )
@@ -230,12 +232,15 @@ def test_scope_denial_and_patient_http_recovery(rbac_graph: RbacGraph) -> None:
                     "action": "accept",
                     "offer_id": str(uuid4()),
                     "patient_id": str(other.patient_id),
+                    "form_owner": owner,
                 },
             ).status_code
             == 403
         )
         assert (
-            client.post(URL, {"action": "accept", "offer_id": "invalid"}).status_code
+            client.post(
+                URL, {"action": "accept", "offer_id": "invalid", "form_owner": owner}
+            ).status_code
             == 409
         )
 
@@ -560,10 +565,15 @@ def test_native_staff_and_patient_post_states(rbac_graph: RbacGraph) -> None:
     patient = _client(session)
     with runtime_role():
         assert patient.get(URL).status_code == 200
-        assert patient.post(URL, {"action": "invalid"}).status_code == 409
+        owner = patient.get(URL).context["request"].portal_owner
+        assert (
+            patient.post(URL, {"action": "invalid", "form_owner": owner}).status_code
+            == 409
+        )
         assert (
             patient.post(
-                URL, {"action": "accept", "offer_id": str(offer.pk)}
+                URL,
+                {"action": "accept", "offer_id": str(offer.pk), "form_owner": owner},
             ).status_code
             == 303
         )
@@ -683,6 +693,9 @@ def test_lazy_expiry_preserves_history_and_http_recovery(
         next_entry = _entry(_second(setup))
         offer = _offer(setup)
         assert offer is not None
+    with runtime_role():
+        patient = _client(session)
+        owner = patient.get(URL).context["request"].portal_owner
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute(
             "SELECT set_config('app.current_tenant',%s,true)",
@@ -701,8 +714,8 @@ def test_lazy_expiry_preserves_history_and_http_recovery(
         with runtime_role(), patient_session_context(session):
             assert patient_waitlist_offers()[0].state == "expired"
     with runtime_role():
-        response = _client(session).post(
-            URL, {"action": "accept", "offer_id": str(offer.pk)}
+        response = patient.post(
+            URL, {"action": "accept", "offer_id": str(offer.pk), "form_owner": owner}
         )
         assert response.status_code == 409
     with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):

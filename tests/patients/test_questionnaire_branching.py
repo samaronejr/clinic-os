@@ -217,6 +217,7 @@ def test_the_summary_links_only_a_question_that_is_shown(
     }
     url = "/patient/questionnaires/"
     with http_runtime_role():
+        answers["form_owner"] = client.get(url).context["request"].portal_owner
         shown = client.post(url, {**answers, "q_bool": "True"}).content.decode()
         hidden = client.post(url, {**answers, "q_bool": "False"}).content.decode()
 
@@ -274,6 +275,9 @@ def test_carry_forward_requires_explicit_review_and_receipts_retain_provenance(
             "/patient/questionnaires/",
             {
                 "action": "carry",
+                "form_owner": client.get("/patient/questionnaires/")
+                .context["request"]
+                .portal_owner,
                 "response_id": str(target.pk),
                 "source_response_id": str(source.pk),
                 "revision": "1",

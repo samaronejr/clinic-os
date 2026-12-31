@@ -4070,6 +4070,9 @@ msgstr "Paciente recusou o apoio de IA"
 msgid "Back to the portal"
 msgstr "Voltar ao portal"
 
+msgid "The portal is now open for someone else. Nothing was sent."
+msgstr "O portal agora está aberto para outra pessoa. Nada foi enviado."
+
 msgid "Consent choices and notices"
 msgstr "Escolhas de consentimento e avisos"
 
@@ -12203,6 +12206,12 @@ msgstr "Entrar de novo"
 
 msgid "Retry this submission"
 msgstr "Tentar de novo"
+
+msgid "Sign in again with a code, come back to this tab and tap Try again."
+msgstr "Entre de novo com um código, volte a esta aba e toque em Tentar de novo."
+
+msgid "Sign in again in another tab, come back to this one and press Try again."
+msgstr "Entre de novo em outra aba, volte a esta e pressione Tentar de novo."
 
 msgid "Someone else signed in. Nothing was sent. Sign in with the original account."
 msgstr "Outra pessoa entrou. Nada foi enviado. Entre com a mesma conta de antes."

@@ -46,20 +46,23 @@
       <p>{% trans "This conversation is closed. To talk to the clinic team again, use the options below." %}</p>
     </div>
   {% else %}
-    <form class="panel portal-reply" method="post" novalidate aria-labelledby="patient-reply-title" data-portal-reply-form autocomplete="off">
-      {% csrf_token %}
+    <form class="panel portal-reply" method="post" action="{{ request.path }}" novalidate aria-labelledby="patient-reply-title" data-portal-reply-form autocomplete="off"
+          hx-boost="true" hx-push-url="false" data-auth-form data-auth-errors>
+      {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
       <input type="hidden" name="action" value="reply">
       <input type="hidden" name="conversation_id" value="{{ conversation.conversation_id }}">
       <input type="hidden" name="idempotency_key" value="{{ reply_key }}">
       <h2 id="patient-reply-title">{% trans "Your reply" %}</h2>
       <div class="field">
         <label for="reply-body">{% trans "Message to the clinic team" %}</label>
-        <textarea id="reply-body" name="body" rows="5" maxlength="{{ body_max }}" aria-describedby="reply-body-hint" required autocomplete="off">{{ draft }}</textarea>
+        <textarea id="reply-body" name="body" rows="5" maxlength="{{ body_max }}" aria-describedby="reply-body-hint" required autocomplete="off"{% if draft %} data-edited{% endif %}>{{ draft }}</textarea>
         <p class="hint" id="reply-body-hint">{% blocktrans with limit=body_max %}Up to {{ limit }} characters. A person from the team reads it, so it is not the way to get help in an emergency: call 192.{% endblocktrans %}</p>
       </div>
+      <p class="feedback feedback--error" data-network-error role="alert" tabindex="-1" hidden></p>
       <button class="button" type="submit" data-portal-reply-send>{% trans "Send reply" %}</button>
     </form>
   {% endif %}
   {% include "intake/partials/portal_help.html" only %}
+  {% include "includes/form_recovery.html" with form_owner=request.portal_owner portal_clinic=scope.clinic_id only %}
 </section>
 {% endtimezone %}{% endblock %}

@@ -122,6 +122,16 @@ def test_two_patient_sessions_and_physician_keep_independent_mode_receipts(
                     response = clients[actor].post(
                         url,
                         {
+                            **(
+                                {
+                                    "form_owner": clients[actor]
+                                    .get(url)
+                                    .context["request"]
+                                    .portal_owner
+                                }
+                                if role == "patient"
+                                else {}
+                            ),
                             "action": "audio_only",
                             "session_id": str(w.session),
                             "enabled": "true" if enabled else "false",
@@ -267,7 +277,20 @@ def test_toggle_after_the_end_answers_a_json_conflict(
             "/patient/teleconsult/"
             if role == "patient"
             else f"/teleconsult/clinics/{w.clinic}/",
-            {"action": "audio_only", "session_id": str(w.session), "enabled": "true"},
+            {
+                "action": "audio_only",
+                "session_id": str(w.session),
+                "enabled": "true",
+                **(
+                    {
+                        "form_owner": client.get("/patient/teleconsult/")
+                        .context["request"]
+                        .portal_owner
+                    }
+                    if role == "patient"
+                    else {}
+                ),
+            },
             HTTP_ACCEPT="application/json",
         )
     assert response.status_code == 409

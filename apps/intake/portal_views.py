@@ -10,7 +10,6 @@ from django.utils.translation import gettext_lazy as _
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from apps.intake.alias_access import patient_alias_overview
 from apps.intake.patient_access import patient_session_overview
 from apps.intake.portal import PUSH_NOTICE, channel_preferences, patient_timezone
 from apps.intake.portal_display import (
@@ -19,6 +18,7 @@ from apps.intake.portal_display import (
     display_preferences,
     save_display_preferences,
 )
+from apps.intake.portal_forms import bind_portal_form
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse, HttpResponseBase
@@ -58,6 +58,8 @@ def patient_preferences_view(request: HttpRequest) -> HttpResponseBase:
     overview = patient_session_overview()
     if overview is None or "enrollment_view" not in overview.operations:
         return _refused(request)
+    if refusal := bind_portal_form(request, screen="preferences"):
+        return refusal
     notice = error = ""
     status = 200
     if request.method == "POST":
@@ -83,7 +85,7 @@ def patient_preferences_view(request: HttpRequest) -> HttpResponseBase:
             "patient_timezone": patient_timezone()
             if "booking" in overview.operations
             else "",
-            "unified_at": patient_alias_overview(),
+            "unified_at": vars(request)["unified_at"],
             "display": display,
             "text_sizes": [(value, TEXT_SIZE_LABELS[value]) for value in TEXT_SIZES],
             "contrasts": [(value, CONTRAST_LABELS[value]) for value in CONTRASTS],

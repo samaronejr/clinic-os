@@ -24,7 +24,7 @@
         </div>
       </div>
       <form class="tele-status-form" method="post" data-status-form>
-        {% csrf_token %}<input type="hidden" name="session_id" value="{{ entry.session.pk }}"><input type="hidden" name="action" value="status">
+    {% csrf_token %}{% include "intake/partials/portal_owner.html" %}<input type="hidden" name="session_id" value="{{ entry.session.pk }}"><input type="hidden" name="action" value="status">
       </form>
       <div class="tele-controls" role="group" aria-label="Controles da chamada">
         <button class="button button--secondary tele-toggle" type="button" data-toggle="microphone" aria-pressed="true" disabled>Microfone ligado</button>

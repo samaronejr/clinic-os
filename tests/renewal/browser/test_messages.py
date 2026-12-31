@@ -39,6 +39,7 @@ from renewal.browser._navigation import (
     go_back_settled,
     goto_settled,
     reload_settled,
+    wait_for_document,
 )
 from renewal.browser._onboarding import sign_out
 from renewal.browser._page_wait import wait_for_js
@@ -76,8 +77,10 @@ from renewal.browser.test_patient_access import _redeem, _watch_errors
 from renewal.browser.test_portal import (
     ALL_OPERATIONS,
     _context,
+    _expire_sessions,
     _grant,
     _no_browser_storage,
+    _seed,
     _small_targets,
 )
 from renewal.browser.test_retention import sign_in_manager
@@ -1631,7 +1634,9 @@ def _read_and_reply(patient: Page, staff_page: Page, base: str, root: Path) -> N
     _settle_live_region(staff_page)
     staff_page.evaluate("() => { window.sameThread = true; }")
     patient.locator("#reply-body").fill(PORTAL_REPLY)
-    click_to_navigate(patient.locator("[data-portal-reply-send]"))
+    with expect_document(patient, wait_until="boosted_post") as sent:
+        patient.locator("[data-portal-reply-send]").click()
+    assert sent.value.status == 200
     expect(patient.locator("[data-portal-reply-sent]")).to_be_visible()
     expect(patient.locator('[data-portal-message-from="patient"]')).to_contain_text(
         PORTAL_REPLY
@@ -1648,9 +1653,9 @@ def _closed_then_forged(patient: Page, staff_page: Page, base: str, root: Path) 
         staff_page.get_by_role("button", name=gettext("Close conversation"))
     )
     patient.locator("#reply-body").fill(PORTAL_LATE)
-    refused = click_to_navigate(patient.locator("[data-portal-reply-send]"))
-    assert refused is not None
-    assert refused.status == CONFLICT
+    with expect_document(patient, wait_until="boosted_post") as refused:
+        patient.locator("[data-portal-reply-send]").click()
+    assert refused.value.status == CONFLICT
     expect(patient.locator("[data-portal-thread-closed]")).to_be_visible()
     expect(patient.locator("[data-portal-reply-form]")).to_have_count(0)
     expect(patient.locator("[data-portal-unsent]")).to_contain_text(PORTAL_LATE)
@@ -1695,6 +1700,209 @@ def test_a_patient_reads_and_replies_in_a_portal_thread_the_clinic_opened(
         assert errors == []
         _closed_then_forged(patient, page, base, root)
     assert _portal_inbound(staff, enrollment) == 1
+
+
+def _patient_writer(
+    page: Page, base: str, staff: dict[str, str], directory: Path, *, correction: bool
+) -> tuple[str, str]:
+    if correction:
+        data = _seed(staff, name=_new_name(), operations=ALL_OPERATIONS)
+        return data["enrollment"], data["patient"]
+    directory.mkdir(mode=0o700, exist_ok=True)
+    grant_messages(
+        staff, _organization_admin(staff)["id"], staff["receptionist_id"], directory
+    )
+    name = _new_name()
+    _sign_in_receptionist(page, base, staff)
+    enrollment = _register_patient(page, base, staff, name)
+    _start_portal_thread(page, base, staff, name, directory)
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant',%s,true)", [staff["organization"]]
+        )
+        row = conn.execute(
+            "SELECT patient_id FROM clinic_app.intake_patientclinicenrollment "
+            "WHERE id=%s",
+            [enrollment],
+        ).fetchone()
+        assert row
+        return enrollment, str(row[0])
+
+
+def _refuse_another_writer(
+    page: Page, staff: dict[str, str], base: str, draft: str
+) -> Page:
+    editor = page.locator("textarea")
+    expect(editor).to_have_value(draft)
+    expect(page.get_by_text("Sua sessão terminou", exact=False)).to_be_visible()
+    expect(
+        page.locator("[data-gate-drafts], [data-portal-thread], input")
+    ).to_have_count(0)
+    expect(page.locator("p:visible:has(+ .actions [data-retry-form])")).to_have_text(
+        "Entre de novo com um código, volte a esta aba e toque em Tentar de novo."
+    )
+    _no_browser_storage(page)
+    other = _seed(staff, name="Outro Sintético", operations=ALL_OPERATIONS)
+    with page.context.expect_page() as opened:
+        page.get_by_role("link", name="Entrar de novo").click()
+    tab = opened.value
+    wait_for_document(tab, f"{base}/patient/access/{staff['clinic_a']}/")
+    tab.locator("#id_code").fill(other["code"])
+    click_to_navigate(tab.get_by_role("button", name=gettext("Continue")))
+    retry = page.locator("[data-retry-form]")
+    with page.expect_response(
+        lambda response: response.url == page.url and response.request.method == "GET"
+    ) as check:
+        retry.click()
+    assert check.value.status == 403
+    expect(page.get_by_role("status")).to_contain_text("outra pessoa")
+    expect(editor).to_have_value(draft)
+    return tab
+
+
+def _request_count(staff: dict[str, str], enrollment: str) -> int:
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant',%s,true)",
+            [staff["organization"]],
+        )
+        count_row = conn.execute(
+            "SELECT count(*) FROM clinic_app.intake_datasubjectrequest "
+            "WHERE enrollment_id=%s",
+            [enrollment],
+        ).fetchone()
+        assert count_row
+        return int(count_row[0])
+
+
+@pytest.mark.parametrize("correction", [False, True])
+def test_patient_can_copy_an_expired_native_submission(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+    correction: bool,
+) -> None:
+    staff, base = availability_staff, renewal_base_url
+    enrollment, patient_id = _patient_writer(
+        renewal_page,
+        base,
+        staff,
+        renewal_artifact_root / "messages",
+        correction=correction,
+    )
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with _context(browser, 375, java_script_enabled=False) as context:
+        page = context.new_page()
+        _redeem(page, base, staff["clinic_a"], _portal_access(staff, enrollment))
+        if correction:
+            click_to_navigate(page.locator("#data-requests-link"))
+        else:
+            click_to_navigate(page.locator("#messages-link"))
+            click_to_navigate(page.locator("[data-portal-conversation-open]"))
+        editor = page.locator("textarea")
+        draft = "Texto sintético <rascunho>."
+        editor.fill(draft)
+        _expire_sessions(staff, patient_id)
+        refused = click_to_navigate(
+            page.locator("form").filter(has=editor).locator("button[type=submit]")
+        )
+        assert refused is not None
+        assert refused.status == 403
+        expect(page.locator("textarea[readonly]")).to_have_value(draft)
+        expect(page.get_by_role("alert")).to_contain_text("Não foi possível enviar")
+        expect(page.locator("[data-gate-drafts], [data-portal-thread]")).to_have_count(
+            0
+        )
+        count_rows = _request_count if correction else _portal_inbound
+        assert count_rows(staff, enrollment) == 0
+
+
+def _keep_writing(page: Page, draft: str) -> None:
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    with page.expect_event("dialog") as warning:
+        page.locator("[data-portal-back-link]").click()
+    assert warning.value.type == "beforeunload"
+    expect(page.locator("textarea")).to_have_value(draft)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        ("message", "expiry"),
+        ("correction", "expiry"),
+        ("message", "offline"),
+        ("correction", "offline"),
+    ],
+)
+def test_patient_words(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+    scenario: tuple[str, str],
+) -> None:
+    staff, base = availability_staff, renewal_base_url
+    correction = scenario[0] == "correction"
+    enrollment, patient_id = _patient_writer(
+        renewal_page,
+        base,
+        staff,
+        renewal_artifact_root / "messages",
+        correction=correction,
+    )
+
+    def stored() -> int:
+        count_rows = _request_count if correction else _portal_inbound
+        return count_rows(staff, enrollment)
+
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with _context(browser, 375) as context:
+        page = context.new_page()
+        _redeem(page, base, staff["clinic_a"], _portal_access(staff, enrollment))
+        if correction:
+            click_to_navigate(page.locator("#data-requests-link"))
+        else:
+            click_to_navigate(page.locator("#messages-link"))
+            click_to_navigate(page.locator("[data-portal-conversation-open]"))
+        editor = page.locator("textarea")
+        draft = "Texto sintético. Quero confirmar."
+        editor.fill(draft)
+        submit = page.locator("form").filter(has=editor).locator("button[type=submit]")
+        if scenario[1] == "expiry":
+            _expire_sessions(staff, patient_id)
+            submit.click()
+            assert stored() == 0
+            tab = _refuse_another_writer(page, staff, base, draft)
+            assert stored() == 0
+            _redeem(tab, base, staff["clinic_a"], _portal_access(staff, enrollment))
+            page.locator("[data-retry-form]").click()
+        else:
+            _keep_writing(page, draft)
+            page.route(page.url, lambda route: route.abort(), times=1)
+            submit.click()
+            expect(page.locator("[data-network-error]")).to_be_visible()
+            expect(editor).to_have_value(draft)
+            assert stored() == 0
+
+            def lose_answer(route: Route) -> None:
+                assert route.fetch().status == 200
+                route.abort()
+
+            page.route(page.url, lose_answer, times=1)
+            with page.expect_event(
+                "requestfailed", predicate=lambda req: req.url == page.url
+            ):
+                submit.click()
+            expect(editor).to_have_value(draft)
+            assert stored() == 1
+            submit.dblclick()
+        expect(page.locator(".feedback--success")).to_be_visible()
+        expect(editor).to_have_value("")
+        assert stored() == 1
+        _no_browser_storage(page)
 
 
 def _enable_portal_assistant(staff: dict[str, str], actor: str) -> None:
@@ -2006,7 +2214,9 @@ def _urgent_reply(patient: Page, base: str, root: Path) -> None:
     click_to_navigate(patient.locator("[data-portal-conversation-open]"))
     expect(patient.locator("[data-portal-coverage]")).to_contain_text("192")
     patient.locator("#reply-body").fill(URGENT_REPLY)
-    click_to_navigate(patient.locator("[data-portal-reply-send]"))
+    with expect_document(patient, wait_until="boosted_post") as sent:
+        patient.locator("[data-portal-reply-send]").click()
+    assert sent.value.status == 200
     expect(patient.locator("[data-portal-reply-sent]")).to_be_visible()
     _portal_check(patient, base, root, "urgent-replied")
 

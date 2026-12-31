@@ -41,6 +41,7 @@ from apps.intake.data_requests import (
 )
 from apps.intake.models import PatientClinicEnrollment
 from apps.intake.portal import patient_timezone
+from apps.intake.portal_forms import bind_portal_form
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponseBase
@@ -207,6 +208,7 @@ def _input_error(request: HttpRequest, scope: PatientRequestScope) -> HttpRespon
         PATIENT_TEMPLATE,
         _patient_context(
             scope,
+            draft=request.POST.get("details", ""),
             error=gettext(
                 "Choose one request type and fill in only what it asks for. "
                 "A correction needs a description of up to 2,000 characters."
@@ -238,6 +240,7 @@ def _submit(request: HttpRequest, scope: PatientRequestScope) -> HttpResponseBas
             PATIENT_TEMPLATE,
             _patient_context(
                 scope,
+                draft=request.POST.get("details", ""),
                 error=gettext(
                     "This form was already sent with different answers. "
                     "Review your requests below before sending a new one."
@@ -297,6 +300,8 @@ def patient_data_requests(request: HttpRequest) -> HttpResponseBase:
     scope = patient_request_scope()
     if scope is None:
         return _refused(request)
+    if refusal := bind_portal_form(request):
+        return refusal
     if request.method == "POST":
         action = request.POST.get("action", "")
         if action == "submit":

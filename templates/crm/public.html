@@ -72,10 +72,11 @@
       {% else %}
       <section class="panel" aria-labelledby="step-title">
         <h2 id="step-title"{% if result %} class="visually-hidden"{% endif %}>{% trans "Choose your time" %}</h2>
+        {% if request.booking_name and not result %}<p>{% trans "Patient" %}: <strong>{{ request.booking_name }}</strong></p>{% endif %}
         {# A refusal comes back without the day; what the person sent still has it. #}
         {% firstof day request.POST.day as chosen_day %}
         <form class="portal-day" method="post" action="{% url 'crm:public-booking' %}" autocomplete="off" novalidate>
-          {% csrf_token %}<input type="hidden" name="action" value="slots">
+          {% csrf_token %}{% include "intake/partials/portal_owner.html" %}<input type="hidden" name="action" value="slots">
           <div class="field" data-work-start>
             <label for="booking-day">{% trans "Date" %}</label>
             <input id="booking-day" name="day" type="date" value="{{ chosen_day }}" required autocomplete="off">
@@ -101,6 +102,7 @@
           <div class="portal-times">
             {% for slot in group.list %}
             <form method="post" action="{% url 'crm:public-booking' %}" data-slot>
+              {% include "intake/partials/portal_owner.html" %}
               {% csrf_token %}
               <input type="hidden" name="slot" value="{{ slot.token }}">
               <input type="hidden" name="idempotency_key" value="{{ command_id }}">

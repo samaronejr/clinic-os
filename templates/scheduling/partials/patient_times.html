@@ -6,7 +6,7 @@ appointment_id, idempotency_key; first when it opens the page.
   <h2 id="slots-title">{% if appointment_id %}Reagendar consulta{% else %}Agendar consulta{% endif %}</h2>
   {% if portal_v2 and services and not appointment_id %}
   <form class="portal-day" method="post" action="{{ request.get_full_path }}" data-service-form autocomplete="off">
-    {% csrf_token %}
+    {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
     <input type="hidden" name="action" value="slots">
     <div class="field">
       <label for="booking-service">{% translate "Type of visit" %}</label>
@@ -18,7 +18,7 @@ appointment_id, idempotency_key; first when it opens the page.
     </div>
   {% elif appointment_id %}
   <form class="portal-day" method="post" action="{{ request.get_full_path }}" autocomplete="off">
-    {% csrf_token %}
+    {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
     <input type="hidden" name="appointment_id" value="{{ appointment_id }}">
     <input type="hidden" name="action" value="choose">
   {% else %}
@@ -40,7 +40,7 @@ appointment_id, idempotency_key; first when it opens the page.
     <div class="portal-times">
       {% for slot in group.list %}
       <form method="post" action="{{ request.get_full_path }}" data-slot{% if slot.service_type_id %} data-slot-service="{{ slot.service_type_id }}"{% endif %}>
-        {% csrf_token %}
+        {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
         <input type="hidden" name="day" value="{{ day }}">
         <input type="hidden" name="slot" value="{{ slot.token }}">
         <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">

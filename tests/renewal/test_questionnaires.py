@@ -428,6 +428,7 @@ def test_patient_http_save_submit_errors_and_csrf(rbac_graph: RbacGraph) -> None
     payload = {"response_id": str(response.pk), "revision": "1"}
     with http_runtime_role():
         page = client.get(url)
+        payload["form_owner"] = page.context["request"].portal_owner
         assert page.status_code == 200
         assert "no-store" in page.headers["Cache-Control"]
         assert (
@@ -470,12 +471,14 @@ def test_patient_http_save_submit_errors_and_csrf(rbac_graph: RbacGraph) -> None
         assert sent.context["response"].answers["q_bool"] is False
         assert client.post(url, {**payload, "action": "delete"}).status_code == 403
         assert (
-            client.post(url, {"response_id": "invalid", "action": "open"}).status_code
+            client.post(
+                url, {**payload, "response_id": "invalid", "action": "open"}
+            ).status_code
             == 403
         )
         assert (
             client.post(
-                url, {"response_id": str(uuid4()), "action": "open"}
+                url, {**payload, "response_id": str(uuid4()), "action": "open"}
             ).status_code
             == 403
         )

@@ -269,6 +269,7 @@ def assert_purpose_refusals(patient: Page, token: str) -> None:
         patient.url,
         form={
             "csrfmiddlewaretoken": csrf(patient),
+            "form_owner": patient.locator('[name="form_owner"]').first.input_value(),
             "action": "accept",
             "offer": token,
             "purpose": "marketing",

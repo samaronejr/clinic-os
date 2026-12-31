@@ -31,6 +31,7 @@ from apps.comms.portal_messages import (
     reply_to_portal_conversation,
 )
 from apps.intake.access import PatientAccessDeniedError
+from apps.intake.portal_forms import bind_portal_form
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse, HttpResponseBase
@@ -63,7 +64,7 @@ CONFLICT_ERROR: Final = _(
 REFUSALS: Final[dict[type[Exception], tuple[StrOrPromise, bool, int]]] = {
     PortalMessageInputError: (INPUT_ERROR, True, 400),
     PortalConversationClosedError: (CLOSED_ERROR, True, 409),
-    PortalMessageConflictError: (CONFLICT_ERROR, False, 409),
+    PortalMessageConflictError: (CONFLICT_ERROR, True, 409),
 }
 
 
@@ -171,6 +172,8 @@ def patient_messages(request: HttpRequest) -> HttpResponseBase:
     scope = portal_message_scope()
     if scope is None:
         return _refused(request)
+    if refusal := bind_portal_form(request):
+        return refusal
     if request.method == "POST":
         action = request.POST.get("action", "")
         if action == "open":

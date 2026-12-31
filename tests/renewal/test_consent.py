@@ -356,43 +356,65 @@ def test_native_http_explicit_action_receipts_staff_and_cache(
     client = patient_client(session)
     with http_runtime_role():
         response = client.get("/patient/consent/")
+        owner = response.context["request"].portal_owner
         assert response.status_code == 200
         assert {"no-store", "private"} <= set(response["Cache-Control"].split(", "))
         read = client.post(
-            "/patient/consent/", {"action": "read", "text_id": str(text.pk)}
+            "/patient/consent/",
+            {"action": "read", "text_id": str(text.pk), "form_owner": owner},
         )
         token = read.context["form"].initial["offer"]
         assert read.context["form"]["accepted"].value() is None
         assert (
             client.post(
                 "/patient/consent/",
-                {"action": "accept", "offer": token, "purpose": PURPOSE},
+                {
+                    "action": "accept",
+                    "offer": token,
+                    "purpose": PURPOSE,
+                    "form_owner": owner,
+                },
             ).status_code
             == 400
         )
         accepted = client.post(
             "/patient/consent/",
-            {"action": "accept", "offer": token, "purpose": PURPOSE, "accepted": "on"},
+            {
+                "action": "accept",
+                "offer": token,
+                "purpose": PURPOSE,
+                "accepted": "on",
+                "form_owner": owner,
+            },
         )
         assert accepted.status_code == 200
         receipt = accepted.context["receipts"][0]
         assert (
             client.post(
                 "/patient/consent/",
-                {"action": "delete", "acceptance_id": str(receipt.pk)},
+                {
+                    "action": "delete",
+                    "acceptance_id": str(receipt.pk),
+                    "form_owner": owner,
+                },
             ).status_code
             == 403
         )
         assert (
             client.post(
                 "/patient/consent/",
-                {"action": "revoke", "acceptance_id": str(receipt.pk)},
+                {
+                    "action": "revoke",
+                    "acceptance_id": str(receipt.pk),
+                    "form_owner": owner,
+                },
             ).status_code
             == 200
         )
         assert (
             client.post(
-                "/patient/consent/", {"action": "revoke", "acceptance_id": "bad"}
+                "/patient/consent/",
+                {"action": "revoke", "acceptance_id": "bad", "form_owner": owner},
             ).status_code
             == 403
         )
@@ -423,6 +445,7 @@ def test_native_http_explicit_action_receipts_staff_and_cache(
                 "/patient/consent/",
                 {
                     "action": "accept",
+                    "form_owner": owner,
                     "offer": token,
                     "purpose": PURPOSE,
                     "accepted": "on",

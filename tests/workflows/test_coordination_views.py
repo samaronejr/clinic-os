@@ -303,7 +303,11 @@ def test_patient_messages_page_states_only_the_configured_coverage(
         thread = _html(
             client.post(
                 "/patient/messages/",
-                {"action": "open", "conversation_id": str(world.conversation)},
+                {
+                    "action": "open",
+                    "conversation_id": str(world.conversation),
+                    "form_owner": before.context["request"].portal_owner,
+                },
             )
         )
     assert gettext(NO_COVERAGE) not in after

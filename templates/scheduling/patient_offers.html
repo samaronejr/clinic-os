@@ -18,7 +18,7 @@
     <p>{{ offer.entry.practitioner_label|person_label }}</p>
     <p>Prazo para aceitar: <strong>{{ offer.expires_at|day_words }}, {{ offer.expires_at|date:"H:i" }}</strong>. Validade: 30 minutos após a emissão.</p>
     {% if offer.state == 'pending' %}
-      <form method="post" action="{{ request.get_full_path }}">{% csrf_token %}
+    <form method="post" action="{{ request.get_full_path }}">{% csrf_token %}{% include "intake/partials/portal_owner.html" %}
         <input type="hidden" name="offer_id" value="{{ offer.pk }}">
         <div class="actions">
           <button class="button" type="submit" name="action" value="accept">Aceitar e agendar</button>
