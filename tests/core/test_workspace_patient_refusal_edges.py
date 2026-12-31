@@ -51,23 +51,25 @@ def test_video_conflicts_and_patient_refusals(
     session[PATIENT_SESSION_KEY] = str(patient_id)
     session.save()
     with runtime_role():
+        owner = patient.get("/patient/teleconsult/").context["request"].portal_owner
         assert (
             patient.post(
                 "/patient/teleconsult/",
-                {"action": "invalid", "session_id": str(video.pk)},
+                {"action": "invalid", "session_id": str(video.pk), "form_owner": owner},
             ).status_code
             == 403
         )
         assert (
             patient.post(
                 "/patient/teleconsult/",
-                {"action": "status", "session_id": str(uuid4())},
+                {"action": "status", "session_id": str(uuid4()), "form_owner": owner},
             ).status_code
             == 403
         )
         assert (
             patient.post(
-                "/patient/teleconsult/", {"action": "join", "session_id": str(video.pk)}
+                "/patient/teleconsult/",
+                {"action": "join", "session_id": str(video.pk), "form_owner": owner},
             ).status_code
             == 409
         )
@@ -110,7 +112,11 @@ def test_video_conflicts_and_patient_refusals(
             assert (
                 patient.post(
                     "/patient/teleconsult/",
-                    {"action": "join", "session_id": str(video.pk)},
+                    {
+                        "action": "join",
+                        "session_id": str(video.pk),
+                        "form_owner": owner,
+                    },
                 ).status_code
                 == 409
             )

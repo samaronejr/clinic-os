@@ -6,7 +6,10 @@
 {% block patient_banner %}{{ block.super }}<nav class="entry-bar" aria-label="{% trans "Accessibility" %}"><a class="entry-access" href="{% url 'website:contact' %}#accessibility">{% include "includes/components/icon.html" with name="accessibility" only %}{% trans "Accessibility" %}</a></nav>{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}
 <section class="entry" aria-labelledby="patient-gate-title" data-patient-gate="{% if state %}{{ state }}{% else %}required{% endif %}">
-  {% if state == "delegate_expired" %}
+  {% if state == "changed" %}
+    <h1 id="patient-gate-title" role="alert" tabindex="-1" autofocus>{% trans "The portal is now open for someone else. Nothing was sent." %}</h1>
+    <a class="button" href="{% url 'intake:patient-home' %}">{% trans "Back to the portal" %}</a>
+  {% elif state == "delegate_expired" %}
     <h1 id="patient-gate-title">{% trans "Representation access expired" %}</h1>
     <div class="panel">
       <p>{% trans "This representation grant expired. Ask the clinic to verify a renewal before acting for this patient again." %}</p>

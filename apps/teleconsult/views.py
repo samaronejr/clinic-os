@@ -25,6 +25,7 @@ from apps.identity.otp import privileged_totp_required
 from apps.intake.access import PatientAccessDeniedError
 from apps.intake.patient_access import patient_session_overview
 from apps.intake.portal import patient_timezone
+from apps.intake.portal_forms import portal_form
 from apps.teleconsult import participants
 from apps.teleconsult.hints import patient_topic
 from apps.teleconsult.models import (
@@ -607,6 +608,7 @@ def _patient_post(request: HttpRequest) -> HttpResponse:
 
 @sensitive_post_parameters()
 @require_http_methods(["GET", "POST"])
+@portal_form
 def patient_teleconsult(request: HttpRequest) -> HttpResponse:
     """List this patient's sessions and admit only the bound patient.
 

@@ -41,6 +41,7 @@ from apps.intake.data_requests import (
 )
 from apps.intake.models import PatientClinicEnrollment
 from apps.intake.portal import patient_timezone
+from apps.intake.portal_forms import bind_portal_form
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponseBase
@@ -297,6 +298,8 @@ def patient_data_requests(request: HttpRequest) -> HttpResponseBase:
     scope = patient_request_scope()
     if scope is None:
         return _refused(request)
+    if refusal := bind_portal_form(request):
+        return refusal
     if request.method == "POST":
         action = request.POST.get("action", "")
         if action == "submit":

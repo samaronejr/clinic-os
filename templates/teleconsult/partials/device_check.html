@@ -33,7 +33,7 @@ Context: device_url, device_session, device_role ("patient" or "physician").
     <button class="button button--quiet" type="button" data-speaker-test>{% trans "Play test sound" %}</button>
   </div>
   <form method="post" action="{{ device_url }}" class="tele-device-form" data-device-form autocomplete="off">
-    {% csrf_token %}<input type="hidden" name="session_id" value="{{ device_session.pk }}"><input type="hidden" name="action" value="device_check">
+    {% csrf_token %}{% if device_role == "patient" %}{% include "intake/partials/portal_owner.html" %}{% endif %}<input type="hidden" name="session_id" value="{{ device_session.pk }}"><input type="hidden" name="action" value="device_check">
     <fieldset class="tele-device-manual" data-device-manual>
       <legend>{% trans "Report how your devices worked" %}</legend>
       {% for field, label in device_fields %}

@@ -24,7 +24,7 @@
     </details>
     {% if patient and not receipt.revocation %}
     <form method="post" class="consent-revoke">
-      {% csrf_token %}<input type="hidden" name="acceptance_id" value="{{ receipt.pk }}">
+      {% csrf_token %}{% include "intake/partials/portal_owner.html" %}<input type="hidden" name="acceptance_id" value="{{ receipt.pk }}">
       <p>{% translate "Revocation blocks future uses without erasing clinical records or this receipt." %}</p>
       <button class="button button--danger" type="submit" name="action" value="revoke">{% translate "Revoke consent" %}</button>
     </form>

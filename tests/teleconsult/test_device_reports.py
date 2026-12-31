@@ -43,7 +43,12 @@ def test_failure_codes_are_stored_and_rendered_for_the_physician(
     with runtime_role():
         response = patient.post(
             PATIENT_PATH,
-            {"action": "device_check", "session_id": str(w.session), **results},
+            {
+                "action": "device_check",
+                "session_id": str(w.session),
+                "form_owner": patient.get(PATIENT_PATH).context["request"].portal_owner,
+                **results,
+            },
             HTTP_ACCEPT="application/json",
         )
     assert response.status_code == 200
@@ -91,7 +96,12 @@ def test_native_device_form_keeps_its_fields_and_patient_authority(
         document.assert_every_form_is_post_with_csrf()
         response = patient.post(
             PATIENT_PATH,
-            {"action": "device_check", "session_id": str(w.session), **results},
+            {
+                "action": "device_check",
+                "session_id": str(w.session),
+                "form_owner": page.context["request"].portal_owner,
+                **results,
+            },
         )
         assert response.status_code == 200
         assert any(
@@ -100,7 +110,12 @@ def test_native_device_form_keeps_its_fields_and_patient_authority(
         )
         refused = patient.post(
             PATIENT_PATH,
-            {"action": "device_check", "session_id": str(uuid4()), **results},
+            {
+                "action": "device_check",
+                "session_id": str(uuid4()),
+                "form_owner": page.context["request"].portal_owner,
+                **results,
+            },
         )
         assert refused.status_code == 403
     with runtime_role(), tenant_context(w.graph.physician, w.organization):

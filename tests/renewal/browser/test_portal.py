@@ -996,6 +996,110 @@ def test_switching_portals_never_greets_a_representative_as_the_patient(
         assert _destinations(page) == list(DESTINATION_ORDER)
 
 
+def _family_forms(page: Page, base: str) -> None:
+    """Replay the original tab's envelope. No action may reach dispatch."""
+    fields = {
+        key: page.locator(f"[data-slot] input[name={key}]").first.input_value()
+        for key in ("form_owner", "csrfmiddlewaretoken")
+    }
+    for destination, action in (
+        ("appointments", "cancel"),
+        ("appointments", "reschedule"),
+        ("offers", "accept"),
+        ("messages", "reply"),
+        ("data-requests", "submit"),
+        ("questionnaires", "save"),
+        ("preferences", "display"),
+        ("consent", "accept"),
+        ("teleconsult", "join"),
+        ("outreach", "out"),
+        ("feedback", "score"),
+    ):
+        response = page.request.post(
+            f"{base}/patient/{destination}/",
+            form={**fields, "action": action},
+        )
+        assert response.status == FORBIDDEN, destination
+        assert response.headers.get("x-form-changed") == "1", destination
+        assert "outra pessoa" in response.text(), destination
+
+
+def _move_and_cancel(page: Page) -> None:
+    for action in ("choose", "cancel"):
+        click_to_navigate(page.locator(f'button[value="{action}"]'))
+        if action == "choose":
+            click_to_navigate(page.locator("[data-slot] button").last)
+        expect(page.locator("[data-review]")).to_contain_text("Sofia Sintética")
+        _confirm(page)
+        expect(page.locator("[data-booking-result]")).to_contain_text("Sofia Sintética")
+    expect(page.locator('[data-status="cancelled"]')).to_have_count(1)
+
+
+@pytest.mark.parametrize("scripted", [False, True])
+@pytest.mark.parametrize("stage", ["time", "review", "same"])
+def test_family_booking_keeps_the_person_shown(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    scripted: bool,
+    stage: str,
+) -> None:
+    staff = availability_staff
+    day = f"2035-08-{10 + 2 * ('time', 'review', 'same').index(stage) + scripted}"
+    child = _seed(staff, name="Sofia Sintética", operations=ALL_OPERATIONS)
+    mother = _seed(staff, name="Sol Sintética", operations=ALL_OPERATIONS, day=day)
+    grant = _seed_delegate_reads(staff, child, mother, operations=ALL_OPERATIONS)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with _context(browser, 375, java_script_enabled=scripted) as context:
+        page = context.new_page()
+        _redeem(page, renewal_base_url, staff["clinic_a"], mother["code"])
+        other = context.new_page()
+        goto_settled(other, page.url)
+        click_to_navigate(page.locator("#appointments-link"))
+        _choose_day(page, day)
+        if stage == "same":
+            expect(page.locator("main")).to_contain_text("Sol Sintética")
+        button = page.locator("[data-slot] button").first
+        if stage == "review":
+            click_to_navigate(button)
+        other.locator("#portal-switch-grant").select_option(grant)
+        click_to_navigate(other.locator("[data-portal-switch] button"))
+        expect(other.locator("#patient-name")).to_have_text("Sofia Sintética")
+        if stage == "time":
+            _family_forms(page, renewal_base_url)
+        if stage == "same":
+            click_to_navigate(other.locator("#appointments-link"))
+            _choose_day(other, day)
+            page = other
+            button = page.locator("[data-slot] button").first
+        if stage != "review":
+            click_to_navigate(button)
+        if stage == "same":
+            expect(page.locator("[data-review]")).to_contain_text("Sofia Sintética")
+        if page.locator("[data-confirm]").count():
+            _confirm(page)
+        with psycopg.connect(staff["dsn"]) as conn:
+            conn.execute(
+                "SELECT set_config('app.current_tenant',%s,true)",
+                [staff["organization"]],
+            )
+            rows = conn.execute(
+                "SELECT patient_id=%s FROM clinic_app.scheduling_appointment "
+                "WHERE patient_id IN (%s,%s)",
+                [child["patient"], child["patient"], mother["patient"]],
+            ).fetchall()
+        assert rows == ([(True,)] if stage == "same" else [])
+        if stage == "same":
+            expect(page.locator("[data-booking-result]")).to_contain_text(
+                "Sofia Sintética"
+            )
+            _move_and_cancel(page)
+        else:
+            expect(page.get_by_role("alert")).to_contain_text("outra pessoa")
+            expect(page.locator("main a[href='/patient/']")).to_be_visible()
+
+
 def _late_visit_and_expiring_access(
     staff: dict[str, str], represented: dict[str, str], delegate: dict[str, str]
 ) -> str:

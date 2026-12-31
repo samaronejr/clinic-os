@@ -24,7 +24,7 @@
         {% for kind in kinds %}
           <li class="portal-request" data-request-kind="{{ kind.value }}">
             <form method="post" novalidate data-data-request-form="{{ kind.value }}" autocomplete="off">
-              {% csrf_token %}
+              {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
               <input type="hidden" name="action" value="submit">
               <input type="hidden" name="kind" value="{{ kind.value }}">
               <input type="hidden" name="idempotency_key" value="{{ kind.key }}" data-request-key>
@@ -72,7 +72,7 @@
             {% if item.rejection_label %}<p data-data-request-reason="{{ item.row.rejection_reason }}">{{ item.rejection_label }}</p>{% endif %}
             {% if item.exportable %}
               <form method="post" novalidate>
-                {% csrf_token %}
+                {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
                 <input type="hidden" name="action" value="export">
                 <input type="hidden" name="request_id" value="{{ item.row.request_id }}">
                 <button class="button button--secondary" type="submit" data-data-request-export>{% trans "Download the copy" %}</button>

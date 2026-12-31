@@ -621,10 +621,11 @@ def test_delegate_export_excludes_restricted_records_and_foreign_requests(
     before = _rows(rbac_graph)
     events = _dsar_events(rbac_graph)
     with runtime_role():
+        owner = client.get("/patient/data-requests/").context["request"].portal_owner
         attempts = [
             client.post(
                 "/patient/data-requests/",
-                {"action": "export", "request_id": str(selected)},
+                {"action": "export", "request_id": str(selected), "form_owner": owner},
             )
             for selected in (own.request_id, uuid4())
         ]
@@ -921,10 +922,12 @@ def test_patient_page_submits_in_the_body_and_refuses_without_side_effects(
     session.save()
     with runtime_role():
         page = client.get("/patient/data-requests/")
+        owner = page.context["request"].portal_owner
         created = client.post(
             "/patient/data-requests/",
             {
                 "action": "submit",
+                "form_owner": owner,
                 "kind": "correction",
                 "details": SENTINEL,
                 "idempotency_key": str(uuid4()),
@@ -938,7 +941,7 @@ def test_patient_page_submits_in_the_body_and_refuses_without_side_effects(
     events = _dsar_events(rbac_graph)
     with runtime_role():
         refusals = [
-            client.post("/patient/data-requests/", body)
+            client.post("/patient/data-requests/", {**body, "form_owner": owner})
             for body in (
                 {"action": "export", "request_id": str(uuid4())},
                 {"action": "export", "request_id": "not-a-uuid"},
@@ -963,20 +966,44 @@ def test_patient_page_keeps_input_and_conflict_refusals_on_the_page(
     url = "/patient/data-requests/"
     key = str(uuid4())
     with runtime_role():
+        owner = client.get(url).context["request"].portal_owner
         malformed = [
             client.post(
-                url, {"action": "submit", "kind": "access", "idempotency_key": "x"}
+                url,
+                {
+                    "action": "submit",
+                    "kind": "access",
+                    "idempotency_key": "x",
+                    "form_owner": owner,
+                },
             ),
             client.post(
                 url,
-                {"action": "submit", "kind": "erasure", "idempotency_key": key},
+                {
+                    "action": "submit",
+                    "kind": "erasure",
+                    "idempotency_key": key,
+                    "form_owner": owner,
+                },
             ),
         ]
         first = client.post(
-            url, {"action": "submit", "kind": "access", "idempotency_key": key}
+            url,
+            {
+                "action": "submit",
+                "kind": "access",
+                "idempotency_key": key,
+                "form_owner": owner,
+            },
         )
         replayed = client.post(
-            url, {"action": "submit", "kind": "portability", "idempotency_key": key}
+            url,
+            {
+                "action": "submit",
+                "kind": "portability",
+                "idempotency_key": key,
+                "form_owner": owner,
+            },
         )
     # A copy too large for a synchronous download is the export's conflict.
     monkeypatch.setattr(
@@ -985,7 +1012,9 @@ def test_patient_page_keeps_input_and_conflict_refusals_on_the_page(
         Mock(side_effect=DataRequestConflictError),
     )
     with runtime_role():
-        too_large = client.post(url, {"action": "export", "request_id": str(uuid4())})
+        too_large = client.post(
+            url, {"action": "export", "request_id": str(uuid4()), "form_owner": owner}
+        )
     assert [response.status_code for response in malformed] == [400, 400]
     assert first.status_code == 200
     assert replayed.status_code == 409

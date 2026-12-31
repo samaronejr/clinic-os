@@ -56,6 +56,7 @@ from apps.intake.patient_access import (
     patient_session_context,
     redeem_invitation,
 )
+from apps.intake.portal_forms import bind_portal_form, portal_form
 from apps.scheduling import patient_review
 from apps.scheduling.patient_authority import require_patient_booking_scope
 from apps.scheduling.patient_booking import (
@@ -208,6 +209,7 @@ def _booking_fields(
     scope = require_patient_booking_scope()
     if scope.clinic_id != clinic_id or set(request.POST) - {
         "csrfmiddlewaretoken",
+        "form_owner",
         "action",
         "day",
         "service_type_id",
@@ -216,6 +218,8 @@ def _booking_fields(
         "confirmation",
     }:
         raise AppointmentAccessDeniedError
+    if refusal := bind_portal_form(request, screen="booking"):
+        return refusal
     context["booking_ready"] = True
     context["services"] = patient_services()
     today = timezone.now().astimezone(ZoneInfo(scope.timezone)).date()
@@ -374,6 +378,7 @@ def _manager_command(
 
 @sensitive_post_parameters()
 @require_http_methods(["GET", "POST"])
+@portal_form
 def preferences(request: HttpRequest) -> HttpResponse:
     """Equal prominence opt-in and opt-out, neither a prerequisite for care."""
     context: dict[str, object] = {}
@@ -407,6 +412,7 @@ def _preference_command(request: HttpRequest) -> None:
 
 @sensitive_post_parameters()
 @require_http_methods(["GET", "POST"])
+@portal_form
 def satisfaction(request: HttpRequest) -> HttpResponse:
     """Collect optional feedback without changing care or marketing consent."""
     context: dict[str, object] = {}

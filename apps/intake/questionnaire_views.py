@@ -22,6 +22,7 @@ from apps.identity.otp import privileged_totp_required
 from apps.intake.access import PatientAccessDeniedError
 from apps.intake.branching import MAX_NUMBER, definition_parts, visible_questions
 from apps.intake.portal import patient_timezone
+from apps.intake.portal_forms import portal_form
 from apps.intake.questionnaires import (
     answer_values,
     appointment_enrollment,
@@ -169,6 +170,7 @@ def _denied(request: HttpRequest) -> HttpResponse:
 
 @sensitive_post_parameters()
 @require_http_methods(["GET", "POST"])
+@portal_form
 def patient_questionnaires(request: HttpRequest) -> HttpResponse:
     """Select, resume, save and explicitly submit a form without identifiers in URLs."""
     response = None

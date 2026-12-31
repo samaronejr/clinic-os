@@ -39,6 +39,7 @@ def run_portal_census(
         test_portal_reads.test_delegate_options_list_only_active_verified_grants_of_the_original_identity,
         test_portal_reads.test_display_choices_stay_in_the_server_session_and_refusals_change_nothing,
         test_portal_reads.test_home_offers_the_switcher_only_for_verified_active_grants,
+        test_portal_reads.test_switch_refuses_a_previous_portals_forms,
         test_portal_reads.test_staff_queue_admits_privacy_staff_and_hides_requests_from_others,
         test_portal_messages.test_patient_reads_accepted_clinic_messages_and_replies_once,
         test_portal_messages.test_a_closed_thread_stays_readable_and_refuses_a_new_reply,

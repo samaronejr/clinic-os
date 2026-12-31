@@ -4070,6 +4070,9 @@ msgstr "Paciente recusou o apoio de IA"
 msgid "Back to the portal"
 msgstr "Voltar ao portal"
 
+msgid "The portal is now open for someone else. Nothing was sent."
+msgstr "O portal agora está aberto para outra pessoa. Nada foi enviado."
+
 msgid "Consent choices and notices"
 msgstr "Escolhas de consentimento e avisos"
 

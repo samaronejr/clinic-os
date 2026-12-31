@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load tz patient_portal clinic_locale %}
+{% load i18n tz patient_portal clinic_locale %}
 {% block title %}Suas consultas · Clinic Ops{% endblock %}
 {% block extra_head %}{% patient_portal_v2 as portal_v2 %}{% if portal_v2 %}{% include "intake/partials/portal_head.html" %}{% endif %}{% endblock %}
 {% block content %}{% patient_portal_v2 as portal_v2 %}
@@ -7,6 +7,7 @@
   {% if portal_v2 %}{% include "intake/partials/portal_back.html" only %}{% endif %}
   <header class="page-head">
     <h1 id="self-booking-title">Suas consultas</h1>
+    {% if request.booking_name and not review and not result %}<p>{% trans "Patient" %}: <strong>{{ request.booking_name }}</strong></p>{% endif %}
     <p class="page-head-context">{{ scope.clinic_name }} · {{ scope.timezone|zone_label }}</p>
   </header>
   {% if not portal_v2 %}<a class="button button--secondary" href="{% url 'intake:patient-home' %}">Voltar ao portal</a>

@@ -198,6 +198,9 @@ def test_patient_keeps_own_service_booking_move_and_cancel_authority(
     with runtime_role():
         client = _client(session_id)
         body = {"action": "cancel", "appointment_id": str(appointment.pk)}
+        body["form_owner"] = (
+            client.get("/patient/appointments/").context["request"].portal_owner
+        )
         review = client.post("/patient/appointments/", body)
         assert review.status_code == 200
         body["confirmation"] = review.context["confirmation"]
@@ -296,6 +299,9 @@ def test_patient_stale_slot_after_holiday_returns_portuguese_conflict(
         "day": "2035-06-02",
     }
     with runtime_role():
+        body["form_owner"] = (
+            client.get("/patient/appointments/").context["request"].portal_owner
+        )
         review = client.post("/patient/appointments/", body)
         body["confirmation"] = review.context["confirmation"]
     with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):

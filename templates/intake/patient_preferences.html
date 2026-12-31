@@ -15,7 +15,7 @@
     <h2 id="preferences-display-title">{% trans "Accessibility" %}</h2>
     <p class="hint">{% trans "These choices are kept by the clinic system for this session only. Nothing is saved on your device." %}</p>
     <form method="post" action="{% url 'intake:patient-preferences' %}" novalidate data-display-form autocomplete="off">
-      {% csrf_token %}
+      {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
       <input type="hidden" name="action" value="display">
       <fieldset class="portal-choice">
         <legend>{% trans "Text size" %}</legend>

@@ -47,7 +47,7 @@
     </div>
   {% else %}
     <form class="panel portal-reply" method="post" novalidate aria-labelledby="patient-reply-title" data-portal-reply-form autocomplete="off">
-      {% csrf_token %}
+      {% csrf_token %}{% include "intake/partials/portal_owner.html" %}
       <input type="hidden" name="action" value="reply">
       <input type="hidden" name="conversation_id" value="{{ conversation.conversation_id }}">
       <input type="hidden" name="idempotency_key" value="{{ reply_key }}">
