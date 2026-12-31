@@ -170,6 +170,7 @@ class PortalHome:
 
     clinic_id: UUID | None
     destinations: tuple[PortalDestination, ...]
+    patient_timezone: str
     next_appointment: NextAppointment | None
     pending_forms: int
     open_charges: int
@@ -190,6 +191,7 @@ class ChannelPreference:
 def portal_home(operations: tuple[str, ...]) -> PortalHome:
     """Compose the home strictly from the operations the session holds."""
     granted = frozenset(operations)
+    zone = patient_timezone() if "booking" in granted else ""
     return PortalHome(
         clinic_id=_session_clinic(),
         destinations=tuple(
@@ -197,7 +199,8 @@ def portal_home(operations: tuple[str, ...]) -> PortalHome:
             for destination in DESTINATIONS
             if destination.operation in granted
         ),
-        next_appointment=_next_appointment() if "booking" in granted else None,
+        patient_timezone=zone,
+        next_appointment=_next_appointment(zone) if zone else None,
         pending_forms=_pending_forms() if "questionnaires" in granted else 0,
         open_charges=_open_charges() if "billing" in granted else 0,
         acting_for_patient=_acting_for_patient(),
@@ -223,16 +226,13 @@ def patient_timezone() -> str:
     return scope.timezone if scope else ""
 
 
-def _next_appointment() -> NextAppointment | None:
-    scope = patient_booking_scope()
-    if scope is None:
-        return None
+def _next_appointment(display_zone: str) -> NextAppointment | None:
     try:
         appointments = patient_appointments()
     except AppointmentAccessDeniedError:
         return None
     now = timezone.now()
-    zone = ZoneInfo(scope.timezone)
+    zone = ZoneInfo(display_zone)
     for appointment in appointments:
         if appointment.status in UPCOMING_STATUSES and appointment.start_at >= now:
             return NextAppointment(

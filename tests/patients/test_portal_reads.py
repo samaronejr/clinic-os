@@ -666,7 +666,9 @@ def test_session_facts_move_and_only_the_final_quarter_hour_warns(
             home = client.get("/patient/")
         with CaptureQueriesContext(connection) as preference_queries:
             preferences = client.get("/patient/preferences/")
-    assert len(home_queries) == 27
+    assert len(home_queries) == 25
+    # One display lookup, then the appointments service revalidates the session.
+    assert sum("patient_booking_scope()" in q["sql"] for q in home_queries) == 2
     assert len(preference_queries) == 18
     for fact in (
         log,
