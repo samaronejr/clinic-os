@@ -42,6 +42,7 @@ only in POST bodies.
     </div>
   </header>
   {% for message in messages %}{% if "scheduling.board.outcome" in message.tags %}{% if message.level_tag == "warning" %}{% include "includes/components/state.html" with state="conflict" message=message only %}{% else %}{% include "includes/components/state.html" with state="success" message=message only %}{% endif %}{% endif %}{% endfor %}
+  <p class="feedback feedback--error" data-board-lost role="alert" tabindex="-1" hidden>{% trans "Connection unavailable. No update has been confirmed. Refresh when you reconnect." %}</p>
   {% if board.view != "day" %}<div class="agenda-remote-change" id="agenda-remote-change" aria-live="polite" data-remote-change></div>{% endif %}
   <template id="agenda-remote-change-note">{% trans "Agenda updated" as remote_title %}{% trans "Someone else changed this agenda. It now shows their change." as remote_message %}{% trans "Dismiss" as remote_action %}{% include "includes/components/state.html" with state="stale" title=remote_title message=remote_message action_label=remote_action only %}</template>
   {% if board.view == "day" and not filtered %}{% include "scheduling/partials/agenda_grid.html" %}{% endif %}

@@ -357,7 +357,10 @@ function revealAboveBottomBar(target) {
       const form = authFormFor(event.detail.elt);
       if (form instanceof HTMLFormElement) {
         setAuthBusy(form, false);
-        const words = document.getElementById("form-recovery")?.dataset;
+        // A visit may be booked or changed although no answer came. These forms
+        // say to check the agenda first; the page's general words do not.
+        const own = form.closest("#scheduling-booking, #scheduling-transition");
+        const words = own ? null : document.getElementById("form-recovery")?.dataset;
         showAuthNetworkNotice(form, event.detail.xhr?.status >= 500 ? words?.server : words?.offline);
       }
     });

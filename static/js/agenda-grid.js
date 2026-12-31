@@ -533,6 +533,10 @@
       event.preventDefault();
       return;
     }
+    if (elt.matches("[data-board-action]")) {
+      moveInFlight = true;
+      document.querySelector("[data-board-lost]").hidden = true;
+    }
     if (elt.matches("[data-move-form], [data-move-lifecycle], [data-book-form]")) {
       moveInFlight = true;
       pendingFocus = elt.matches("[data-book-form]") ? null : editing;
@@ -628,7 +632,8 @@
     previousSignature = event.detail.target.getAttribute("data-signature");
     // Close the modal first: focus cannot reach the new grid behind it.
     var box = dialogOf(elt);
-    if (box && box.open && !(box === bookDialog() && event.detail.xhr.status === 409)) {
+    if (box && box.open && event.detail.xhr.status < 500 &&
+        !(box === bookDialog() && event.detail.xhr.status === 409)) {
       box.close();
     }
     // A lost race or a taken time answers 409 with the current board.
@@ -656,13 +661,25 @@
 
   document.addEventListener("htmx:afterRequest", function (event) {
     var elt = event.target;
+    var status = event.detail.xhr ? event.detail.xhr.status : 0;
+    // A gateway that gives up says as little about the write as no answer at all.
+    var lost = !status || status >= 500;
+    // The board of its own answer has replaced this form by now.
+    if (event.detail.requestConfig.elt.matches("[data-board-action]")) {
+      moveInFlight = false;
+      if (lost) {
+        var notice = document.querySelector("[data-board-lost]");
+        notice.hidden = false;
+        notice.focus();
+      }
+      return;
+    }
     if (!elt.matches("[data-move-form], [data-move-lifecycle], [data-book-form]")) {
       return;
     }
     moveInFlight = false;
     var box = dialogOf(elt);
     busy(box, false);
-    var status = event.detail.xhr ? event.detail.xhr.status : 0;
     if (status === 409 && elt.matches("[data-book-form]")) {
       return;
     }
@@ -670,7 +687,7 @@
       // No board came back, so nothing will place focus after a swap.
       pendingFocus = null;
     }
-    if (status) {
+    if (!lost) {
       if (box.open) {
         box.close();
       }

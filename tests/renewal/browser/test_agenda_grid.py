@@ -82,6 +82,7 @@ if TYPE_CHECKING:
         Page,
         Request,
         Response,
+        Route,
         StorageState,
         ViewportSize,
     )
@@ -2106,6 +2107,88 @@ def test_an_ended_session_is_said_where_a_visit_is_changed(
         expect(page.get_by_role("heading", level=2)).to_have_count(1)
     assert board.world.stored(visit) == before
     assert board.world.status(visit) == "scheduled"
+
+
+def _ready_to_send(
+    page: Page, board: Board, surface: str, seeded: SliceDay
+) -> tuple[Locator, Locator]:
+    """Fill the form of one screen; return its button and where it speaks up."""
+    physician = board.world.physicians[0]
+    visit = seeded.by_physician[physician][0]
+    if surface in {"reschedule", "cancel"}:
+        path = f"/scheduling/appointments/{visit}/{surface}/"
+        goto_settled(page, board.base_url + path)
+        if surface == "cancel":
+            page.locator("#id_reason").select_option("clinic_request")
+        else:
+            page.locator("#id_start_local").fill(f"{seeded.day}T20:00")
+            page.locator("#id_end_local").fill(f"{seeded.day}T20:30")
+        form = page.locator("#scheduling-transition form")
+        return form.locator("[type=submit]"), form.locator("[data-network-error]")
+    if surface == "list":
+        _open(page, board.base_url, _url(board.world, "list", seeded.day))
+        row = page.locator(f'.agenda-list-lifecycle:has(input[value="{visit}"])')
+        return row.locator('[value="arrive"]'), page.locator("[data-board-lost]")
+    if surface == "book":
+        name = f"Sintética Reserva {_letters().title()}"
+        board.world.patient(name)
+        _open_room_for_patient(page, board, seeded.day, name)
+        _choose_last_room(page, board, board.world.physicians[2], "09:30")
+        box = page.locator("[data-book-dialog]")
+        return box.locator("[data-book-now]"), box.locator("[data-book-progress]")
+    _open(page, board.base_url, _url(board.world, "day", seeded.day))
+    _slot(page, visit).click()
+    box = page.locator("[data-move-dialog]")
+    box.locator("[data-move-start]").select_option(seeded.free[physician][0])
+    button = '[value="arrive"]' if surface == "arrive" else "[data-move-confirm]"
+    return box.locator(button), box.locator("[data-move-progress]")
+
+
+@pytest.mark.parametrize(
+    "surface", ["reschedule", "cancel", "arrive", "book", "list", "gateway"]
+)
+def test_a_lost_answer_never_says_that_nothing_happened(
+    board: Board, surface: str
+) -> None:
+    """The server may have done it, so the screen says that nobody confirmed it."""
+    seeded = board.world.seed_day()
+    said = gettext(
+        "The request did not complete. Check the agenda before trying again."
+        if surface in {"reschedule", "cancel"}
+        else "Connection unavailable. No update has been confirmed. "
+        "Refresh when you reconnect."
+    )
+
+    def lose_the_answer(route: Route) -> None:
+        if route.request.method != "POST":
+            route.continue_()
+        elif surface == "gateway":
+            route.fulfill(status=502, body="Bad gateway")
+        else:
+            assert route.fetch(max_redirects=0).ok
+            # The change itself calls for a live redraw while its answer is out.
+            evaluate_js(
+                page, "() => document.body.dispatchEvent(new Event('rt:agenda'))"
+            )
+            route.abort("failed")
+
+    with (
+        desk_day(seeded.day),
+        board.browser.new_context(
+            locale="pt-BR", storage_state=board.state, service_workers="block"
+        ) as context,
+    ):
+        page = context.new_page()
+        send, notice = _ready_to_send(page, board, surface, seeded)
+        page.route(re.compile(r"/(action|move|reschedule|cancel)/$"), lose_the_answer)
+        send.click()
+        expect(notice).to_be_visible()
+        expect(notice).to_have_text(said)
+        assert assert_seen(notice) == [said]
+        page.unroute_all(behavior="wait")
+    done = {"arrive": "arrived", "list": "arrived", "cancel": "cancelled"}
+    visit = seeded.by_physician[board.world.physicians[0]][0]
+    assert board.world.status(visit) == done.get(surface, "scheduled")
 
 
 # --------------------------------------------------------------------------
