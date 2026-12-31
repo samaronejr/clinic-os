@@ -41,9 +41,35 @@
    the longest names. The way to the recording takes the line of the day, which the
    details have too, and the bottom bar leads to the agenda. */
 @media (max-width: 47.99rem) {
-  /* In any typeface the cross keeps its place beside the patient's other buttons. */
+  /* Close around their words, the patient's other buttons leave the cross its place. */
   .patient-banner-actions .button--quiet:not(.patient-banner-close) {
     padding-inline: var(--space-1);
+  }
+
+  /* In a wider typeface the words of the visit and of a button break, not their rows:
+     on one line the shipped one needs no more than these widths. The second line of
+     the visit stands in the blank around its row, which is as high as the allergy. */
+  @container (min-width: 18.01rem) {
+    .patient-banner-flags li:has(.badge--info) {
+      max-block-size: calc(var(--text-meta) * var(--leading-title) + 2 * (var(--line-1) + var(--line-2)));
+      max-inline-size: max-content;
+      flex: 1 1 11.5rem;
+      align-items: center;
+    }
+
+    .patient-banner-flags .badge--info {
+      min-block-size: 100%;
+    }
+
+    .patient-banner-actions form {
+      max-inline-size: max-content;
+      flex: 1 1 8rem;
+    }
+
+    .patient-banner-actions .button--quiet {
+      padding-block: 0;
+      vertical-align: top;
+    }
   }
 
   .ehr-head {
