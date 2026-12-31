@@ -8,7 +8,7 @@
       {% for field in form.hidden_fields %}{% for error in field.errors %}<p>{{ field.label }}: {{ error }}</p>{% endfor %}{% endfor %}
     </div>
   {% elif results is None or results.items or results.total %}
-    <p class="intake-status" id="patient-results-status" role="status"{% if results is not None %} tabindex="-1" autofocus{% endif %}>{{ status }}</p>
+    <p class="intake-status" id="patient-results-status" role="status"{% if results is not None %} tabindex="-1" autofocus{% endif %}>{% if birthday_only %}{% trans "No name match; these patients share the birth date." %} {% endif %}{{ status }}</p>
   {% endif %}
   {% if results.items %}
   {% firstof results_timezone page_timezone as registry_timezone %}

@@ -61,6 +61,7 @@ from apps.intake.access import (
 from apps.intake.duplicate_detection import (
     refresh_duplicate_candidates,
     registration_name_matches,
+    registration_words,
 )
 from apps.intake.models import (
     ADDRESS_KIND_VALUES,
@@ -100,7 +101,7 @@ from apps.scheduling.locks import (
     clinic_lock_key,
     patient_lock_key,
 )
-from apps.tenancy.envelope import blind_indexes_with_versions, protect
+from apps.tenancy.envelope import _kek, blind_indexes_with_versions, protect
 
 DEMOGRAPHICS_FIELD_VALUES: Final = (
     "legal_name",
@@ -883,11 +884,34 @@ def registration_matches(
         # Let the existing fingerprint check distinguish replay from conflict.
         return None
     names = registration_name_matches(name=normalized, birth=inputs.birth_date)
+    words = registration_words(normalized)
+    same_day: list[UUID] = []
+    if inputs.birth_date and words:
+        # Compare inside PostgreSQL before limiting: the right person may not
+        # be on the first page of that birthday. Only enrollment IDs leave it.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT enrollment_id
+                  FROM clinic_app.patient_registry_page(%s, %s, '', %s, 0, NULL)
+                 WHERE EXISTS (
+                    SELECT FROM (VALUES (full_name), (social_name)) AS candidate(name)
+                     WHERE (regexp_split_to_array(
+                         clinic_app.unaccent(lower(candidate.name)), '[[:space:]-]+'
+                     ))[2:] && %s::text[]
+                 )
+                 LIMIT %s
+                """,
+                [_kek(), clinic_id, inputs.birth_date, words, PAGE_SIZE],
+            )
+            same_day = [row[0] for row in cursor.fetchall()]
     identifiers = (
         _identifier_matches(clinic.organization_id, "cpf", document) if document else []
     )
     matches = enrolled.filter(
-        Q(patient_id__in=names.values("patient_id")) | Q(patient_id__in=identifiers)
+        Q(patient_id__in=names.values("patient_id"))
+        | Q(patient_id__in=identifiers)
+        | Q(pk__in=same_day)
     )
     items = {}
     for enrollment_id in matches.order_by("id").values_list("id", flat=True)[

@@ -5508,7 +5508,8 @@
     {
       "symbol": "apps.intake.demographics.registration_matches",
       "signals": [
-        "permission"
+        "permission",
+        "resolver"
       ],
       "kind": "direct",
       "probes": [

@@ -12388,3 +12388,6 @@ msgstr "Acesso de %(name)s"
 
 msgid "Check the changed details before registering."
 msgstr "Confira os dados alterados antes de cadastrar."
+
+msgid "No name match; these patients share the birth date."
+msgstr "Não encontramos o nome, mas estes pacientes têm a mesma data de nascimento."
