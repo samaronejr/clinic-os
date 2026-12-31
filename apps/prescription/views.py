@@ -343,7 +343,7 @@ def _step_up_intent(
             ("Paciente", subject.patient_name),
             ("Médico", subject.issuer_name),
             ("Clínica", subject.clinic_name),
-            ("Código de integridade", f"{document.pdf_digest[:16]}…"),
+            (_("Finalized digest"), f"{document.pdf_digest[:16]}…"),
         ],
     )
 
