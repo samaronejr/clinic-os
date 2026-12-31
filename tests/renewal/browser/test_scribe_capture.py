@@ -19,7 +19,12 @@ import pytest
 from django.utils.translation import gettext
 from playwright.sync_api import expect
 
-from renewal.browser._first_viewport import assert_seen, assert_work_starts
+from renewal.browser._first_viewport import (
+    PHONE,
+    assert_seen,
+    assert_work_starts,
+    read_seen,
+)
 from renewal.browser._fixture_secrets import fixture_dsn, lock_dsn
 from renewal.browser._navigation import (
     click_to_navigate,
@@ -61,7 +66,11 @@ from renewal.browser.test_encounter import (
     without_scripts,
 )
 from renewal.browser.test_patient_workspace import _patient as seed_care_team_patient
-from renewal.browser.test_workspace_navigation import ENLARGE_JS, open_hardest_patient
+from renewal.browser.test_workspace_navigation import (
+    ENLARGE_JS,
+    SOCIAL_NAME,
+    open_hardest_patient,
+)
 
 # The budget of 320px, less a little room for the letters of another system.
 WORK_STARTS_PX = 314
@@ -455,6 +464,18 @@ def test_capture_upload_pause_resume_and_stop(
         )
 
 
+def assert_short_buttons_keep_the_name(page: Page) -> None:
+    """On a phone the bar's buttons show one word each and are called by all of it."""
+    page.set_viewport_size(PHONE)
+    for words in ("Book for %(name)s", "Contacts for %(name)s", "Access for %(name)s"):
+        label = gettext(words) % {"name": SOCIAL_NAME.split()[0]}
+        first, rest = label.split(maxsplit=1)
+        button = page.get_by_role("button", name=label, exact=True)
+        assert_seen(button, first)
+        box = element_box(button)
+        assert read_seen(button, rest)[0]["top"] >= box["y"] + box["height"] - 1, label
+
+
 def test_the_note_opens_first_and_its_state_shows_beside_a_recording(
     capture_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
 ) -> None:
@@ -468,6 +489,7 @@ def test_the_note_opens_first_and_its_state_shows_beside_a_recording(
     goto_settled(page, f"{base}/ehr/clinics/{there['clinic_a']}/encounter/")
     expect(page.locator("[data-work-start] #id_subjective")).to_have_count(1)
     assert_work_starts(page, WORK_STARTS_PX)
+    assert_short_buttons_keep_the_name(page)
     for size in DESKS:
         page.set_viewport_size(size)
         (title,) = boxes(page, "#encounter-title")
@@ -540,6 +562,7 @@ def test_the_note_opens_first_without_the_typeface(
         faces = "() => [...document.fonts].filter((face) => face.status === 'loaded')"
         assert evaluate_js(page, f"{faces}.length") == 0
         assert_work_starts(page, WORK_STARTS_PX)
+        assert_short_buttons_keep_the_name(page)
 
 
 # 320px at a zoom of 400%, a phone with its keyboard open, and large text.
