@@ -23,6 +23,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from apps.providers.labels import CAPABILITY_LABELS
 from django.utils.translation import gettext
 from playwright.sync_api import expect
 
@@ -264,7 +265,13 @@ def test_j1_provider_connections_are_review_only(
         rows = step.locator("ul li").all_inner_texts()
         assert rows, "the checklist lists the provider connections"
         assert all(gettext(NOT_LIVE) in row for row in rows), rows
-        keys = sorted({row.split(":", 1)[0].strip() for row in rows})
+        # The page names each provider in words; the report keeps its key. A word
+        # that names none, "Other" too, fails here, a missing one in the runner.
+        key_of = {str(word): key for key, word in CAPABILITY_LABELS.items()}
+        assert len(key_of) == len(CAPABILITY_LABELS)
+        words = [row.split(":", 1)[0].strip() for row in rows]
+        assert set(words) <= set(key_of), sorted(set(words) - set(key_of))
+        keys = sorted({key_of[word] for word in words})
         capture(page, renewal_artifact_root, flagship.suite, "providers")
     finally:
         context.close()
