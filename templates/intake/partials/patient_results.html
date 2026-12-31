@@ -86,10 +86,12 @@
       <p>{% trans "There are no patients on this page. Go back to the previous page." %}</p>
     {% else %}
       <p class="intake-status" id="patient-results-status" role="status" tabindex="-1" autofocus>{{ status }}</p>
-      <p>{% trans "Check the spelling, or register the patient to book an appointment." %}</p>
-      <div class="actions">
-        <a class="button button--secondary" href="{{ create_url }}">{% trans "Register a new patient" %}</a>
-      </div>
+      <p>{% trans "Try fewer letters or the CPF. Add the birth date to a name to narrow the results." %}</p>
+      <form class="actions" method="post" action="{{ create_url }}" autocomplete="off">
+        {% csrf_token %}
+        <input type="hidden" name="prefill_name" value="{{ registration_name }}">
+        <button class="button button--secondary" type="submit">{% trans "Register a new patient" %}</button>
+      </form>
     {% endif %}
   </div>
   {% endif %}

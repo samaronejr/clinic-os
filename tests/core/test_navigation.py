@@ -1200,7 +1200,18 @@ def test_choosing_a_patient_pins_the_banner_without_leaking_identity(
     # The banner offers exactly the reception actions as POST forms.
     assert re.findall(
         r'<button class="button--quiet" type="submit">([^<]+)</button>', banner
-    ) == [gettext("Book appointment"), gettext("Contacts"), gettext("Access")]
+    ) == [
+        gettext(message) % {"name": PATIENT.split()[0]}
+        for message in (
+            "Book for %(name)s",
+            "Contacts for %(name)s",
+            "Access for %(name)s",
+        )
+    ]
+    registry = _get(client, f"/intake/clinics/{rbac_graph.clinic_a}/patients/")
+    assert "data-patient-banner" not in registry.content.decode()
+    assert PATIENT not in registry.content.decode()
+    assert PATIENT in _main_banner(_get(client, agenda))
     # A phone shows only the cross; the words stay in the button as its name.
     assert re.search(
         rf'patient-banner-close" type="submit"><svg .*</svg>\s*'

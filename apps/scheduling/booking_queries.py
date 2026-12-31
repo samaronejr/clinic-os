@@ -17,6 +17,7 @@ from apps.identity.current_context import (
     list_active_clinic_physicians,
 )
 from apps.intake.models import PatientClinicEnrollment
+from apps.intake.patient_choices import latest_social_name
 from apps.scheduling.access import (
     AppointmentAccessDeniedError,
     authorized_appointment_manager_clinic,
@@ -112,10 +113,14 @@ def prepare_booking(
         if not isinstance(timezone_key, str):
             raise AppointmentAccessDeniedError
         try:
-            enrollment = PatientClinicEnrollment.objects.select_related("patient").get(
-                organization_id=clinic.organization_id,
-                clinic_id=clinic_id,
-                pk=enrollment_id,
+            enrollment = (
+                PatientClinicEnrollment.objects.select_related("patient")
+                .annotate(social=latest_social_name())
+                .get(
+                    organization_id=clinic.organization_id,
+                    clinic_id=clinic_id,
+                    pk=enrollment_id,
+                )
             )
             catalog = tuple(
                 sorted(
@@ -156,7 +161,7 @@ def prepare_booking(
             )
         result = BookingPreparation(
             enrollment_id=enrollment.pk,
-            patient_display_name=enrollment.patient.full_name,
+            patient_display_name=enrollment.social or enrollment.patient.full_name,
             service_type_id=service.pk if service else None,
             resource_ids=tuple(row.pk for row in resources),
             duration_min=service.duration_min if service else None,

@@ -27,6 +27,7 @@ from apps.billing.psp_models import PspReceipt
 from apps.billing.psp_presentation import patient_psp_payment
 from apps.billing.services import list_invoices, patient_charges, view_invoice
 from apps.intake.models import Patient
+from apps.intake.patient_choices import latest_social_name
 from apps.tenancy.envelope import reveal
 
 if TYPE_CHECKING:
@@ -337,7 +338,9 @@ def _latest_event(events: Iterable[PaymentEvent]) -> PaymentEvent | None:
     return ordered[-1] if ordered else None
 
 
-def _staff_charges(invoices: Sequence[Invoice]) -> tuple[StaffCharge, ...]:
+def _staff_charges(
+    invoices: Sequence[Invoice], names: dict[UUID, str] | None = None
+) -> tuple[StaffCharge, ...]:
     """Assemble every staff projection with a fixed number of queries."""
     now = timezone.now()
     invoice_ids = [invoice.pk for invoice in invoices]
@@ -363,11 +366,15 @@ def _staff_charges(invoices: Sequence[Invoice]) -> tuple[StaffCharge, ...]:
     events: dict[UUID, list[PaymentEvent]] = {}
     for event in PaymentEvent.objects.filter(invoice_id__in=invoice_ids):
         events.setdefault(event.operation_id, []).append(event)
-    names = dict(
-        Patient.objects.filter(
-            pk__in=[invoice.patient_id for invoice in invoices]
-        ).values_list("pk", "full_name")
-    )
+    if names is None:
+        names = {
+            pk: social or name
+            for pk, name, social in Patient.objects.filter(
+                pk__in=[invoice.patient_id for invoice in invoices]
+            )
+            .annotate(social=latest_social_name("pk"))
+            .values_list("pk", "full_name", "social")
+        }
     return tuple(
         _staff_charge(invoice, operations, results, receipts, events, names, now=now)
         for invoice in invoices
@@ -437,9 +444,11 @@ def current_operation(*, clinic_id: UUID, invoice_id: UUID) -> PixOperation | No
     return _head_operation(list(PixOperation.objects.filter(invoice_id=invoice_id)))
 
 
-def staff_charges(*, clinic_id: UUID) -> tuple[StaffCharge, ...]:
+def staff_charges(
+    *, clinic_id: UUID, names: dict[UUID, str] | None = None
+) -> tuple[StaffCharge, ...]:
     """List the authorized clinic's charges with their current payment state."""
-    return _staff_charges(list_invoices(clinic_id=clinic_id))
+    return _staff_charges(list_invoices(clinic_id=clinic_id), names)
 
 
 def staff_charge(*, clinic_id: UUID, invoice_id: UUID) -> StaffCharge:

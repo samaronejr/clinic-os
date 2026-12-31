@@ -75,6 +75,7 @@
       <button class="button--secondary" type="submit">{% if clinician %}{% trans "Show my patients" %}{% else %}{% trans "Search patients" %}{% endif %}</button>
     </form>
   </details>
+    {% if registry_query %}{% include "intake/partials/registry_fallback.html" with query=registry_query %}{% endif %}
     {% if choices %}
     <ul class="candidates" tabindex="-1" autofocus>
       {% for choice in choices %}

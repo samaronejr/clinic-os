@@ -46,7 +46,8 @@ Context (include with `only` and pass csrf_token):
         {% csrf_token %}
         {% if action.key == "book" %}<input type="hidden" name="mode" value="prepare">{% else %}<input type="hidden" name="action" value="manage">{% endif %}
         <input type="hidden" name="enrollment_id" value="{{ patient.enrollment_id }}">
-        <button class="button--quiet" type="submit"{% if state == "disabled" or state == "permission-denied" or state == "offline" %} disabled{% endif %}>{{ action.label }}</button>
+        {% firstof patient.social_name patient.name as display_name %}
+        <button class="button--quiet" type="submit"{% if state == "disabled" or state == "permission-denied" or state == "offline" %} disabled{% endif %}>{% with name=display_name.split.0 %}{% if action.key == "book" %}{% blocktrans %}Book for {{ name }}{% endblocktrans %}{% elif action.key == "contacts" %}{% blocktrans %}Contacts for {{ name }}{% endblocktrans %}{% elif action.key == "access" %}{% blocktrans %}Access for {{ name }}{% endblocktrans %}{% else %}{{ action.label }}{% endif %}{% endwith %}</button>
       </form>{% endfor %}
       <form method="post" action="{% if specimen %}#{% else %}{% url 'workspace-patient-close' %}{% endif %}" data-context-switch autocomplete="off">
         {% csrf_token %}

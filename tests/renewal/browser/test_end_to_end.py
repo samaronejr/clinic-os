@@ -264,7 +264,7 @@ class Day:
 
     @property
     def patient_name(self) -> str:
-        return f"Paciente Sintética Jornada {self.tag}"
+        return f"{self.tag} Paciente Sintética Jornada"
 
     @property
     def specialty_title(self) -> str:
@@ -609,8 +609,8 @@ def reception_prepares(case: Day, reception: Page) -> str:
     with reception.expect_response(lambda r: r.request.method == "POST"):
         reception.locator("#patient-search-form button[type=submit]").click()
     wait_for_js(reception, SETTLED_JS)
-    click_to_navigate(reception.locator(".intake-empty a.button--secondary"))
-    reception.locator("#id_full_name").fill(case.patient_name)
+    click_to_navigate(reception.locator(".intake-empty button.button--secondary"))
+    expect(reception.locator("#id_full_name")).to_have_value(case.patient_name)
     reception.locator("#id_birth_date").fill("1988-02-29")
     click_to_navigate(reception.locator("#patient-create-panel button[type=submit]"))
     expect(reception.locator("#intake-registered")).to_contain_text(
@@ -1088,7 +1088,9 @@ def charge_and_receipt(case: Day, reception: Page, patient: Page) -> None:
     assert reception.url == ledger
 
     def create() -> None:
-        reception.locator("#id_patient_id").select_option(label=case.patient_name)
+        reception.locator("#id_patient_id").select_option(
+            label=f"{case.patient_name} · 29/02/1988"
+        )
         reception.locator("#id_amount").fill(AMOUNT)
 
     create()

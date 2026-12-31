@@ -311,7 +311,6 @@ def test_the_patient_lookup_names_its_failures(world: InboxWorld) -> None:
         status=OK,
     )
     assert gettext("No patient found for that name.") in none
-    assert "Ninguem Sintetico" not in none
     assert 'href="#patient-query"' in none
     start = _post(
         client,
@@ -319,7 +318,14 @@ def test_the_patient_lookup_names_its_failures(world: InboxWorld) -> None:
         {"action": "find_patient", "q": "Ninguem Sintetico"},
         status=OK,
     )
-    assert "Ninguem Sintetico" not in start
+    for page in (none, start):
+        action = f"/intake/clinics/{graph.clinic_a}/patients/"
+        opening = f'<form method="post" action="{action}" autocomplete="off">'
+        fallback = page.split(opening, 1)[1].split("</form>", 1)[0]
+        assert 'name="csrfmiddlewaretoken"' in fallback
+        assert 'name="q" value="Ninguem Sintetico"' in fallback
+        assert "Buscar “Ninguem Sintetico” em Pacientes" in fallback
+        assert "Ninguem Sintetico" not in page.replace(fallback, "")
     assert 'href="#start-query"' in start
 
 

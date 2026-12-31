@@ -326,7 +326,9 @@ def resolve_patient_banner(  # noqa: PLR0913 - the banner needs the whole shell 
     encounter_id: UUID | None = None
     if bound is not None:
         enrollment_id, encounter_id = bound
-    elif view_name in PATIENT_BOUND_VIEWS:
+    elif view_name in PATIENT_BOUND_VIEWS or view_name == "intake:patient-list":
+        # Keep the pin for the next page, not above a different person's
+        # results where it also pushes the second birthday behind mobile nav.
         return None
     else:
         remembered = current_patient(request, clinic_id)
@@ -380,7 +382,8 @@ def resolve_patient_banner(  # noqa: PLR0913 - the banner needs the whole shell 
         actions=tuple(
             action
             for action in PATIENT_ACTIONS
-            if allows(action, roles=roles, granted=granted)
+            if view_name not in {"comms:inbox", "workspace-command"}
+            and allows(action, roles=roles, granted=granted)
         ),
         bound=bound is not None,
         unified_at=patient_alias_set(

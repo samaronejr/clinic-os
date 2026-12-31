@@ -41,7 +41,7 @@ from typing import Final, TypedDict, Unpack
 from uuid import UUID
 
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Exists, OuterRef, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from apps.audit.services import record_phase1_event
@@ -58,7 +58,10 @@ from apps.intake.access import (
     authorized_enrollment_for,
     authorized_manager_clinic,
 )
-from apps.intake.duplicate_detection import refresh_duplicate_candidates
+from apps.intake.duplicate_detection import (
+    refresh_duplicate_candidates,
+    registration_name_matches,
+)
 from apps.intake.models import (
     ADDRESS_KIND_VALUES,
     DEMOGRAPHICS_SOURCE_VALUES,
@@ -86,8 +89,10 @@ from apps.intake.patient_creation import (
 )
 from apps.intake.patient_name_index import name_indexes
 from apps.intake.patient_search import (
+    PAGE_SIZE,
     PatientSearchItem,
     PatientSearchPage,
+    project_enrollment,
     project_search_item,
 )
 from apps.scheduling.locks import (
@@ -838,6 +843,63 @@ def registration_required_fields(*, clinic_id: UUID) -> tuple[str, ...]:
     with transaction.atomic():
         clinic = authorized_manager_clinic(clinic_id)
         return _required_fields(clinic.pk)
+
+
+@dataclass(frozen=True, slots=True)
+class RegistrationInputs:
+    """The validated registration values ``register_patient`` takes."""
+
+    idempotency_key: UUID
+    legal_name: str
+    social_name: str
+    birth_date: date | None
+    changes: dict[str, object]
+    unknown: dict[str, str]
+    identifier_kind: str
+    identifier_value: str
+
+
+def registration_matches(
+    *, clinic_id: UUID, inputs: RegistrationInputs
+) -> tuple[PatientSearchItem, ...] | None:
+    """Check under the creation lock; None leaves a used key to replay validation."""
+    clinic = authorized_manager_clinic(clinic_id)
+    try:
+        require_permission("demographics.read", clinic_id=clinic_id)
+    except CurrentActorError:
+        # Registration alone does not grant access to existing identities.
+        return ()
+    legal = _clean_name(inputs.legal_name, field="legal_name")
+    social = _clean_name(inputs.social_name, field="social_name")
+    normalized = legal or social
+    if normalized is None:
+        raise DemographicsNameRequiredError
+    validate_birth_date(inputs.birth_date, clinic)
+    cpf = inputs.identifier_value if inputs.identifier_kind == "cpf" else ""
+    document = normalize_identifier("cpf", cpf) if cpf else ""
+    acquire_advisory_locks((clinic_lock_key(clinic_id),))
+    enrolled = PatientClinicEnrollment.objects.filter(clinic_id=clinic_id)
+    if enrolled.filter(idempotency_key=inputs.idempotency_key).exists():
+        # Let the existing fingerprint check distinguish replay from conflict.
+        return None
+    names = registration_name_matches(name=normalized, birth=inputs.birth_date)
+    identifiers = (
+        _identifier_matches(clinic.organization_id, "cpf", document) if document else []
+    )
+    matches = enrolled.filter(
+        Q(patient_id__in=names.values("patient_id")) | Q(patient_id__in=identifiers)
+    )
+    items = {}
+    for enrollment_id in matches.order_by("id").values_list("id", flat=True)[
+        :PAGE_SIZE
+    ]:
+        item = project_enrollment(clinic_id=clinic_id, enrollment_id=enrollment_id)
+        items[item.enrollment_id] = item
+    if items:
+        record_phase1_event(
+            "intake.patient.searched", clinic_id=clinic_id, affected_record_id=clinic_id
+        )
+    return tuple(items.values())
 
 
 def register_patient(

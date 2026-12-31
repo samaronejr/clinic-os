@@ -210,6 +210,7 @@
       <div class="field"><label for="patient-query">{% if clinician %}{% trans "Filter your care-team patients by name (optional)" %}{% else %}{% trans "Patient full name" %}{% endif %}</label><input id="patient-query" name="q" type="text" maxlength="100" autocomplete="off"{% if not clinician %} required{% endif %}></div>
       <button class="button--secondary" type="submit">{% if clinician %}{% trans "Show my patients" %}{% else %}{% trans "Search patients" %}{% endif %}</button>
     </form>
+    {% if registry_query %}{% include "intake/partials/registry_fallback.html" with query=registry_query %}{% endif %}
     {% if choices %}
     <ul class="candidates" tabindex="-1" autofocus>
       {% for choice in choices %}

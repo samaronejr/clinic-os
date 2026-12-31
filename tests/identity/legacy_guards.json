@@ -5486,6 +5486,16 @@
       ]
     },
     {
+      "symbol": "apps.intake.demographics.registration_matches",
+      "signals": [
+        "permission"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.intake.demographics.registration_matches"
+      ]
+    },
+    {
       "symbol": "apps.intake.demographics.search_patient_identifiers",
       "signals": [
         "denial",
@@ -11677,6 +11687,7 @@
     "apps.intake.delegate_views.delegate_session_status#cut1",
     "apps.intake.delegate_views.renew_representation#cut1",
     "apps.intake.demographics._actor_label",
+    "apps.intake.demographics.registration_matches",
     "apps.intake.demographics.search_patient_identifiers",
     "apps.intake.demographics.set_intake_policy",
     "apps.intake.duplicate_detection.duplicate_candidates#cut1",

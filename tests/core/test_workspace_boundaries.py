@@ -254,7 +254,19 @@ def test_every_destination_enforces_its_permission_over_http(
     states = [dict(client.session)]
     if DEMOGRAPHICS_READ in BUNDLES_V1[role]:
         _pin_patient(client, rbac_graph, user, role)
-        assert b"data-patient-banner" in _get(client, url).content
+        pinned = _get(client, url)
+        assert pinned.status_code == 200
+        if place.url_name == "intake:patient-list":
+            # The registry hides the pin, but the denial below must still
+            # exercise a session with a live, authorized patient selection.
+            assert b"data-patient-banner" not in pinned.content
+            assert PATIENT.encode() not in pinned.content
+            agenda = reverse(
+                "scheduling:agenda", kwargs={"clinic_id": rbac_graph.clinic_a}
+            )
+            pinned = _get(client, agenda)
+            assert PATIENT.encode() in pinned.content
+        assert b"data-patient-banner" in pinned.content
         states.append(dict(client.session))
     permissions = set(place.permission) & BUNDLES_V1[role]
     for permission in removed:

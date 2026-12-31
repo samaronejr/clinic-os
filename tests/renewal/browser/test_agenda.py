@@ -724,10 +724,13 @@ def _register_patient(
     page.locator("#id_q").fill(name)
     _submit_expecting_error(page, "#patient-search-form button[type=submit]")
     expect(page.locator(".intake-empty")).to_be_visible()
-    click_to_navigate(page.locator(".intake-empty a.button--secondary"))
+    click_to_navigate(page.locator(".intake-empty button.button--secondary"))
     expect(page.locator("h1")).to_have_text(gettext("Register a patient"))
-    page.locator("#id_full_name").fill(name)
-    page.locator("#id_birth_date").fill("1990-05-17")
+    expect(page.locator("#id_full_name")).to_have_value(name)
+    # The shared clinic must not conflate the Helenas in the three journeys.
+    page.locator("#id_birth_date").fill(
+        f"1990-05-{17 + MATRIX_WIDTHS.index(_width(page))}"
+    )
     click_to_navigate(page.locator("#patient-create-panel button[type=submit]"))
     page.wait_for_url(f"**{patients}")
     expect(page.locator("#intake-registered")).to_contain_text(

@@ -1643,7 +1643,7 @@ msgid "Enter at least two characters of the patient's name."
 msgstr "Informe pelo menos dois caracteres do nome do paciente."
 
 msgid "Narrow same-name results using the recorded birth date."
-msgstr "Use a data de nascimento para distinguir pacientes com o mesmo nome."
+msgstr "Ajuda a distinguir nomes iguais."
 
 msgid "Search registry"
 msgstr "Buscar pacientes"
@@ -5939,40 +5939,8 @@ msgstr "Nenhum"
 msgid "Mark arrived"
 msgstr "Registrar chegada"
 
-msgid "Undo arrival"
-msgstr "Desfazer chegada"
-
-msgid "Arrival undone"
-msgstr "Chegada desfeita"
-
-msgid "Arrival undone. The appointment is scheduled again."
-msgstr "Chegada desfeita. A consulta voltou a ficar agendada."
-
-msgid "This arrival was already undone. The appointment has changed since then. Check the current queue and agenda."
-msgstr "Esta chegada já foi desfeita. A consulta mudou desde então. Confira a fila e a agenda atuais."
-
-msgid "The patient has already been called. Arrival cannot be undone."
-msgstr "O paciente já foi chamado. Não é possível desfazer a chegada."
-
-msgid "Care or billing has started. Arrival cannot be undone."
-msgstr "Já há atendimento ou cobrança. Não é possível desfazer a chegada."
-
 msgid "Mark no-show"
 msgstr "Registrar falta"
-
-msgid "Choose a room for this service."
-msgstr "Escolha uma sala para este tipo de consulta."
-
-#, python-format
-msgid "This visit is booked in %(room)s."
-msgstr "Esta consulta está marcada no %(room)s."
-
-#, python-format
-msgid "%(room)s is occupied."
-msgstr "O %(room)s está ocupado."
-
-msgid "Encounter closed. The assigned physician must review and complete the visit in the agenda."
-msgstr "Atendimento encerrado. O médico responsável precisa revisar e concluir a consulta na agenda."
 
 msgid "No appointment matches these filters in this week."
 msgstr "Nenhuma consulta corresponde a estes filtros nesta semana."
@@ -6039,9 +6007,6 @@ msgstr "Horário acabou de ser ocupado. Escolha outro horário."
 
 msgid "Choose the patient first: search for them with Search (Ctrl K), then come back to this time."
 msgstr "Escolha o paciente primeiro: busque-o em Buscar (Ctrl K) e volte a este horário."
-
-msgid "The selected patient changed. Select the patient shown here again before retrying."
-msgstr "O paciente selecionado mudou. Selecione de novo o paciente mostrado aqui antes de tentar novamente."
 
 msgid "This view could not be saved. Remove a saved view you no longer use."
 msgstr "Não foi possível salvar esta visão. Remova uma visão salva que você não usa mais."
@@ -12291,3 +12256,71 @@ msgstr "Pacientes veem este telefone e este e-mail no portal. Na entrada do port
 
 msgid "Your patients do not see whom to call yet. Enter a phone number or an e-mail in the contact settings."
 msgstr "Seus pacientes ainda não veem para quem ligar. Informe um telefone ou um e-mail nas configurações de contato da clínica."
+
+msgid "Undo arrival"
+msgstr "Desfazer chegada"
+
+msgid "Arrival undone"
+msgstr "Chegada desfeita"
+
+msgid "Arrival undone. The appointment is scheduled again."
+msgstr "Chegada desfeita. A consulta voltou a ficar agendada."
+
+msgid "This arrival was already undone. The appointment has changed since then. Check the current queue and agenda."
+msgstr "Esta chegada já foi desfeita. A consulta mudou desde então. Confira a fila e a agenda atuais."
+
+msgid "The patient has already been called. Arrival cannot be undone."
+msgstr "O paciente já foi chamado. Não é possível desfazer a chegada."
+
+msgid "Care or billing has started. Arrival cannot be undone."
+msgstr "Já há atendimento ou cobrança. Não é possível desfazer a chegada."
+
+msgid "Choose a room for this service."
+msgstr "Escolha uma sala para este tipo de consulta."
+
+#, python-format
+msgid "This visit is booked in %(room)s."
+msgstr "Esta consulta está marcada no %(room)s."
+
+#, python-format
+msgid "%(room)s is occupied."
+msgstr "O %(room)s está ocupado."
+
+msgid "Encounter closed. The assigned physician must review and complete the visit in the agenda."
+msgstr "Atendimento encerrado. O médico responsável precisa revisar e concluir a consulta na agenda."
+
+msgid "The selected patient changed. Select the patient shown here again before retrying."
+msgstr "O paciente selecionado mudou. Selecione de novo o paciente mostrado aqui antes de tentar novamente."
+
+msgid "Enter at least two letters of a name or the complete CPF."
+msgstr "Nome: 2 letras ou mais. CPF: 11 dígitos."
+
+msgid "Search for “%(query)s” in Patients"
+msgstr "Buscar “%(query)s” em Pacientes"
+
+msgid "Try fewer letters or the CPF. Add the birth date to a name to narrow the results."
+msgstr "Tente menos letras ou o CPF. Para refinar a busca por nome, informe também a data de nascimento."
+
+msgid "Is this patient already registered?"
+msgstr "Este paciente já tem cadastro?"
+
+msgid "Check the existing registration before creating another one. Nothing has been saved yet."
+msgstr "Confira o cadastro existente antes de criar outro. Nada foi salvo ainda."
+
+msgid "Open registration"
+msgstr "Abrir cadastro"
+
+msgid "Register anyway"
+msgstr "Cadastrar mesmo assim"
+
+msgid "Book for %(name)s"
+msgstr "Agendar para %(name)s"
+
+msgid "Contacts for %(name)s"
+msgstr "Contatos de %(name)s"
+
+msgid "Access for %(name)s"
+msgstr "Acesso de %(name)s"
+
+msgid "Check the changed details before registering."
+msgstr "Confira os dados alterados antes de cadastrar."

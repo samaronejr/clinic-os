@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Final
 from uuid import UUID
@@ -13,7 +12,12 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 
 from apps.core.forms import PatientBoundField
-from apps.intake.demographics import DEMOGRAPHICS_FIELD_VALUES, STATUS_FIELDS
+from apps.intake.demographics import (
+    CPF_LENGTH,
+    DEMOGRAPHICS_FIELD_VALUES,
+    STATUS_FIELDS,
+    RegistrationInputs,
+)
 from apps.intake.models import (
     ADDRESS_KIND_VALUES,
     CONTACT_CHANNEL_VALUES,
@@ -195,6 +199,22 @@ class PatientSearchForm(forms.Form):
             return {}
         kind = cleaned.get("identifier_kind")
         value = cleaned.get("identifier_value")
+        query = str(cleaned.get("q") or "")
+        digits = "".join(query.split()).replace(".", "").replace("-", "")
+        if (
+            not kind
+            and not value
+            and len(digits) == CPF_LENGTH
+            and digits.isascii()
+            and digits.isdecimal()
+        ):
+            cleaned["identifier_kind"] = "cpf"
+            cleaned["identifier_value"] = digits
+            if cleaned.get("birth_date"):
+                self.add_error(
+                    "birth_date", _("Search by name or by document, not both.")
+                )
+            return cleaned
         if kind or value:
             if cleaned.get("q") or cleaned.get("birth_date"):
                 self.add_error(
@@ -439,20 +459,6 @@ class DemographicFieldsMixin(forms.Form):
             value = self.cleaned_data.get(field)
             values[field] = value if isinstance(value, date) else str(value or "")
         return values
-
-
-@dataclass(frozen=True, slots=True)
-class RegistrationInputs:
-    """The validated registration values ``register_patient`` takes."""
-
-    idempotency_key: UUID
-    legal_name: str
-    social_name: str
-    birth_date: date | None
-    changes: dict[str, object]
-    unknown: dict[str, str]
-    identifier_kind: str
-    identifier_value: str
 
 
 class PatientCreateForm(DemographicFieldsMixin):

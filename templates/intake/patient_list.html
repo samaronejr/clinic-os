@@ -32,7 +32,7 @@
       <div class="field{% if form.q.errors %} field--error{% endif %}" data-work-start>
         <label for="{{ form.q.id_for_label }}">{{ form.q.label }}</label>
         {{ form.q }}
-        <p class="hint" id="patient-search-help">{% trans "Enter at least two characters of the patient's name." %}</p>
+        <p class="hint" id="patient-search-help">{% trans "Enter at least two letters of a name or the complete CPF." %}</p>
         {% include "includes/field_errors.html" with field=form.q only %}
       </div>
       <div class="field{% if form.birth_date.errors %} field--error{% endif %}">
