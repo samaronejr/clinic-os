@@ -27,6 +27,7 @@ import renewal.browser.test_agenda as agenda
 import renewal.browser.test_agenda_grid as grid
 import renewal.browser.test_scribe_capture as scribe
 from renewal.browser._fixture_secrets import FixtureSecret
+from renewal.browser._live_inventory import walk_pages
 from renewal.browser._navigation import click_to_navigate, goto_settled, reload_settled
 from renewal.browser._s09_support import (
     grant_org_admin,
@@ -97,6 +98,17 @@ def _runtime_count(staff: dict[str, str], actor: str, sql: str, *args: str) -> i
         row = connection.execute(sql, list(args)).fetchone()
     assert row is not None
     return int(row[0])
+
+
+def test_live_press_inventory(
+    renewal_page: Page,
+    renewal_base_url: str,
+    agenda_staff: dict[str, str],
+    renewal_artifact_root: Path,
+) -> None:
+    browser = renewal_page.context.browser
+    assert browser is not None
+    walk_pages(browser, renewal_base_url, agenda_staff, renewal_artifact_root / "live")
 
 
 def test_reference_clinic_ai_legs_stay_blocked(
@@ -590,13 +602,20 @@ def test_s10_unauthorized_summary_leaks_nothing(  # noqa: PLR0913 - owner proof 
     monkeypatch: pytest.MonkeyPatch,
     flagship: FlagshipReport,
 ) -> None:
-    agenda.test_today_source_cited_brief_refuses_other_patient_and_preserves_manual_chart(
-        renewal_page=renewal_page,
-        renewal_base_url=renewal_base_url,
-        renewal_artifact_root=renewal_artifact_root,
-        availability_staff=availability_staff,
-        monkeypatch=monkeypatch,
-    )
+    # S10 routes the ticket to release the real 403 during mouse-down.
+    # WebKit bypasses page.route on worker-controlled pages (engines.py).
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(service_workers="block") as context:
+        page = context.new_page()
+        page.set_default_timeout(20_000)
+        agenda.test_today_source_cited_brief_refuses_other_patient_and_preserves_manual_chart(
+            renewal_page=page,
+            renewal_base_url=renewal_base_url,
+            renewal_artifact_root=renewal_artifact_root,
+            availability_staff=availability_staff,
+            monkeypatch=monkeypatch,
+        )
     flagship.cover(
         "S10.unauthorized-summary",
         "adversarial",

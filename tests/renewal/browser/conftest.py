@@ -174,6 +174,20 @@ def _csp_console_watch(
         context = target if isinstance(target, BrowserContext) else target.context
         if all(context is not known for known in watched):
             watched.append(context)
+            # Firefox can collect a document's registration wrapper and leave
+            # ready with no active worker. Keep it for this document, including
+            # unattended reloads. Every settle still asks the browser afresh.
+            browser = context.browser
+            base = os.environ.get("CLINIC_RENEWAL_BASE_URL", "").rstrip("/")
+            if base and browser and browser.browser_type.name == "firefox":
+                context.add_init_script(f"""
+                  if (window === top && location.origin === {json.dumps(base)} &&
+                      "serviceWorker" in navigator) {{
+                    navigator.serviceWorker.ready.then(r => {{
+                      window.__clinicRegistration = r;
+                    }});
+                  }}
+                """)
             for page in context.pages:
                 artifacts.attach(page)
             context.on("page", artifacts.attach)

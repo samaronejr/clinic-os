@@ -29,7 +29,7 @@
     var pollWarning = false;
 
     function networkState() {
-      if (offline) offline.hidden = navigator.onLine !== false;
+      setLiveNotice(offline, navigator.onLine === false);
     }
 
     function editing(board) {
@@ -118,6 +118,7 @@
 
     // The pinned counts stand under whatever else is pinned to the top.
     function pin() {
+      if (deferLiveRefresh(pin)) return;
       var banner = document.querySelector(".patient-banner");
       var style = document.documentElement.style;
       var pinned = banner && getComputedStyle(banner).position === "sticky";
@@ -171,7 +172,7 @@
 
     function refresh() {
       var board = boardOf(root);
-      if (!board || stopped) return;
+      if (!board || stopped || deferLiveRefresh(refresh)) return;
       if (pending) {
         again = true;
         return;
@@ -213,6 +214,11 @@
           again = true;
           return;
         }
+        if (deferLiveRefresh(refresh)) {
+          // The release owns the catch-up, including any hints queued in flight.
+          again = false;
+          return;
+        }
         page = new DOMParser().parseFromString(text, "text/html");
         next = page.getElementById(current.id);
         if (!next) throw new Error("worklist unavailable");
@@ -237,7 +243,7 @@
       }).catch(function (error) {
         if (error.name !== "AbortError" && offline && offline.hidden) {
           pollWarning = true;
-          offline.hidden = false;
+          setLiveNotice(offline, true);
         }
       }).finally(function () {
         pending = null;

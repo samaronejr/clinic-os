@@ -39,6 +39,7 @@ from renewal.browser._first_viewport import (
 )
 from renewal.browser._fiscal import seed_fiscal_history
 from renewal.browser._fixture_secrets import new_access_code
+from renewal.browser._live_press import hold_answer, wait_for_answer
 from renewal.browser._navigation import (
     click_to_navigate,
     goto_settled,
@@ -276,6 +277,54 @@ def create_charge(page: Page, url: str, patient_id: str, amount: str) -> str:
         "data-payment-state", "draft"
     )
     return page.url
+
+
+def test_live_press_payment_copy(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    browser = renewal_page.context.browser
+    assert browser is not None
+    base, staff = renewal_base_url, availability_staff
+    payer = seed_patient(staff, "Sintetico Toque")
+    viewport: ViewportSize = {"width": 1440, "height": 900}
+    with (
+        browser.new_context(has_touch=True, viewport=viewport) as desk,
+        browser.new_context(has_touch=True, viewport=viewport) as portal,
+    ):
+        admin = desk.new_page()
+        sign_in_manager(admin, base, staff, seed_manager(staff))
+        create_charge(admin, ledger_url(base, staff), payer["patient"], AMOUNT)
+        issue_and_code(admin)
+        _tap_copy_during_poll(admin)
+        press(admin, "release")
+        patient = portal.new_page()
+        _redeem(patient, base, staff["clinic_a"], payer["code"])
+        click_to_navigate(patient.locator("#charges-link"))
+        click_to_navigate(patient.locator("[data-charge] a"))
+        _tap_copy_during_poll(patient)
+
+
+def _tap_copy_during_poll(page: Page) -> None:
+    page.bring_to_front()
+    hold_answer(page, "touch")
+    button = page.locator("[data-copy]")
+    button.evaluate(
+        """button => {
+          window.copyClicks = 0;
+          button.addEventListener("click", () => {
+            window.copyClicks++;
+            const progress = document.querySelector("#payment-progress");
+            window.progressAtClick = getComputedStyle(progress).visibility;
+          });
+        }"""
+    )
+    wait_for_answer(page)
+    expect(page.locator("#payment-progress")).to_be_visible()
+    button.tap()
+    expect(page.locator("[data-poll]")).to_have_attribute("data-poll", "2")
+    assert page.evaluate("window.copyClicks") == 1
+    assert page.evaluate("window.progressAtClick") == "visible"
+    expect(page.locator("#payment-progress")).to_be_hidden()
 
 
 def repeat_charge(page: Page, charge_url: str, amount: str) -> str:
@@ -1099,6 +1148,32 @@ REPORT_REFRESHES_JS: Final = """(() => {
 SEND_JS: Final = """(action) => {
   document.querySelector(`button[value="${action}"]`).click();
 }"""
+
+
+def test_live_press_payment_send_precedes_held_poll(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """The payment's own sending guard outlives the native navigation hold."""
+    page, base, staff = renewal_page, renewal_base_url, availability_staff
+    payer = seed_patient(staff, "Sintetico Envio")
+    sign_in_manager(page, base, staff, seed_manager(staff))
+    charge_url = create_charge(page, ledger_url(base, staff), payer["patient"], AMOUNT)
+    issue_and_code(page)
+    hold_answer(page, "mouse")
+    wait_for_answer(page)
+    page.clock.install()
+    page.route(charge_url, lambda route: route.fulfill(status=204))
+    button = page.locator('#settlement-form button[value="confirm"]')
+    button.hover()
+    page.mouse.down()
+    expect(page.locator("[data-poll]")).to_have_attribute("data-poll", "1")
+    with page.expect_request(charge_url) as command:
+        page.mouse.up()
+    assert command.value.method == "POST"
+    page.clock.fast_forward(1500)
+    expect(page.locator("[data-poll]")).to_have_attribute("data-poll", "1")
 
 
 @pytest.mark.parametrize("under_way", [True, False])

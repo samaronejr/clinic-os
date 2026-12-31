@@ -980,6 +980,46 @@ def test_ai_refusal_hides_capture_without_blocking_manual_care(
     save_manual_note(page)
 
 
+def test_live_press_recovery_dialog(
+    capture_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """Open the real decision dialog even on engines without an audio encoder."""
+    page = capture_page
+    open_capture(page, renewal_base_url, availability_staff, "2036-05-19")
+    panel = page.locator("[data-scribe-capture]")
+    form = panel.locator("[data-capture-form]")
+    control = panel.get_attribute("data-control-url")
+    assert control
+    token = form.locator("[name=encounter_token]").input_value()
+    headers = {
+        "X-CSRFToken": form.locator("[name=csrfmiddlewaretoken]").input_value(),
+        "Referer": page.url,
+    }
+    payload = {"encounter_token": token}
+    for action in ("authorize", "start"):
+        response = page.request.post(
+            urljoin(renewal_base_url, control),
+            data={**payload, "command_id": str(uuid4()), "action": action},
+            headers=headers,
+        )
+        assert response.status == 200
+        if action == "authorize":
+            payload["session_id"] = response.json()["session_id"]
+    reload_settled(page)
+    expect(panel).to_have_attribute("data-phase", "recovery")
+    dialog = page.locator("[data-capture-dialog]")
+    page.locator(".patient-banner-close").click()
+    expect(dialog).to_be_visible()
+    dialog.locator('[data-capture-choice="keep"]').click()
+    expect(dialog).to_be_hidden()
+    expect(panel).to_have_attribute("data-phase", "recovery")
+    panel.locator('[data-capture-action="cancel"]').click()
+    dialog.locator('[data-capture-choice="cancel"]').click()
+    expect(panel).to_have_attribute("data-phase", "done")
+
+
 def test_patient_switch_requires_an_explicit_bound_audio_decision(
     capture_page: Page,
     renewal_base_url: str,

@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 import renewal.browser._j2_chain as j2
 import renewal.browser.test_billing_psp as psp
 import renewal.browser.test_care_coordination as care
@@ -29,7 +31,13 @@ import renewal.browser.test_clinical_inbox as inbox
 import renewal.browser.test_end_to_end as day
 import renewal.browser.test_prescribing as prescribing
 import renewal.browser.test_scribe_capture as scribe
+from renewal.browser._navigation import (
+    expect_document,
+    goto_settled,
+    settle_service_worker,
+)
 from renewal.browser.test_acceptance_clinical import rerun
+from renewal.browser.test_agenda import _sign_in_receptionist
 from renewal.browser.test_care_coordination import care_staff
 from renewal.browser.test_scribe_capture import capture_page
 
@@ -314,3 +322,41 @@ def test_j2_invalid_follow_up_item_is_refused(
         renewal_artifact_root=renewal_artifact_root,
         care_staff=care_staff,
     )
+
+
+# Keep renewal_page after the three spine tests: each opens its own Playwright
+# session and cannot run inside the session-scoped browser's event loop.
+@pytest.mark.parametrize("background", [False, True])
+def test_registration_survives_collection(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    *,
+    background: bool,
+) -> None:
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context() as context:
+        page = context.new_page()
+        _sign_in_receptionist(page, renewal_base_url, availability_staff)
+        assert settle_service_worker(page) == "activated"
+        goto_settled(page, renewal_base_url + "/auth/login/")
+        if background:
+            sibling = context.new_page()
+            sibling.bring_to_front()
+            with expect_document(page) as reloaded:
+                page.evaluate("() => location.reload()")
+                # Consume the load before the helper's exit settles the new page.
+                assert reloaded.value is not None
+                active = page.evaluate(
+                    "async () => (await navigator.serviceWorker.ready).active.state"
+                )
+                assert active == "activated"
+                # A sibling finishes work while the reloaded page is unattended.
+                goto_settled(sibling, renewal_base_url + "/auth/login/")
+                sibling.close()
+                page.request_gc()
+        else:
+            assert settle_service_worker(page) == "activated"
+            page.request_gc()
+        assert settle_service_worker(page) == "activated"

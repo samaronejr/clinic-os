@@ -554,14 +554,19 @@ from uuid import UUID
 import django
 
 django.setup()
-from apps.realtime.scopes import grant_clinic_topic
+from apps.realtime.scopes import grant_clinic_topic, revoke_clinic_topic
 from apps.tenancy.db import tenant_context
 
 actor, organization, clinic, user = map(UUID, sys.argv[1:5])
 with tenant_context(actor, organization):
-    print(grant_clinic_topic(
-        clinic_id=clinic, user_id=user, kind="inbox", permission="appointment.read_own"
-    ))
+    if sys.argv[5] == "revoke":
+        revoke_clinic_topic(clinic_id=clinic, user_id=user, kind="inbox")
+        print("revoked")
+    else:
+        print(grant_clinic_topic(
+            clinic_id=clinic, user_id=user, kind="inbox",
+            permission="appointment.read_own"
+        ))
 """
 # Installed before navigation. Counts realtime hints, and every worklist
 # refresh clinical-worklist.js starts (its fetch of this path with HX-Request)
@@ -710,8 +715,8 @@ def _today_scene(staff: dict[str, str]) -> dict[str, str]:
     return scene
 
 
-def _grant_inbox(staff: dict[str, str], root: Path) -> None:
-    """Opt the physician into the inbox topic through the real operator grant.
+def _grant_inbox(staff: dict[str, str], root: Path, *, revoke: bool = False) -> None:
+    """Grant or withdraw the physician's inbox topic through the real operator.
 
     An organization administrator holds ``staff.organization``; the lease is
     stored on this suite's own broker, which the served stream reads.
@@ -728,17 +733,19 @@ def _grant_inbox(staff: dict[str, str], root: Path) -> None:
         "PYTHONPATH": str(Path.cwd()) + os.pathsep + str(Path.cwd() / "tests"),
     }
     args = (operator, staff["organization"], staff["clinic_a"], staff["physician_a_id"])
+    operation = "revoke" if revoke else "grant"
     result = subprocess.run(  # noqa: S603 - fixed test entrypoint and owned DSN
-        [sys.executable, "-c", GRANT_INBOX, *args],
+        [sys.executable, "-c", GRANT_INBOX, *args, operation],
         env=env,
         capture_output=True,
         text=True,
         timeout=30,
         check=False,
     )
-    (root / "grant-inbox.log").write_text(result.stdout + result.stderr)
+    (root / f"{operation}-inbox.log").write_text(result.stdout + result.stderr)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == f"clinic:{staff['clinic_a']}:inbox"
+    expected = "revoked" if revoke else f"clinic:{staff['clinic_a']}:inbox"
+    assert result.stdout.strip() == expected
 
 
 def _seed_visit(staff: dict[str, str], name: str, *, after: int = 0) -> str:

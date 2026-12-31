@@ -215,7 +215,7 @@
   visibility: hidden;
 }
 
-.billing-status.htmx-request .panel-progress {
+.billing-status[aria-busy="true"] .panel-progress {
   visibility: visible;
 }
 

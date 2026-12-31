@@ -15,6 +15,7 @@ or a realtime event, never a timer.
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -589,6 +590,98 @@ if selected_engine() == "chromium":
                         assert abs(edges[0]) <= 0.5
         finally:
             browser.close()
+
+
+def test_live_press_partly_visible_day_link(board: Board) -> None:
+    """Focus can scroll the date number to the count on the very same link."""
+    day = board.world.seed_day().day
+    with board.browser.new_context(
+        locale="pt-BR", storage_state=board.state
+    ) as context:
+        page = context.new_page()
+        _open(page, board.base_url, _url(board.world, "month", day))
+        link = page.locator(f"#agenda-day-{day}")
+        expect(link.locator(".agenda-month-count")).to_be_visible()
+        box = link.bounding_box()
+        assert box
+        height = round(box["y"] + box["height"] / 2)
+        page.set_viewport_size({"width": 1280, "height": height})
+        number = link.locator("time")
+        assert number.evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
+        assert link.evaluate("el => el.getBoundingClientRect().bottom > innerHeight")
+        click_to_navigate(number)
+        assert page.url.endswith(_url(board.world, "day", day))
+
+
+def _drag_visible(source: Locator, free: Locator) -> None:
+    # Scrolling the target into view after down can move it under a
+    # stationary mouse instead of dragging to it.
+    source.hover()
+    end = free.bounding_box()
+    assert end
+    page = source.page
+    page.mouse.down()
+    page.mouse.move(end["x"] + end["width"] / 2, end["y"] + end["height"] / 2, steps=8)
+    expect(free).to_have_class(re.compile(r"\bis-drop-target\b"))
+    page.mouse.up()
+
+
+def test_live_press_native_grid_controls(board: Board) -> None:
+    """A click guard must not consume native activation or a drag's own move."""
+    seeded = board.world.seed_day()
+    physician = board.world.physicians[0]
+    appointment = seeded.by_physician[physician][1]
+    with board.browser.new_context(
+        locale="pt-BR",
+        storage_state=board.state,
+        has_touch=True,
+        viewport={"width": 1440, "height": 1080},
+    ) as context:
+        page = context.new_page()
+        _open(page, board.base_url, _url(board.world, "day", seeded.day))
+        _slot(page, appointment).tap()
+        move = page.locator("[data-move-dialog]")
+        expect(move).to_be_visible()
+        move.locator("[data-move-form] [data-dialog-close]").click()
+        expect(move).to_be_hidden()
+        free = page.locator(f'[data-book][data-lane="{physician}"][data-slot="08:30"]')
+        free.click()
+        book = page.locator("[data-book-dialog]")
+        expect(book).to_be_visible()
+        label = book.locator("label.agenda-check").first
+        checkbox = label.locator("input")
+        expect(checkbox).not_to_be_checked()
+        label.tap()
+        expect(checkbox).to_be_checked()
+        checkbox.click()
+        expect(checkbox).not_to_be_checked()
+        start = book.locator("[data-book-start]")
+        start.click()
+        # Escape can dismiss the enclosing dialog in Firefox.
+        expect(start).to_be_focused()
+        start.select_option("09:30")
+        expect(start).to_have_value("09:30")
+        page.keyboard.press("Tab")
+        book.locator("[data-dialog-close]").click()
+        expect(book).to_be_hidden()
+        expect(free).to_be_focused()
+        with _own_move(page, seeded.day):
+            _drag_visible(_slot(page, appointment), free)
+        expect(_slot(page, appointment)).to_have_attribute("data-start", "08:30")
+        previous = page.locator(".agenda-step").first
+        href = previous.get_attribute("href")
+        click_to_navigate(previous)
+        assert page.url == f"{board.base_url}{href}"
+        page.keyboard.press("Control+k")
+        page.locator("#command-palette-input").fill("agenda")
+        option = page.locator(
+            "#command-palette-input-listbox [role=option][data-href]"
+        ).first
+        expect(option).to_be_visible()
+        destination = option.get_attribute("data-href")
+        with expect_document(page):
+            option.click()
+        assert page.url == f"{board.base_url}{destination}"
 
 
 def test_wheel_while_holding_a_visit_never_moves_it(board: Board) -> None:

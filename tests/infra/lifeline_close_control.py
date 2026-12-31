@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import select
 import signal
 import sys
 import time
@@ -133,6 +134,12 @@ def _verify_first(witness: Witness, *, default: bool) -> None:
     require_hangup(witness.work)
     if witness.inner is not None:
         require_hangup(witness.inner)
+    if not default:
+        # With SIGCHLD ignored the kernel reaps, and waitpid can end with ECHILD
+        # just before the PID is released. POLLHUP, always reported, is that event.
+        release = select.poll()
+        release.register(witness.direct, 0)
+        release.poll(5000)
     require_hangup(witness.direct)
     no_longer_waitable(witness.direct)
     if default:
