@@ -14,7 +14,13 @@ import pytest
 from apps.comms import inbox_services as services
 from apps.comms.inbox_queries import mask_address
 from apps.comms.inbox_views import REOPEN_SESSION_KEY
-from apps.comms.models import Conversation, InternalNote, Message, QuickReply
+from apps.comms.models import (
+    Conversation,
+    IntegrationOperation,
+    InternalNote,
+    Message,
+    QuickReply,
+)
 from apps.identity.models import CareTeamMembership
 from apps.identity.sessions import RotationSafeSessionMiddleware
 from apps.intake.contacts import save_contact_destination, verify_contact
@@ -27,7 +33,7 @@ from django.utils.html import escape
 from django.utils.translation import gettext, pgettext
 
 from comms.support import CONTACT, InboxWorld, inbox_account, manager_of
-from comms.test_inbox import _approved_template
+from comms.test_inbox import _approved_template, _dispatch_pending, _send
 from core.test_navigation import _client_for
 from core.test_navigation import _post as _nav_post
 from ehr.longitudinal_support import chart_world
@@ -665,6 +671,52 @@ def test_note_retry_checks_the_actor_and_reuses_only_an_identical_write(
     )
     with owner_context(graph.organization_a):
         assert InternalNote.objects.get().body == data["body"]
+
+
+def test_recovered_send_cannot_reuse_an_outbox_retry_key(world: InboxWorld) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Qual o horário?"))
+    _, thread = _thread(graph)
+    message = _send(graph, thread.conversation_id, body="Resposta sintética").message_id
+    reference = _dispatch_pending(graph, message)
+    assert (
+        world.receive(
+            world.status_body(provider_message_id=reference, status="failed")
+        ).accepted
+        == 1
+    )
+
+    client, _ = receptionist_client(graph)
+    html = _show(client, thread)
+    retry = html.split('name="action" value="retry"', 1)[1].split("</form>", 1)[0]
+    key = retry.split('name="command_id" value="', 1)[1].split('"', 1)[0]
+    owner = html.split('data-form-owner="', 1)[1].split('"', 1)[0]
+    with runtime_role():
+        retried = client.post(
+            thread.url,
+            thread.body(
+                {"action": "retry", "message_id": str(message), "command_id": key}
+            ),
+        )
+        assert retried.status_code == 302
+        assert client.get(thread.url).status_code == OK
+        # This is a consumed outbox key, not the original message's command id.
+        refused = client.post(
+            thread.url,
+            thread.body(
+                {"action": "send", "command_id": key, "body": "Outra resposta"}
+            ),
+            headers={"X-Form-Owner": owner},
+        )
+    assert refused.status_code == 403
+    assert "HX-Redirect" not in refused
+    assert not refused.content
+    assert REOPEN_SESSION_KEY not in client.session
+    with owner_context(graph.organization_a):
+        assert list(
+            Message.objects.filter(direction="out").values_list("pk", flat=True)
+        ) == [message]
+        assert IntegrationOperation.objects.filter(subject_id=message).count() == 2
 
 
 def test_closed_while_typing_returns_unsent_text_without_a_send_action(

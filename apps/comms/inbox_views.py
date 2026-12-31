@@ -588,7 +588,6 @@ def _conversation_post(
         if "quick_reply_id" in request.POST
         else request.POST.get("action", "")
     )
-    confirmed = False
     visible = False
     try:
         view = conversation_view(
@@ -624,22 +623,41 @@ def _conversation_post(
     except (InboxRefusedError, InboxConflictError) as error:
         if visible and action in {"send", "note", "quick_reply"}:
             return _refused_page(request, clinic_id, view, action, error.code)
-        messages.error(request, _refusal(error.code))
+        outcome = (False, _refusal(error.code))
     except ValueError:
-        messages.error(request, str(DEFAULT_REFUSAL))
+        outcome = (False, str(DEFAULT_REFUSAL))
     else:
-        confirmed = True
-        messages.success(request, confirmation)
-    if visible:
-        request.session[REOPEN_SESSION_KEY] = str(conversation_id)
-    return _return_to_inbox(request, clinic_id, action, confirmed=confirmed)
+        outcome = (True, confirmation)
+    return _return_to_inbox(
+        request,
+        clinic_id,
+        action,
+        reopen_id=conversation_id if visible else None,
+        outcome=outcome,
+    )
 
 
 def _return_to_inbox(
-    request: HttpRequest, clinic_id: UUID, action: str, *, confirmed: bool
+    request: HttpRequest,
+    clinic_id: UUID,
+    action: str,
+    *,
+    reopen_id: UUID | None,
+    outcome: tuple[bool, str],
 ) -> HttpResponse:
-    if "X-Form-Owner" in request.headers and action in {"send", "note"}:
-        if not confirmed:
-            return HttpResponse(status=403)
-        return HttpResponse(status=204, headers={"HX-Redirect": request.path})
-    return HttpResponseRedirect(reverse("comms:inbox", args=(clinic_id,)))
+    confirmed, notice = outcome
+    owner_command = "X-Form-Owner" in request.headers and action in {"send", "note"}
+    # A rejected recovery command must not reopen the thread or queue a
+    # success/error flash into a session the refusal is meant to leave alone.
+    if owner_command and not confirmed:
+        return HttpResponse(status=403)
+    messages.add_message(
+        request, messages.SUCCESS if confirmed else messages.ERROR, notice
+    )
+    if reopen_id is not None:
+        request.session[REOPEN_SESSION_KEY] = str(reopen_id)
+    return (
+        HttpResponse(status=204, headers={"HX-Redirect": request.path})
+        if owner_command
+        else HttpResponseRedirect(reverse("comms:inbox", args=(clinic_id,)))
+    )
