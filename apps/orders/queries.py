@@ -3,16 +3,28 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from django.db import connection
-from django.db.models import BooleanField, Exists, OuterRef
+from django.db.models import (
+    BooleanField,
+    Exists,
+    OuterRef,
+    Prefetch,
+    prefetch_related_objects,
+)
 from django.db.models.expressions import RawSQL
 
 from apps.identity.current_context import CurrentActorError, require_permission
 from apps.orders.access import require_ingest
-from apps.orders.models import ResultAcknowledgment, ResultMatch, ResultRelease
+from apps.orders.models import (
+    ResultAcknowledgment,
+    ResultMatch,
+    ResultObservation,
+    ResultRelease,
+)
 from apps.orders.storage import result_storage
 from apps.orders.values import OrdersAccessDeniedError
 
@@ -34,7 +46,7 @@ class WorkspaceResult:
     patient_released: bool
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class ResultRow:
     """One current filed source; historical receipts cannot label it reviewed."""
 
@@ -47,7 +59,7 @@ class ResultRow:
     can_upload: bool = False
     patient_released: bool = False
 
-    @property
+    @cached_property
     def report_available(self) -> bool:
         """Presence only; downloading independently verifies the source."""
         return result_storage().available(self.match.version.storage_key)
@@ -118,9 +130,18 @@ def workspace_results(
 
 def result_rows(*, clinic_id: UUID, enrollment_id: UUID) -> tuple[ResultRow, ...]:
     """Include action authority and release state for the Results page."""
-    matched = _current_matches(
-        clinic_id=clinic_id, enrollment_id=enrollment_id
-    ).select_related("version", "order__enrollment__patient")
+    releases = ResultRelease.objects.filter(version_id=OuterRef("version_id"))
+    matched = (
+        _current_matches(clinic_id=clinic_id, enrollment_id=enrollment_id)
+        .select_related("version", "order__enrollment__patient")
+        .annotate(
+            acknowledged=Exists(
+                ResultAcknowledgment.objects.filter(version_id=OuterRef("version_id"))
+            ),
+            released=Exists(releases),
+            patient_released=Exists(releases.filter(audience="patient")),
+        )
+    )
     rows = []
     for row in matched:
         allowed: set[str] = set()
@@ -144,14 +165,12 @@ def result_rows(*, clinic_id: UUID, enrollment_id: UUID) -> tuple[ResultRow, ...
         rows.append(
             ResultRow(
                 row,
-                ResultAcknowledgment.objects.filter(version_id=row.version_id).exists(),
-                ResultRelease.objects.filter(version_id=row.version_id).exists(),
+                row.acknowledged,
+                row.released,
                 can_acknowledge="result.acknowledge" in allowed,
                 can_release="result.release" in allowed,
                 can_upload=can_upload,
-                patient_released=ResultRelease.objects.filter(
-                    version_id=row.version_id, audience="patient"
-                ).exists(),
+                patient_released=row.patient_released,
             )
         )
     return tuple(rows)
@@ -159,8 +178,21 @@ def result_rows(*, clinic_id: UUID, enrollment_id: UUID) -> tuple[ResultRow, ...
 
 def trends(*, clinic_id: UUID, enrollment_id: UUID) -> tuple[TrendRow, ...]:
     """Keep source decimal separators, units and flags; never infer normal ranges."""
+    return review_series(clinic_id=clinic_id, enrollment_id=enrollment_id)[1]
+
+
+def review_series(
+    *, clinic_id: UUID, enrollment_id: UUID
+) -> tuple[tuple[ResultRow, ...], tuple[TrendRow, ...]]:
+    """Share one ordered observation read between the cards and their trend table."""
     rows = result_rows(clinic_id=clinic_id, enrollment_id=enrollment_id)
-    return tuple(
+    prefetch_related_objects(
+        [row.match.version for row in rows],
+        Prefetch(
+            "observations", queryset=ResultObservation.objects.order_by("position")
+        ),
+    )
+    observations = tuple(
         TrendRow(
             row.match.version.created_at,
             observation.source["code"],
@@ -170,8 +202,9 @@ def trends(*, clinic_id: UUID, enrollment_id: UUID) -> tuple[TrendRow, ...]:
             observation.source["abnormal_flag"],
         )
         for row in reversed(rows)
-        for observation in row.match.version.observations.order_by("position")
+        for observation in row.match.version.observations.all()
     )
+    return rows, observations
 
 
 @dataclass(frozen=True, slots=True)

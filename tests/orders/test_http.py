@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
 from apps.orders import callback_views
 from apps.orders.models import ResultVersion
-from apps.orders.services import ingest_result
+from apps.orders.services import ObservationInput, ingest_result
 from apps.orders.storage import result_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
 from django.utils.translation import gettext
 
 from auth.stepup_test_support import logged_in_client, seed_freshness
@@ -29,6 +32,33 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.django_db(transaction=True)
 NOTICE = "Seu resultado está disponível no portal da clínica."
+
+
+def test_reportless_cards_share_the_ordered_trend_read(rbac_graph: RbacGraph) -> None:
+    graph = rbac_graph
+    world = ordered(graph)
+    with as_actor(graph, graph.physician):
+        for observations in (
+            (),
+            (
+                ObservationInput(
+                    code="cbc", value="7,10", unit="g", abnormal_flag="normal"
+                ),
+            ),
+        ):
+            receipt = ingest_result(
+                clinic_id=graph.clinic_a,
+                submission=replace(submission(world), observations=observations),
+            )
+            version = ResultVersion.objects.get(pk=receipt.version_id)
+            result_storage().delete(version.storage_key)
+    with physician_client(graph) as client, CaptureQueriesContext(connection) as reads:
+        response = client.get(f"/clinics/{graph.clinic_a}/results/")
+    assert response.status_code == 200
+    assert response.content.count(b'data-result-state="matched"') == 2
+    assert response.content.count(b'value="acknowledge"') == 1
+    assert b"7,10" in response.content
+    assert sum('FROM "orders_resultobservation"' in read["sql"] for read in reads) == 1
 
 
 @pytest.mark.parametrize("damage", ["missing", "corrupt"])
