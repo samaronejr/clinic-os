@@ -1208,7 +1208,7 @@ def test_reception_links_a_verified_number_to_a_patient(
     book = page.locator('.messages-shell form:has([name="mode"][value="prepare"])')
     enrollment = book.locator("[name=enrollment_id]").input_value()
     click_to_navigate(book.get_by_role("button"))
-    expect(page.locator("[data-patient-banner]")).to_contain_text(name)
+    expect(page.locator("#booking-patient")).to_have_text(name)
     expect(page.locator("#scheduling-booking [name=enrollment_id]")).to_have_value(
         enrollment
     )
