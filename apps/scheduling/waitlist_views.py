@@ -10,13 +10,14 @@ from django.contrib import messages
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.translation import gettext
 from django.views.decorators.http import require_http_methods
 
 from apps.core.forms import PatientBoundField
 from apps.core.person_labels import person_label
 from apps.identity.current_context import list_active_clinic_physicians
 from apps.identity.otp import privileged_totp_required
-from apps.intake.models import PatientClinicEnrollment
+from apps.intake.patient_choices import patient_choices
 from apps.scheduling.access import (
     AppointmentAccessDeniedError,
     authorized_appointment_manager_clinic,
@@ -87,15 +88,10 @@ def _staff_screen(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
     ]
     cast("forms.ChoiceField", entry_form.fields["practitioner"]).choices = choices
     cast("forms.ChoiceField", offer_form.fields["practitioner"]).choices = choices
-    # Names are tenant envelopes: ordering happens after decryption.
-    enrollments = sorted(
-        PatientClinicEnrollment.objects.filter(clinic_id=clinic_id).select_related(
-            "patient"
-        ),
-        key=lambda row: (row.patient.full_name.lower(), str(row.pk)),
-    )
+    enrollments = dict(patient_choices(clinic_id=clinic_id))
     cast("forms.ChoiceField", entry_form.fields["enrollment"]).choices = [
-        (str(row.pk), row.patient.full_name) for row in enrollments
+        ("", gettext("Choose a patient")),
+        *((str(pk), label) for pk, label in enrollments.items()),
     ]
     error = ""
     if request.method == "POST":
@@ -124,6 +120,9 @@ def _staff_screen(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
     rows = [
         {
             "entry": entry,
+            "patient_label": enrollments.get(
+                entry.enrollment_id, entry.patient.full_name
+            ),
             "offers": [
                 {"offer": offer, "channels": waitlist_notice_channels(offer.pk)}
                 for offer in entry.offers.all()

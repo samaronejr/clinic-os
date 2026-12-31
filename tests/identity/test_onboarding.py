@@ -26,6 +26,7 @@ from django.test import Client
 from django.utils.translation import gettext, pgettext
 
 from identity.permission_support import owner_context
+from renewal.test_clinic_settings import configuration
 from renewal.test_retention import admin, staff_client
 
 if TYPE_CHECKING:
@@ -313,3 +314,8 @@ def test_first_steps_put_what_is_left_first_and_name_each_way(
         assert names == (
             [] if key == "provider_connections" else [f"{word} {heading[0]}"]
         )
+    assert "data-contact-missing" in html
+    with _runtime_role(), tenant_context(actor.pk, rbac_graph.organization_a):
+        configuration(rbac_graph.clinic_a, contact_phone="")
+    with staff_client(actor.pk) as client:
+        assert "data-contact-missing" not in client.get(base).content.decode()

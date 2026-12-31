@@ -35,7 +35,7 @@
 
     function state(value) {
       root.dataset.realtimeState = value;
-      if (notice) notice.hidden = value === "connected";
+      setLiveNotice(notice, value !== "connected");
       if (value === "connected") {
         window.clearInterval(poll);
         poll = null;

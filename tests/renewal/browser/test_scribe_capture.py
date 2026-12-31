@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -15,8 +16,15 @@ from urllib.parse import urljoin
 from uuid import uuid4
 
 import pytest
+from django.utils.translation import gettext
 from playwright.sync_api import expect
 
+from renewal.browser._first_viewport import (
+    PHONE,
+    assert_seen,
+    assert_work_starts,
+    read_seen,
+)
 from renewal.browser._fixture_secrets import fixture_dsn, lock_dsn
 from renewal.browser._navigation import (
     click_to_navigate,
@@ -24,12 +32,48 @@ from renewal.browser._navigation import (
     goto_settled,
     reload_settled,
 )
-from renewal.browser._page_wait import evaluate_js, wait_for_js
+from renewal.browser._page_wait import evaluate_js
 from renewal.browser.a11y_support import check_page
-from renewal.browser.engines import full_page_screenshot, grant_capture_audio
+from renewal.browser.engines import (
+    element_box,
+    full_page_screenshot,
+    grant_capture_audio,
+)
 from renewal.browser.test_availability import _sign_in_physician
-from renewal.browser.test_encounter import seed
-from renewal.browser.test_patient_access import SETTLED_JS
+from renewal.browser.test_encounter import (
+    DESKS,
+    ENDINGS,
+    FIELDS,
+    IN_USE_JS,
+    LEADS_JS,
+    MAX_TITLE_TOP_PX,
+    ONLY_HERE,
+    SOAP,
+    TOOLS,
+    TYPED_LINE_JS,
+    TYPING,
+    boxes,
+    drop_saves,
+    ending_button,
+    expect_ended,
+    held_key,
+    open_agenda_encounter,
+    save_words,
+    seed,
+    still_a_draft,
+    version_state,
+    where_both_lie,
+    without_scripts,
+)
+from renewal.browser.test_patient_workspace import _patient as seed_care_team_patient
+from renewal.browser.test_workspace_navigation import (
+    ENLARGE_JS,
+    SOCIAL_NAME,
+    open_hardest_patient,
+)
+
+# The budget of 320px, less a little room for the letters of another system.
+WORK_STARTS_PX = 314
 
 # Runs the whole stop/poll race inside the page, with no driver round trip
 # inside the product's 5 s fetch deadline: the first status poll is held
@@ -148,7 +192,14 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
     from pathlib import Path
 
-    from playwright.sync_api import Page, Response
+    from playwright.sync_api import (
+        BrowserContext,
+        Dialog,
+        Page,
+        Response,
+        Route,
+        ViewportSize,
+    )
 
 
 def fixture_command(
@@ -175,16 +226,6 @@ def fixture_command(
     )
     assert result.returncode == 0
     return result.stdout.strip()
-
-
-def _open_agenda_encounter(page: Page) -> None:
-    # Both readiness and denial dispatch an agenda poll. Wait for its HTMX
-    # replacement before a pointer click can span two different opening buttons.
-    expect(page.locator("#agenda-shell")).to_have_attribute(
-        "data-realtime-state", re.compile(r"^(connected|offline|denied)$")
-    )
-    wait_for_js(page, SETTLED_JS)
-    click_to_navigate(page.locator('button[value="open"]'))
 
 
 def consent_to_capture(staff: dict[str, str], visit: dict[str, str]) -> None:
@@ -235,7 +276,7 @@ def open_capture(
     goto_settled(
         page, f"{base}/scheduling/clinics/{staff['clinic_a']}/agenda/day/{day}/1/"
     )
-    _open_agenda_encounter(page)
+    open_agenda_encounter(page)
     page.locator("#template-id").select_option(data["specialty"])
     click_to_navigate(page.locator('button[value="template"]'))
     expect(page.locator("#soap-form")).to_be_visible()
@@ -421,6 +462,204 @@ def test_capture_upload_pause_resume_and_stop(
             artifact_root=renewal_artifact_root,
             state=f"scribe-{width}-{theme}",
         )
+
+
+def assert_short_buttons_keep_the_name(page: Page) -> None:
+    """On a phone the bar's buttons show one word each and are called by all of it."""
+    page.set_viewport_size(PHONE)
+    for words in ("Book for %(name)s", "Contacts for %(name)s", "Access for %(name)s"):
+        label = gettext(words) % {"name": SOCIAL_NAME.split()[0]}
+        first, rest = label.split(maxsplit=1)
+        button = page.get_by_role("button", name=label, exact=True)
+        assert_seen(button, first)
+        box = element_box(button)
+        assert read_seen(button, rest)[0]["top"] >= box["y"] + box["height"] - 1, label
+
+
+def test_the_note_opens_first_and_its_state_shows_beside_a_recording(
+    capture_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    """For the patient whose names, allergies and open visit take the most room."""
+    page, base = capture_page, renewal_base_url
+    fake_microphone(page)
+    there, visit = open_hardest_patient(
+        page, base, availability_staff, "2036-07-12", social=True
+    )
+    consent_to_capture(there, visit)
+    goto_settled(page, f"{base}/ehr/clinics/{there['clinic_a']}/encounter/")
+    expect(page.locator("[data-work-start] #id_subjective")).to_have_count(1)
+    assert_work_starts(page, WORK_STARTS_PX)
+    assert_short_buttons_keep_the_name(page)
+    for size in DESKS:
+        page.set_viewport_size(size)
+        (title,) = boxes(page, "#encounter-title")
+        assert title["top"] <= MAX_TITLE_TOP_PX, (size, title)
+    # The page head leads to the panel: beside the note, or right after it.
+    panel = page.locator("[data-scribe-capture]")
+    link = page.get_by_role("link", name=gettext("Consultation audio"), exact=True)
+    for window in ("desk", "phone"):
+        page.set_viewport_size(TYPING[window])
+        page.evaluate("() => scrollTo(0, 0)")
+        assert_seen(link)
+        link.click()
+        assert_seen(page.locator("#scribe-title"))
+    if not supported(page):
+        return
+    page.locator('[data-capture-action="start"]').click()
+    expect(panel).to_have_attribute("data-phase", "recording")
+    for window, size in TYPING.items():
+        page.set_viewport_size(size)
+        page.locator("#id_assessment").focus()
+        page.keyboard.press("Tab")
+        page.keyboard.type("Conduta. ")
+        assert_seen(page.locator("[data-capture-indicator] a"))
+        assert_seen(page.locator("#save-state"))
+        in_use = evaluate_js(page, IN_USE_JS)
+        assert in_use["id"] == "id_plan"
+        assert not in_use["covered"], (window, in_use)
+    # What broke off is settled before anything is written.
+    reload_settled(page)
+    expect(panel).to_have_attribute("data-phase", "recovery")
+    expect(page.locator("[data-work-start] #scribe-capture")).to_have_count(1)
+    recovery, note = boxes(page, "#scribe-capture", "#id_subjective")
+    assert recovery["bottom"] <= note["top"], (recovery, note)
+    page.locator('[data-capture-action="stop"]').click()
+    expect(panel).to_have_attribute("data-phase", "done")
+
+
+@contextlib.contextmanager
+def own_context(page: Page, base: str) -> Iterator[BrowserContext]:
+    """The same session without a service worker, which hides requests in WebKit."""
+    browser = page.context.browser
+    assert browser is not None
+    context = browser.new_context(
+        locale="pt-BR",
+        service_workers="block",
+        storage_state=page.context.storage_state(),
+    )
+    try:
+        grant_capture_audio(context, base)
+        yield context
+    finally:
+        context.close()
+
+
+def test_the_note_opens_first_without_the_typeface(
+    capture_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """For the widest patient, in the wider letters shown until the typeface arrives."""
+    there, visit = open_hardest_patient(
+        capture_page, renewal_base_url, availability_staff, "2036-07-15", social=True
+    )
+    consent_to_capture(there, visit)
+    # A new context, because an engine may keep a typeface across a reload.
+    with own_context(capture_page, renewal_base_url) as context:
+        context.route("**/*.woff2*", lambda route: route.abort())
+        page = context.new_page()
+        goto_settled(page, capture_page.url)
+        faces = "() => [...document.fonts].filter((face) => face.status === 'loaded')"
+        assert evaluate_js(page, f"{faces}.length") == 0
+        assert_work_starts(page, WORK_STARTS_PX)
+        assert_short_buttons_keep_the_name(page)
+
+
+# 320px at a zoom of 400%, a phone with its keyboard open, and large text.
+CONSTRAINED: dict[str, tuple[ViewportSize, dict[str, str]]] = {
+    "320x225": ({"width": 320, "height": 225}, {}),
+    "320x256": ({"width": 320, "height": 256}, {}),
+    "390x480": ({"width": 390, "height": 480}, {}),
+    "phone, text 200%": ({"width": 390, "height": 844}, {"fontSize": "200%"}),
+    "desk, text 200%": ({"width": 1280, "height": 900}, {"fontSize": "200%"}),
+    "desk, zoom 200%": ({"width": 1280, "height": 900}, {"zoom": "2"}),
+}
+
+
+@pytest.mark.parametrize("mode", ["conflict", "recording"])
+def test_the_line_someone_types_on_and_the_state_stay_in_sight(
+    capture_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    mode: str,
+) -> None:
+    """For the widest patient: the first line of each field, and as it grows."""
+    day = f"2036-07-{17 + ['conflict', 'recording'].index(mode)}"
+    there, visit = open_hardest_patient(
+        capture_page, renewal_base_url, availability_staff, day, social=True
+    )
+    consent_to_capture(there, visit)
+    covered: list[object] = []
+    with own_context(capture_page, renewal_base_url) as context:
+        page = context.new_page()
+        fake_microphone(page)
+        goto_settled(page, capture_page.url)
+        if mode == "conflict":
+            drop_saves(page, "conflict")
+        if mode == "recording":
+            if not supported(page):
+                return
+            page.locator('[data-capture-action="start"]').click()
+            panel = page.locator("[data-scribe-capture]")
+            expect(panel).to_have_attribute("data-phase", "recording")
+        for window, (size, style) in CONSTRAINED.items():
+            page.set_viewport_size(size)
+            evaluate_js(page, ENLARGE_JS, style)
+            for field in FIELDS:
+                page.locator(f"#id_{field}").fill("")
+                page.locator(f"#id_{field}").focus()
+                for line in range(1, 9):
+                    page.keyboard.type("Linha" if line == 1 else "\nLinha")
+                    seen = evaluate_js(page, TYPED_LINE_JS)
+                    if seen != {"line": [], "state": []}:
+                        covered.append((window, field, line, seen))
+        if mode == "recording":
+            # Its text is saved, so the browser has nothing to ask before a reload.
+            asked: list[Dialog] = []
+            page.on("dialog", lambda question: asked.extend([question]))
+            expect(page.locator("#save-state")).to_have_attribute("data-state", "saved")
+            reload_settled(page)
+            assert asked == []
+    assert covered == []
+
+
+@pytest.mark.parametrize("scripts", [True, False], ids=["scripts", "no-scripts"])
+def test_every_tool_of_the_note_opens(
+    capture_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    scripts: bool,
+) -> None:
+    """For a physician who may also open the record, by a real press of each control."""
+    day = "2036-07-13" if scripts else "2036-07-14"
+    data = seed_care_team_patient(availability_staff, day)
+    clinic = availability_staff["clinic_a"]
+    agenda = f"{renewal_base_url}/scheduling/clinics/{clinic}/agenda/day/{day}/1/"
+    _sign_in_physician(capture_page, renewal_base_url, availability_staff)
+    goto_settled(capture_page, agenda)
+    open_agenda_encounter(capture_page)
+    capture_page.locator("#template-id").select_option(data["specialty"])
+    click_to_navigate(capture_page.locator('button[value="template"]'))
+    url = f"{renewal_base_url}/ehr/clinics/{clinic}/encounter/"
+    record = {"Open longitudinal record": r"/ehr/clinics/[^/]+/patient-workspace/$"}
+    with contextlib.ExitStack() as stack:
+        page = capture_page
+        if not scripts:
+            page = stack.enter_context(without_scripts(capture_page.context, url))
+        for name, target in {**record, **TOOLS}.items():
+            goto_settled(page, url)
+            role: Literal["link", "button"] = (
+                "link" if name == "Teleconsultation" else "button"
+            )
+            tool = page.get_by_role("main").get_by_role(
+                role, name=gettext(name), exact=True
+            )
+            leads = tool.evaluate(LEADS_JS)
+            assert re.search(target, leads), (name, leads)
+            answer = click_to_navigate(tool)
+            assert answer is not None
+            assert answer.ok, (name, answer.status)
+            assert page.url != url, name
 
 
 def test_three_minute_capture_is_contiguous_and_meets_ingest_target(
@@ -764,6 +1003,46 @@ def test_ai_refusal_hides_capture_without_blocking_manual_care(
     save_manual_note(page)
 
 
+def test_live_press_recovery_dialog(
+    capture_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """Open the real decision dialog even on engines without an audio encoder."""
+    page = capture_page
+    open_capture(page, renewal_base_url, availability_staff, "2036-05-19")
+    panel = page.locator("[data-scribe-capture]")
+    form = panel.locator("[data-capture-form]")
+    control = panel.get_attribute("data-control-url")
+    assert control
+    token = form.locator("[name=encounter_token]").input_value()
+    headers = {
+        "X-CSRFToken": form.locator("[name=csrfmiddlewaretoken]").input_value(),
+        "Referer": page.url,
+    }
+    payload = {"encounter_token": token}
+    for action in ("authorize", "start"):
+        response = page.request.post(
+            urljoin(renewal_base_url, control),
+            data={**payload, "command_id": str(uuid4()), "action": action},
+            headers=headers,
+        )
+        assert response.status == 200
+        if action == "authorize":
+            payload["session_id"] = response.json()["session_id"]
+    reload_settled(page)
+    expect(panel).to_have_attribute("data-phase", "recovery")
+    dialog = page.locator("[data-capture-dialog]")
+    page.locator(".patient-banner-close").click()
+    expect(dialog).to_be_visible()
+    dialog.locator('[data-capture-choice="keep"]').click()
+    expect(dialog).to_be_hidden()
+    expect(panel).to_have_attribute("data-phase", "recovery")
+    panel.locator('[data-capture-action="cancel"]').click()
+    dialog.locator('[data-capture-choice="cancel"]').click()
+    expect(panel).to_have_attribute("data-phase", "done")
+
+
 def test_patient_switch_requires_an_explicit_bound_audio_decision(
     capture_page: Page,
     renewal_base_url: str,
@@ -808,11 +1087,186 @@ def test_patient_switch_requires_an_explicit_bound_audio_decision(
         f"{renewal_base_url}/scheduling/clinics/"
         f"{availability_staff['clinic_a']}/agenda/day/2036-04-26/1/",
     )
-    _open_agenda_encounter(page)
+    open_agenda_encounter(page)
     page.locator("#template-id").select_option(data["specialty"])
     click_to_navigate(page.locator('button[value="template"]'))
     expect(page.locator("[data-scribe-capture]")).to_have_count(0)
     save_manual_note(page)
+
+
+@contextlib.contextmanager
+def recorded_note(
+    page: Page, base: str, staff: dict[str, str], day: str
+) -> Iterator[tuple[Page, str]]:
+    """A saved note whose visit may be recorded, where the test can hold requests."""
+    open_capture(page, base, staff, day)
+    with own_context(page, base) as context:
+        recorded = context.new_page()
+        fake_microphone(recorded)
+        goto_settled(recorded, page.url)
+        save_words(recorded, SOAP)
+        version = recorded.locator("[data-version]").get_attribute("data-version")
+        assert version is not None
+        yield recorded, version
+
+
+def recording_state(staff: dict[str, str], session: str) -> object:
+    values = {"SCRIBE_FIXTURE_ACTION": "inspect", "SCRIBE_FIXTURE_SESSION": session}
+    recording: object = json.loads(fixture_command(staff, values))
+    assert isinstance(recording, dict)
+    return recording["state"]
+
+
+@pytest.mark.parametrize("words", ["saved", "refused"])
+def test_an_ending_settles_the_recording_before_the_note(
+    capture_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    words: str,
+) -> None:
+    """Text that is not saved never lets an ending pass by the recording's question."""
+    base, staff = renewal_base_url, availability_staff
+    day = f"2036-08-0{1 + ['saved', 'refused'].index(words)}"
+    with recorded_note(capture_page, base, staff, day) as (page, version):
+        if not supported(page):
+            return
+        page.locator('[data-capture-action="start"]').click()
+        panel = page.locator("[data-scribe-capture]")
+        expect(panel).to_have_attribute("data-phase", "recording")
+        session = page.locator("[data-capture-form] [name=session_id]").input_value()
+        # The save button stays on the page meanwhile: the next one would break it off.
+        page.locator("#id_objective").fill("Exame durante a gravação")
+        status, save = page.locator("#save-state"), page.locator('button[value="save"]')
+        save.click()
+        expect(status).to_have_text(re.compile(r"revisão 3\)"))
+        saved = {**SOAP, "objective": "Exame durante a gravação"}
+        if words == "refused":
+            drop_saves(page, "locked-by-other")
+            with page.expect_response("**/ehr/autosave/"):
+                save.click()
+            expect(status).to_have_attribute("data-state", "locked-by-other")
+        else:
+            page.locator("#id_plan").fill(ONLY_HERE)
+        audio = page.locator("[data-capture-dialog]")
+        note = page.locator("#context-switch-dialog")
+        for action in ENDINGS:
+            ending_button(page, action).click()
+            expect(audio).to_be_visible()
+            audio.locator('[data-capture-choice="keep"]').click()
+            expect(audio).to_be_hidden()
+            expect(note).to_be_hidden()
+            expect(panel).to_have_attribute("data-phase", "recording")
+        ending_button(page, "finalize").focus()
+        with held_key(page, "Enter") as repeat:
+            repeat()
+        expect(audio).to_be_visible()
+        stop = audio.locator('[data-capture-choice="stop"]')
+        if words == "refused":
+            stop.focus()
+            finalize = note.locator("[data-context-discard]")
+            with held_key(page, "Enter") as repeat:
+                # The recording has ended; only now the note asks about its own words.
+                # The key is still down, and answers nothing.
+                expect(finalize).to_be_visible()
+                repeat()
+            expect(finalize).to_be_visible()
+            expect(panel).to_have_attribute("data-phase", "done")
+            click_to_navigate(finalize)
+            stored = (3, saved)
+        else:
+            # These words went out with the press, so there is no second question.
+            expect(status).to_have_text(re.compile(r"revisão 4\)"))
+            click_to_navigate(stop)
+            stored = (4, {**saved, "plan": ONLY_HERE})
+        expect_ended(page, staff, version, action="finalize", note=stored)
+    assert recording_state(staff, session) == "stopped"
+
+
+def test_an_ending_taken_back_while_the_recording_stops_does_not_follow(
+    capture_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """The question stays open meanwhile, so nothing else is pressed, and Esc counts."""
+    base, staff = renewal_base_url, availability_staff
+    with recorded_note(capture_page, base, staff, "2036-08-03") as (page, version):
+        if not supported(page):
+            return
+        page.locator('[data-capture-action="start"]').click()
+        panel = page.locator("[data-scribe-capture]")
+        expect(panel).to_have_attribute("data-phase", "recording")
+        audio, discard = (
+            page.locator("[data-capture-dialog]"),
+            ending_button(page, "discard"),
+        )
+        # A double click answers nothing: "Parar e manter o áudio" lies over the ending.
+        discard.click()
+        there = element_box(audio.locator('[data-capture-choice="stop"]'))
+        page.keyboard.press("Escape")
+        with still_a_draft(staff, version):
+            page.mouse.dblclick(*where_both_lie(page, discard, there))
+            expect(audio).to_be_visible()
+            expect(panel).to_have_attribute("data-phase", "recording")
+        page.keyboard.press("Escape")
+        ending_button(page, "finalize").click()
+        held: list[Route] = []
+        page.route("**/scribe/control/", lambda route: held.extend([route]))
+        with page.expect_request("**/scribe/control/"):
+            audio.locator('[data-capture-choice="stop"]').click()
+        expect(audio).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(audio).to_be_hidden()
+        # Another ending, while the recording is still about to stop, asks for itself.
+        discard.click()
+        expect(audio).to_be_visible()
+        for route in held:
+            route.continue_()
+        page.unroute("**/scribe/control/")
+        expect(panel).to_have_attribute("data-phase", "done")
+        expect(audio).to_be_visible()
+        assert version_state(staff, version) == "draft"
+        # With nothing left to stop or to save, one press behind the question discards.
+        audio.locator('[data-capture-choice="keep"]').focus()
+        with held_key(page, "Enter") as repeat:
+            repeat()
+        with still_a_draft(staff, version):
+            expect(audio).to_be_hidden()
+            expect(discard).to_be_focused()
+        expect(page.locator("[data-version]")).to_have_attribute("data-state", "draft")
+        click_to_navigate(ending_button(page, "finalize"))
+        expect_ended(page, staff, version, action="finalize", note=(2, SOAP))
+
+
+def test_a_recording_that_starts_behind_the_note_s_question_is_settled_too(
+    capture_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    """The microphone was asked for first and opens only while the question stands."""
+    base, staff = renewal_base_url, availability_staff
+    with recorded_note(capture_page, base, staff, "2036-08-04") as (page, version):
+        if not supported(page):
+            return
+        drop_saves(page, "locked-by-other")
+        held: list[Route] = []
+        page.route("**/scribe/control/", lambda route: held.extend([route]))
+        with page.expect_request("**/scribe/control/"):
+            page.locator('[data-capture-action="start"]').click()
+        ending_button(page, "discard").click()
+        discard = page.locator("#context-switch-dialog [data-context-discard]")
+        expect(discard).to_be_enabled()
+        for route in held:
+            route.continue_()
+        page.unroute("**/scribe/control/")
+        panel = page.locator("[data-scribe-capture]")
+        expect(panel).to_have_attribute("data-phase", "recording")
+        discard.click()
+        audio = page.locator("[data-capture-dialog]")
+        expect(audio).to_be_visible()
+        audio.locator('[data-capture-choice="keep"]').click()
+        expect(audio).to_be_hidden()
+        expect(panel).to_have_attribute("data-phase", "recording")
+        assert version_state(staff, version) == "draft"
 
 
 def test_consent_withdrawal_turns_the_microphone_off_and_retains_manual_care(

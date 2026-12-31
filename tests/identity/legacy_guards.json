@@ -2751,6 +2751,26 @@
       "reason": "Worker admission-quota projection, not a staff-role grant. Organization-wide writes use require_current_actor_org_admin; tests/core/test_fairness.py covers the resolver and admission behavior."
     },
     {
+      "symbol": "apps.core.form_recovery.check_form_owner",
+      "signals": [
+        "actor"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.core.form_recovery.check_form_owner"
+      ]
+    },
+    {
+      "symbol": "apps.core.form_recovery.form_owner",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.core.form_recovery.form_owner"
+      ]
+    },
+    {
       "symbol": "apps.core.integration._actor_has_clinic_authority",
       "signals": [
         "membership",
@@ -5264,6 +5284,18 @@
       "reason": "Task-18 human-session, role, scope and native-response oracles execute this boundary through the cut1 census."
     },
     {
+      "symbol": "apps.intake.clinic_contact.clinic_contact",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "direct",
+      "reason": "The patient probe observes clinic_app.clinic_public_contact under a bound session. The portal SQL oracles also check publication and withdrawal.",
+      "observe": true,
+      "probes": [
+        "apps.intake.clinic_contact.clinic_contact#observed"
+      ]
+    },
+    {
       "symbol": "apps.intake.contacts._actor_label",
       "signals": [
         "actor",
@@ -5471,6 +5503,16 @@
       "kind": "direct",
       "probes": [
         "apps.intake.demographics._actor_label"
+      ]
+    },
+    {
+      "symbol": "apps.intake.demographics.registration_matches",
+      "signals": [
+        "permission"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.intake.demographics.registration_matches"
       ]
     },
     {
@@ -7970,6 +8012,22 @@
       "reason": "W (machine) hold-expiry job over the worker_protocol projection; refuses human actors and patient sessions; each hold expires through expire(). No staff-role decision."
     },
     {
+      "symbol": "apps.scheduling.appointment_lifecycle.require_arrival_day",
+      "signals": [
+        "scope_name"
+      ],
+      "kind": "data_operation",
+      "reason": "Checks the authorized appointment's local visit day against the scheduling clock; the caller has already checked the staff transition terms."
+    },
+    {
+      "symbol": "apps.scheduling.timezones.scheduling_now",
+      "signals": [
+        "resolver"
+      ],
+      "kind": "infrastructure",
+      "reason": "Reads the existing scheduling clock, without record or staff input, for arrival dates and the reception day."
+    },
+    {
       "symbol": "apps.scheduling.appointment_rescheduling._reschedule",
       "signals": [
         "denial"
@@ -8454,6 +8512,16 @@
       "kind": "direct",
       "probes": [
         "apps.scheduling.reception.revoke_display_device"
+      ]
+    },
+    {
+      "symbol": "apps.scheduling.reception.undo_arrival",
+      "signals": [
+        "denial"
+      ],
+      "kind": "direct",
+      "probes": [
+        "apps.scheduling.reception.undo_arrival"
       ]
     },
     {
@@ -11442,6 +11510,8 @@
     "apps.consent.views.staff_consent",
     "apps.core.api.authentication.StepUpVerified.has_permission",
     "apps.core.api.authentication.StepUpVerified.has_permission#unverified",
+    "apps.core.form_recovery.check_form_owner",
+    "apps.core.form_recovery.form_owner",
     "apps.core.integration._actor_has_clinic_authority",
     "apps.core.integration._prepare_with_authority",
     "apps.core.integration._resolve_callback_scope",
@@ -11637,6 +11707,7 @@
     "apps.intake.alias_access.require_survivor#cut1",
     "apps.intake.alias_access.review_actor#cut1",
     "apps.intake.alias_access.verified_review_session#cut1",
+    "apps.intake.clinic_contact.clinic_contact#observed",
     "apps.intake.contacts._actor_label",
     "apps.intake.data_request_views._patient_names#cut1",
     "apps.intake.data_request_views.staff_data_requests#cut1",
@@ -11654,6 +11725,7 @@
     "apps.intake.delegate_views.delegate_session_status#cut1",
     "apps.intake.delegate_views.renew_representation#cut1",
     "apps.intake.demographics._actor_label",
+    "apps.intake.demographics.registration_matches",
     "apps.intake.demographics.search_patient_identifiers",
     "apps.intake.demographics.set_intake_policy",
     "apps.intake.duplicate_detection.duplicate_candidates#cut1",
@@ -11867,6 +11939,7 @@
     "apps.scheduling.reception.reception_admin_clinic",
     "apps.scheduling.reception.reception_clinic",
     "apps.scheduling.reception.revoke_display_device",
+    "apps.scheduling.reception.undo_arrival",
     "apps.scheduling.reception.update_room_status",
     "apps.scheduling.reception_queries.reception_practitioners",
     "apps.scheduling.reception_queries.view_reception_day",
@@ -15768,6 +15841,7 @@
           "clinic_app.ai_front_desk_verify",
           "clinic_app.billing_patient_charge",
           "clinic_app.billing_patient_charges",
+          "clinic_app.clinic_public_contact",
           "clinic_app.comms_message_guard_v1",
           "clinic_app.comms_patient_audit_scope",
           "clinic_app.comms_patient_conversations",
@@ -20287,6 +20361,7 @@
     "clinic_app.reception_guard": {
       "discovery": {
         "migrations": [
+          "apps/scheduling/migrations/_arrival_sql.py",
           "apps/scheduling/migrations/_reception_sql.py"
         ],
         "policies": [],
@@ -24606,6 +24681,29 @@
         "signatures": [
           {
             "arguments": "requested_version uuid",
+            "returns": "record",
+            "security_definer": true,
+            "set_returning": true
+          }
+        ]
+      }
+    },
+    "clinic_app.clinic_public_contact": {
+      "kind": "domain_protocol",
+      "reason": "Todo 38 public contact: phone and e-mail of the live patient session's clinic, or of a named clinic only while its public booking page is active; staff, ended sessions and nobody see none.",
+      "probes": [
+        "test_contact_belongs_to_the_live_sessions_clinic_only",
+        "test_only_the_newest_contact_counts_and_a_withdrawn_one_is_gone"
+      ],
+      "discovery": {
+        "migrations": [
+          "apps/intake/migrations/_clinic_contact_sql.py"
+        ],
+        "policies": [],
+        "resolvers": [],
+        "signatures": [
+          {
+            "arguments": "requested_clinic uuid",
             "returns": "record",
             "security_definer": true,
             "set_returning": true

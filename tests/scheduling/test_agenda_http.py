@@ -257,6 +257,7 @@ def test_malformed_agenda_input_renders_one_accessible_error(
     assert SYNTHETIC_PATIENT.encode() not in response.content
 
 
+@pytest.mark.usefixtures("ledger_day")
 def test_physician_sees_only_own_rows_and_own_lifecycle_controls(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -433,6 +434,9 @@ def test_a_visit_booked_35_minutes_ago_reads_late(
         after = client.get(url)
 
     on_time, late = (_part(page.content, STATE) for page in (before, after))
+    assert b'value="mark_no_show"' not in before.content
+    assert after.content.count(b'value="mark_no_show"') == 1
+    assert gettext("Mark no-show").encode() in after.content
     assert _words(on_time) == gettext("Scheduled")
     assert _words(late) == visit_state("scheduled", late=True).word == "Atrasada"
     # A word and a glyph, not only a colour.
@@ -523,6 +527,7 @@ def test_a_refused_date_takes_the_focus_and_leads_back_to_today(
         assert labels == ([label] if can_manage else [])
 
 
+@pytest.mark.usefixtures("ledger_day")
 def test_a_row_says_nothing_where_nothing_can_be_done(rbac_graph: RbacGraph) -> None:
     client, receptionist = receptionist_client(rbac_graph)
     context = BookingContext(rbac_graph, receptionist.pk, rbac_graph.clinic_a)

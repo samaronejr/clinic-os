@@ -26,6 +26,7 @@ from auth.stepup_test_support import create_role_actor
 from core.test_ui_api import ApiSession, _error, _signed_in
 from otp_test_support import OTP_RAW_CREDENTIAL, runtime_role
 from patient_http_support import audit_event_types
+from scheduling.appointment_http_support import seed_enrollment
 from scheduling.test_agenda_board import (
     BOARD_API,
     DAY,
@@ -36,6 +37,7 @@ from scheduling.test_agenda_board import (
     _pin,
     _reload,
     _transition,
+    _values,
     _world,
 )
 from scheduling.test_resource_role_matrix import _verified_client
@@ -169,6 +171,53 @@ def test_a_nurse_choosing_the_columns_gets_the_unknown_clinic_404(
     assert "sessionid" not in refused.cookies
     assert not refused.wsgi_request.session.modified
     assert audit_event_types(rbac_graph, nurse.pk) == before_events
+
+
+@pytest.mark.parametrize("intent", ["book", "hold"])
+def test_a_dialog_cannot_follow_a_patient_switch_in_another_tab(
+    rbac_graph: RbacGraph, intent: str
+) -> None:
+    client, receptionist, setup, _ = _world(rbac_graph)
+    other = seed_enrollment(
+        rbac_graph, setup.actor_id, setup.clinic_id, full_name="Sintetico Outro"
+    )
+    _pin(client, setup.clinic_id, setup.enrollment_id)
+    with runtime_role():
+        grid = client.get(_grid(setup.clinic_id))
+    dialog = grid.content.split(b"data-book-form", 1)[1].split(b"</form>", 1)[0]
+    [key] = _values(dialog, "idempotency_key")
+    bindings = _values(dialog, "expected_enrollment")
+    fields = _hold(setup.practitioner_id, intent=intent, idempotency_key=key)
+    with runtime_role():
+        prepared = client.post(
+            f"/scheduling/clinics/{setup.clinic_id}/appointments/new/",
+            {"mode": "prepare", "enrollment_id": other},
+        )
+        fresh = client.get(_grid(setup.clinic_id))
+    assert prepared.status_code == 200
+    assert _values(fresh.content, "expected_enrollment") == [str(other)]
+    heading = fresh.content.split(b'id="agenda-book-title"', 1)[1].split(b"</h2>", 1)[0]
+    assert b"Sintetico Outro" in heading
+    with runtime_role():
+        refused = client.post(
+            _action(setup.clinic_id),
+            {**fields, "expected_enrollment": bindings},
+            HTTP_HX_REQUEST="true",
+        )
+    with runtime_role(), tenant_context(receptionist.pk, setup.organization_id):
+        assert not Appointment.objects.filter(idempotency_key=key).exists()
+    assert bindings == [str(setup.enrollment_id)]
+    assert refused.status_code == 409
+    warning = gettext(
+        "The selected patient changed. Select the patient shown here again "
+        "before retrying."
+    )
+    assert warning.encode() in refused.content
+    with runtime_role():
+        missing = client.post(_action(setup.clinic_id), fields)
+    assert missing.status_code == 409
+    with runtime_role(), tenant_context(receptionist.pk, setup.organization_id):
+        assert not Appointment.objects.filter(idempotency_key=key).exists()
 
 
 def test_a_hold_without_a_patient_in_context_writes_nothing(

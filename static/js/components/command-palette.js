@@ -56,6 +56,25 @@
     }
   });
 
+  /* Only the registry destination in the actor's own navigation supplies
+     this template. A miss never asks the command API for broader matches. */
+  document.addEventListener("combobox:results", function (event) {
+    var dialog = event.target.closest("dialog[data-command-palette]");
+    var template = dialog && dialog.querySelector("template[data-registry-option]");
+    if (!template || event.target.querySelector('[data-kind="patient"], [data-kind="notice"]')) {
+      return;
+    }
+    var query = dialog.querySelector("[role=combobox]").value.trim();
+    if (query.length < 2) {
+      return;
+    }
+    var option = template.content.firstElementChild.cloneNode(true);
+    option.registryQuery = query;
+    var label = option.querySelector("span");
+    label.textContent = label.textContent.replace("__QUERY__", function () { return query; });
+    event.target.appendChild(option);
+  });
+
   document.addEventListener("combobox:select", function (event) {
     var dialog = event.target.closest("dialog[data-command-palette]");
     if (!dialog || !event.detail) {
@@ -73,14 +92,17 @@
       dialog.querySelectorAll("[role=option][data-kind]"),
       function (item) { return item.getAttribute("data-value") === event.detail.value; }
     );
+    var registry = option && option.getAttribute("data-kind") === "registry";
     var switching = Boolean(option && option.getAttribute("data-kind") === "patient");
     var cookie = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
     var form = document.createElement("form");
     form.method = "post";
-    form.action = action;
+    form.autocomplete = "off";
+    form.action = registry ? option.getAttribute("data-post") : action;
     form.hidden = true;
-    [["csrfmiddlewaretoken", cookie ? decodeURIComponent(cookie[1]) : ""], ["token", event.detail.value],
-      ["next", dialog.getAttribute("data-command-next") || ""], ["unsaved", ""]]
+    var fields = registry ? [["q", option.registryQuery]] : [["token", event.detail.value],
+      ["next", dialog.getAttribute("data-command-next") || ""], ["unsaved", ""]];
+    fields.concat([["csrfmiddlewaretoken", cookie ? decodeURIComponent(cookie[1]) : ""]])
       .forEach(function (pair) {
         var input = document.createElement("input");
         input.type = "hidden";

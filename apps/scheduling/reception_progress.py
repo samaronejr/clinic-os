@@ -7,7 +7,11 @@ from apps.scheduling.models import Appointment, QueueEntry
 
 def synchronize_queue(*, appointment: Appointment) -> None:
     """Keep queue progress in the appointment transaction and under its locks."""
-    entry = QueueEntry.objects.filter(appointment_id=appointment.pk).first()
+    entry = (
+        QueueEntry.objects.filter(appointment_id=appointment.pk)
+        .exclude(state="withdrawn")
+        .first()
+    )
     if entry is None:
         return
     target = {

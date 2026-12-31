@@ -40,7 +40,12 @@ from apps.scheduling.agenda_grid import (
     _move_rules,
     _MoveRules,
 )
-from apps.scheduling.agenda_queries import AGENDA_STATUSES, AgendaInputError, _inputs
+from apps.scheduling.agenda_queries import (
+    AGENDA_STATUSES,
+    AgendaInputError,
+    _inputs,
+    desk_clock,
+)
 from apps.scheduling.appointment_locking import due_hold
 from apps.scheduling.models import (
     Appointment,
@@ -48,7 +53,11 @@ from apps.scheduling.models import (
     Resource,
     ServiceType,
 )
-from apps.scheduling.timezones import civil_day_bounds, format_local_minute
+from apps.scheduling.timezones import (
+    civil_day_bounds,
+    days_since,
+    format_local_minute,
+)
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -361,6 +370,7 @@ def _actions(
     book: tuple[_Grant, ...],
     move: tuple[_Grant, ...],
     now: datetime,
+    arrival_open: bool,
 ) -> tuple[str, ...]:
     """Offer exactly the transitions ``authorize_transition`` would accept."""
     moving = _admits(move, row)
@@ -369,7 +379,8 @@ def _actions(
     if row.status in pending and _admits(book, row):
         actions.append("confirm")
     if row.status == Appointment.Status.SCHEDULED and moving:
-        actions.append("arrive")
+        if arrival_open:
+            actions.append("arrive")
         if row.start_at <= now:
             actions.append("no_show")
     if moving and row.status in {
@@ -481,6 +492,7 @@ def _presented(  # noqa: PLR0913 - one row needs its full authority context
     lane_resources: set[UUID],
     timezone_key: str,
     now: datetime,
+    arrival_open: bool,
 ) -> BoardAppointment:
     held = row.status == Appointment.Status.HELD and row.hold_expires_at is not None
     deadline = row.hold_expires_at if held else None
@@ -495,7 +507,7 @@ def _presented(  # noqa: PLR0913 - one row needs its full authority context
         status=row.status,
         revision=row.revision,
         movable=rules.allows(row),
-        actions=_actions(row, book=book, move=move, now=now),
+        actions=_actions(row, book=book, move=move, now=now, arrival_open=arrival_open),
         hold_until=""
         if deadline is None
         else format_local_minute(
@@ -566,6 +578,7 @@ def view_agenda_board(
             # date would also call protected_decrypt for every non-null date.
             ordered = tuple(
                 shown.select_related("patient")
+                .annotate(desk_now=desk_clock())
                 .defer("patient__birth_date")
                 .order_by("start_at", "practitioner_id", "pk")[
                     : MAX_BOARD_APPOINTMENTS + 1
@@ -583,6 +596,8 @@ def view_agenda_board(
                     lane_resources=lane_resources,
                     timezone_key=timezone_key,
                     now=now,
+                    arrival_open=days_since(row.start_at, row.desk_now, timezone_key)
+                    >= 0,
                 )
                 for row in ordered[:MAX_BOARD_APPOINTMENTS]
             )

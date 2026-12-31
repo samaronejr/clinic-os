@@ -225,6 +225,7 @@
       self.request = null;
       self.listbox.removeAttribute("aria-busy");
       self.listbox.innerHTML = html;
+      self.listbox.dispatchEvent(new CustomEvent("combobox:results", { bubbles: true }));
       self.report(self.options().length);
     }).catch(function (error) {
       if (request !== self.request || error.name === "AbortError") {

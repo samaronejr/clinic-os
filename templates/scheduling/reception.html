@@ -18,10 +18,10 @@
     <span class="feedback feedback--warning" data-reception-stale role="status" hidden>{% trans "The queue changed. Finish this form, then refresh." %}</span>
     <span data-reception-saving role="status" hidden>{% trans "Updating reception..." %}</span>
     <span class="feedback feedback--warning" data-reception-offline role="status" hidden>{% trans "Connection unavailable. No update has been confirmed. Refresh when you reconnect." %}</span>
-    {% if not error %}{% for message in messages %}{% if "reception" in message.tags %}<span class="feedback feedback--success" role="status" autofocus tabindex="-1">{{ message }}</span>{% endif %}{% endfor %}{% endif %}
+    {% if outcome %}<span class="feedback feedback--success" role="status" autofocus tabindex="-1">{{ outcome }}</span>{% endif %}
   </div>
   {# Outside the board, which a live update replaces, and outside every form. #}
   {% if error %}<div class="feedback feedback--error" role="alert" tabindex="-1" autofocus data-focus-error>{{ error }} <a href="{{ action_url }}">{% trans "Refresh" %}</a></div>{% endif %}
-  {% include "scheduling/partials/reception_board.html" with error="" %}
+  {% include "scheduling/partials/reception_board.html" with error="" outcome="" %}
 </section>
 {% endblock %}

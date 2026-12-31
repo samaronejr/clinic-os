@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
+from typing import TYPE_CHECKING, Final
+from urllib.parse import urljoin, urlsplit
 
 from renewal.browser.engines import watch_page_errors
 
@@ -15,6 +16,10 @@ if TYPE_CHECKING:
 
     from playwright.sync_api import ConsoleMessage, Page, Response
 
+REFUSED_LINE: Final = (
+    "Failed to load resource: the server responded with a status of 403 (Forbidden)"
+)
+ASSERT_PATH: Final = "/auth/passkey/assert/finish/"
 CLIENT_OBSERVER = """
 document.addEventListener("clinic:passkey-failure", function (event) {
   console.debug("PASSKEY_FAILURE:" + JSON.stringify(event.detail));
@@ -56,6 +61,38 @@ def _record_console(
         )
 
 
+class _RefusedTickets:
+    """The live tickets this page asked for after a passkey and was refused.
+
+    The ticket accepts only TOTP as the second factor. Each refusal explains one
+    console line of its own address; the page may leave before one arrives.
+    """
+
+    def __init__(self, page: Page) -> None:
+        self.page = page
+        self.passkey = False
+        self.unexplained: Counter[str] = Counter()
+
+    def record(self, response: Response) -> None:
+        if response.status == 200 and urlsplit(response.url).path == ASSERT_PATH:
+            self.passkey = True
+        # A failed CSRF check or a lost session also ends in a 403, but in a page.
+        if (
+            self.passkey
+            and response.status == 403
+            and response.request.method == "POST"
+            and response.url == urljoin(self.page.url, "/rt/stream")
+            and response.headers.get("content-type", "") == "application/json"
+        ):
+            self.unexplained[response.url] += 1
+
+    def explain(self, message: dict[str, str]) -> bool:
+        if message["text"] != REFUSED_LINE or not self.unexplained[message["url"]]:
+            return False
+        self.unexplained[message["url"]] -= 1
+        return True
+
+
 @contextmanager
 def client_evidence(
     page: Page,
@@ -69,6 +106,7 @@ def client_evidence(
     failures: list[dict[str, object]] = []
     page_errors: list[str] = []
     denied_urls: set[str] = set()
+    tickets = _RefusedTickets(page)
     policies: list[dict[str, str]] = []
     page.add_init_script(CLIENT_OBSERVER)
     watch_page_errors(page, page_errors)
@@ -77,7 +115,7 @@ def client_evidence(
         if (
             expected_denial
             and response.status == 403
-            and urlsplit(response.url).path == "/auth/passkey/assert/finish/"
+            and urlsplit(response.url).path == ASSERT_PATH
         ):
             denied_urls.add(response.url)
         if response.request.resource_type == "document":
@@ -96,6 +134,7 @@ def client_evidence(
         lambda message: _record_console(message, console=console, failures=failures),
     )
     page.on("response", record_response)
+    page.on("response", tickets.record)
     try:
         yield
     finally:
@@ -117,7 +156,7 @@ def client_evidence(
         for message in console:
             if message["type"] != "error":
                 continue
-            if (
+            if tickets.explain(message) or (
                 message["url"] in denied_urls
                 and "the server responded with a status of 403" in message["text"]
             ):

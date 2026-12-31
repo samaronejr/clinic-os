@@ -17,6 +17,7 @@ from apps.identity.current_context import (
     list_active_clinic_physicians,
 )
 from apps.intake.models import PatientClinicEnrollment
+from apps.intake.patient_choices import latest_social_name
 from apps.scheduling.access import (
     AppointmentAccessDeniedError,
     authorized_appointment_manager_clinic,
@@ -68,6 +69,15 @@ class BookingPreparation:
     buffer_after: int = 0
 
 
+class MissingRoomError(SchedulingRuleError):
+    """Carry the authorized booking context back to the incomplete form."""
+
+    def __init__(self, preparation: BookingPreparation) -> None:
+        """Preserve the existing service refusal code and message."""
+        super().__init__("resource_conflict")
+        self.preparation = preparation
+
+
 def prepare_booking(
     *,
     clinic_id: UUID,
@@ -87,11 +97,15 @@ def prepare_booking(
         service, resources = booking_selection(
             clinic=clinic, service_type_id=service_type_id, resource_ids=resource_ids
         )
+        missing = (
+            set(service.required_resource_kinds) - {row.kind for row in resources}
+            if service
+            else set()
+        )
         if service is not None and (
             not service.active
             or any(not row.active for row in resources)
-            or not set(service.required_resource_kinds)
-            <= {row.kind for row in resources}
+            or (missing and "room" not in missing)
         ):
             msg = "resource_conflict"
             raise SchedulingRuleError(msg)
@@ -99,10 +113,14 @@ def prepare_booking(
         if not isinstance(timezone_key, str):
             raise AppointmentAccessDeniedError
         try:
-            enrollment = PatientClinicEnrollment.objects.select_related("patient").get(
-                organization_id=clinic.organization_id,
-                clinic_id=clinic_id,
-                pk=enrollment_id,
+            enrollment = (
+                PatientClinicEnrollment.objects.select_related("patient")
+                .annotate(social=latest_social_name())
+                .get(
+                    organization_id=clinic.organization_id,
+                    clinic_id=clinic_id,
+                    pk=enrollment_id,
+                )
             )
             catalog = tuple(
                 sorted(
@@ -143,7 +161,7 @@ def prepare_booking(
             )
         result = BookingPreparation(
             enrollment_id=enrollment.pk,
-            patient_display_name=enrollment.patient.full_name,
+            patient_display_name=enrollment.social or enrollment.patient.full_name,
             service_type_id=service.pk if service else None,
             resource_ids=tuple(row.pk for row in resources),
             duration_min=service.duration_min if service else None,
@@ -158,6 +176,8 @@ def prepare_booking(
                 for physician in catalog
             ),
         )
+        if "room" in missing:
+            raise MissingRoomError(result)
         record_phase1_event(
             "scheduling.booking.viewed",
             clinic_id=clinic_id,

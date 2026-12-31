@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
@@ -158,7 +159,24 @@ def _identifier_search(w: LegacyWorld, valid: bool) -> object:
     )
 
 
-# Two gates decide the exact search: the manager roles, then demographics.read.
+def _registration_matches(w: LegacyWorld, valid: bool) -> object:
+    # Same prefix and birthday as seed_appointment_setup's enrolled patient.
+    return demographics.registration_matches(
+        clinic_id=w.clinic_for(valid),
+        inputs=demographics.RegistrationInputs(
+            idempotency_key=uuid4(),
+            legal_name="Synthetic Second Persona",
+            social_name="",
+            birth_date=date(2000, 1, 2),
+            changes={},
+            unknown={},
+            identifier_kind="",
+            identifier_value="",
+        ),
+    )
+
+
+# Two gates decide both reads: the manager roles, then demographics.read.
 # The owner passes the first and lacks the second; the physician the reverse.
 EXACT_SEARCH = tuple(
     role for role in MANAGERS if "demographics.read" in BUNDLES_V1[role]
@@ -166,6 +184,13 @@ EXACT_SEARCH = tuple(
 
 
 BOUNDARIES = (
+    Boundary(
+        "apps.intake.demographics.registration_matches",
+        "demographics",
+        EXACT_SEARCH,
+        _registration_matches,
+        has_rows,
+    ),
     Boundary(
         "apps.intake.demographics.search_patient_identifiers",
         "demographics",

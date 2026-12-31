@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -16,13 +17,24 @@ from scheduling.appointment_service_support import (
     create_synthetic_appointment,
     seed_appointment_setup,
 )
+from scheduling.lifecycle_world import pinned_clock
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from rbac_fixtures import RbacGraph
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+@pytest.fixture
+def visit_day(superuser_database_url: str) -> Iterator[None]:
+    """Open reception on the synthetic visit's own day."""
+    with pinned_clock(superuser_database_url, datetime(2035, 6, 2, 11, tzinfo=UTC)):
+        yield
+
+
+@pytest.mark.usefixtures("visit_day")
 def test_reception_refusal_exits_are_silent_and_parallel_safe(
     rbac_graph: RbacGraph,
 ) -> None:

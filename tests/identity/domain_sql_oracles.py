@@ -242,6 +242,8 @@ PORTAL_CASES = {
     for case in (
         test_portal_reads.test_delegate_options_list_only_active_verified_grants_of_the_original_identity,
         test_portal_reads.test_channel_preferences_summarize_channels_without_destinations,
+        test_portal_reads.test_contact_belongs_to_the_live_sessions_clinic_only,
+        test_portal_reads.test_only_the_newest_contact_counts_and_a_withdrawn_one_is_gone,
         test_patient_downloads.test_released_source_downloads_exact_bytes_with_one_session_bound_event,
         test_patient_downloads.test_unreleased_unknown_and_staff_contexts_are_one_denial,
     )
@@ -256,6 +258,10 @@ PORTAL_PROTOCOLS = {
     ],
     "clinic_app.patient_channel_preferences": [
         "test_channel_preferences_summarize_channels_without_destinations"
+    ],
+    "clinic_app.clinic_public_contact": [
+        "test_contact_belongs_to_the_live_sessions_clinic_only",
+        "test_only_the_newest_contact_counts_and_a_withdrawn_one_is_gone",
     ],
     "clinic_app.orders_patient_download_scope": _DOWNLOAD_CASES,
     "clinic_app.orders_patient_download_audit": _DOWNLOAD_CASES,

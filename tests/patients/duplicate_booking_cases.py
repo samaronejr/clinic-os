@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import os
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Literal, assert_never
@@ -114,12 +115,18 @@ def _open_pair(
                             expected_revision=appointment.revision,
                             command_id=uuid4(),
                         )
-                        appointment = arrive(
-                            clinic_id=graph.clinic_a,
-                            appointment_id=appointment.pk,
-                            expected_revision=appointment.revision,
-                            command_id=uuid4(),
+                        database_url = database_url_for_name(
+                            os.environ["TEST_SUPERUSER_DATABASE_URL"],
+                            str(connection.settings_dict["NAME"]),
                         )
+                        # Arrival belongs to the visit's own day.
+                        with pinned_clock(database_url, appointment.start_at):
+                            appointment = arrive(
+                                clinic_id=graph.clinic_a,
+                                appointment_id=appointment.pk,
+                                expected_revision=appointment.revision,
+                                command_id=uuid4(),
+                            )
                     case unreachable:
                         assert_never(unreachable)
         case unreachable:

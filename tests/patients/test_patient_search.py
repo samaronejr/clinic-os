@@ -7,6 +7,8 @@ from uuid import uuid4
 
 import pytest
 from apps.identity.models import UserClinicRole
+from apps.intake.services import register_patient
+from apps.intake.services import search_patients as registry_search
 from apps.tenancy.db import tenant_context
 from django.db import connection, transaction
 
@@ -16,6 +18,54 @@ if TYPE_CHECKING:
     from conftest import RbacGraph
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def test_all_prefixes_must_match_one_name_in_the_selected_clinic(
+    rbac_graph: RbacGraph,
+) -> None:
+    graph = rbac_graph
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_catalog.set_config('app.current_tenant', %s, true)",
+            [str(graph.organization_a)],
+        )
+        UserClinicRole.objects.create(
+            organization_id=graph.organization_a,
+            clinic_id=graph.clinic_b,
+            user_id=graph.shared_user,
+            role=UserClinicRole.Role.RECEPTIONIST,
+        )
+    with runtime_role(), tenant_context(graph.shared_user, graph.organization_a):
+        for clinic, name, social, day in (
+            (graph.clinic_a, "Helena Souza-Batista", "Mária de Sá", 2),
+            (graph.clinic_a, "Helena Souza-Batista", "", 1),
+            (graph.clinic_a, "Ana Helena Batista", "", 3),
+            (graph.clinic_a, "Helena Batista", "", 4),
+            (graph.clinic_b, "Helena Batista", "Mária de Sá", 5),
+        ):
+            register_patient(
+                clinic_id=clinic,
+                legal_name=name,
+                social_name=social,
+                birth_date=date(2000, 1, day),
+                idempotency_key=uuid4(),
+            )
+        for query, days in (
+            ("Helena Batista", [4, 3, 1, 2]),
+            ("Helena Souza-Batista", [1, 2]),
+            (" bat   HÉL ", [3, 4, 1, 2]),
+            ("SA mar", [2]),
+            ("mar bat", []),
+            ("elena bat", []),
+            ("elena", [3, 4, 1, 2]),
+            ("hel %", []),
+            ("_ bat", []),
+        ):
+            result = registry_search(clinic_id=graph.clinic_a, query=query, page=1)
+            assert result.total == len(days)
+            assert [item.birth_date for item in result.items] == [
+                date(2000, 1, day) for day in days
+            ]
 
 
 def test_search_returns_only_selected_clinic_in_deterministic_order(

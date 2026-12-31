@@ -10,19 +10,23 @@ from uuid import UUID, uuid4
 from django import forms
 from django.conf import settings
 from django.contrib import messages
+from django.core.signing import Signer
 from django.http import Http404, HttpResponse, HttpResponseBase
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
+from apps.core.form_recovery import check_form_owner, form_owner
 from apps.core.patient_context import bind_patient_context
 from apps.identity.otp import privileged_totp_required
 from apps.intake.access import authorized_manager_clinic
 from apps.intake.alias_access import patient_alias_overview, review_actor
+from apps.intake.clinic_contact import clinic_contact, staff_clinic_contact
 from apps.intake.demographics import (
     DemographicsInputError,
     DemographicsNameRequiredError,
@@ -34,6 +38,7 @@ from apps.intake.demographics import (
     billing_demographics,
     demographics_profile,
     register_patient,
+    registration_matches,
     registration_required_fields,
     retire_identifier,
     save_emergency_contact,
@@ -104,7 +109,7 @@ if TYPE_CHECKING:
 
     from django.http import HttpRequest
 
-    from apps.intake.demographics import DemographicsProfile
+    from apps.intake.demographics import DemographicsProfile, RegistrationInputs
     from apps.intake.services import (
         AccessOverview,
         ContactEditTarget,
@@ -229,7 +234,7 @@ def _search_context(
     birth_date: date | None,
 ) -> dict[str, object]:
     query = form.data.get("q", "") if results is not None else ""
-    identifier_kind = form.data.get("identifier_kind", "")
+    identifier_kind = form.cleaned_data.get("identifier_kind") if results else ""
     try:
         review_actor(clinic_id)
         can_review_duplicates = True
@@ -254,6 +259,7 @@ def _search_context(
             results.page - 1 if results is not None and results.page > 1 else None
         ),
         "query": query,
+        "registration_name": "" if identifier_kind else query,
         "results": results,
         "status": (
             _("No patient with this document in this clinic.")
@@ -311,7 +317,8 @@ def patient_list_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase
         except PatientAccessDeniedError as error:
             raise Http404 from error
         except DemographicsInputError:
-            form.add_error("identifier_value", _("Enter a valid document number."))
+            field = "q" if form.cleaned_data.get("q") else "identifier_value"
+            form.add_error(field, _("Enter a valid document number."))
         except PatientSearchInputError:
             form.add_error(None, INVALID_CREATE_MESSAGE)
     context = _search_context(clinic_id, form, results, birth_date)
@@ -320,6 +327,7 @@ def patient_list_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase
 
 
 def _create_context(
+    request: HttpRequest,
     clinic_id: UUID,
     form: PatientCreateForm,
     idempotency_key: str,
@@ -328,6 +336,7 @@ def _create_context(
         "clinic_id": clinic_id,
         "create_url": patient_create_continuation(clinic_id),
         "form": form,
+        "form_owner": form_owner(request.user.pk),
         "idempotency_key": idempotency_key,
         "list_url": patient_list_continuation(clinic_id),
     }
@@ -354,6 +363,33 @@ def _created_response(
     return response
 
 
+def _duplicate_warning(
+    request: HttpRequest,
+    clinic_id: UUID,
+    form: PatientCreateForm,
+    inputs: RegistrationInputs,
+) -> HttpResponse | None:
+    matches = registration_matches(clinic_id=clinic_id, inputs=inputs)
+    if matches is None:
+        return None
+    # Enter omits the button. Carry the review independently, including when
+    # an edit removes the last match. A review is never an override.
+    previous = request.POST.get("duplicate_review")
+    override = request.POST.get("confirm_duplicate")
+    if not matches and previous is None and override is None:
+        return None
+    snapshot = repr((clinic_id, inputs, matches))
+    review = Signer(salt="intake.registration-review").signature(snapshot)
+    confirmation = Signer(salt="intake.duplicate").signature(snapshot)
+    if matches and constant_time_compare(override or "", confirmation):
+        return None
+    if not matches and constant_time_compare(previous or "", review):
+        return None
+    context = _create_context(request, clinic_id, form, str(inputs.idempotency_key))
+    context.update(matches=matches, confirmation=confirmation, duplicate_review=review)
+    return render(request, "intake/patient_create.html", context)
+
+
 @privileged_totp_required(patient_create_continuation)
 @require_http_methods(["GET", "POST"])
 def patient_create_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
@@ -362,19 +398,31 @@ def patient_create_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBa
         required_fields = registration_required_fields(clinic_id=clinic_id)
     except PatientAccessDeniedError as denied:
         raise Http404 from denied
-    if request.method != "POST":
+    if check := check_form_owner(request):
+        return check
+    if request.method != "POST" or "prefill_name" in request.POST:
         _require_clinic(clinic_id)
         blank = PatientCreateForm(required_fields=required_fields)
+        blank.initial["full_name"] = request.POST.get("prefill_name", "")
         return render(
             request,
             "intake/patient_create.html",
-            _create_context(clinic_id, blank, str(uuid4())),
+            _create_context(request, clinic_id, blank, str(uuid4())),
         )
+    return _submit_registration(request, clinic_id, required_fields)
+
+
+def _submit_registration(
+    request: HttpRequest, clinic_id: UUID, required_fields: tuple[str, ...]
+) -> HttpResponseBase:
     submitted_key = request.POST.get("idempotency_key", "")
     form = PatientCreateForm(data=request.POST, required_fields=required_fields)
     if form.is_valid():
         try:
             inputs = form.registration_inputs()
+            warning = _duplicate_warning(request, clinic_id, form, inputs)
+            if warning is not None:
+                return warning
             outcome = register_patient(
                 clinic_id=clinic_id,
                 legal_name=inputs.legal_name,
@@ -409,11 +457,13 @@ def patient_create_view(request: HttpRequest, clinic_id: UUID) -> HttpResponseBa
                     extra_tags=DUPLICATE_MESSAGE,
                 )
             return _created_response(request, clinic_id)
-    response = render(
-        request,
-        "intake/patient_create.html",
-        _create_context(clinic_id, form, submitted_key),
-    )
+    context = _create_context(request, clinic_id, form, submitted_key)
+    if "duplicate_review" in request.POST or "confirm_duplicate" in request.POST:
+        # Preserve the review requirement without reflecting untrusted data.
+        context["duplicate_review"] = Signer(
+            salt="intake.registration-review"
+        ).signature("pending")
+    response = render(request, "intake/patient_create.html", context)
     setattr(response, HANDLED_REJECTION_ATTR, True)
     return response
 
@@ -1253,6 +1303,7 @@ def _render_access(
             issued_code=issued.secret,
             issued_expiry=issued.grant.expires_at,
             issued_zone=authorized_manager_clinic(clinic_id).timezone,
+            contact=staff_clinic_contact(clinic_id=clinic_id),
             portal_address=request.build_absolute_uri(
                 reverse("intake:patient-access-redeem", args=(clinic_id,))
             ),
@@ -1356,7 +1407,11 @@ def patient_access_redeem_view(
     return render(
         request,
         "intake/patient_access.html",
-        {"clinic_id": clinic_id, "form": form},
+        {
+            "clinic_id": clinic_id,
+            "form": form,
+            "contact": clinic_contact(clinic_id=clinic_id),
+        },
     )
 
 
@@ -1400,11 +1455,13 @@ def patient_logout_view(request: HttpRequest) -> HttpResponseBase:
         session_id = UUID(str(raw_session_id))
     except (ValueError, TypeError, AttributeError):
         session_id = None
+    # Only the live session names the clinic, so read before ending it.
+    contact = clinic_contact()
     if session_id is not None:
         end_patient_session(session_id)
     request.session.pop(PATIENT_SESSION_KEY, None)
     return render(
         request,
         "intake/patient_gate.html",
-        {"state": "signed_out"},
+        {"state": "signed_out", "contact": contact},
     )

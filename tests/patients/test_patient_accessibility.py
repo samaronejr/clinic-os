@@ -603,10 +603,16 @@ def test_empty_search_names_the_term_and_offers_registration(
     )
     assert "<Sintético>" not in content
     assert (
-        gettext("Check the spelling, or register the patient to book an appointment.")
+        gettext(
+            "Try fewer letters or the CPF. Add the birth date to a name "
+            "to narrow the results."
+        )
         in content
     )
-    assert f'href="{patient_create_url(rbac_graph.clinic_a)}"' in content
+    assert (
+        f'method="post" action="{patient_create_url(rbac_graph.clinic_a)}"' in content
+    )
+    assert 'name="prefill_name" value="Zeferino &lt;Sintético&gt;"' in content
     assert "<table" not in content
     document.assert_unique_identifiers()
     document.assert_descriptions_resolve()

@@ -5,7 +5,7 @@ idempotent registration, and paginated search through staff-only screens.
 Patient search values stay in request bodies rather than browser URLs.
 
 The workspace palette uses `search_patients_exact`, not the independent legacy
-substring registry. Registration stores a tenant-DEK HMAC in `full_name_index`;
+word search in the registry. Registration stores a tenant-DEK HMAC in `full_name_index`;
 case, accent and whitespace folding are versioned by the
 `intake.patient.full_name.exact.v1` purpose. Lookup computes a digest for every
 DEK version, selects by indexed ciphertext metadata, orders by enrollment id,
@@ -16,8 +16,14 @@ on the palette path. Raw owner fixture inserts must supply the digest to be
 searchable by the palette; production registration always supplies it.
 
 Name search keys are exactly legal name and social name: the staff
-registry substring page matches `full_name` and the latest demographics
-`social_name` only. `preferred_name` is a display/demographics field and
+registry matches `full_name` and the latest demographics `social_name` only.
+After case and accent folding, every space-separated query word must start
+a word in the same name, in any order. Spaces and hyphens separate name
+words. A single query word still matches anywhere; `%` and `_` are literal.
+Names beginning with the query come first, then the existing name, birth
+date and patient order. The two registry functions still apply the clinic
+scope, optional exact birth date and pagination inside PostgreSQL.
+`preferred_name` is a display/demographics field and
 is not a search key; a preferred-name-only query returns no rows by
 contract, not by defect.
 
@@ -239,6 +245,21 @@ received -> in_progress -> fulfilled, or rejected with a fixed reason. The
 database guard rejects every other transition, deletes and direct writes, and
 a terminal answer closes the SLA task. Overdue is database time, and equality
 counts as overdue. Every other role gets the same denial as an unknown request.
+
+## Whom to call
+
+`clinic_app.clinic_public_contact(requested_clinic)` returns the phone and e-mail
+of the newest clinic configuration of one clinic, and nothing else. `NULL` means
+the clinic of the live patient session (a representative's session has the same
+clinic); a named clinic answers only while its public booking page is active.
+Staff, ended sessions, unknown and unpublished clinics and clinics without a
+contact all get no row, and `/patient/access/<clinic>/` renders the same page for
+them. `apps/intake/clinic_contact.py` is its only caller. "Talk to a person", the
+expired payment code, sign-out and both entrances show the result as `tel:` and
+`mailto:` links; without one the portal keeps its general sentence. `/patient/`
+without a session knows no clinic. The message reception copies takes the phone
+from the staff member's own read of the configuration, never the access code
+into an address.
 
 ## Preferences, representation and notifications
 

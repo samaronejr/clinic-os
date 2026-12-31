@@ -14,7 +14,13 @@ import pytest
 from apps.comms import inbox_services as services
 from apps.comms.inbox_queries import mask_address
 from apps.comms.inbox_views import REOPEN_SESSION_KEY
-from apps.comms.models import Conversation, InternalNote, Message, QuickReply
+from apps.comms.models import (
+    Conversation,
+    IntegrationOperation,
+    InternalNote,
+    Message,
+    QuickReply,
+)
 from apps.identity.models import CareTeamMembership
 from apps.identity.sessions import RotationSafeSessionMiddleware
 from apps.intake.contacts import save_contact_destination, verify_contact
@@ -27,7 +33,7 @@ from django.utils.html import escape
 from django.utils.translation import gettext, pgettext
 
 from comms.support import CONTACT, InboxWorld, inbox_account, manager_of
-from comms.test_inbox import _approved_template
+from comms.test_inbox import _approved_template, _dispatch_pending, _send
 from core.test_navigation import _client_for
 from core.test_navigation import _post as _nav_post
 from ehr.longitudinal_support import chart_world
@@ -262,6 +268,16 @@ def test_reception_finds_a_patient_and_links_the_verified_number(
     page = _show(client, thread)
     assert gettext("Patient linked through a verified contact.") in page
     assert _thread(graph)[0].enrollment_id == enrollment
+    booking = f"/scheduling/clinics/{graph.clinic_a}/appointments/new/"
+    assert f'action="{booking}"' not in found
+    form = page.split(f'action="{booking}"', 1)[1].split("</form>", 1)[0]
+    assert 'name="mode" value="prepare"' in form
+    assert f'name="enrollment_id" value="{enrollment}"' in form
+    assert "conversation_id" not in form
+    with runtime_role():
+        opened = client.post(booking, {"mode": "prepare", "enrollment_id": enrollment})
+    assert opened.status_code == OK
+    assert name in opened.content.decode()
 
 
 def test_an_unverified_contact_is_refused_and_offers_verification(
@@ -311,7 +327,6 @@ def test_the_patient_lookup_names_its_failures(world: InboxWorld) -> None:
         status=OK,
     )
     assert gettext("No patient found for that name.") in none
-    assert "Ninguem Sintetico" not in none
     assert 'href="#patient-query"' in none
     start = _post(
         client,
@@ -319,7 +334,14 @@ def test_the_patient_lookup_names_its_failures(world: InboxWorld) -> None:
         {"action": "find_patient", "q": "Ninguem Sintetico"},
         status=OK,
     )
-    assert "Ninguem Sintetico" not in start
+    for page in (none, start):
+        action = f"/intake/clinics/{graph.clinic_a}/patients/"
+        opening = f'<form method="post" action="{action}" autocomplete="off">'
+        fallback = page.split(opening, 1)[1].split("</form>", 1)[0]
+        assert 'name="csrfmiddlewaretoken"' in fallback
+        assert 'name="q" value="Ninguem Sintetico"' in fallback
+        assert "Buscar “Ninguem Sintetico” em Pacientes" in fallback
+        assert "Ninguem Sintetico" not in page.replace(fallback, "")
     assert 'href="#start-query"' in start
 
 
@@ -621,6 +643,90 @@ def test_a_refused_text_is_only_in_its_own_field(
     with owner_context(graph.organization_a):
         assert not Message.objects.filter(direction="out").exists()
         assert not InternalNote.objects.exists()
+
+
+def test_note_retry_checks_the_actor_and_reuses_only_an_identical_write(
+    world: InboxWorld,
+) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Qual o horário?"))
+    _, thread = _thread(graph)
+    client, _ = receptionist_client(graph)
+    marker = _show(client, thread).split('data-form-owner="')[1].split('"')[0]
+    headers = {"X-Form-Owner": marker}
+    data = thread.body(
+        {"action": "note", "body": "Texto sintético.", "command_id": str(uuid4())}
+    )
+    other = verified_physician_client(graph)
+    with runtime_role():
+        assert other.get(thread.url, headers=headers).status_code == 403
+        assert other.post(thread.url, data, headers=headers).status_code == 403
+        token = client.get(thread.url, headers=headers)
+        assert token.status_code == 204
+        assert token["X-CSRFToken"]
+        assert "no-store" in token["Cache-Control"]
+        unknown = client.post(
+            thread.url, {**data, "conversation_id": str(uuid4())}, headers=headers
+        )
+        assert unknown.status_code == NOT_FOUND
+        assert "HX-Redirect" not in unknown
+        for _attempt in range(2):
+            assert client.post(thread.url, data, headers=headers).status_code == 204
+        refused = client.post(
+            thread.url, {**data, "body": "Outro texto."}, headers=headers
+        )
+    assert refused.status_code == OK
+    assert gettext("This send was already made with different content.") in (
+        refused.content.decode()
+    )
+    with owner_context(graph.organization_a):
+        assert InternalNote.objects.get().body == data["body"]
+
+
+def test_recovered_send_cannot_reuse_an_outbox_retry_key(world: InboxWorld) -> None:
+    graph = world.graph
+    world.receive(world.message_body(text="Qual o horário?"))
+    _, thread = _thread(graph)
+    message = _send(graph, thread.conversation_id, body="Resposta sintética").message_id
+    reference = _dispatch_pending(graph, message)
+    assert (
+        world.receive(
+            world.status_body(provider_message_id=reference, status="failed")
+        ).accepted
+        == 1
+    )
+
+    client, _ = receptionist_client(graph)
+    html = _show(client, thread)
+    retry = html.split('name="action" value="retry"', 1)[1].split("</form>", 1)[0]
+    key = retry.split('name="command_id" value="', 1)[1].split('"', 1)[0]
+    owner = html.split('data-form-owner="', 1)[1].split('"', 1)[0]
+    with runtime_role():
+        retried = client.post(
+            thread.url,
+            thread.body(
+                {"action": "retry", "message_id": str(message), "command_id": key}
+            ),
+        )
+        assert retried.status_code == 302
+        assert client.get(thread.url).status_code == OK
+        # This is a consumed outbox key, not the original message's command id.
+        refused = client.post(
+            thread.url,
+            thread.body(
+                {"action": "send", "command_id": key, "body": "Outra resposta"}
+            ),
+            headers={"X-Form-Owner": owner},
+        )
+    assert refused.status_code == 403
+    assert "HX-Redirect" not in refused
+    assert not refused.content
+    assert REOPEN_SESSION_KEY not in client.session
+    with owner_context(graph.organization_a):
+        assert list(
+            Message.objects.filter(direction="out").values_list("pk", flat=True)
+        ) == [message]
+        assert IntegrationOperation.objects.filter(subject_id=message).count() == 2
 
 
 def test_closed_while_typing_returns_unsent_text_without_a_send_action(

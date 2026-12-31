@@ -1,0 +1,6 @@
+{% load i18n %}
+<form method="post" action="{% url 'intake:patient-list' clinic_id %}" autocomplete="off">
+  {% csrf_token %}
+  <input type="hidden" name="q" value="{{ query }}">
+  <button class="button--secondary" type="submit">{% blocktrans %}Search for “{{ query }}” in Patients{% endblocktrans %}</button>
+</form>

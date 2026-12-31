@@ -43,14 +43,12 @@
     </div>
     {% endif %}
   </header>
-  {% for message in messages %}
-    {% if "scheduling.appointment.booked" in message.tags %}
+  {% if receipt %}
       <div class="feedback feedback--success" id="appointment-booked" role="status">
-        <h2>{% trans "Appointment booked" %}</h2>
-        <p>{{ message }}</p>
+        <h2>{{ receipt }}</h2>
+        {% if receipt_hint %}<p>{{ receipt_hint }}</p>{% endif %}
       </div>
-    {% endif %}
-  {% endfor %}
+  {% endif %}
   {% if banner %}
   <div class="feedback feedback--error" id="agenda-error" role="alert" tabindex="-1" data-focus-error autofocus>
     <h2>{% trans "We could not show that agenda" %}</h2>
@@ -97,7 +95,7 @@
           <th scope="row" role="rowheader" class="agenda-time"><time datetime="{{ row.item.start_local }}">{{ row.start_time }}</time> – <time datetime="{{ row.item.end_local }}">{{ row.end_time }}</time></th>
           <td role="cell" class="agenda-patient">{{ row.item.patient_display_name }}</td>
           <td role="cell" class="agenda-physician">{{ row.item.practitioner_display_identifier|person_label }}</td>
-          <td role="cell" class="agenda-state">{% include "includes/components/visit_state.html" with status=row.item.status late=row.item.late only %}</td>
+          <td role="cell" class="agenda-state">{% include "includes/components/visit_state.html" with status=row.item.status late=row.item.late only %}{% if row.item.hold_until %} · {% blocktrans with time=row.item.hold_until %}held until {{ time }}{% endblocktrans %}{% endif %}</td>
           <td role="cell" class="agenda-actions">{% with pk=row.item.appointment_id own=row.item.practitioner_id %}
             {% if row.is_scheduled and row.reschedule_url %}
             <a class="button button--quiet" id="agenda-reschedule-{{ pk }}" href="{{ row.reschedule_url }}">{% trans "Reschedule" %}<span class="visually-hidden"> {% blocktrans with patient=row.item.patient_display_name start=row.start_time %}{{ patient }} at {{ start }}{% endblocktrans %}</span></a>

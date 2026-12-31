@@ -37,6 +37,12 @@ Playwright 1.61.0, so this module owns the one place each differs:
   ``clipboard-read``, and its ``readText()`` still needs a user gesture.
   Every engine writes the clipboard on a user click. ``pasted_clipboard``
   reads it back with a real paste keystroke, which works on all three.
+* Tap counting. Chromium counts a second tap within 400 ms of the first as its
+  second click (``event.detail`` 2). Firefox and WebKit count every tap as a
+  first click, and so does Safari on iOS (``completeSyntheticClick`` in
+  ``WebPageIOS.mm``). ``tap_by_page_clock`` gives Chromium's taps the time of
+  the page's clock, so a test that holds this clock says on every engine how
+  far apart two taps are.
 * Cancelled fetches. A navigation cancels an in-flight fetch on every
   engine (https://github.com/microsoft/playwright/issues/42823). WebKit
   also reports the cancellation of a same-origin fetch as a page error
@@ -1003,6 +1009,35 @@ CPU_CALIBRATION_JS: Final = """() => {
 }"""
 
 
+@contextmanager
+def held_contact(
+    page: Page, x: float, y: float, *, mouse: bool = False
+) -> Iterator[None]:
+    """Split a real touch on Chromium. Other drivers expose only atomic taps."""
+    if mouse or _engine_of(page.context) != "chromium":
+        page.mouse.move(x, y)
+        page.mouse.down()
+        try:
+            yield
+        finally:
+            page.mouse.up()
+        return
+    session = page.context.new_cdp_session(page)
+    try:
+        session.send(
+            "Input.dispatchTouchEvent",
+            {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]},
+        )
+        try:
+            yield
+        finally:
+            session.send(
+                "Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}
+            )
+    finally:
+        session.detach()
+
+
 def virtual_authenticator(page: Page) -> tuple[CDPSession, str]:
     """Create an empty synthetic platform authenticator on Chromium."""
     if _engine_of(page.context) != "chromium":
@@ -1069,6 +1104,21 @@ def deliver_push(page: Page, *, origin: str, data: str) -> bool:
     finally:
         session.detach()
     return True
+
+
+def tap_by_page_clock(page: Page, x: float, y: float) -> None:
+    """Tap with a finger, on Chromium at the time that ``page.clock`` shows."""
+    if _engine_of(page.context) != "chromium":
+        page.touchscreen.tap(x, y)
+        return
+    session = page.context.new_cdp_session(page)
+    at = evaluate_js(page, "() => Date.now()") / 1000
+    for kind, fingers in (("touchStart", [{"x": x, "y": y}]), ("touchEnd", [])):
+        session.send(
+            "Input.dispatchTouchEvent",
+            {"type": kind, "touchPoints": fingers, "timestamp": at},
+        )
+    session.detach()
 
 
 def throttle_cpu(page: Page, rate: float) -> dict[str, object]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from uuid import uuid4
 
 from apps.identity.models import UserClinicRole
@@ -37,6 +38,21 @@ def reception_world(subject: LegacyWorld) -> LegacyWorld:
 def _subjects(subject: LegacyWorld) -> ReceptionSubjects:
     assert subject.reception is not None
     return subject.reception
+
+
+def _arrival(subject: LegacyWorld, *, known: bool) -> object:
+    setup = _subjects(subject).setup
+    with patch(
+        "apps.scheduling.appointment_lifecycle.scheduling_now",
+        return_value=setup.appointment.start_at,
+    ):
+        return reception.mark_arrived(
+            clinic_id=subject.clinic_for(known),
+            appointment_id=setup.appointment.pk,
+            location_id=setup.location.pk,
+            expected_revision=setup.appointment.revision,
+            command_id=uuid4(),
+        )
 
 
 def _request(subject: LegacyWorld) -> HttpRequest:
@@ -80,13 +96,7 @@ BOUNDARIES = (
         "apps.scheduling.reception.mark_arrived",
         "reception",
         READINESS_ROLES,
-        lambda w, ok: reception.mark_arrived(
-            clinic_id=w.clinic_for(ok),
-            appointment_id=_subjects(w).setup.appointment.pk,
-            location_id=_subjects(w).setup.location.pk,
-            expected_revision=_subjects(w).setup.appointment.revision,
-            command_id=uuid4(),
-        ),
+        lambda w, ok: _arrival(w, known=ok),
     ),
     Boundary(
         "apps.scheduling.reception.call_to_room",
@@ -97,6 +107,16 @@ BOUNDARIES = (
             queue_entry_id=_subjects(w).queue.pk,
             room_id=_subjects(w).setup.room.pk,
             room_unit=1,
+            expected_revision=_subjects(w).queue.revision,
+        ),
+    ),
+    Boundary(
+        "apps.scheduling.reception.undo_arrival",
+        "reception",
+        READINESS_ROLES,
+        lambda w, ok: reception.undo_arrival(
+            clinic_id=w.clinic_for(ok),
+            queue_entry_id=_subjects(w).queue.pk,
             expected_revision=_subjects(w).queue.revision,
         ),
     ),

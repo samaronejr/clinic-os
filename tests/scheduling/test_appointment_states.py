@@ -108,6 +108,7 @@ EDGES: dict[tuple[str, str], str] = {
     ("scheduled", "arrived"): "move",
     ("scheduled", "no_show"): "move",
     ("arrived", "cancelled"): "move",
+    ("arrived", "scheduled"): "move",
     ("arrived", "in_progress"): "care",
     ("in_progress", "completed"): "care",
     ("held", "expired"): "machine",
@@ -366,10 +367,10 @@ def test_every_transition_by_every_actor_through_the_services(
 ) -> None:
     before_start = world.rows["scheduled"].start_at
     checked = _run_service_matrix(
-        world, [a for a in LEGAL if a != "mark_no_show"], None
+        world, [a for a in LEGAL if a not in {"arrive", "mark_no_show"}], None
     )
     # The no-show deadline is the booked start: legal at exact equality.
-    checked += _run_service_matrix(world, ["mark_no_show"], before_start)
+    checked += _run_service_matrix(world, ["arrive", "mark_no_show"], before_start)
     assert checked == len(LEGAL) * len(STATES) * len(world.actors)
     # One tick before the start the booked row cannot be marked absent yet.
     tick = before_start - timedelta(microseconds=1)
@@ -457,6 +458,10 @@ def expected_sql(source: str, target: str, actor: Actor, *, late: bool) -> str:
     edge = EDGES.get((source, target))
     if source == "cancelled":
         return "23514:scheduling_appointment_terminal_check"
+    # Matrix visits have no waiting ticket or fresh command; only the guarded
+    # correction tested with real tickets in test_arrivals_queue can regress.
+    if (source, target) == ("arrived", "scheduled"):
+        return "23514:scheduling_appointment_transition_check"
     if edge is None:
         return "23514:scheduling_appointment_transition_check"
     if not _sql_allowed(edge, (source, target), actor):
@@ -689,7 +694,7 @@ def test_revision_conflict_replay_and_command_reuse(world: LifecycleWorld) -> No
     row = world.rows["scheduled"]
     receptionist = world.actors["receptionist"]
     command = uuid4()
-    with acting(world, receptionist):
+    with pinned_clock(_database_url(), row.start_at), acting(world, receptionist):
         stale = _outcome(
             lambda: services.arrive(
                 clinic_id=world.setup.clinic_id,

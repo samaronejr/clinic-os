@@ -43,7 +43,10 @@ if TYPE_CHECKING:
 
     from rbac_fixtures import RbacGraph
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("visit_day"),
+]
 
 DAY: Final = "2035-06-02"
 MANAGEMENT: Final = (

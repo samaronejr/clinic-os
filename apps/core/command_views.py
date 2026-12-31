@@ -128,6 +128,7 @@ def _search(request: HttpRequest, clinic: WorkspaceClinic) -> dict[str, object]:
         return {"query": "", "groups": [], "invalid": True, "patient_status": ""}
     return {
         "query": query,
+        "clinic_id": clinic.id,
         "groups": _grouped(tokenized(request.session, clinic.id, search)),
         "invalid": False,
         "patient_status": search.patient_status,

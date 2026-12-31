@@ -25,5 +25,7 @@
       <button type="submit">{% trans "Continue" %}</button>
     </form>
   </div>
+  {% if contact %}<p>{% trans "Need a new code? Talk to the clinic." %}</p>
+  {% include "intake/partials/clinic_contact.html" with contact=contact only %}{% endif %}
 </section>
 {% endblock %}

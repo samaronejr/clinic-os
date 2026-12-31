@@ -72,7 +72,7 @@ function showOffline(isOffline) {
   }
   const notice = region.querySelector(OFFLINE_SELECTOR);
   if (notice instanceof HTMLElement) {
-    notice.hidden = !isOffline;
+    setLiveNotice(notice, isOffline);
   }
 }
 
@@ -116,6 +116,11 @@ function refreshAgain() {
   }
   sending = false;
   clearTimeout(sendTimer);
+  refreshStatus();
+}
+
+function refreshStatus() {
+  if (sending || deferLiveRefresh(refreshStatus)) return;
   const next = statusRegion()?.querySelector("[data-poll]");
   if (next) {
     htmx.ajax("GET", next.getAttribute("hx-get"), {
@@ -142,10 +147,21 @@ window.addEventListener("pageshow", (event) => {
 });
 
 document.addEventListener("htmx:confirm", (event) => {
-  if (sending && isStatusRequest(event)) {
+  if (isStatusRequest(event) && (sending || deferLiveRefresh(refreshStatus))) {
     event.preventDefault();
   }
 });
+
+// HTMX removes its request class even when a swap waits. Keep the progress
+// text steady through the press, including on a network failure.
+function paymentProgress() {
+  const region = statusRegion();
+  if (region && !deferLiveRefresh(paymentProgress)) {
+    region.setAttribute("aria-busy", String(region.classList.contains("htmx-request")));
+  }
+}
+document.addEventListener("htmx:beforeSend", paymentProgress);
+document.addEventListener("htmx:afterRequest", paymentProgress);
 
 // A refresh that never reached the server, or that the server refused, stops
 // the bounded chain: say so instead of leaving a stale screen looking live.
@@ -166,7 +182,10 @@ var held = null;
 var heldTop = 0;
 
 document.addEventListener("htmx:beforeSwap", (event) => {
-  if (sending && isStatusRequest(event)) {
+  // Fetch the current status at the same server-issued attempt. The normal
+  // swap handles focus and any out-of-band changes together.
+  if (isStatusRequest(event) &&
+      (sending || (event.detail.shouldSwap && deferLiveRefresh(refreshStatus)))) {
     event.preventDefault();
     return;
   }

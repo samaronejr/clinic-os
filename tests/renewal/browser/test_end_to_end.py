@@ -65,6 +65,7 @@ from renewal.browser.engines import (
     launch_selected,
     watch_page_errors,
 )
+from renewal.browser.test_agenda import desk_day
 from renewal.browser.test_availability import (
     SETTLED_JS,
     _sign_in_physician,
@@ -264,7 +265,7 @@ class Day:
 
     @property
     def patient_name(self) -> str:
-        return f"Paciente Sintética Jornada {self.tag}"
+        return f"{self.tag} Paciente Sintética Jornada"
 
     @property
     def specialty_title(self) -> str:
@@ -609,8 +610,8 @@ def reception_prepares(case: Day, reception: Page) -> str:
     with reception.expect_response(lambda r: r.request.method == "POST"):
         reception.locator("#patient-search-form button[type=submit]").click()
     wait_for_js(reception, SETTLED_JS)
-    click_to_navigate(reception.locator(".intake-empty a.button--secondary"))
-    reception.locator("#id_full_name").fill(case.patient_name)
+    click_to_navigate(reception.locator(".intake-empty button.button--secondary"))
+    expect(reception.locator("#id_full_name")).to_have_value(case.patient_name)
     reception.locator("#id_birth_date").fill("1988-02-29")
     click_to_navigate(reception.locator("#patient-create-panel button[type=submit]"))
     expect(reception.locator("#intake-registered")).to_contain_text(
@@ -665,7 +666,7 @@ def book(case: Day, reception: Page) -> None:
         capture(case, reception, "booking-interrupted")
     click_to_navigate(submit, url=re.compile(r"/agenda/day/"))
     expect(reception.locator("#appointment-booked")).to_contain_text(
-        "Consulta agendada"
+        f"Consulta de {case.patient_name} agendada"
     )
     booked = owner_rows(
         case,
@@ -789,8 +790,9 @@ def physician_reads_answers(case: Day, physician: Page) -> None:
 
 def reception_records_arrival(case: Day, reception: Page) -> None:
     """Reception records arrival from the agenda (lifecycle v2, D-9)."""
-    row = agenda_row(case, reception)
-    click_to_navigate(row.locator('button[value="arrive"]'))
+    with desk_day(case.day):
+        row = agenda_row(case, reception)
+        click_to_navigate(row.locator('button[value="arrive"]'))
     expect(agenda_row(case, reception)).to_contain_text("Aguardando")
 
 
@@ -1088,7 +1090,9 @@ def charge_and_receipt(case: Day, reception: Page, patient: Page) -> None:
     assert reception.url == ledger
 
     def create() -> None:
-        reception.locator("#id_patient_id").select_option(label=case.patient_name)
+        reception.locator("#id_patient_id").select_option(
+            label=f"{case.patient_name} · 29/02/1988"
+        )
         reception.locator("#id_amount").fill(AMOUNT)
 
     create()

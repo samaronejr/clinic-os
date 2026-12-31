@@ -67,6 +67,8 @@ STORAGES = {
 }
 WHITENOISE_AUTOREFRESH = True
 WHITENOISE_USE_FINDERS = True
+# The snapshot is fixed for the run. Avoid WebKit's split font revalidation.
+WHITENOISE_MAX_AGE = 3600
 
 # The runner's --theme/--density, as the display default of signed-in pages for
 # users without a stored preference; an unknown value refuses to serve.

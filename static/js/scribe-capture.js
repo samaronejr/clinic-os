@@ -539,13 +539,22 @@
       var choice = event.target.closest("[data-capture-choice]");
       if (!choice) return;
       var action = choice.dataset.captureChoice;
-      dialog.close();
-      if (action !== "keep") {
-        await finish(action);
-        if (phase === "done" && afterDecision) afterDecision();
+      if (action === "keep") {
+        afterDecision = null;
+        dialog.close();
+        if (decisionOpener) decisionOpener.focus();
+        return;
       }
-      if (action === "keep" && decisionOpener) decisionOpener.focus();
+      if (busy) return;
+      // The question stays open until the recording has ended, so that nothing else is
+      // pressed meanwhile. An answer carries only its own press: keep or Escape drops it,
+      // and another press after that asks again.
+      var follows = afterDecision;
+      if (phase !== "done") await finish(action);
+      if (afterDecision !== follows) return;
       afterDecision = null;
+      dialog.close();
+      if (phase === "done" && follows) follows();
     });
     dialog.addEventListener("cancel", function () {
       afterDecision = null;
@@ -556,8 +565,9 @@
       event.preventDefault();
       event.detail.handled = true;
       var target = event.detail.form;
-      decide(function () { window.ClinicPatientContext.request(target); },
-        target.querySelector("button[type=submit]"));
+      var button = event.detail.button;
+      decide(function () { window.ClinicPatientContext.request(target, button); },
+        button || target.querySelector("button[type=submit]"));
     });
     window.addEventListener("click", function (event) {
       var link = event.target.closest("a[href]");
@@ -566,18 +576,6 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       decide(function () { window.location.assign(link.href); }, link);
-    }, true);
-    document.addEventListener("submit", function (event) {
-      var target = event.target;
-      if (target === form || !session || phase === "done" || event.defaultPrevented) return;
-      var action = event.submitter ? event.submitter.value : "";
-      if (["open", "show", "open_unscheduled", "finalize"].indexOf(action) < 0) return;
-      event.preventDefault();
-      var submitter = event.submitter;
-      decide(function () {
-        if (submitter) target.requestSubmit(submitter);
-        else target.requestSubmit();
-      }, submitter);
     }, true);
     window.addEventListener("online", function () { if (session) flush(); });
     window.addEventListener("offline", function () {

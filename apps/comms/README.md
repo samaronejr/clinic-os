@@ -377,6 +377,9 @@ above and the patient page `/patient/messages/` (`comms:patient-messages`,
   for patients on their care team.
 - **Quick replies.** Active snippets of the thread's purpose are listed above the
   composer; choosing one fills the message box and nothing is sent.
+- **Command keys.** Each reply, template and internal note form has its own
+  `command_id`. A retry keeps that key until confirmed. A successful send
+  starts a new command; a refused send still spends its key as described above.
 - **Language.** Page copy, refusals and labels are English msgids with a pt-BR
   catalog (`locale/pt_BR`); tests assert `gettext(msgid)`.
 
@@ -387,11 +390,6 @@ Each item is known and not scheduled; none is needed for the acceptance or QA pa
 - **Template and provider-account management.** Template create, approve and submit
   have no surface, and with no owner CLI (decision 3) templates, quick replies and
   provider accounts exist only through fixtures and services.
-- **One `command_id` per page.** A thread page issues a single fresh id that its
-  send, suggestion and retry forms share. Each new page has a new id,
-  a same-key repeat of a successful send returns the original receipt and a different payload
-  under the key is refused, so a stale second tab fails closed; per-form ids would
-  remove the shared key.
 - **Failed-contract rehearsal.** The rollback rehearsal for migration 0008 is not
   recorded; its rollback is a restore (the migration is irreversible by design).
 - **Portal follow-ups.** Patients cannot start a portal thread, staff see no read

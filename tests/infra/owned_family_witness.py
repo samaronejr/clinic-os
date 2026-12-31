@@ -53,6 +53,20 @@ def no_longer_waitable(handle: int) -> None:
     assert absent.value.errno == errno.ECHILD
 
 
+def await_release(child: int) -> None:
+    """Let the kernel release our own exited child when it reaps it by itself.
+
+    With SIGCHLD ignored, waitpid can end with ECHILD just before the PID is
+    released. POLLHUP, always reported, is that release. A live child gets no
+    time, nor does the default disposition: there waitpid returns after it.
+    """
+    ignored = signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN
+    if ignored and mask(child) == select.POLLIN:
+        release = select.poll()
+        release.register(child, 0)
+        release.poll(5000)
+
+
 def require_hangup(fd: int) -> None:
     observed = mask(fd)
     assert observed & select.POLLHUP, (
@@ -78,6 +92,7 @@ class SupervisorPair:
         return cls(direct, inner)
 
     def both_reaped(self) -> bool:
+        await_release(self.direct)
         return all(mask(fd) & select.POLLHUP for fd in (self.direct, self.inner))
 
     def verify(self) -> None:

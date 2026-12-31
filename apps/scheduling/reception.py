@@ -7,20 +7,34 @@ import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
+from uuid import uuid5
 
 import psycopg
 from django.db import DatabaseError, connection, transaction
 from django.utils.translation import gettext_lazy as _
 
-from apps.audit.services import record_phase1_event
+from apps.audit.events import build_phase1_audit_event
+from apps.audit.services import record_event, record_phase1_event
 from apps.identity.current_context import CurrentActorError, require_permission
 from apps.identity.models import Clinic, UserClinicRole
 from apps.realtime.transport import publish_on_commit
 from apps.scheduling.access import AppointmentAccessDeniedError
-from apps.scheduling.appointment_lifecycle import arrive, authorize_transition
+from apps.scheduling.appointment_lifecycle import (
+    AppointmentLifecycleError,
+    _save,
+    arrive,
+    authorize_transition,
+    days_after_visit,
+)
+from apps.scheduling.appointment_locking import acquire_appointment_write_gates
+from apps.scheduling.appointment_transition_state import (
+    reload_transition_appointment,
+    transition_write_target,
+)
 from apps.scheduling.locks import acquire_advisory_locks, clinic_lock_key
 from apps.scheduling.models import (
     Appointment,
+    AppointmentResource,
     ClinicianDelay,
     DisplayDevice,
     QueueEntry,
@@ -34,6 +48,9 @@ if TYPE_CHECKING:
 
 MAX_ROOM_UNITS: Final = 64
 MAX_DELAY_MINUTES: Final = 720
+OTHER_DAY_MESSAGE: Final = _(
+    "This page shows another day. Open the current reception page to change the queue."
+)
 
 
 class ReceptionAccessDeniedError(Exception):
@@ -55,10 +72,11 @@ class ReceptionInputError(ValueError):
 class ReceptionConflictError(Exception):
     """A stale row or a room that became unavailable."""
 
-    message = _("The queue or room changed meanwhile. Reload before trying again.")
-
-    def __init__(self) -> None:
+    def __init__(self, message: str = "") -> None:
         """Expose one stable conflict code."""
+        self.message = message or str(
+            _("The queue or room changed meanwhile. Reload before trying again.")
+        )
         super().__init__("reception_conflict")
 
 
@@ -189,11 +207,21 @@ def mark_arrived(
                 expected_revision=expected_revision,
                 command_id=command_id,
             )
-        entry = QueueEntry.objects.filter(appointment_id=current.pk).first()
+        entry = (
+            QueueEntry.objects.filter(appointment_id=current.pk)
+            .exclude(state="withdrawn")
+            .first()
+        )
         if entry is not None:
             if entry.location_id != location_id:
                 raise ReceptionConflictError
             return entry
+        if current.status != "arrived":
+            # A retry of the original arrival after an undo is not a new arrival.
+            raise ReceptionConflictError
+        if days_after_visit(current) != 0:
+            # A forgotten arrival is registered on the agenda, never in this queue.
+            raise ReceptionConflictError(str(OTHER_DAY_MESSAGE))
         entry = QueueEntry.objects.create(
             organization_id=current.organization_id,
             clinic_id=clinic_id,
@@ -203,6 +231,94 @@ def mark_arrived(
         entry.refresh_from_db()
         _changed("scheduling.queue.arrived", clinic_id, entry.pk)
         return entry
+
+
+def undo_arrival(
+    *, clinic_id: UUID, queue_entry_id: UUID, expected_revision: int
+) -> str:
+    """Retire only this ticket and return the locked visit's actual state."""
+    with _write(clinic_id):
+        try:
+            entry = QueueEntry.objects.select_related("appointment").get(
+                pk=queue_entry_id, clinic_id=clinic_id
+            )
+        except QueueEntry.DoesNotExist as error:
+            raise ReceptionAccessDeniedError from error
+        target = transition_write_target(entry.appointment)
+        acquire_appointment_write_gates(target=target)
+        current = reload_transition_appointment(
+            target, entry.appointment_id, for_update=True
+        )
+        authorize_transition("arrive", current, "scheduled")
+        if entry.state == "withdrawn":
+            return current.status
+        if entry.called_at is not None:
+            raise ReceptionConflictError(
+                str(_("The patient has already been called. Arrival cannot be undone."))
+            )
+        if (
+            current.status != "arrived"
+            or entry.state != "waiting"
+            or entry.revision != expected_revision
+        ):
+            raise ReceptionConflictError
+        current.status = Appointment.Status.SCHEDULED
+        current.last_command_id = uuid5(entry.pk, "undo-arrival")
+        try:
+            # The guard rechecks the call and clinical/charge bindings and
+            # retires the ticket in this same statement, including for SQL.
+            _save(current, ("status", "last_command_id", "updated_at"))
+        except AppointmentLifecycleError as error:
+            raise ReceptionConflictError(
+                str(_("Care or billing has started. Arrival cannot be undone."))
+            ) from error
+        receipt = build_phase1_audit_event(
+            "scheduling.queue.progressed",
+            clinic_id=clinic_id,
+            affected_record_id=entry.pk,
+        )
+        record_event(
+            receipt.event, payload={**receipt.payload, "reason_code": "arrival_undone"}
+        )
+        publish_on_commit(topic=f"clinic:{clinic_id}:queue", kind="queue", version=1)
+        return current.status
+
+
+def booked_rooms(
+    *, clinic_id: UUID, appointment_ids: tuple[UUID, ...]
+) -> dict[UUID, list[tuple[UUID, int, str]]]:
+    """One scoped read for all room bindings, including their allocated units."""
+    result: dict[UUID, list[tuple[UUID, int, str]]] = {}
+    for appointment, room, unit, name in (
+        AppointmentResource.objects.filter(
+            clinic_id=clinic_id,
+            appointment_id__in=appointment_ids,
+            resource__kind="room",
+        )
+        .order_by("resource__name", "resource_id")
+        .values_list("appointment_id", "resource_id", "unit", "resource__name")
+    ):
+        result.setdefault(appointment, []).append((room, unit, name))
+    return result
+
+
+def _check_room(entry: QueueEntry, room: Resource, unit: int) -> None:
+    bindings = booked_rooms(
+        clinic_id=entry.clinic_id, appointment_ids=(entry.appointment_id,)
+    ).get(entry.appointment_id)
+    if bindings and not any(
+        (pk, allocated) == (room.pk, unit) for pk, allocated, _name in bindings
+    ):
+        raise ReceptionConflictError(
+            _("This visit is booked in %(room)s.") % {"room": bindings[0][2]}
+        )
+    if QueueEntry.objects.filter(
+        clinic_id=entry.clinic_id,
+        room=room,
+        room_unit=unit,
+        state__in=("called", "in_room"),
+    ).exists():
+        raise ReceptionConflictError(_("%(room)s is occupied.") % {"room": room.name})
 
 
 def call_to_room(
@@ -224,15 +340,17 @@ def call_to_room(
         except QueueEntry.DoesNotExist as error:
             raise ReceptionAccessDeniedError from error
         # Resolve every selector before exposing a revision or state conflict.
-        if not Resource.objects.filter(
+        room = Resource.objects.filter(
             pk=room_id, clinic_id=clinic_id, kind="room", active=True
-        ).exists():
+        ).first()
+        if room is None:
             raise ReceptionAccessDeniedError
         if (
             entry.revision != expected_revision
             or entry.state != QueueEntry.State.WAITING
         ):
             raise ReceptionConflictError
+        _check_room(entry, room, room_unit)
         if not RoomStatus.objects.filter(room_id=room_id, unit=room_unit).exists():
             status = RoomStatus.objects.create(
                 organization_id=clinic.organization_id,

@@ -27013,10 +27013,10 @@
   },
   "function:clinic_app.reception_guard()": {
     "direct": {
-      "pg_catalog.interval_pl_timestamptz(interval, timestamp with time zone)": 4,
+      "pg_catalog.interval_pl_timestamptz(interval, timestamp with time zone)": 5,
       "pg_catalog.statement_timestamp()": 4,
       "pg_catalog.timestamptz_mi_interval(timestamp with time zone, interval)": 6,
-      "pg_catalog.timestamptz_pl_interval(timestamp with time zone, interval)": 4
+      "pg_catalog.timestamptz_pl_interval(timestamp with time zone, interval)": 5
     },
     "via": [
       "constraint:identity_clinic.identity_clinic_organization_id_f645cafc_fk_identity_",
@@ -27122,6 +27122,7 @@
       "function:pg_catalog.max(xid8)",
       "function:pg_catalog.pg_advisory_xact_lock(bigint)",
       "function:pg_catalog.pg_advisory_xact_lock(integer, integer)",
+      "function:pg_catalog.pg_trigger_depth()",
       "function:pg_catalog.position(bit, bit)",
       "function:pg_catalog.position(bytea, bytea)",
       "function:pg_catalog.position(text, text)",
@@ -27134,6 +27135,7 @@
       "function:pg_catalog.to_jsonb(anyelement)",
       "index:scheduling_appointment_scheduled_patient_excl",
       "index:scheduling_appointment_scheduled_practitioner_excl",
+      "index:scheduling_queue_active_visit",
       "index:scheduling_queue_room_occupied",
       "index:scheduling_resource_capacity_excl",
       "index:scheduling_z_buffer_practitioner_excl",
@@ -28021,7 +28023,8 @@
       "pg_catalog.date(timestamp with time zone)": 1,
       "pg_catalog.time(timestamp with time zone)": 1,
       "pg_catalog.timezone(text, time with time zone)": 1,
-      "sql:current_timestamp": 1
+      "sql:current_timestamp": 1,
+      "unresolved-identifier:found": 1
     },
     "via": [
       "constraint:identity_clinic.identity_clinic_organization_id_f645cafc_fk_identity_",
@@ -28039,6 +28042,16 @@
       "constraint:scheduling_availabilityblock.scheduling_availability_retirement_check",
       "constraint:scheduling_availabilityblock.scheduling_resource_binding",
       "constraint:scheduling_availabilityblock.scheduling_template_binding",
+      "constraint:scheduling_queueentry.scheduling_queue_room_binding",
+      "constraint:scheduling_queueentry.scheduling_queue_state",
+      "constraint:scheduling_queueentry.scheduling_queueentr_appointment_id_52b7d634_fk_schedulin",
+      "constraint:scheduling_queueentry.scheduling_queueentr_location_id_6daf58ee_fk_schedulin",
+      "constraint:scheduling_queueentry.scheduling_queueentr_organization_id_81a90127_fk_identity_",
+      "constraint:scheduling_queueentry.scheduling_queueentr_room_id_75a8cbeb_fk_schedulin",
+      "constraint:scheduling_queueentry.scheduling_queueentry_clinic_id_e2bd6001_fk_identity_clinic_id",
+      "constraint:scheduling_queueentry.scheduling_queueentry_position_check",
+      "constraint:scheduling_queueentry.scheduling_queueentry_revision_check",
+      "constraint:scheduling_queueentry.scheduling_queueentry_room_unit_check",
       "function:clinic_app.patient_booking_scope()",
       "function:pg_catalog.current_setting(text)",
       "function:pg_catalog.current_setting(text, boolean)",
@@ -28060,11 +28073,17 @@
       "function:pg_catalog.timezone(text, timestamp without time zone)",
       "index:scheduling_availability_active_practitioner_excl",
       "index:scheduling_availability_resource_excl",
+      "index:scheduling_queue_active_visit",
+      "index:scheduling_queue_room_occupied",
       "policy:identity_clinic.tenant_isolation",
       "policy:scheduling_availabilityblock.agent_grant",
       "policy:scheduling_availabilityblock.patient_booking_read",
       "policy:scheduling_availabilityblock.tenant_isolation",
-      "trigger:scheduling_availabilityblock.scheduling_generated_block_guard"
+      "policy:scheduling_queueentry.reception_scope",
+      "policy:scheduling_queueentry.tenant_isolation",
+      "trigger:scheduling_availabilityblock.scheduling_generated_block_guard",
+      "trigger:scheduling_queueentry.reception_guard",
+      "trigger:scheduling_queueentry.reception_guard_truncate"
     ]
   },
   "function:clinic_app.scheduling_capacity_guard()": {
@@ -28627,6 +28646,23 @@
       "pg_catalog.timestamptz_pl_interval(timestamp with time zone, interval)": 3
     },
     "via": [
+      "constraint:billing_invoice.billing_invoice_amount_minor_check",
+      "constraint:billing_invoice.billing_invoice_appointment_id_c2e0c5f1_fk_schedulin",
+      "constraint:billing_invoice.billing_invoice_clinic_id_775d99e0_fk_identity_clinic_id",
+      "constraint:billing_invoice.billing_invoice_encounter_id_073a8591_fk_ehr_encounter_id",
+      "constraint:billing_invoice.billing_invoice_organization_id_244f1474_fk_identity_",
+      "constraint:billing_invoice.billing_invoice_patient_id_62776827_fk_intake_patient_id",
+      "constraint:billing_invoice.billing_invoice_revision_check",
+      "constraint:billing_invoice.billing_invoice_state",
+      "constraint:billing_invoice.billing_invoice_terms",
+      "constraint:ehr_encounter.ehr_encounter_appointment_id_976adfe1_fk_schedulin",
+      "constraint:ehr_encounter.ehr_encounter_binding_shape",
+      "constraint:ehr_encounter.ehr_encounter_clinic_id_c6458866_fk_identity_clinic_id",
+      "constraint:ehr_encounter.ehr_encounter_organization_id_c483560d_fk_identity_",
+      "constraint:ehr_encounter.ehr_encounter_patient_id_74e5fea4_fk_intake_patient_id",
+      "constraint:ehr_encounter.ehr_encounter_physician_id_8db4ca0e_fk_identity_user_id",
+      "constraint:ehr_encounter.ehr_encounter_revision_check",
+      "constraint:ehr_encounter.ehr_encounter_state_check",
       "constraint:identity_clinicconfiguration.config_clinic_org_fk",
       "constraint:identity_clinicconfiguration.config_logo_bound",
       "constraint:identity_clinicconfiguration.identity_clinicconfi_clinic_id_1d2b9c1d_fk_identity_",
@@ -28641,6 +28677,16 @@
       "constraint:identity_clinicconfiguration.identity_config_hold_ttl_bounds",
       "constraint:identity_clinicconfiguration.identity_config_queue_quotas_shape",
       "constraint:identity_clinicconfiguration.identity_config_retention_bounds",
+      "constraint:scheduling_queueentry.scheduling_queue_room_binding",
+      "constraint:scheduling_queueentry.scheduling_queue_state",
+      "constraint:scheduling_queueentry.scheduling_queueentr_appointment_id_52b7d634_fk_schedulin",
+      "constraint:scheduling_queueentry.scheduling_queueentr_location_id_6daf58ee_fk_schedulin",
+      "constraint:scheduling_queueentry.scheduling_queueentr_organization_id_81a90127_fk_identity_",
+      "constraint:scheduling_queueentry.scheduling_queueentr_room_id_75a8cbeb_fk_schedulin",
+      "constraint:scheduling_queueentry.scheduling_queueentry_clinic_id_e2bd6001_fk_identity_clinic_id",
+      "constraint:scheduling_queueentry.scheduling_queueentry_position_check",
+      "constraint:scheduling_queueentry.scheduling_queueentry_revision_check",
+      "constraint:scheduling_queueentry.scheduling_queueentry_room_unit_check",
       "default:identity_clinicconfiguration.hold_ttl_minutes",
       "default:identity_clinicconfiguration.raw_audio_retention_days",
       "default:identity_clinicconfiguration.retention_backup_days",
@@ -28663,12 +28709,34 @@
       "function:pg_catalog.timestamptz(timestamp with time zone, integer)",
       "function:pg_catalog.to_jsonb(anyelement)",
       "function:pg_catalog.version()",
+      "index:ehr_encounter_one_open_unscheduled",
+      "index:scheduling_queue_active_visit",
+      "index:scheduling_queue_room_occupied",
+      "policy:billing_invoice.billing_staff",
+      "policy:ehr_encounter.clinical_insert",
+      "policy:ehr_encounter.clinical_lock",
+      "policy:ehr_encounter.clinical_read",
+      "policy:ehr_encounter.setup_tenant",
       "policy:identity_clinicconfiguration.configuration_insert",
       "policy:identity_clinicconfiguration.configuration_read",
       "policy:identity_clinicconfiguration.setup_tenant",
+      "policy:scheduling_queueentry.reception_scope",
+      "policy:scheduling_queueentry.tenant_isolation",
+      "trigger:billing_invoice.billing_invoice_guard",
+      "trigger:billing_invoice.billing_revision_snapshot",
+      "trigger:billing_invoice.interop_capture_event",
+      "trigger:billing_invoice.zz_intake_survivor_binding",
+      "trigger:ehr_encounter.ehr_binding",
+      "trigger:ehr_encounter.ehr_close",
+      "trigger:ehr_encounter.ehr_timeline_changed",
+      "trigger:ehr_encounter.prescription_encounter_close",
+      "trigger:ehr_encounter.scribe_capture_encounter_ended",
+      "trigger:ehr_encounter.zz_intake_survivor_binding",
       "trigger:identity_clinicconfiguration.agent_send_mutation",
       "trigger:identity_clinicconfiguration.configuration_immutable",
-      "trigger:identity_clinicconfiguration.configuration_plain_text"
+      "trigger:identity_clinicconfiguration.configuration_plain_text",
+      "trigger:scheduling_queueentry.reception_guard",
+      "trigger:scheduling_queueentry.reception_guard_truncate"
     ]
   },
   "function:clinic_app.scheduling_lifecycle_receipt()": {
@@ -33606,6 +33674,12 @@
     "via": [
       "function:pg_catalog.tstzrange(timestamp with time zone, timestamp with time zone)",
       "function:pg_catalog.tstzrange(timestamp with time zone, timestamp with time zone, text)"
+    ]
+  },
+  "index:scheduling_queue_active_visit": {
+    "direct": {},
+    "via": [
+      "function:pg_catalog.texteq(text, text)"
     ]
   },
   "index:scheduling_queue_room_occupied": {
@@ -41660,6 +41734,7 @@
       "index:scheduling_appointment_scheduled_practitioner_excl",
       "index:scheduling_availability_active_practitioner_excl",
       "index:scheduling_availability_resource_excl",
+      "index:scheduling_queue_active_visit",
       "index:scheduling_queue_room_occupied",
       "index:scheduling_z_buffer_practitioner_excl",
       "policy:billing_account.billing_journal_scope",

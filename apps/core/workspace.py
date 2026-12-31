@@ -21,6 +21,7 @@ from django.utils.translation import gettext as _
 
 from apps.core.navigation import (
     DESTINATIONS,
+    PATIENT_ACTIONS,
     NavLink,
     PaletteGroup,
     allows,
@@ -28,7 +29,11 @@ from apps.core.navigation import (
     destination_url,
     granted_permissions,
 )
-from apps.core.patient_context import PatientBanner, resolve_patient_banner
+from apps.core.patient_context import (
+    DEMOGRAPHICS_READ,
+    PatientBanner,
+    resolve_patient_banner,
+)
 from apps.identity.models import User, UserClinicRole
 
 if TYPE_CHECKING:
@@ -120,6 +125,7 @@ class Workspace:
     resume_path: str = ""
     patient_search_notice: str = ""
     can_publish_coverage: bool = False
+    can_book_patient: bool = False
 
     @property
     def home_url(self) -> str:
@@ -292,6 +298,11 @@ def resolve_workspace(request: HttpRequest) -> Workspace | None:
     return Workspace(
         username=user.get_username(),
         patient_search_notice=notice,
+        can_book_patient=DEMOGRAPHICS_READ in granted
+        and any(
+            action.key == "book" and allows(action, roles=clinic.roles, granted=granted)
+            for action in PATIENT_ACTIONS
+        ),
         can_publish_coverage=allows(
             _PLACES["urgent-coverage"], roles=clinic.roles, granted=granted
         ),

@@ -45,6 +45,7 @@ from auth.stepup_test_support import create_role_actor
 from otp_test_support import create_totp_device, fixed_otp_time, token_for
 from otp_test_support import runtime_role as http_runtime_role
 from rbac_fixtures import RBAC_RAW_CREDENTIAL
+from renewal.test_clinic_settings import configuration
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -64,7 +65,7 @@ AMOUNT_MINOR: Final = 18000
 AMOUNT_TEXT: Final = "180,00"
 POLL_LIMIT: Final = 15
 # What each page cost before it was rearranged; it asks nothing more.
-LEDGER_QUERIES: Final = 47
+LEDGER_QUERIES: Final = 46
 CHARGE_QUERIES: Final = 42
 STATUS_QUERIES: Final = 33
 # What stands around the payment state and is old once the charge has ended.
@@ -547,6 +548,31 @@ def test_unverified_payment_event_shows_verification_never_paid(
         assert not Receipt.objects.exists()
 
 
+def test_an_expired_code_tells_the_patient_whom_to_call(
+    rbac_graph: RbacGraph,
+) -> None:
+    scenario = Scenario(rbac_graph)
+    invoice = scenario.issued_charge(released=True)
+    _expired_code(scenario, invoice)
+    patient = patient_client(scenario.session_for())
+    address = f"/patient/charges/{invoice.pk}/status/?attempt=0"
+    status, page = _get(patient, address)
+    assert status == OK
+    assert "Peça um novo código à clínica" in page
+    assert "pix-contact" not in page
+
+    actor = create_role_actor(rbac_graph, UserClinicRole.Role.CLINIC_ADMIN)
+    with http_runtime_role(), tenant_context(actor.pk, rbac_graph.organization_a):
+        configuration(rbac_graph.clinic_a)
+    status, page = _get(patient, address)
+    assert status == OK
+    assert 'href="tel:+5511999990000" id="pix-contact-phone"' in page
+    assert 'href="mailto:contato@example.invalid" id="pix-contact-email"' in page
+    with staff_client(scenario.manager.pk) as client:
+        _status, staff_page = _get(client, scenario.status_url(invoice.pk))
+    assert "pix-contact" not in staff_page
+
+
 def test_patient_sees_own_instructions_and_receipt_only(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -734,6 +760,21 @@ def test_the_ledger_and_the_charge_keep_their_query_counts(
         django_assert_num_queries(LEDGER_QUERIES),
     ):
         assert client.get(scenario.charges_url).status_code == OK
+
+
+def test_new_charge_requires_an_explicit_dated_patient(rbac_graph: RbacGraph) -> None:
+    scenario = Scenario(rbac_graph)
+    with staff_client(scenario.manager.pk) as client, http_runtime_role():
+        shown = client.get(scenario.charges_url).content.decode()
+        response = client.post(
+            scenario.charges_url,
+            {"action": "create", "patient_id": "", "amount": "350"},
+        )
+    assert '<option value="" selected>Escolha um paciente</option>' in shown
+    assert "Paciente Sintetico Cobranca · 17/05/1990" in shown
+    assert response.status_code == INVALID
+    with scenario.scope():
+        assert not Invoice.objects.exists()
 
 
 def test_a_refused_create_form_leads_back_to_its_fields(

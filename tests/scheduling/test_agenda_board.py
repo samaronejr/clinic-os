@@ -42,7 +42,6 @@ from apps.scheduling.agenda_board_presenter import (
     session_key,
 )
 from apps.scheduling.agenda_board_views import (
-    OUTCOMES,
     TAKEN_MESSAGE,
 )
 from apps.scheduling.models import Appointment
@@ -184,6 +183,7 @@ def _hold(practitioner: UUID, start: str = "10:30", **extra: str) -> dict[str, s
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("visit_day")
 def test_every_view_renders_the_authorized_board_once_without_url_selectors(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -352,6 +352,7 @@ def test_the_boards_share_the_page_head_of_the_list(rbac_graph: RbacGraph) -> No
     assert gettext("Book appointment") not in _head(read_only.content)
 
 
+@pytest.mark.usefixtures("visit_day")
 def test_the_board_list_reads_late_like_every_other_screen(
     rbac_graph: RbacGraph, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -583,7 +584,7 @@ def test_a_hold_for_the_patient_in_context_is_confirmed_from_the_board(
     with runtime_role():
         held = client.post(
             _action(setup.clinic_id),
-            _hold(setup.practitioner_id),
+            _hold(setup.practitioner_id, expected_enrollment=str(setup.enrollment_id)),
             HTTP_HX_REQUEST="true",
         )
     assert held.status_code == 200
@@ -593,6 +594,17 @@ def test_a_hold_for_the_patient_in_context_is_confirmed_from_the_board(
             clinic_id=setup.clinic_id, status=Appointment.Status.HELD
         )
     assert hold.hold_expires_at is not None
+    receipt = held.content.split(b'id="agenda-grid-announce"', 1)[1].split(
+        b'id="agenda-grid-results"', 1
+    )[0]
+    assert gettext("Saved").encode() not in receipt
+    assert b"Synthetic Booking Persona" in receipt
+    assert b'value="confirm"' in receipt
+    with runtime_role():
+        ledger = client.get(
+            f"/scheduling/clinics/{setup.clinic_id}/agenda/day/{DAY}/1/"
+        )
+    assert f'id="agenda-book-{hold.pk}"'.encode() in ledger.content
     assert gettext("Confirm booking").encode() in held.content
     with runtime_role():
         confirmed = client.post(
@@ -601,7 +613,10 @@ def test_a_hold_for_the_patient_in_context_is_confirmed_from_the_board(
             HTTP_HX_REQUEST="true",
         )
     assert confirmed.status_code == 200
-    assert str(OUTCOMES["confirm"]).encode() in confirmed.content
+    booked = gettext("Appointment booked for %(name)s.") % {
+        "name": "Synthetic Booking Persona"
+    }
+    assert booked.encode() in confirmed.content
     assert _reload(setup, hold.pk).status == Appointment.Status.SCHEDULED
     events = audit_event_types(rbac_graph, receptionist.pk)
     assert "scheduling.appointment.held" in events
@@ -624,8 +639,11 @@ def _racer(
         connections.close_all()
 
 
+@pytest.mark.parametrize(
+    ("intent", "status"), [("book", "scheduled"), ("hold", "held")]
+)
 def test_two_receptionists_racing_the_last_room_slot_book_once(
-    rbac_graph: RbacGraph, resource_clock: object
+    rbac_graph: RbacGraph, resource_clock: object, intent: str, status: str
 ) -> None:
     del resource_clock
     setup = seed_appointment_setup(rbac_graph)
@@ -641,19 +659,29 @@ def test_two_receptionists_racing_the_last_room_slot_book_once(
     gate = Barrier(2)
     outcomes: Queue[tuple[int, bytes]] = Queue()
 
-    def payload() -> dict[str, str | list[str]]:
+    def payload(enrollment: UUID) -> dict[str, str | list[str]]:
         fields: dict[str, str | list[str]] = {
-            **_hold(setup.practitioner_id, start="10:00", service=str(service.pk))
+            **_hold(setup.practitioner_id, start="10:00", service=str(service.pk)),
+            "intent": intent,
+            "expected_enrollment": str(enrollment),
         }
         fields["resources"] = [str(room.pk), str(equipment.pk)]
         return fields
 
+    url = _action(setup.clinic_id)
+    without_service = payload(setup.enrollment_id)
+    without_service["service"] = ""
+    with runtime_role():
+        refused = first.post(url, without_service, HTTP_HX_REQUEST="true")
+    assert refused.context["notice"] == gettext(
+        "Rooms and equipment are reserved only together with a service type."
+    )
     threads = [
         Thread(
             target=_racer,
-            args=(client, _action(setup.clinic_id), payload(), gate, outcomes),
+            args=(client, url, payload(enrollment), gate, outcomes),
         )
-        for client in (first, second)
+        for client, enrollment in ((first, setup.enrollment_id), (second, rival))
     ]
     for thread in threads:
         thread.start()
@@ -668,13 +696,13 @@ def test_two_receptionists_racing_the_last_room_slot_book_once(
     assert str(TAKEN_MESSAGE).encode() in loser
     with runtime_role(), tenant_context(first_user.pk, setup.organization_id):
         holds = list(
-            Appointment.objects.filter(
-                clinic_id=setup.clinic_id, status=Appointment.Status.HELD
-            )
+            Appointment.objects.filter(clinic_id=setup.clinic_id, status=status)
         )
     assert len(holds) == 1
+    assert (holds[0].hold_expires_at is None) == (intent == "book")
 
 
+@pytest.mark.usefixtures("visit_day")
 def test_arrival_and_cancellation_post_body_selectors_from_the_list(
     rbac_graph: RbacGraph,
 ) -> None:
@@ -683,6 +711,9 @@ def test_arrival_and_cancellation_post_body_selectors_from_the_list(
         arrived = client.post(_action(setup.clinic_id), _transition(booked, "arrive"))
     assert arrived.status_code == 303
     assert arrived["Location"] == _board(setup.clinic_id, "list")
+    with runtime_role():
+        confirmation = client.get(arrived["Location"])
+    assert confirmation.context["notice"].startswith("Synthetic Booking Persona")
     current = _reload(setup, booked.pk)
     assert current.status == Appointment.Status.ARRIVED
     with runtime_role():
@@ -690,6 +721,9 @@ def test_arrival_and_cancellation_post_body_selectors_from_the_list(
             _action(setup.clinic_id), _transition(current, "cancel")
         )
     assert cancelled.status_code == 303
+    with runtime_role():
+        confirmation = client.get(cancelled["Location"])
+    assert confirmation.context["notice"].startswith("Synthetic Booking Persona")
     assert _reload(setup, booked.pk).status == Appointment.Status.CANCELLED
 
 

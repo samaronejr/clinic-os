@@ -9,7 +9,7 @@ from django import forms
 from django.utils.translation import gettext_lazy as _
 
 from apps.core.person_labels import person_label
-from apps.intake.models import PatientClinicEnrollment
+from apps.intake.patient_choices import patient_choices
 from apps.scheduling.access import AppointmentAccessDeniedError
 from apps.scheduling.appointment_forms import AppointmentCreateForm
 from apps.scheduling.forms import BLANK_CHOICE
@@ -71,15 +71,8 @@ def service_booking_entry(clinic_id: UUID) -> AppointmentCreateForm | None:
     enrollment.label = _("Patient")
     enrollment.widget = forms.Select(
         choices=[
-            ("", _("Not selected")),
-            *(
-                (str(row.pk), row.patient.full_name)
-                for row in PatientClinicEnrollment.objects.filter(
-                    organization_id=clinic.organization_id, clinic_id=clinic_id
-                )
-                .select_related("patient")
-                .order_by("pk")
-            ),
+            ("", _("Choose a patient")),
+            *((str(pk), label) for pk, label in patient_choices(clinic_id=clinic_id)),
         ]
     )
     form.fields["practitioner"].label = _("Professional")

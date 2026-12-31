@@ -141,9 +141,10 @@ def validate_resource_window(
     ):
         msg = "resource_conflict"
         raise SchedulingRuleError(msg)
-    if not set(service.required_resource_kinds) <= {row.kind for row in resources}:
+    missing = set(service.required_resource_kinds) - {row.kind for row in resources}
+    if missing:
         msg = "resource_conflict"
-        raise SchedulingRuleError(msg)
+        raise SchedulingRuleError(msg, needs_room="room" in missing)
     if end_at - start_at != timedelta(minutes=service.duration_min):
         msg = "buffer_violation"
         raise SchedulingRuleError(msg)

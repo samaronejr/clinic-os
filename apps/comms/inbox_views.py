@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.contrib import messages
-from django.http import Http404, HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
@@ -41,6 +41,7 @@ from apps.comms.inbox_services import (
     InboxRefusedError,
 )
 from apps.comms.models import Message, QuickReply, TemplateVersion
+from apps.core.form_recovery import check_form_owner, form_owner
 from apps.identity.current_context import CurrentActorError, current_actor_id
 from apps.intake.access import PatientAccessDeniedError
 from apps.intake.patient_search import PatientSearchInputError
@@ -48,7 +49,7 @@ from apps.intake.patient_search import PatientSearchInputError
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from django.http import HttpRequest, HttpResponse, QueryDict
+    from django.http import HttpRequest, QueryDict
 
     from apps.ai.pending_outputs import RenderSelection
 
@@ -102,7 +103,7 @@ def _refusal(code: str) -> str:
 
 def _find(
     request: HttpRequest, clinic_id: UUID
-) -> tuple[tuple[PatientChoice, ...], str]:
+) -> tuple[tuple[PatientChoice, ...], str, str]:
     """Run the actor's own patient lookup and return its choices and a notice.
 
     Clinicians pick from their care team; reception searches the registry by
@@ -110,19 +111,26 @@ def _find(
     """
     query = request.POST.get("q", "").strip()
     try:
-        if is_clinician(clinic_id):
+        clinician = is_clinician(clinic_id)
+        if clinician:
             found = care_team_patients(clinic_id, query)
         else:
             found = search_patient_choices(clinic_id, query)
     except PatientSearchInputError:
-        return (), gettext("Type at least two letters of the patient's full name.")
+        return (), gettext("Type at least two letters of the patient's full name."), ""
     except PatientAccessDeniedError:
-        return (), gettext(
-            "Your role cannot search patients here. Ask reception to link this number."
+        return (
+            (),
+            gettext(
+                "Your role cannot search patients here. "
+                "Ask reception to link this number."
+            ),
+            "",
         )
     if not found:
-        return (), gettext("No patient found for that name.")
-    return found, ""
+        fallback = "" if clinician else query
+        return (), gettext("No patient found for that name."), fallback
+    return found, "", ""
 
 
 def _open_options(clinic_id: UUID) -> dict[str, object]:
@@ -195,7 +203,14 @@ def _refresh_url(
 @require_http_methods(["GET", "POST"])
 def inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
     """List the threads this actor may handle; unknown clinics look identical."""
+    if check := check_form_owner(request):
+        return check
+    return _inbox(request, clinic_id)
+
+
+def _inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
     choices: tuple[PatientChoice, ...] = ()
+    registry_query = ""
     notice = ""
     searched = False
     if request.method == "POST":
@@ -235,7 +250,7 @@ def inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
                     ),
                 )
             if action == "find_patient":
-                choices, notice = _find(request, clinic_id)
+                choices, notice, registry_query = _find(request, clinic_id)
                 searched = True
             else:
                 messages.error(request, _refusal("invalid_body"))
@@ -277,6 +292,7 @@ def inbox(request: HttpRequest, clinic_id: UUID) -> HttpResponse:
             "clinician": is_clinician(clinic_id),
             "choices": choices,
             "choice_notice": notice,
+            "registry_query": registry_query,
             "searched": searched,
             "realtime_enabled": settings.REALTIME_ENABLED,
             "realtime_polling": settings.REALTIME_POLLING_FALLBACK,
@@ -359,10 +375,14 @@ def _state(request: HttpRequest, clinic_id: UUID, conversation_id: UUID) -> str:
 
 
 def _note(request: HttpRequest, clinic_id: UUID, conversation_id: UUID) -> str:
-    services.add_internal_note(
+    command_id = parse_uuid(request.POST.get("command_id"))
+    if not command_id and "command_id" in request.POST:
+        raise InboxRefusedError(services.Reason.INVALID_BODY)
+    services.save_internal_note(
         clinic_id=clinic_id,
         conversation_id=conversation_id,
         body=request.POST.get("body", ""),
+        command_id=command_id or uuid4(),
     )
     return gettext("Internal note saved.")
 
@@ -451,7 +471,9 @@ def _page(
     context = {
         "clinic_id": clinic_id,
         "view": view,
-        "command_id": uuid4(),
+        "form_owner": form_owner(request.user.pk),
+        # Django calls this once per rendered command field, not once per page.
+        "command_id": uuid4,
         "clinician": clinician,
         "can_link": conversation.enrollment_id is None
         and conversation.purpose != "marketing"
@@ -576,12 +598,17 @@ def _conversation_post(
         if action == "show":
             return _page(request, clinic_id, view)
         if action == "find_patient":
-            choices, notice = _find(request, clinic_id)
+            choices, notice, registry_query = _find(request, clinic_id)
             return _page(
                 request,
                 clinic_id,
                 view,
-                {"choices": choices, "choice_notice": notice, "searched": True},
+                {
+                    "choices": choices,
+                    "choice_notice": notice,
+                    "registry_query": registry_query,
+                    "searched": True,
+                },
             )
         if action == "quick_reply":
             return _page(
@@ -596,11 +623,41 @@ def _conversation_post(
     except (InboxRefusedError, InboxConflictError) as error:
         if visible and action in {"send", "note", "quick_reply"}:
             return _refused_page(request, clinic_id, view, action, error.code)
-        messages.error(request, _refusal(error.code))
+        outcome = (False, _refusal(error.code))
     except ValueError:
-        messages.error(request, str(DEFAULT_REFUSAL))
+        outcome = (False, str(DEFAULT_REFUSAL))
     else:
-        messages.success(request, confirmation)
-    if visible:
-        request.session[REOPEN_SESSION_KEY] = str(conversation_id)
-    return HttpResponseRedirect(reverse("comms:inbox", args=(clinic_id,)))
+        outcome = (True, confirmation)
+    return _return_to_inbox(
+        request,
+        clinic_id,
+        action,
+        reopen_id=conversation_id if visible else None,
+        outcome=outcome,
+    )
+
+
+def _return_to_inbox(
+    request: HttpRequest,
+    clinic_id: UUID,
+    action: str,
+    *,
+    reopen_id: UUID | None,
+    outcome: tuple[bool, str],
+) -> HttpResponse:
+    confirmed, notice = outcome
+    owner_command = "X-Form-Owner" in request.headers and action in {"send", "note"}
+    # A rejected recovery command must not reopen the thread or queue a
+    # success/error flash into a session the refusal is meant to leave alone.
+    if owner_command and not confirmed:
+        return HttpResponse(status=403)
+    messages.add_message(
+        request, messages.SUCCESS if confirmed else messages.ERROR, notice
+    )
+    if reopen_id is not None:
+        request.session[REOPEN_SESSION_KEY] = str(reopen_id)
+    return (
+        HttpResponse(status=204, headers={"HX-Redirect": request.path})
+        if owner_command
+        else HttpResponseRedirect(reverse("comms:inbox", args=(clinic_id,)))
+    )

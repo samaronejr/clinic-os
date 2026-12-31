@@ -57,6 +57,8 @@
           <button type="submit">{% trans "Verify patient access" %}</button>
         </form>
       </section>
+      {% if contact %}<p>{% trans "Need a new code? Talk to the clinic." %}</p>
+      {% include "intake/partials/clinic_contact.html" with contact=contact only %}{% endif %}
       {% elif not booking_ready %}
       <p>{{ brand.description }}</p>
       <section class="panel" aria-labelledby="step-title">

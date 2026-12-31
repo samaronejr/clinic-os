@@ -324,9 +324,18 @@ def resolve_patient_banner(  # noqa: PLR0913 - the banner needs the whole shell 
         return None
     bound = _bound(request, clinic_id)
     encounter_id: UUID | None = None
-    if bound is not None:
+    if bound is not None and view_name != "scheduling:appointment-create":
         enrollment_id, encounter_id = bound
-    elif view_name in PATIENT_BOUND_VIEWS:
+    elif view_name in PATIENT_BOUND_VIEWS or view_name in {
+        "intake:patient-list",
+        # It names its own patient under the title, where a phone has no room
+        # for the bar as well; the next page shows the bar.
+        "scheduling:appointment-create",
+        "scheduling:appointment-reschedule",
+        "scheduling:appointment-cancel",
+    }:
+        # Keep the pin for the next page, not above a different person's
+        # results where it also pushes the second birthday behind mobile nav.
         return None
     else:
         remembered = current_patient(request, clinic_id)
@@ -380,7 +389,8 @@ def resolve_patient_banner(  # noqa: PLR0913 - the banner needs the whole shell 
         actions=tuple(
             action
             for action in PATIENT_ACTIONS
-            if allows(action, roles=roles, granted=granted)
+            if view_name not in {"comms:inbox", "workspace-command"}
+            and allows(action, roles=roles, granted=granted)
         ),
         bound=bound is not None,
         unified_at=patient_alias_set(

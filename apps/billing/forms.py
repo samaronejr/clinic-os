@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Final
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.utils.translation import gettext
 
 from apps.core.forms import PatientBoundField
 
@@ -61,7 +62,8 @@ class ChargeForm(forms.Form):
         """Bind the clinic's enrolled patients as the only allowed choices."""
         super().__init__(*args, **kwargs)  # type: ignore[arg-type]
         self.fields["patient_id"].choices = [  # type: ignore[attr-defined]
-            (str(patient_id), name) for patient_id, name in patients
+            ("", gettext("Choose a patient")),
+            *((str(patient_id), name) for patient_id, name in patients),
         ]
 
     def clean_amount(self) -> int:

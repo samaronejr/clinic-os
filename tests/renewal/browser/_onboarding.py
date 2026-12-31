@@ -216,7 +216,7 @@ def book_first(page: Page, base: str, staff: dict[str, str], width: int) -> None
     name = f"Paciente Sintetico Onboarding {width}"
     goto_settled(page, patients + "new/")
     page.locator("#id_full_name").fill(name)
-    page.locator("#id_birth_date").fill("1990-05-17")
+    page.locator("#id_birth_date").fill(f"1990-05-{day[-2:]}")
     assert submit(page, "#patient-create-panel button[type=submit]") == 200
     expect(page.locator("#intake-registered")).to_be_visible()
     page.locator("#id_q").fill(name)
@@ -234,7 +234,7 @@ def book_first(page: Page, base: str, staff: dict[str, str], width: int) -> None
     page.locator("#id_end_local").fill(f"{day}T09:30")
     assert submit(page, "#scheduling-booking button[type=submit]") == 200
     expect(page.locator("#appointment-booked")).to_contain_text(
-        gettext("Appointment booked")
+        gettext("Appointment booked for %(name)s.") % {"name": name}
     )
     expect(page.locator(".agenda-table tbody tr").filter(has_text=name)).to_have_count(
         1

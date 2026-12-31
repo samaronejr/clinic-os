@@ -8,19 +8,12 @@
     <h1 id="transition-title">{% if kind == "reschedule" %}{% trans "Reschedule an appointment" %}{% else %}{% trans "Cancel an appointment" %}{% endif %}</h1>
     <p class="page-head-status">{{ timezone_key|zone_label }}</p>
   </header>
-  {% for message in messages %}
-    {% if "scheduling.appointment.rescheduled" in message.tags %}
-      <div class="feedback feedback--success" id="appointment-rescheduled" role="status">
-        <h2>{% trans "Appointment rescheduled" %}</h2>
-        <p>{{ message }}</p>
+  {% if receipt %}
+      <div class="feedback feedback--success" id="appointment-{% if kind == "reschedule" %}rescheduled{% else %}cancelled{% endif %}" role="status">
+        <h2>{{ receipt }}</h2>
+        <p>{{ receipt_hint }}</p>
       </div>
-    {% elif "scheduling.appointment.cancelled" in message.tags %}
-      <div class="feedback feedback--success" id="appointment-cancelled" role="status">
-        <h2>{% trans "Appointment cancelled" %}</h2>
-        <p>{{ message }}</p>
-      </div>
-    {% endif %}
-  {% endfor %}
+  {% endif %}
   {% include "scheduling/partials/transition_panel.html" %}
 </section>
 {% endblock %}

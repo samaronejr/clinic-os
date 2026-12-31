@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+from contextlib import ExitStack
+from contextvars import ContextVar
 from datetime import date, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final
 from unittest.mock import patch
+from urllib.parse import parse_qs
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import psycopg
 import pytest
 from apps.scheduling.reception import ArrivalReadiness
 from django.template.loader import render_to_string
@@ -24,6 +28,14 @@ from renewal.browser._first_viewport import (
     assert_work_starts,
 )
 from renewal.browser._fixture_secrets import FixtureSecret
+from renewal.browser._live_press import (
+    hold_answer,
+    open_live_agenda,
+    press_below_update,
+    press_once,
+    release_after_replacement,
+)
+from renewal.browser._live_record import ENDINGS, contact_on
 from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
@@ -31,18 +43,22 @@ from renewal.browser._navigation import (
 )
 from renewal.browser._page_wait import evaluate_js, wait_for_js
 from renewal.browser.a11y_support import AXE_RUN_JS, AXE_URL
-from renewal.browser.engines import full_page_screenshot
+from renewal.browser.engines import full_page_screenshot, held_contact, selected_engine
 from renewal.browser.test_agenda import (
     CLINIC_ZONE,
     _enrol,
+    _sign_in_physician,
     _sign_in_receptionist,
     agenda_staff,
+    desk_day,
 )
 from renewal.browser.test_agenda_grid import _set_preferences
 from renewal.browser.test_agenda_slice import SliceWorld
+from renewal.browser.test_realtime import _seed_visit, _today_scene
 from renewal.browser.test_workspace_navigation import ENLARGE_JS, MAX_TITLE_TOP_PX
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from playwright.sync_api import Locator, Page, Route, ViewportSize
@@ -155,16 +171,24 @@ def sentinel_booking(
     return seeded.day, str(target[0])
 
 
+_DESK: Final[ContextVar[ExitStack]] = ContextVar("reception_desk")
+
+
 @pytest.fixture
 def reception_page(
     renewal_page: Page,
     renewal_base_url: str,
     reception_world: SliceWorld,
-) -> Page:
+) -> Iterator[Page]:
     """Keep browser authority in cookies and close every scene in its owner fixture."""
     _sign_in_receptionist(renewal_page, renewal_base_url, reception_world.staff)
     goto_settled(renewal_page, _url(renewal_base_url, reception_world))
-    return renewal_page
+    with ExitStack() as stack:
+        token = _DESK.set(stack)
+        try:
+            yield renewal_page
+        finally:
+            _DESK.reset(token)
 
 
 def _url(base_url: str, world: SliceWorld) -> str:
@@ -187,6 +211,8 @@ def _open_board(page: Page, url: str) -> None:
 
 
 def _day(page: Page, day: str) -> None:
+    # Both desks in a scene share the same clinic and appointment date.
+    _DESK.get().enter_context(desk_day(day))
     page.locator("#reception-day").fill(day)
     page.get_by_role("button", name=gettext("Open day"), exact=True).focus()
     with expect_document(page):
@@ -300,7 +326,7 @@ def _add_room(world: SliceWorld, name: str, capacity: int) -> None:
 def _call(page: Page, form: Locator, room: str, unit: int) -> None:
     form.locator("select").select_option(label=room)
     form.locator("input[name=unit]").fill(str(unit))
-    click_to_navigate(form.get_by_role("button"))
+    click_to_navigate(form.get_by_role("button", name=gettext("Call to room")))
     _settle_board(page)
 
 
@@ -398,6 +424,7 @@ def _heaviest_board(*, waiting: bool) -> str:
     screen = SimpleNamespace(
         clinic=SimpleNamespace(timezone=CLINIC_ZONE),
         day=instant.date(),
+        is_today=True,
         late_count=14,
         conflict_count=11,
         pending_tasks=23,
@@ -414,6 +441,7 @@ def _heaviest_board(*, waiting: bool) -> str:
                 "visit_count": 40,
                 "waiting_count": int(waiting),
                 "queue": [ticket] if waiting else [],
+                "queue_rows": [(ticket, "ana.sintetica", [])] if waiting else [],
                 "next_call": ticket.pk if waiting else None,
                 "first_call": ticket.pk if waiting else None,
                 "first_arrival": visit.pk,
@@ -461,7 +489,8 @@ def test_the_heaviest_day_keeps_the_phone_budget_and_one_row_per_visit(
         page.set_viewport_size({"width": 1440, "height": 900})
         row = page.locator(".reception-arrival")
         desk = page.get_by_label(gettext("Arrival location"), exact=True)
-        button = row.get_by_role("button")
+        button = row.get_by_role("button", name=gettext("Register arrival"))
+        expect(row.get_by_role("button", name=gettext("Mark no-show"))).to_be_visible()
         assert_seen(row.locator(".badge, button"))
         boxes = [part.bounding_box() for part in (row, desk, button)]
         whole, choice, action = (box for box in boxes if box is not None)
@@ -471,6 +500,90 @@ def test_the_heaviest_day_keeps_the_phone_budget_and_one_row_per_visit(
         assert choice["x"] + choice["width"] <= action["x"]
     finally:
         page.unroute(url, serve)
+
+
+def _call_after_rearrival(desk: Page, visit: Locator) -> None:
+    """A native desk keeps its first form while the live desk gets a new ticket."""
+    browser = desk.context.browser
+    assert browser is not None
+    with browser.new_context(
+        storage_state=desk.context.storage_state(),
+        locale="pt-BR",
+        java_script_enabled=False,
+    ) as context:
+        stale = context.new_page()
+        goto_settled(stale, desk.url)
+        old = stale.locator(".reception-ticket").inner_text()
+        click_to_navigate(desk.get_by_role("button", name=gettext("Undo arrival")))
+        _settle_board(desk)
+        click_to_navigate(visit.get_by_role("button", name=gettext("Register arrival")))
+        _settle_board(desk)
+        current = desk.locator(".reception-ticket").inner_text()
+        assert current != old
+        click_to_navigate(desk.get_by_role("button", name=gettext("Call to room")))
+        _settle_board(desk)
+        click_to_navigate(stale.get_by_role("button", name=gettext("Undo arrival")))
+        expect(stale.locator(".feedback--error")).to_contain_text(
+            "Esta chegada já foi desfeita"
+        )
+        expect(stale.locator(".reception-ticket")).to_have_text(current)
+        expect(stale.locator(".reception-queue-row")).to_contain_text(gettext("Called"))
+
+
+def test_today_releases_the_room_on_the_live_reception_desk(
+    renewal_page: Page, renewal_base_url: str, agenda_staff: dict[str, str]
+) -> None:
+    staff = _today_scene(agenda_staff)
+    _seed_visit(staff, "Sintetico Dia", after=60)
+    _seed_visit(staff, "Sintetico Outro", after=90)
+    clinic = staff["clinic_a"]
+    with psycopg.connect(staff["dsn"]) as conn:
+        conn.execute(
+            "SELECT set_config('app.current_tenant', %s, true),"
+            " set_config('app.current_user_id', %s, true)",
+            [staff["organization"], staff["receptionist_id"]],
+        )
+        for kind in ("location", "room"):
+            conn.execute(
+                "INSERT INTO clinic_app.scheduling_resource "
+                "(id,organization_id,clinic_id,kind,name,capacity,active) "
+                "VALUES (%s,%s,%s,%s,%s,1,true)",
+                [str(uuid4()), staff["organization"], clinic, kind, f"Dia {kind}"],
+            )
+    desk = renewal_page
+    _sign_in_receptionist(desk, renewal_base_url, staff)
+    _open_board(desk, f"{renewal_base_url}/scheduling/clinics/{clinic}/reception/")
+    wrong = desk.locator(".reception-arrival").filter(has_text="Sintetico Outro")
+    right = desk.locator(".reception-arrival").filter(has_text="Sintetico Dia")
+    click_to_navigate(wrong.get_by_role("button", name=gettext("Register arrival")))
+    _settle_board(desk)
+    first_ticket = desk.locator(".reception-ticket").inner_text()
+    undo = desk.get_by_role("button", name=gettext("Undo arrival"))
+    click_to_navigate(undo)
+    _settle_board(desk)
+    expect(desk.locator(".reception-ticket")).to_have_count(0)
+    expect(wrong.locator('[data-visit-state="scheduled"]')).to_be_visible()
+    expect(desk.locator(".feedback--success")).to_contain_text("Chegada desfeita")
+    click_to_navigate(right.get_by_role("button", name=gettext("Register arrival")))
+    _settle_board(desk)
+    expect(desk.locator(".reception-ticket")).not_to_have_text(first_ticket)
+    _call_after_rearrival(desk, right)
+    expect(undo).to_have_count(0)
+    room = desk.locator(".reception-room")
+    expect(room).to_contain_text(gettext("Occupied"))
+    browser = desk.context.browser
+    assert browser is not None
+    with browser.new_context(locale="pt-BR") as context:
+        doctor = context.new_page()
+        _sign_in_physician(doctor, renewal_base_url, staff)
+        goto_settled(doctor, f"{renewal_base_url}/clinics/{clinic}/today/")
+        click_to_navigate(doctor.locator(".today-next button"))
+        expect(desk.locator('[data-visit-state="in_progress"]')).to_be_visible()
+        click_to_navigate(doctor.locator('button[value="close"]'))
+        expect(doctor.locator('[data-encounter-state="closed"]')).to_be_visible()
+        expect(room.locator("select")).to_have_value("available")
+        expect(right).to_have_count(0)
+        expect(wrong.locator('[data-visit-state="scheduled"]')).to_be_visible()
 
 
 def test_arrive_queue_call_to_room_with_native_keyboard_forms(
@@ -631,6 +744,527 @@ def test_display_has_no_phi_and_revocation_matches_forged_token(
         context.close()
 
 
+@pytest.mark.parametrize(
+    "action", ["mouse", "touch"] if selected_engine() == "chromium" else ["mouse"]
+)
+def test_live_press_one_row_scroll(
+    reception_page: Page, reception_review_day: str, action: str
+) -> None:
+    """An unrelated scroll moves the next button under a stationary pointer."""
+    browser = reception_page.context.browser
+    assert browser is not None
+    with browser.new_context(
+        has_touch=True,
+        storage_state=reception_page.context.storage_state(),
+        service_workers="block",
+    ) as context:
+        page = context.new_page()
+        goto_settled(page, reception_page.url)
+        _day(page, reception_review_day)
+        buttons = page.locator(".reception-arrival button[type=submit]")
+        first, second = buttons.nth(5), buttons.nth(6)
+        first.evaluate("b => b.scrollIntoView({block:'center'})")
+        page.evaluate(PAINTED_JS)
+        x, y, delta = buttons.evaluate_all("""buttons => {
+          const a = buttons[5].getBoundingClientRect();
+          const b = buttons[6].getBoundingClientRect();
+          window.hit = () => document.elementFromPoint(a.x+a.width/2, a.y+a.height/2)
+            ?.closest('button');
+          window.clicks = window.submits = 0;
+          document.addEventListener("click", () => window.clicks++, true);
+          document.addEventListener("submit", () => window.submits++, true);
+          return [a.x+a.width/2, a.y+a.height/2, b.y-a.y];
+        }""")
+        posts: list[str] = []
+
+        def intercept(route: Route) -> None:
+            posts.extend(parse_qs(route.request.post_data or "")["appointment_id"])
+            route.fulfill(status=204)
+
+        page.route(page.url, intercept)
+        assert first.evaluate("b => hit() === b")
+        with held_contact(page, x, y, mouse=action == "mouse"):
+            page.evaluate("dy => scrollBy(0,dy)", delta)
+            page.evaluate(PAINTED_JS)
+            assert second.evaluate("b => hit() === b")
+        page.evaluate(PAINTED_JS)
+        assert len(posts) == 0
+        assert page.evaluate("[clicks, submits]") == [0, 0]
+        expected = second.evaluate("b => b.form.elements.appointment_id.value")
+        with page.expect_request(lambda req: req.is_navigation_request()) as sent:
+            if action == "touch":
+                second.tap()
+            else:
+                second.click()
+        assert sent.value.method == "POST"
+        assert parse_qs(sent.value.post_data or "")["appointment_id"] == [expected]
+        assert page.evaluate("[clicks, submits]") == [1, 1]
+
+
+@pytest.fixture
+def wrapping_day(reception_world: SliceWorld, width: int) -> Iterator[str]:
+    # These names wrap in the fallback face but fit in Plex at each width.
+    suffix = {
+        1280: "de Albuquerque Oliveira Mendes de Cavalcante Nascimento Lima",
+        768: "Wellington",
+        390: "de Rodrigues",
+    }[width]
+    enrol = _enrol
+    with pytest.MonkeyPatch.context() as patcher:
+        patcher.setattr(
+            slice_fixture,
+            "_enrol",
+            lambda conn, staff, name, clinic: enrol(
+                conn,
+                staff,
+                f"{name} {suffix}",
+                clinic,
+            ),
+        )
+        day = reception_world.seed_day().day
+    # Keep the desk selector present even in a runner with no prior locations.
+    location = str(uuid4())
+    staff = reception_world.staff
+    with reception_world._owner() as conn:
+        conn.execute(
+            "INSERT INTO clinic_app.scheduling_resource "
+            "(id,organization_id,clinic_id,kind,name,capacity,active) "
+            "VALUES (%s,%s,%s,'location','Anexo',1,true)",
+            [location, staff["organization"], staff["clinic_a"]],
+        )
+    try:
+        yield day
+    finally:
+        with reception_world._owner() as conn:
+            conn.execute(
+                "UPDATE clinic_app.scheduling_resource SET active=false WHERE id=%s",
+                [location],
+            )
+
+
+def _arrival_positions(page: Page) -> list[dict[str, float]]:
+    # A connected stream isn't a paint barrier. Measure both layouts after
+    # paint without scrolling, so font loading cannot adjust a scroll anchor.
+    page.evaluate(PAINTED_JS)
+    buttons = page.locator(".reception-arrival button[type=submit]")
+    positions: list[dict[str, float]] = buttons.evaluate_all(
+        """buttons => buttons.map(button => {
+          const {left,right,top,bottom} = button.getBoundingClientRect();
+          return {left,right,top,bottom};
+        })"""
+    )
+    return positions
+
+
+def _watch_arrival(page: Page, x: float, y: float) -> None:
+    page.evaluate(
+        """([x,y]) => {
+          const appointment = target =>
+            target?.closest("button")?.form?.elements.appointment_id.value;
+          window.hit = () => appointment(document.elementFromPoint(x,y));
+          window.submitted = [];
+          document.addEventListener("pointerdown", event => {
+            window.down = appointment(event.target);
+            window.loadingAtDown = document.fonts.status === "loading";
+          }, {once:true, capture:true});
+          document.addEventListener("pointerup", () => { window.up = hit(); },
+            {once:true, capture:true});
+          document.addEventListener("submit", e =>
+            submitted.push(e.target.elements.appointment_id.value), true);
+        }""",
+        [x, y],
+    )
+
+
+def _exchange_fonts(page: Page, fonts: list[Route], appointment: str) -> None:
+    # CDP can acknowledge dispatch before the page observes contact.
+    wait_for_js(page, "'down' in window")
+    assert page.evaluate("[down, loadingAtDown]") == [appointment, True]
+    for font in fonts:
+        font.continue_()
+    page.evaluate("document.fonts.ready.then(() => true)")
+    page.evaluate(PAINTED_JS)
+
+
+@pytest.mark.parametrize("width", [1280, 768, 390])
+def test_live_press_font_arrival(
+    reception_page: Page,
+    wrapping_day: str,
+    width: int,
+) -> None:
+    """A real typeface swap can put another arrival at the same point."""
+    browser = reception_page.context.browser
+    assert browser is not None
+    # The other widths need the full list to locate the adjacent hit.
+    viewport: ViewportSize = {"width": width, "height": 1200 if width == 768 else 12000}
+    with reception_page.expect_response(
+        lambda r: r.request.is_navigation_request() and r.request.method == "POST"
+    ) as document:
+        _day(reception_page, wrapping_day)
+    html = document.value.body()
+    with browser.new_context(
+        viewport=viewport,
+        has_touch=True,
+        service_workers="block",
+        reduced_motion="reduce",
+        storage_state=reception_page.context.storage_state(),
+    ) as desk:
+        desk.add_init_script("""window.addEventListener("rt:poll",
+          event => event.stopPropagation(), true)""")
+        fonts: list[Route] = []
+        posts: list[str] = []
+
+        def hold(route: Route) -> None:
+            fonts.append(route)
+
+        def serve(route: Route) -> None:
+            if route.request.method == "GET":
+                route.fulfill(body=html, content_type="text/html; charset=utf-8")
+            else:
+                posts.extend(parse_qs(route.request.post_data or "")["appointment_id"])
+                route.fulfill(status=204)
+
+        desk.route(reception_page.url, serve)
+        ruler = desk.new_page()
+        goto_settled(ruler, reception_page.url)
+        expect(ruler.locator(".reception")).to_have_attribute(
+            "data-realtime-state", "connected"
+        )
+        ruler.evaluate("document.fonts.ready.then(() => true)")
+        loaded = _arrival_positions(ruler)
+        ruler.close()
+        page = desk.new_page()
+        page.route("**/*.woff2", hold)
+        goto_settled(page, reception_page.url, wait_until="domcontentloaded")
+        expect(page.locator(".reception")).to_have_attribute(
+            "data-realtime-state", "connected"
+        )
+        assert len(fonts) == 2
+        wait_for_js(page, "document.fonts.status === 'loading'")
+        before = _arrival_positions(page)
+        assert len(before) == len(loaded) == 40
+        # Aim well inside both buttons, using the second page only as a ruler.
+        overlap, index, x, y = max(
+            (
+                min(a["bottom"], b["bottom"]) - max(a["top"], b["top"]),
+                i,
+                (max(a["left"], b["left"]) + min(a["right"], b["right"])) / 2,
+                (max(a["top"], b["top"]) + min(a["bottom"], b["bottom"])) / 2,
+            )
+            for i, a in enumerate(before)
+            for j, b in enumerate(loaded)
+            if abs(i - j) == 1 and 0 < a["top"] < a["bottom"] < viewport["height"]
+        )
+        assert overlap > 4, (width, overlap)
+        buttons = page.locator(".reception-arrival button[type=submit]")
+        ids = buttons.evaluate_all(
+            "bs => bs.map(b => b.form.elements.appointment_id.value)"
+        )
+        _watch_arrival(page, x, y)
+        assert page.evaluate("hit()") == ids[index]
+        with held_contact(page, x, y):
+            _exchange_fonts(page, fonts, ids[index])
+            assert _arrival_positions(page) == loaded
+            assert abs(ids.index(page.evaluate("hit()")) - index) == 1
+        wait_for_js(page, "'up' in window")
+        assert page.evaluate("up") == page.evaluate("hit()")
+        page.evaluate(PAINTED_JS)
+        assert len(posts) == 0, "the font swap must not submit any appointment"
+        assert page.evaluate("submitted.length") == 0
+
+
+@pytest.mark.parametrize("ending", ENDINGS)
+@pytest.mark.parametrize("screen", ["agenda", "reception"])
+def test_live_press_moved_record(
+    reception_page: Page,
+    reception_world: SliceWorld,
+    renewal_base_url: str,
+    screen: str,
+    ending: str,
+) -> None:
+    """Another desk moves A away and puts B in A's old slot during contact."""
+    world, base = reception_world, renewal_base_url
+    seeded = world.seed_day()
+    # 08:00 is unique across practitioners. A tie would change the row's
+    # position depending on the two appointments' random ids.
+    first, second = seeded.by_physician[world.physicians[0]][1:3]
+    path = slice_fixture._path(world, "htmx", seeded.day)
+    peer = reception_page
+    slice_fixture._open(peer, base, path, "htmx")
+    slice_fixture._connected(peer)
+    browser = peer.context.browser
+    assert browser is not None
+    with browser.new_context(has_touch=True, service_workers="block") as context:
+        page = context.new_page()
+        _sign_in_receptionist(page, base, world.staff)
+        if screen == "agenda":
+            _DESK.get().enter_context(desk_day(seeded.day))
+            open_live_agenda(page, base, world.staff, seeded.day)
+            selector = 'button[value="arrive"]'
+        else:
+            url = _url(base, world)
+            goto_settled(page, url)
+            with page.expect_response(
+                lambda r: r.url == url and r.request.headers.get("hx-request") == "true"
+            ):
+                _day(page, seeded.day)
+            selector = 'button[type="submit"]'
+        source = page.locator(f'form:has([name=appointment_id][value="{first}"])')
+        with contact_on(source.locator(selector), second, ending):
+            _move_grid_pair(peer, seeded.day, first, second)
+
+
+@pytest.mark.parametrize("action", ["mouse", "touch"])
+def test_live_press_open_dialog(
+    reception_page: Page,
+    reception_world: SliceWorld,
+    renewal_base_url: str,
+    action: str,
+) -> None:
+    world, base, peer = reception_world, renewal_base_url, reception_page
+    seeded = world.seed_day()
+    first = seeded.by_physician[world.physicians[0]][1]
+    path = slice_fixture._path(world, "htmx", seeded.day)
+    slice_fixture._open(peer, base, path, "htmx")
+    slice_fixture._connected(peer)
+    browser = peer.context.browser
+    assert browser is not None
+    with browser.new_context(
+        has_touch=True, viewport={"width": 1440, "height": 900}
+    ) as desk:
+        page = desk.new_page()
+        _sign_in_receptionist(page, base, world.staff)
+        with page.expect_response(slice_fixture._is_refetch("htmx", seeded.day)):
+            slice_fixture._open(page, base, path, "htmx")
+        slice_fixture._connected(page)
+        for tab in (peer, page):
+            slice_fixture._slot_link(tab, first).click()
+            tab.locator("[data-move-start]").select_option("08:30")
+        hold_answer(page, action)
+        with slice_fixture._own_move(peer, "htmx", seeded.day):
+            peer.locator("[data-move-confirm]").click()
+        with page.expect_response(slice_fixture._is_move("htmx")) as moved:
+            press_below_update(page.locator("[data-move-confirm]"), action)
+        assert moved.value.status == 409
+        body = parse_qs(moved.value.request.post_data or "")
+        assert body["appointment_id"] == [first]
+        expect(page.locator("[data-move-dialog]")).not_to_be_visible()
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_live_press_grid_refetch(
+    reception_page: Page,
+    reception_world: SliceWorld,
+    renewal_base_url: str,
+    outside: bool,
+) -> None:
+    """Touch opens the original appointment. A lost mouse release frees the grid."""
+    world, base, peer = reception_world, renewal_base_url, reception_page
+    seeded = world.seed_day()
+    first, second = seeded.by_physician[world.physicians[0]][1:3]
+    path = slice_fixture._path(world, "htmx", seeded.day)
+    slice_fixture._open(peer, base, path, "htmx")
+    slice_fixture._connected(peer)
+    browser = peer.context.browser
+    assert browser is not None
+    with browser.new_context(has_touch=True, service_workers="block") as context:
+        page = context.new_page()
+        _sign_in_receptionist(page, base, world.staff)
+        refetch = slice_fixture._is_refetch("htmx", seeded.day)
+        with page.expect_response(refetch):
+            slice_fixture._open(page, base, path, "htmx")
+        slice_fixture._connected(page)
+        original = slice_fixture._slot_link(page, first)
+        original.hover()
+        page.evaluate("""() => {
+          window.gridHints = window.gridReads = 0;
+          document.body.addEventListener('rt:agenda', () => window.gridHints++);
+          document.addEventListener('htmx:beforeRequest', () => window.gridReads++);
+        }""")
+        if outside:
+            page.clock.install()
+            page.mouse.down()
+            page.mouse.move(-5, -5)
+            _move_grid_pair(peer, seeded.day, first, second, page)
+            page.clock.fast_forward(5000)
+            expect(original).to_have_attribute("data-start", "08:30")
+            page.mouse.up()
+        else:
+            x, y = original.evaluate("""node => {
+              const r = node.getBoundingClientRect();
+              return [r.left + r.width / 2, r.top + r.height / 2];
+            }""")
+            with held_contact(page, x, y):
+                _move_grid_pair(peer, seeded.day, first, second, page)
+                expect(original).to_have_attribute("data-start", "08:00")
+            expect(page.locator("[data-move-dialog]")).to_be_visible()
+            expect(
+                page.locator("[data-move-form] [name=appointment_id]")
+            ).to_have_value(first)
+            expect(page.locator("[data-move-conflict]")).to_be_visible()
+        expect(slice_fixture._slot_link(page, second)).to_have_attribute(
+            "data-start", "08:00"
+        )
+        assert page.evaluate("window.gridReads") == 1
+
+
+def _move_grid_pair(
+    peer: Page, day: str, first: str, second: str, observer: Page | None = None
+) -> None:
+    moves = ((first, "08:30"), (second, "08:00"))
+    for count, (appointment, slot) in enumerate(moves, 1):
+        slice_fixture._slot_link(peer, appointment).click()
+        peer.locator("[data-move-start]").select_option(slot)
+        with slice_fixture._own_move(peer, "htmx", day):
+            peer.locator("[data-move-confirm]").click()
+        if observer:
+            wait_for_js(observer, f"window.gridHints === {count}")
+            assert observer.evaluate("window.gridReads") == 0
+
+
+def test_live_press_abandoned_outside_catches_up(
+    reception_page: Page, reception_world: SliceWorld, renewal_base_url: str
+) -> None:
+    world = reception_world
+    seeded = world.seed_day()
+    _day(reception_page, seeded.day)
+    browser = reception_page.context.browser
+    assert browser is not None
+    with browser.new_context() as desk:
+        page = desk.new_page()
+        page.clock.install()
+        _sign_in_receptionist(page, renewal_base_url, world.staff)
+        agenda = open_live_agenda(page, renewal_base_url, world.staff, seeded.day)
+        page.locator('button[value="arrive"]').first.hover()
+        page.mouse.down()
+        page.mouse.move(-5, -5)
+        page.mouse.up()
+        page.evaluate("""() => {
+          document.body.addEventListener("rt:agenda", () => window.hinted = true);
+          window.reads = 0;
+          document.addEventListener("htmx:beforeRequest", () => window.reads++);
+        }""")
+        # Chromium can deliver the outside up. Firefox can omit it. In both
+        # cases exactly one read must land without returning to the window.
+        with page.expect_response(agenda):
+            _arrival(reception_page, seeded.by_physician[world.physicians[0]][1])
+            wait_for_js(page, "window.hinted")
+            page.clock.fast_forward(5000)
+        expect(page.locator('[data-appointment-status="arrived"]')).to_have_count(1)
+        assert page.evaluate("window.reads") == 1
+
+
+@pytest.mark.parametrize("gesture", ["outside", "second-button"])
+def test_live_press_cancel_makes_up_two_polls_once(
+    reception_page: Page,
+    reception_world: SliceWorld,
+    renewal_base_url: str,
+    gesture: str,
+) -> None:
+    page = reception_page
+    day = reception_world.seed_day().day
+    _DESK.get().enter_context(desk_day(day))
+    open_live_agenda(page, renewal_base_url, reception_world.staff, day)
+    button = page.locator('button[value="arrive"]').first
+    button.hover()
+    page.mouse.down()
+    try:
+        if gesture == "outside":
+            page.mouse.move(-5, -5)
+            button.hover()
+        else:
+            page.mouse.down(button="right")
+            page.mouse.up(button="right")
+        assert evaluate_js(
+            page,
+            """() => {
+              const original = document.querySelector('#agenda-results');
+              let requests = 0;
+              document.addEventListener('htmx:beforeRequest', () => requests++);
+              for (let i = 0; i < 2; i++) {
+                document.body.dispatchEvent(new CustomEvent('rt:poll'));
+                if (!original.isConnected) return false;
+              }
+              return original.isConnected && requests === 0;
+            }""",
+        )
+        assert evaluate_js(
+            page,
+            """async () => {
+              const original = document.querySelector('#agenda-results');
+              let requests = 0;
+              document.addEventListener('htmx:beforeRequest', () => requests++);
+              const settled = new Promise(resolve =>
+                document.addEventListener('htmx:afterSettle', resolve, {once: true}));
+              window.dispatchEvent(new Event('blur'));
+              await settled;
+              return !original.isConnected && requests === 1;
+            }""",
+        )
+        expect(button).to_be_visible()
+    finally:
+        page.mouse.move(0, 0)
+        page.mouse.up()
+
+
+@pytest.mark.parametrize("screen", ["agenda", "reception"])
+@pytest.mark.parametrize("action", ["mouse", "touch", "space", "enter"])
+def test_live_press_at_another_desks_arrival(
+    reception_page: Page,
+    reception_world: SliceWorld,
+    renewal_base_url: str,
+    screen: str,
+    action: str,
+) -> None:
+    world = reception_world
+    seeded = world.seed_day()
+    _day(reception_page, seeded.day)
+    browser = reception_page.context.browser
+    assert browser is not None
+    with browser.new_context(has_touch=True) as desk:
+        page = desk.new_page()
+        _sign_in_receptionist(page, renewal_base_url, world.staff)
+        if screen == "agenda":
+            agenda = open_live_agenda(page, renewal_base_url, world.staff, seeded.day)
+            button = page.locator('button[value="arrive"]').first
+        else:
+            url = _url(renewal_base_url, world)
+            goto_settled(page, url)
+            with page.expect_response(
+                lambda r: r.url == url and r.request.headers.get("hx-request") == "true"
+            ):
+                _day(page, seeded.day)
+            button = page.locator(".reception-date button")
+            expect(page.locator(".reception")).to_have_attribute(
+                "data-realtime-state", "connected"
+            )
+        before = page.locator(".reception-ticket").count()
+        hold_answer(page, action)
+        _arrival(reception_page, seeded.by_physician[world.physicians[0]][1])
+        if screen == "agenda" and action == "space":
+            release_after_replacement(button)
+            expect(page.locator('[data-appointment-status="arrived"]')).to_have_count(1)
+            return
+        press_once(button, action)
+        if screen == "agenda":
+            goto_settled(page, agenda)
+            expect(page.locator('[data-appointment-status="arrived"]')).to_have_count(2)
+        else:
+            expect(page.locator(".reception-ticket")).to_have_count(before + 1)
+
+
+def test_live_press_keeps_a_focused_arrival(
+    reception_page: Page, reception_world: SliceWorld
+) -> None:
+    page = reception_page
+    _day(page, reception_world.seed_day().day)
+    button = page.locator(".reception-arrival button[type=submit]").first
+    button.focus()
+    page.evaluate("document.body.dispatchEvent(new CustomEvent('rt:poll'))")
+    expect(page.locator("[data-reception-stale]")).to_be_visible()
+    expect(button).to_be_focused()
+
+
 def test_reception_refetches_after_another_desk_registers_arrival(
     reception_page: Page,
     reception_world: SliceWorld,
@@ -638,6 +1272,8 @@ def test_reception_refetches_after_another_desk_registers_arrival(
     renewal_artifact_root: Path,
 ) -> None:
     seeded = reception_world.seed_day()
+    # The queue is live only on the desk's own day, so both desks open it.
+    _day(reception_page, seeded.day)
     expect(reception_page.locator(".reception")).to_have_attribute(
         "data-realtime-state", "connected"
     )
@@ -657,13 +1293,13 @@ def test_reception_refetches_after_another_desk_registers_arrival(
                 response.url == url
                 and response.request.method == "POST"
                 and response.request.headers.get("hx-request") == "true"
-            ),
-            timeout=2000,
+            )
         ):
             _arrival(second, seeded.by_physician[reception_world.physicians[0]][0])
-        expect(reception_page.locator(".reception-ticket")).to_have_count(
-            before + 1, timeout=2000
-        )
+            # The two seconds are the live update's, not the other desk's.
+            expect(reception_page.locator(".reception-ticket")).to_have_count(
+                before + 1, timeout=2000
+            )
         edited = reception_page.locator("#reception-day")
         edited.fill("2040-01-02")
         edited.focus()

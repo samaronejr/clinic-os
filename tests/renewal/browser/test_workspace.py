@@ -313,10 +313,12 @@ def _sign_in(page: Page, base_url: str, username: str, password: str) -> None:
     _submit(page, "button[type=submit]")
 
 
-def _register_and_find_patient(page: Page, base_url: str, patients: str) -> None:
+def _register_and_find_patient(
+    page: Page, base_url: str, patients: str, birthday: str = "1990-05-17"
+) -> None:
     goto_settled(page, f"{base_url}{patients}new/")
     page.locator("#id_full_name").fill(PATIENT)
-    page.locator("#id_birth_date").fill("1990-05-17")
+    page.locator("#id_birth_date").fill(birthday)
     _submit(page, "button[type=submit]")
     page.wait_for_url(f"**{patients}")
     page.locator("#id_q").fill(PATIENT)
@@ -826,7 +828,7 @@ def test_receptionist_reaches_every_module_and_switches_clinic(
     expect(page.locator("a[data-module=patients]")).to_have_attribute(
         "aria-current", "page"
     )
-    _register_and_find_patient(page, renewal_base_url, patients_a)
+    _register_and_find_patient(page, renewal_base_url, patients_a, "1990-05-18")
     _capture(page, root, "receptionist-patients-1280")
 
     click_to_navigate(page.locator("a[data-module=inbox]"))
@@ -1304,7 +1306,7 @@ def test_offline_reload_reveals_no_patient_content(
         )
         wait_for_signed_in(page)
         _await_worker(page)
-        _register_and_find_patient(page, renewal_base_url, patients_a)
+        _register_and_find_patient(page, renewal_base_url, patients_a, "1990-05-19")
         cached_before = _cached_urls(page)
         assert cached_before
         assert all(url.startswith("/static/") for url in cached_before)

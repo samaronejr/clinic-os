@@ -2,9 +2,12 @@
 Portal support (todo 50): the non-AI path to a person, with the home's
 [data-portal-help] copy, as the last block of every patient destination and
 of the access gate under PATIENT_PORTAL_V2. The back row's
-[data-portal-help-link] points at #portal-help. Context: none (use `only`).
-{% endcomment %}{% load i18n %}<section id="portal-help" class="portal-help" aria-labelledby="portal-help-title" tabindex="-1" data-portal-help>
+[data-portal-help-link] points at #portal-help. The live session names the
+clinic whose contact shows. Context: contact (optional), what the sign-out read
+before it ended the session; use `only`.
+{% endcomment %}{% load i18n patient_portal %}{% if not contact %}{% patient_clinic_contact as contact %}{% endif %}<section id="portal-help" class="portal-help" aria-labelledby="portal-help-title" tabindex="-1" data-portal-help>
   <h2 id="portal-help-title">{% trans "Talk to a person" %}</h2>
-  <p>{% trans "This portal never answers clinical questions on its own. For anything about your care, contact the clinic team through the channels you already use." %}</p>
+  {% if contact %}<p>{% trans "This portal never answers clinical questions on its own. For anything about your care, contact the clinic team." %}</p>
+  {% include "intake/partials/clinic_contact.html" with contact=contact only %}{% else %}<p>{% trans "This portal never answers clinical questions on its own. For anything about your care, contact the clinic team through the channels you already use." %}</p>{% endif %}
   <a class="button button--quiet" href="tel:192">{% trans "In an emergency, call 192." %}</a>
 </section>

@@ -67,6 +67,9 @@ RESULTS: Final = {
         "TABLE(purpose text, channel text, opted_in boolean, verified boolean)"
     ),
     ("orders_patient_download_scope", "requested_version uuid"): _SCOPE,
+    ("clinic_public_contact", "requested_clinic uuid"): (
+        "TABLE(contact_phone text, contact_email text)"
+    ),
 }
 _INTERNAL: Final = frozenset(
     {

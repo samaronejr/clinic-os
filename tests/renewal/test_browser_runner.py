@@ -573,6 +573,12 @@ NAVIGATION_EXEMPTIONS: dict[Path, dict[str, str]] = {
             " callers block the app's worker, so there is none to settle"
         ),
     },
+    BROWSER_SUITES / "test_encounter.py": {
+        "held_key": (
+            "a key that stays down on the dialogs of the consultation: its repeats must"
+            " press nothing, and the one press that leaves is inside expect_document"
+        ),
+    },
     BROWSER_SUITES / "test_clinical_history.py": {
         "zoom_journey": "Enter on a <summary> toggles <details>; no document",
     },

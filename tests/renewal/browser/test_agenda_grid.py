@@ -15,6 +15,7 @@ or a realtime event, never a timer.
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -57,6 +58,7 @@ from renewal.browser.test_agenda import (
     _sign_in_receptionist,
     _utc,
     agenda_staff,
+    desk_day,
 )
 from renewal.browser.test_agenda_slice import (
     CSP_ONLY_JS,
@@ -589,6 +591,98 @@ if selected_engine() == "chromium":
                         assert abs(edges[0]) <= 0.5
         finally:
             browser.close()
+
+
+def test_live_press_partly_visible_day_link(board: Board) -> None:
+    """Focus can scroll the date number to the count on the very same link."""
+    day = board.world.seed_day().day
+    with board.browser.new_context(
+        locale="pt-BR", storage_state=board.state
+    ) as context:
+        page = context.new_page()
+        _open(page, board.base_url, _url(board.world, "month", day))
+        link = page.locator(f"#agenda-day-{day}")
+        expect(link.locator(".agenda-month-count")).to_be_visible()
+        box = link.bounding_box()
+        assert box
+        height = round(box["y"] + box["height"] / 2)
+        page.set_viewport_size({"width": 1280, "height": height})
+        number = link.locator("time")
+        assert number.evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
+        assert link.evaluate("el => el.getBoundingClientRect().bottom > innerHeight")
+        click_to_navigate(number)
+        assert page.url.endswith(_url(board.world, "day", day))
+
+
+def _drag_visible(source: Locator, free: Locator) -> None:
+    # Scrolling the target into view after down can move it under a
+    # stationary mouse instead of dragging to it.
+    source.hover()
+    end = free.bounding_box()
+    assert end
+    page = source.page
+    page.mouse.down()
+    page.mouse.move(end["x"] + end["width"] / 2, end["y"] + end["height"] / 2, steps=8)
+    expect(free).to_have_class(re.compile(r"\bis-drop-target\b"))
+    page.mouse.up()
+
+
+def test_live_press_native_grid_controls(board: Board) -> None:
+    """A click guard must not consume native activation or a drag's own move."""
+    seeded = board.world.seed_day()
+    physician = board.world.physicians[0]
+    appointment = seeded.by_physician[physician][1]
+    with board.browser.new_context(
+        locale="pt-BR",
+        storage_state=board.state,
+        has_touch=True,
+        viewport={"width": 1440, "height": 1080},
+    ) as context:
+        page = context.new_page()
+        _open(page, board.base_url, _url(board.world, "day", seeded.day))
+        _slot(page, appointment).tap()
+        move = page.locator("[data-move-dialog]")
+        expect(move).to_be_visible()
+        move.locator("[data-move-form] [data-dialog-close]").click()
+        expect(move).to_be_hidden()
+        free = page.locator(f'[data-book][data-lane="{physician}"][data-slot="08:30"]')
+        free.click()
+        book = page.locator("[data-book-dialog]")
+        expect(book).to_be_visible()
+        label = book.locator("label.agenda-check").first
+        checkbox = label.locator("input")
+        expect(checkbox).not_to_be_checked()
+        label.tap()
+        expect(checkbox).to_be_checked()
+        checkbox.click()
+        expect(checkbox).not_to_be_checked()
+        start = book.locator("[data-book-start]")
+        start.click()
+        # Escape can dismiss the enclosing dialog in Firefox.
+        expect(start).to_be_focused()
+        start.select_option("09:30")
+        expect(start).to_have_value("09:30")
+        page.keyboard.press("Tab")
+        book.locator("[data-dialog-close]").click()
+        expect(book).to_be_hidden()
+        expect(free).to_be_focused()
+        with _own_move(page, seeded.day):
+            _drag_visible(_slot(page, appointment), free)
+        expect(_slot(page, appointment)).to_have_attribute("data-start", "08:30")
+        previous = page.locator(".agenda-step").first
+        href = previous.get_attribute("href")
+        click_to_navigate(previous)
+        assert page.url == f"{board.base_url}{href}"
+        page.keyboard.press("Control+k")
+        page.locator("#command-palette-input").fill("agenda")
+        option = page.locator(
+            "#command-palette-input-listbox [role=option][data-href]"
+        ).first
+        expect(option).to_be_visible()
+        destination = option.get_attribute("data-href")
+        with expect_document(page):
+            option.click()
+        assert page.url == f"{board.base_url}{destination}"
 
 
 def test_wheel_while_holding_a_visit_never_moves_it(board: Board) -> None:
@@ -1321,14 +1415,15 @@ def test_action_only_dialog_shows_remote_conflict(
     action_url = (
         f"/scheduling/clinics/{board.world.staff['clinic_a']}/agenda/grid/action/"
     )
-    with board.browser.new_context(
-        locale="pt-BR", storage_state=board.state
-    ) as context:
+    with (
+        desk_day(seeded.day),
+        board.browser.new_context(locale="pt-BR", storage_state=board.state) as context,
+    ):
         page, remote = context.new_page(), context.new_page()
         _open(page, board.base_url, _url(board.world, "day", seeded.day))
         if initial == "held":
             name = f"Sintética Reserva {_letters().title()}"
-            board.world.patient(name)
+            enrollment = board.world.patient(name)
             _pin(page, name)
             status = evaluate_js(
                 page,
@@ -1337,6 +1432,7 @@ def test_action_only_dialog_shows_remote_conflict(
                     action_url,
                     {
                         "intent": "hold",
+                        "expected_enrollment": enrollment,
                         "view": "day",
                         "day": seeded.day,
                         "practitioner": board.world.physicians[0],
@@ -1533,6 +1629,7 @@ def test_a_key_never_acts_on_a_visit_that_took_the_place(
     first, second = seeded.by_physician[physician][3:5]
     time = world.stored(first)[0]
     with (
+        desk_day(seeded.day),
         board.browser.new_context(
             locale="pt-BR", viewport={"width": size[0], "height": size[1]}
         ) as context,
@@ -1636,11 +1733,14 @@ def test_a_held_key_opens_and_closes_a_dialog_once(board: Board) -> None:
     world = board.world
     seeded = world.seed_day()
     visit = seeded.by_physician[world.physicians[0]][3]
-    with board.browser.new_context(
-        locale="pt-BR",
-        storage_state=board.state,
-        viewport={"width": 320, "height": 200},
-    ) as context:
+    with (
+        desk_day(seeded.day),
+        board.browser.new_context(
+            locale="pt-BR",
+            storage_state=board.state,
+            viewport={"width": 320, "height": 200},
+        ) as context,
+    ):
         page = context.new_page()
         _open(page, board.base_url, _url(world, "day", seeded.day))
         _command(
@@ -1675,6 +1775,55 @@ def test_a_held_key_opens_and_closes_a_dialog_once(board: Board) -> None:
         page.keyboard.press("Space")
         _cancel_from_the_dialog(page, visit, sent)
     assert world.status(visit) == "cancelled"
+
+
+def _choose_last_room(page: Page, board: Board, professional: str, slot: str) -> None:
+    room = board.world.rooms[0]
+    page.locator(
+        f'[data-grid-cell][data-book][data-lane="{room}"][data-slot="{slot}"]'
+    ).click()
+    expect(page.locator("[data-book-dialog]")).to_have_attribute("open", "")
+    expect(page.locator("#agenda-book-patient")).to_be_focused()
+    expect(page.locator(f'[data-book-resource][value="{room}"]')).to_be_checked()
+    page.locator("#agenda-book-professional").select_option(professional)
+    page.locator("#agenda-book-service").select_option(board.world.services["room"])
+
+
+def test_a_patient_switch_in_another_tab_keeps_the_original_dialog(
+    board: Board,
+) -> None:
+    day = board.world.seed_day().day
+    original = f"Sintética Primeira {_letters().title()}"
+    other = f"Sintética Segunda {_letters().title()}"
+    for name in (original, other):
+        board.world.patient(name)
+    with board.browser.new_context(
+        locale="pt-BR", storage_state=board.state
+    ) as context:
+        desk = context.new_page()
+        _open_room_for_patient(desk, board, day, original)
+        professional = board.world.physicians[2]
+        _choose_last_room(desk, board, professional, "09:30")
+        tab = context.new_page()
+        _open(tab, board.base_url, _url(board.world, "day", day))
+        _pin(tab, other)
+        for button in ("[data-book-now]", "[data-book-confirm]"):
+            with desk.expect_response(_is_post("/agenda/grid/action/")) as response:
+                desk.locator(button).click()
+            assert response.value.status == CONFLICT
+            expect(desk.locator("[data-book-error]")).to_be_focused()
+            expect(desk.locator("#agenda-book-patient")).to_contain_text(original)
+            expect(desk.locator("#agenda-book-start")).to_have_value("09:30")
+            expect(desk.locator("#agenda-book-professional")).to_have_value(
+                professional
+            )
+            expect(desk.locator("#agenda-book-service")).to_have_value(
+                board.world.services["room"]
+            )
+            room = board.world.rooms[0]
+            expect(
+                desk.locator(f'[data-book-resource][value="{room}"]')
+            ).to_be_checked()
 
 
 def test_two_receptionists_racing_the_last_room_slot_hold_it_once(
@@ -1718,18 +1867,7 @@ def test_two_receptionists_racing_the_last_room_slot_hold_it_once(
             # Search runs in the clinic the shell last showed; a desk holding
             # roles in two clinics would otherwise search its first clinic.
             _open_room_for_patient(page, board, seeded.day, name)
-            page.locator(
-                f'[data-grid-cell][data-book][data-lane="{room}"][data-slot="{slot}"]'
-            ).click()
-            expect(page.locator("[data-book-dialog]")).to_have_attribute("open", "")
-            expect(page.locator("#agenda-book-patient")).to_be_focused()
-            expect(
-                page.locator(f'[data-book-resource][value="{room}"]')
-            ).to_be_checked()
-            page.locator("#agenda-book-professional").select_option(professional)
-            page.locator("#agenda-book-service").select_option(
-                board.world.services["room"]
-            )
+            _choose_last_room(page, board, professional, slot)
         with (
             second.expect_response(_is_refetch(seeded.day)),
             first.expect_response(_is_post("/agenda/grid/action/")) as won,
@@ -1741,7 +1879,10 @@ def test_two_receptionists_racing_the_last_room_slot_hold_it_once(
             second.locator("[data-book-confirm]").click()
         assert lost.value.status == CONFLICT
         expect(_notice(second)).to_contain_text(gettext(TAKEN_TEXT))
-        expect(second.locator("[data-book-dialog]")).not_to_have_attribute("open", "")
+        expect(second.locator("[data-book-dialog]")).to_have_attribute("open", "")
+        expect(second.locator("[data-book-error]")).to_contain_text(gettext(TAKEN_TEXT))
+        expect(second.locator("#agenda-book-start")).to_have_value(slot)
+        expect(second.locator(f'[data-book-resource][value="{room}"]')).to_be_checked()
         holds = board.world.holds_at(seeded.day, slot)
         loser_capture = _shot(second, board.root, "last-room-loser")
         winner_capture = _shot(first, board.root, "last-room-winner")
@@ -1850,9 +1991,12 @@ def test_js_off_list_actions_and_slot_finder_post_body_selectors(
     physician = board.world.physicians[0]
     arriving, moving = seeded.by_physician[physician][:2]
     visited: list[str] = []
-    with board.browser.new_context(
-        locale="pt-BR", storage_state=board.state, java_script_enabled=False
-    ) as context:
+    with (
+        desk_day(seeded.day),
+        board.browser.new_context(
+            locale="pt-BR", storage_state=board.state, java_script_enabled=False
+        ) as context,
+    ):
         page = context.new_page()
         page.on("request", lambda request: visited.append(request.url))
         _open_native(page, board.base_url, _url(board.world, "list", seeded.day))

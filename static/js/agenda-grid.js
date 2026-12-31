@@ -25,7 +25,6 @@
   var swapOrigin = null;
   var previousSignature = null;
   var scrollBefore = null;
-  var refreshAfterDrag = false;
   var headerObserver = null;
   var resting = null;
 
@@ -33,6 +32,7 @@
   // the grid. Say how much room it takes: none where it floats over the page.
   // The shell is never swapped, so a refreshed grid is laid out right at once.
   function measureScrollbar() {
+    if (deferLiveRefresh(measureScrollbar)) return;
     var scroller = document.getElementById("agenda-grid-scroll");
     if (!scroller) return;
     var width = scroller.offsetWidth - scroller.clientWidth - 2 * scroller.clientLeft;
@@ -54,10 +54,12 @@
     // WebKit adjusts the snap offset when padding changes. Set it before
     // restoring scroll, not on the observer's first delivery after the swap.
     setPadding();
-    headerObserver = new ResizeObserver(function () {
+    function resized() {
+      if (deferLiveRefresh(resized)) return;
       setPadding();
       keepPlace();
-    });
+    }
+    headerObserver = new ResizeObserver(resized);
     headerObserver.observe(head);
     headerObserver.observe(scroller);
   }
@@ -105,6 +107,7 @@
   // above grows or shrinks. The time a person is looking at stays below the
   // heading where it was. A scroll can come first: it must not replace the place.
   function keepPlace() {
+    if (deferLiveRefresh(keepPlace)) return;
     var scroller = document.getElementById("agenda-grid-scroll");
     if (!scroller) return;
     var width = scroller.clientWidth;
@@ -319,6 +322,7 @@
     start.value = slot;
     box.querySelector("[data-book-summary]").textContent = civil(cell.getAttribute("data-day")) + " · " + slot;
     box.querySelector("[data-book-progress]").hidden = true;
+    box.querySelector("[data-book-error]").hidden = true;
     bookCell = cell;
     know(cell);
     cell.setAttribute("data-dialog-open", box.id);
@@ -361,12 +365,6 @@
       clearTargets();
     }
     drag = null;
-    if (refreshAfterDrag) {
-      refreshAfterDrag = false;
-      queueMicrotask(function () {
-        if (!moveInFlight) document.body.dispatchEvent(new CustomEvent("rt:poll"));
-      });
-    }
   }
 
   function dropCell(event) {
@@ -470,6 +468,8 @@
       moving: false,
       target: null
     };
+    // Also clear an abandoned drag when the page expires a missing release.
+    deferLiveRefresh(endDrag);
   });
 
   document.addEventListener("pointermove", function (event) {
@@ -477,7 +477,9 @@
       return;
     }
     if (!drag.moving) {
-      if (Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) < DRAG_DISTANCE) {
+      // A slip inside the same visit is still a click, even with pen capture.
+      if (drag.link.contains(document.elementFromPoint(event.clientX, event.clientY)) ||
+          Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) < DRAG_DISTANCE) {
         return;
       }
       drag.moving = true;
@@ -523,6 +525,12 @@
 
   document.addEventListener("htmx:beforeRequest", function (event) {
     var elt = event.target;
+    // An action returns its own fresh board. A refetch replacing the target
+    // before that reply would strand its notice on a detached element.
+    if (moveInFlight && elt.matches("[data-agenda-grid]")) {
+      event.preventDefault();
+      return;
+    }
     if (elt.matches("[data-move-form], [data-move-lifecycle], [data-book-form]")) {
       moveInFlight = true;
       pendingFocus = elt.matches("[data-book-form]") ? null : editing;
@@ -602,10 +610,8 @@
     }
     var elt = event.detail.requestConfig && event.detail.requestConfig.elt;
     swapOrigin = elt && elt.matches && elt.matches("[data-agenda-grid]") ? "refetch" : "own";
-    if (swapOrigin === "refetch" && drag) {
-      // Keep the original revision and pointer targets until the gesture ends.
+    if (swapOrigin === "refetch" && moveInFlight) {
       event.detail.shouldSwap = false;
-      refreshAfterDrag = true;
       return;
     }
     var scroller = document.getElementById("agenda-grid-scroll");
@@ -620,7 +626,7 @@
     previousSignature = event.detail.target.getAttribute("data-signature");
     // Close the modal first: focus cannot reach the new grid behind it.
     var box = dialogOf(elt);
-    if (box && box.open) {
+    if (box && box.open && !(box === bookDialog() && event.detail.xhr.status === 409)) {
       box.close();
     }
     // A lost race or a taken time answers 409 with the current board.
@@ -655,6 +661,9 @@
     var box = dialogOf(elt);
     busy(box, false);
     var status = event.detail.xhr ? event.detail.xhr.status : 0;
+    if (status === 409 && elt.matches("[data-book-form]")) {
+      return;
+    }
     if (status !== 200 && status !== 409) {
       // No board came back, so nothing will place focus after a swap.
       pendingFocus = null;
@@ -723,6 +732,13 @@
   document.addEventListener("htmx:afterSettle", function (event) {
     if (event.target.id !== "agenda-grid-results") {
       return;
+    }
+    var form = event.detail.requestConfig && event.detail.requestConfig.elt;
+    if (form && form.matches("[data-book-form]") && event.detail.xhr.status === 409) {
+      var error = form.querySelector("[data-book-error]");
+      error.textContent = document.getElementById("agenda-grid-notice").textContent;
+      error.hidden = false;
+      error.focus();
     }
     if (swapOrigin === "refetch" && previousSignature !== event.target.getAttribute("data-signature")) {
       showRemoteChange();

@@ -9,6 +9,7 @@ from apps.billing import presentation as billing_presentation
 from apps.billing import services as billing
 from apps.consent import services as consent
 from apps.intake import patient_access, questionnaire_views, questionnaires
+from apps.intake.clinic_contact import clinic_contact
 from apps.prescription import verification
 from apps.retention import services as retention
 from apps.scheduling import (
@@ -80,6 +81,10 @@ def patient_probes(d: NonstaffSubjects) -> list[DifferentialProbe]:
         DifferentialProbe(
             "apps.consent.services.revoke_consent",
             lambda: consent.revoke_consent(acceptance_id=d.acceptance.pk),
+        ),
+        DifferentialProbe(
+            "apps.intake.clinic_contact.clinic_contact",
+            clinic_contact,
         ),
         DifferentialProbe(
             "apps.intake.patient_access.redeem_invitation",

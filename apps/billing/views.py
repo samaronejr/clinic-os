@@ -55,11 +55,13 @@ from apps.billing.services import (
 from apps.identity.current_context import CurrentActorError
 from apps.identity.models import Clinic
 from apps.identity.otp import privileged_totp_required
-from apps.intake.models import PatientClinicEnrollment
 from apps.intake.patient_access import patient_session_overview
+from apps.intake.patient_choices import enrolled_patients
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse, HttpResponseBase
+
+    from apps.intake.patient_choices import EnrolledPatient
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS: Final = 4
@@ -136,21 +138,14 @@ def _clinic_timezone(clinic_id: UUID) -> str:
     return str(Clinic.objects.values_list("timezone", flat=True).get(pk=clinic_id))
 
 
-def _enrolled(clinic_id: UUID) -> list[tuple[UUID, str]]:
-    # Names are tenant envelopes: ordering happens after decryption.
-    rows = PatientClinicEnrollment.objects.filter(clinic_id=clinic_id).values_list(
-        "patient_id", "patient__full_name"
-    )
-    return sorted(
-        ((patient_id, name) for patient_id, name in rows),
-        key=lambda row: (row[1].lower(), str(row[0])),
-    )
-
-
-def _staff_context(clinic_id: UUID, **extra: object) -> dict[str, object]:
+def _staff_context(
+    clinic_id: UUID, patients: list[EnrolledPatient], **extra: object
+) -> dict[str, object]:
     context: dict[str, object] = {
         "clinic_id": clinic_id,
-        "charges": staff_charges(clinic_id=clinic_id),
+        "charges": staff_charges(
+            clinic_id=clinic_id, names={row.patient_id: row.name for row in patients}
+        ),
         "clinic_timezone": _clinic_timezone(clinic_id),
     }
     context.update(extra)
@@ -184,10 +179,10 @@ def _detail_context(
 
 
 def _charge_form(
-    patients: list[tuple[UUID, str]], repeat: StaffCharge | None = None
+    patients: list[EnrolledPatient], repeat: StaffCharge | None = None
 ) -> ChargeForm:
     """Offer the create form, prefilled when one charge is being repeated."""
-    form = ChargeForm(patients=patients)
+    form = ChargeForm(patients=[(row.patient_id, row.label) for row in patients])
     if repeat is not None:
         form.initial.update(
             patient_id=str(repeat.patient_id),
@@ -231,8 +226,10 @@ def _operation_key(
 
 def _create(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase:
     """Run one named create operation; its replay resolves to the same charge."""
-    patients = _enrolled(clinic_id)
-    form = ChargeForm(request.POST, patients=patients)
+    patients = enrolled_patients(clinic_id=clinic_id)
+    form = ChargeForm(
+        request.POST, patients=[(row.patient_id, row.label) for row in patients]
+    )
     if not form.is_valid():
         return render(
             request,
@@ -271,12 +268,14 @@ def charges_workspace(request: HttpRequest, clinic_id: UUID) -> HttpResponseBase
                 return render(request, "403.html", status=403)
             return _create(request, clinic_id)
         repeat = _repeated_charge(request, clinic_id)
+        patients = enrolled_patients(clinic_id=clinic_id)
         return render(
             request,
             "billing/charges.html",
             _staff_context(
                 clinic_id,
-                form=_charge_form(_enrolled(clinic_id), repeat),
+                patients=patients,
+                form=_charge_form(patients, repeat),
                 repeat=repeat,
             ),
         )

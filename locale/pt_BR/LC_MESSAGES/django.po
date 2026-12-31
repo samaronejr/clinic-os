@@ -1643,7 +1643,7 @@ msgid "Enter at least two characters of the patient's name."
 msgstr "Informe pelo menos dois caracteres do nome do paciente."
 
 msgid "Narrow same-name results using the recorded birth date."
-msgstr "Use a data de nascimento para distinguir pacientes com o mesmo nome."
+msgstr "Ajuda a distinguir nomes iguais."
 
 msgid "Search registry"
 msgstr "Buscar pacientes"
@@ -3826,11 +3826,17 @@ msgstr "Sair deste paciente e perder as alterações não salvas?"
 msgid "Changes on this page that were not saved yet will be lost. Keep this patient to go back and save them."
 msgstr "As alterações desta página que ainda não foram salvas serão perdidas. Mantenha este paciente para voltar e salvá-las."
 
+msgid "Changes on this page that were not saved yet will be lost. Go back to the note to save them."
+msgstr "As alterações desta página que ainda não foram salvas serão perdidas. Volte à nota para salvá-las."
+
 msgid "Discard and switch"
 msgstr "Descartar e trocar"
 
 msgid "Keep this patient"
 msgstr "Manter este paciente"
+
+msgid "Back to the note"
+msgstr "Voltar à nota"
 
 msgid "Patient in context"
 msgstr "Paciente selecionado"
@@ -5988,6 +5994,16 @@ msgstr "Sem tipo de atendimento"
 
 msgid "Rooms and equipment are reserved only together with a service type."
 msgstr "Salas e equipamentos só são reservados junto com um tipo de atendimento."
+
+#, python-format
+msgid "Appointment booked for %(name)s."
+msgstr "Consulta de %(name)s agendada."
+
+msgid "Register arrival from the day of the appointment on, in clinic time."
+msgstr "Registre a chegada a partir do dia da consulta, pelo horário da clínica."
+
+msgid "This page shows another day. Open the current reception page to change the queue."
+msgstr "Esta página mostra outro dia. Abra a Recepção de hoje para alterar a fila."
 
 msgid "Reserving…"
 msgstr "Reservando…"
@@ -12158,6 +12174,54 @@ msgstr "Até lá, o gestor da clínica responde por esta fila. Mensagens urgente
 msgid "Check messages you can access"
 msgstr "Ver mensagens disponíveis para você"
 
+msgid "Could not send. Your session ended or your access changed."
+msgstr "Não foi possível enviar. Sua sessão terminou ou seu acesso mudou."
+
+msgid "Here is what you wrote:"
+msgstr "O que você escreveu está aqui:"
+
+msgid "Closing this tab will erase this copy."
+msgstr "Ao fechar esta aba, você perde esta cópia."
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Copied"
+msgstr "Copiado"
+
+msgid "Select the text and copy it manually."
+msgstr "Selecione o texto e copie manualmente."
+
+msgid "Sign in again"
+msgstr "Entrar de novo"
+
+msgid "Retry this submission"
+msgstr "Tentar de novo"
+
+msgid "Someone else signed in. Nothing was sent. Sign in with the original account."
+msgstr "Outra pessoa entrou. Nada foi enviado. Entre com a mesma conta de antes."
+
+msgid "Offline. Keep this tab open and try again when connected."
+msgstr "Sem conexão. Mantenha esta aba aberta e tente de novo quando a conexão voltar."
+
+msgid "No confirmation yet. Check the fields and try again."
+msgstr "Ainda não houve confirmação. Confira os campos e tente de novo."
+
+msgid "We could not confirm this request. You can try again without sending twice."
+msgstr "Não foi possível confirmar. Você pode tentar de novo sem enviar duas vezes."
+
+msgid "Message sent to the queue."
+msgstr "Mensagem enviada para a fila."
+
+msgid "Ask the clinic for a new code. The answers saved in your draft will be there when you return."
+msgstr "Peça um novo código à clínica. Quando voltar, você encontrará as respostas salvas no rascunho."
+
+msgid "Draft saved"
+msgstr "Rascunho salvo"
+
+msgid "When you leave a question, we save a draft. If your session ends, you can return to the last saved answers with a new code from the clinic."
+msgstr "Ao sair de uma pergunta, o rascunho é salvo. Se a sessão terminar, use um novo código da clínica para retomar as últimas respostas salvas."
+
 msgid "A clinic administrator requested a reset of your authenticator. The reset can be performed only after a full 24 hours following delivery of this notification. Contact your clinic administrator if you did not request this change."
 msgstr "Um administrador da clínica solicitou a redefinição do seu aplicativo autenticador. A redefinição só pode ser feita depois de 24 horas completas, contadas da entrega desta notificação. Se você não pediu esta mudança, procure o administrador da clínica."
 
@@ -12232,3 +12296,95 @@ msgstr "Ver no portal"
 
 msgid "The appointment changed. Check your appointments before trying again."
 msgstr "A consulta mudou. Confira suas consultas antes de tentar novamente."
+
+msgid "This portal never answers clinical questions on its own. For anything about your care, contact the clinic team."
+msgstr "Este portal nunca responde dúvidas clínicas sozinho. Para qualquer assunto sobre o seu cuidado, fale com a equipe da clínica."
+
+#, python-format
+msgid "Call %(phone)s"
+msgstr "Ligar para %(phone)s"
+
+#, python-format
+msgid "Write to %(email)s"
+msgstr "Escrever para %(email)s"
+
+msgid "Need a new code? Talk to the clinic."
+msgstr "Precisa de um novo código? Fale com a clínica."
+
+#, python-format
+msgid "Questions? Call %(phone)s."
+msgstr "Dúvidas? Ligue para %(phone)s."
+
+msgid "Patients see this phone number and this e-mail in the portal. On the portal sign-in page they appear only while the public booking page is published."
+msgstr "Pacientes veem este telefone e este e-mail no portal. Na entrada do portal, eles só aparecem enquanto a página pública de agendamento estiver publicada."
+
+msgid "Your patients do not see whom to call yet. Enter a phone number or an e-mail in the contact settings."
+msgstr "Seus pacientes ainda não veem para quem ligar. Informe um telefone ou um e-mail nas configurações de contato da clínica."
+
+msgid "Undo arrival"
+msgstr "Desfazer chegada"
+
+msgid "Arrival undone"
+msgstr "Chegada desfeita"
+
+msgid "Arrival undone. The appointment is scheduled again."
+msgstr "Chegada desfeita. A consulta voltou a ficar agendada."
+
+msgid "This arrival was already undone. The appointment has changed since then. Check the current queue and agenda."
+msgstr "Esta chegada já foi desfeita. A consulta mudou desde então. Confira a fila e a agenda atuais."
+
+msgid "The patient has already been called. Arrival cannot be undone."
+msgstr "O paciente já foi chamado. Não é possível desfazer a chegada."
+
+msgid "Care or billing has started. Arrival cannot be undone."
+msgstr "Já há atendimento ou cobrança. Não é possível desfazer a chegada."
+
+msgid "Choose a room for this service."
+msgstr "Escolha uma sala para este tipo de consulta."
+
+#, python-format
+msgid "This visit is booked in %(room)s."
+msgstr "Esta consulta está marcada no %(room)s."
+
+#, python-format
+msgid "%(room)s is occupied."
+msgstr "O %(room)s está ocupado."
+
+msgid "Encounter closed. The assigned physician must review and complete the visit in the agenda."
+msgstr "Atendimento encerrado. O médico responsável precisa revisar e concluir a consulta na agenda."
+
+msgid "The selected patient changed. Select the patient shown here again before retrying."
+msgstr "O paciente selecionado mudou. Selecione de novo o paciente mostrado aqui antes de tentar novamente."
+
+msgid "Enter at least two letters of a name or the complete CPF."
+msgstr "Nome: 2 letras ou mais. CPF: 11 dígitos."
+
+msgid "Search for “%(query)s” in Patients"
+msgstr "Buscar “%(query)s” em Pacientes"
+
+msgid "Try fewer letters or the CPF. Add the birth date to a name to narrow the results."
+msgstr "Tente menos letras ou o CPF. Para refinar a busca por nome, informe também a data de nascimento."
+
+msgid "Is this patient already registered?"
+msgstr "Este paciente já tem cadastro?"
+
+msgid "Check the existing registration before creating another one. Nothing has been saved yet."
+msgstr "Confira o cadastro existente antes de criar outro. Nada foi salvo ainda."
+
+msgid "Open registration"
+msgstr "Abrir cadastro"
+
+msgid "Register anyway"
+msgstr "Cadastrar mesmo assim"
+
+msgid "Book for %(name)s"
+msgstr "Agendar para %(name)s"
+
+msgid "Contacts for %(name)s"
+msgstr "Contatos de %(name)s"
+
+msgid "Access for %(name)s"
+msgstr "Acesso de %(name)s"
+
+msgid "Check the changed details before registering."
+msgstr "Confira os dados alterados antes de cadastrar."

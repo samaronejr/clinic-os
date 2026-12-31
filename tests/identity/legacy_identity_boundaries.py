@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from apps.comms.adapters import OperationScope
 from apps.core.api.authentication import StepUpVerified
+from apps.core.form_recovery import check_form_owner, form_owner
 from apps.core.integration import _actor_has_clinic_authority
 from apps.identity import current_context, otp, services, stepup
 from apps.identity.models import UserClinicRole
@@ -89,6 +90,17 @@ def _totp(w: LegacyWorld, valid: bool) -> object:
         request.user = original_user
 
 
+def _recovery_write(w: LegacyWorld, valid: bool) -> bool:
+    marker = form_owner(w.actor.pk if valid else uuid4())
+    request = RequestFactory().post("/", headers={"X-Form-Owner": marker})
+    refusal = check_form_owner(request)
+    if refusal is None:
+        return True
+    assert refusal.status_code == 403
+    assert refusal["X-Form-Changed"] == "1"
+    return False
+
+
 def _step_up(w: LegacyWorld, valid: bool, *, decorator: bool) -> object:
     original = w.request.session.get(stepup.STEP_UP_SESSION_KEY)
     if not valid:
@@ -106,6 +118,16 @@ def _step_up(w: LegacyWorld, valid: bool, *, decorator: bool) -> object:
 
 
 BOUNDARIES = (
+    Boundary(
+        "apps.core.form_recovery.check_form_owner", "actor", LEGACY, _recovery_write
+    ),
+    Boundary(
+        "apps.core.form_recovery.form_owner",
+        "actor",
+        LEGACY,
+        lambda w, ok: form_owner(w.actor.pk if ok else None),
+        lambda marker: isinstance(marker, str) and bool(marker),
+    ),
     Boundary(
         "apps.core.api.authentication.StepUpVerified.has_permission",
         "drf",

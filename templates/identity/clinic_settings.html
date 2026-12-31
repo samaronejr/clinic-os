@@ -13,6 +13,7 @@
       <li><a href="{% url 'identity:sessions' %}">{% trans "Your sessions" %}</a> <span>Onde sua conta está aberta</span></li>
     </ul>
   </nav>
+  {% if not configuration.contact_phone and not configuration.contact_email %}<p role="note" data-contact-missing>{% trans "Your patients do not see whom to call yet. Enter a phone number or an e-mail in the contact settings." %}</p>{% endif %}
   <details class="panel disclosure settings-form"{% if settings_form.errors %} open{% endif %}>
     <summary>{% include "includes/components/icon.html" with name="chevron-right" only %}<h2 id="branding-title">Contato, identidade e lembretes</h2> <span class="settings-now">{% if configuration %}Versão <span data-configuration-version="{{ configuration.version }}">{{ configuration.version }}</span>{% else %}<span data-configuration-version="0">Nenhuma versão publicada</span>{% endif %}</span></summary>
     <p>Cores aprovadas mantêm o contraste; logos são decorativos e não substituem avisos.</p>

@@ -178,10 +178,17 @@ def test_own_service_missing_required_resource_is_a_conflict(
                 "idempotency_key": str(uuid4()),
             },
         )
-    assert response.status_code == 409
-    assert (
-        response.content
-        == gettext("A required resource is unavailable for this window.").encode()
-    )
+    if mode == "prepare":
+        assert response.status_code == 409
+        assert (
+            response.content
+            == gettext("A required resource is unavailable for this window.").encode()
+        )
+    else:
+        assert response.status_code == 200
+        assert b'data-error-code="resource_conflict"' in response.content
+        assert gettext("Choose a room for this service.").encode() in response.content
+        assert b'value="2035-06-02T09:00"' in response.content
+        assert response.context["form"].has_error("resource_ids")
     with runtime_role(), tenant_context(own.actor_id, own.organization_id):
         assert not Appointment.objects.exists()

@@ -73,6 +73,7 @@ from renewal.browser.engines import (
     new_context,
 )
 from renewal.browser.test_availability import availability_staff
+from scheduling.lifecycle_world import pinned_clock
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -404,6 +405,13 @@ def _sign_in_physician(page: Page, base_url: str, staff: dict[str, str]) -> None
     wait_for_signed_in(page)
 
 
+@contextlib.contextmanager
+def desk_day(day: str) -> Iterator[None]:
+    """Run the isolated clinic's arrival steps on the seeded visit date."""
+    with pinned_clock(fixture_dsn(), _utc(day, "07:00")):
+        yield
+
+
 def _utc(day: str, hhmm: str) -> datetime:
     """São Paulo civil minute to UTC; every journey day sits outside any DST."""
     local = datetime.fromisoformat(f"{day}T{hhmm}:00")
@@ -724,10 +732,13 @@ def _register_patient(
     page.locator("#id_q").fill(name)
     _submit_expecting_error(page, "#patient-search-form button[type=submit]")
     expect(page.locator(".intake-empty")).to_be_visible()
-    click_to_navigate(page.locator(".intake-empty a.button--secondary"))
+    click_to_navigate(page.locator(".intake-empty button.button--secondary"))
     expect(page.locator("h1")).to_have_text(gettext("Register a patient"))
-    page.locator("#id_full_name").fill(name)
-    page.locator("#id_birth_date").fill("1990-05-17")
+    expect(page.locator("#id_full_name")).to_have_value(name)
+    # The shared clinic must not conflate the Helenas in the three journeys.
+    page.locator("#id_birth_date").fill(
+        f"1990-05-{17 + MATRIX_WIDTHS.index(_width(page))}"
+    )
     click_to_navigate(page.locator("#patient-create-panel button[type=submit]"))
     page.wait_for_url(f"**{patients}")
     expect(page.locator("#intake-registered")).to_contain_text(
@@ -890,7 +901,9 @@ def _book_and_check_notice(
     _assert_busy(busy, gettext("Booking…"))
     notice = page.locator("#appointment-booked")
     expect(notice).to_have_attribute("role", "status")
-    expect(notice).to_contain_text(gettext("Appointment booked"))
+    expect(notice).to_contain_text(
+        gettext("Appointment booked for %(name)s.") % {"name": name}
+    )
     expect(page.locator(STATUS)).to_have_text(_day_status(1))
     rows = _rows(page)
     assert len(rows) == 1, rows
@@ -1065,7 +1078,7 @@ def _reschedule(
     _assert_busy(busy, gettext("Saving…"))
     notice = page.locator("#appointment-rescheduled")
     expect(notice).to_have_attribute("role", "status")
-    expect(notice).to_contain_text(gettext("Appointment rescheduled"))
+    expect(notice).to_contain_text(f"{name} · {gettext('Appointment rescheduled')}")
     expect(summary).to_contain_text(f"{_short_date(day)} {_range('10:00', '10:30')}")
     expect(summary.locator("time").first).to_have_attribute("datetime", f"{day}T10:00")
     assert _no_overflow(page)
@@ -1128,7 +1141,7 @@ def _cancel(
     _assert_busy(busy, gettext("Saving…"))
     notice = page.locator("#appointment-cancelled")
     expect(notice).to_have_attribute("role", "status")
-    expect(notice).to_contain_text(gettext("Appointment cancelled"))
+    expect(notice).to_contain_text(f"{name} · {gettext('Appointment cancelled')}")
     summary = page.locator(".transition-summary")
     expect(summary.locator(".badge")).to_have_text(gettext("Cancelled"))
     expect(summary).to_contain_text(gettext("Patient request"))
@@ -1312,7 +1325,10 @@ def _native_book(
     page.locator("#id_end_local").fill(f"{day}T10:00")
     click_to_navigate(page.locator(BOOKING_SUBMIT))
     assert page.url == f"{base}{_agenda_path(staff, 'day', day)}"
-    expect(page.locator("#appointment-booked")).to_be_visible()
+    expect(page.locator("#appointment-booked")).to_contain_text(
+        gettext("Appointment booked for %(name)s.")
+        % {"name": f"Otto Sintético Nativo {RUN_TAG}"}
+    )
     rows = _rows(page)
     assert [row["time"] for row in rows] == [_range("09:30", "10:00")]
     assert _no_overflow(page)
@@ -1332,7 +1348,9 @@ def _native_transitions(
     page.locator("#id_end_local").fill(f"{day}T11:30")
     click_to_navigate(page.locator(TRANSITION_SUBMIT))
     assert page.url == appointment_url
-    expect(page.locator("#appointment-rescheduled")).to_be_visible()
+    expect(page.locator("#appointment-rescheduled")).to_contain_text(
+        f"{name} · {gettext('Appointment rescheduled')}"
+    )
     expect(page.locator(".transition-summary")).to_contain_text(
         _range("11:00", "11:30")
     )
@@ -1341,7 +1359,9 @@ def _native_transitions(
     goto_settled(page, appointment_url.replace("/reschedule/", "/cancel/"))
     page.locator("#id_reason").select_option("clinic_request")
     click_to_navigate(page.locator(TRANSITION_SUBMIT))
-    expect(page.locator("#appointment-cancelled")).to_be_visible()
+    expect(page.locator("#appointment-cancelled")).to_contain_text(
+        f"{name} · {gettext('Appointment cancelled')}"
+    )
     expect(page.locator("form")).to_have_count(0)
     _capture(page, root, "native-cancelled-768", full_page=False)
     click_to_navigate(page.locator("#scheduling-transition a.button"))
@@ -1669,7 +1689,7 @@ def _replayed_booking_key(
     second = _failure_names(page)[1]
     _open_booking(page, base_url, staff, second)
     key = page.locator("input[name=idempotency_key]").get_attribute("value")
-    enrollment = page.locator("input[name=enrollment_id]").get_attribute("value")
+    enrollment = page.locator("#id_enrollment_id").get_attribute("value")
     assert key
     assert enrollment
     form: dict[str, str | float | bool] = {
@@ -1696,6 +1716,11 @@ def _replayed_booking_key(
     assert [first.status, replay.status] == [SEE_OTHER, SEE_OTHER]
     at_eleven = [row for row in _stored(staff, day) if row[0] == _utc(day, "11:00")]
     assert at_eleven == [(_utc(day, "11:00"), _utc(day, "11:30"), "scheduled")]
+    # Both replies led here: one answer, and it names the patient booked.
+    goto_settled(page, f"{base_url}{_agenda_path(staff, 'day', day)}")
+    expect(page.locator("#appointment-booked")).to_contain_text(
+        gettext("Appointment booked for %(name)s.") % {"name": second}
+    )
     # The same key with other details is a conflict, not a second booking.
     changed = page.request.post(
         f"{base_url}{_book_path(staff)}",
@@ -1727,7 +1752,8 @@ def _physician_view(
     errors = _watch_errors(page)
     try:
         _sign_in_physician(page, base_url, staff)
-        goto_settled(page, f"{base_url}{_agenda_path(staff, 'day', day)}")
+        with desk_day(day):
+            goto_settled(page, f"{base_url}{_agenda_path(staff, 'day', day)}")
         expect(page.locator("h1")).to_have_text(gettext("Clinic agenda"))
         expect(page.locator(".nav-clinic")).to_contain_text(CLINIC_A)
         # Own encounter and questionnaire actions plus the arrival the services
@@ -2173,6 +2199,7 @@ def test_the_day_is_in_sight_first_and_one_row_holds_one_visit(
         context.close()
 
 
+@desk_day(REFRESH_DAY)
 def test_a_refresh_keeps_the_focus_the_place_and_an_unfinished_filter(
     agenda_browser: Browser,
     renewal_base_url: str,
@@ -2411,12 +2438,15 @@ def test_multirole_clinician_completes_the_native_lifecycle(
     day = staff["day"]
     _promise(staff, staff["physician_a_id"], (day, "08:00", "12:00"))
     enrollment = _seed_enrollment(staff, "Paciente Sintetico Ciclo")
-    with agenda_browser.new_context(
-        locale="pt-BR",
-        timezone_id=BROWSER_ZONE,
-        viewport={"width": width, "height": 900},
-        java_script_enabled=False,
-    ) as context:
+    with (
+        desk_day(day),
+        agenda_browser.new_context(
+            locale="pt-BR",
+            timezone_id=BROWSER_ZONE,
+            viewport={"width": width, "height": 900},
+            java_script_enabled=False,
+        ) as context,
+    ):
         page = context.new_page()
         page.set_default_timeout(20_000)
         errors = _watch_errors(page)

@@ -9,7 +9,6 @@ from zoneinfo import ZoneInfo
 
 from django.db import connection
 from django.db.models import Q
-from django.utils import timezone
 
 from apps.identity.current_context import CurrentActorError, require_permission
 from apps.scheduling.models import (
@@ -27,7 +26,7 @@ from apps.scheduling.reception import (
     arrival_readiness,
     reception_clinic,
 )
-from apps.scheduling.timezones import civil_day_bounds
+from apps.scheduling.timezones import civil_day_bounds, scheduling_now
 from apps.workflows.models import Task
 
 if TYPE_CHECKING:
@@ -37,6 +36,7 @@ if TYPE_CHECKING:
     from apps.identity.models import Clinic
 
 PAGE_LIMIT: Final = 200
+OPEN_STATUSES: Final = ("scheduled", "arrived", "in_progress", "requested", "held")
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +45,7 @@ class ReceptionArrival:
 
     appointment: Appointment
     time: str
-    readiness: ArrivalReadiness
+    readiness: ArrivalReadiness | None
     command_id: UUID
     late: bool
     can_arrive: bool
@@ -80,6 +80,7 @@ class ReceptionDay:
     conflict_count: int
     pending_tasks: int | None
     limited: bool
+    is_today: bool
 
 
 def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> ReceptionDay:
@@ -92,16 +93,21 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
         can_arrive = True
     except CurrentActorError:
         can_arrive = False
-    now = timezone.now()
-    selected_day = day or now.astimezone(ZoneInfo(clinic.timezone)).date()
+    now = scheduling_now()
+    today = now.astimezone(ZoneInfo(clinic.timezone)).date()
+    selected_day = day or today
     lower, upper = civil_day_bounds(selected_day, clinic.timezone)
+    shown: tuple[str, ...] = OPEN_STATUSES
+    if selected_day != today:
+        # A past day is read back, so what became of its visits belongs to it.
+        shown = (*OPEN_STATUSES, "completed", "no_show")
     appointments = (
         tuple(
             Appointment.objects.filter(
                 clinic_id=clinic_id,
                 start_at__gte=lower,
                 start_at__lt=upper,
-                status__in=("scheduled", "arrived", "in_progress", "requested", "held"),
+                status__in=shown,
             )
             .select_related("patient")
             .order_by("start_at", "pk")[: PAGE_LIMIT + 1]
@@ -109,6 +115,35 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
         if can_arrive
         else ()
     )
+    if selected_day != today:
+        return ReceptionDay(
+            clinic=clinic,
+            day=selected_day,
+            is_today=False,
+            arrivals=tuple(
+                ReceptionArrival(
+                    appointment=row,
+                    time=row.start_at.astimezone(ZoneInfo(clinic.timezone)).strftime(
+                        "%H:%M"
+                    ),
+                    readiness=None,
+                    command_id=uuid4(),
+                    late=row.is_late(now),
+                    can_arrive=False,
+                    room_conflict=False,
+                )
+                for row in appointments[:PAGE_LIMIT]
+            ),
+            queue=(),
+            rooms=(),
+            locations=(),
+            delays=(),
+            devices=(),
+            late_count=0,
+            conflict_count=0,
+            pending_tasks=None,
+            limited=len(appointments) > PAGE_LIMIT,
+        )
     blocked = {
         (row.room_id, row.unit)
         for row in RoomStatus.objects.filter(clinic_id=clinic_id).exclude(
@@ -124,7 +159,9 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
         QueueEntry.objects.filter(
             clinic_id=clinic_id,
             appointment_id__in=[row.pk for row in appointments],
-        ).values_list("appointment_id", flat=True)
+        )
+        .exclude(state="withdrawn")
+        .values_list("appointment_id", flat=True)
     )
     arrivals = tuple(
         ReceptionArrival(
@@ -151,6 +188,7 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
             | Q(created_at__gte=lower, created_at__lt=upper),
             clinic_id=clinic_id,
         )
+        .exclude(state="withdrawn")
         .select_related("location", "room", "appointment__patient")
         .order_by("location_id", "position")
     )
@@ -160,9 +198,8 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
     }
     occupied = {
         (row.room_id, row.room_unit): row.ticket_code
-        for row in QueueEntry.objects.filter(
-            clinic_id=clinic_id, state__in=("called", "in_room")
-        )
+        for row in queue
+        if row.state in ("called", "in_room")
     }
     rooms = tuple(
         ReceptionRoom(
@@ -202,6 +239,7 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
     return ReceptionDay(
         clinic=clinic,
         day=selected_day,
+        is_today=True,
         arrivals=arrivals,
         queue=queue,
         rooms=rooms,

@@ -12,8 +12,10 @@
     clearInterval(timer);
     controller?.abort();
   };
-  const update = async () => {
+  const refresh = () => update(false);
+  const update = async (manual) => {
     if (!active || paused || pending || document.hidden) return;
+    if (!manual && deferLiveRefresh(refresh)) return;
     pending = true;
     controller = new AbortController();
     try {
@@ -31,37 +33,37 @@
           next.querySelector("#waiting-display"),
         );
         stop();
-      } else {
+      } else if (manual || !deferLiveRefresh(refresh)) {
         document.querySelector(".waiting-tickets").replaceWith(
           next.querySelector(".waiting-tickets"),
         );
-        offline.hidden = true;
+        setLiveNotice(offline, false);
       }
     } catch (error) {
-      if (error.name !== "AbortError") offline.hidden = false;
+      if (error.name !== "AbortError") setLiveNotice(offline, true);
     } finally {
       pending = false;
     }
   };
   const start = () => {
     active = true;
-    timer = setInterval(update, 15000);
+    timer = setInterval(refresh, 15000);
   };
   pause.hidden = false;
   pause.addEventListener("click", () => {
     paused = !paused;
     pause.setAttribute("aria-pressed", String(paused));
     if (paused) controller?.abort();
-    else update();
+    else update(true);
   });
-  document.addEventListener("visibilitychange", update);
-  window.addEventListener("online", update);
-  window.addEventListener("offline", () => { offline.hidden = false; });
+  document.addEventListener("visibilitychange", refresh);
+  window.addEventListener("online", refresh);
+  window.addEventListener("offline", () => setLiveNotice(offline, true));
   window.addEventListener("pagehide", stop);
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) {
       start();
-      update();
+      refresh();
     }
   });
   start();

@@ -55,6 +55,8 @@ from scheduling.test_resource_rules import book
 from scheduling.test_resources import _catalog
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
     from rbac_fixtures import RbacGraph
 
 pytestmark = [
@@ -131,6 +133,12 @@ def _held_copy(template: Appointment, start_at: datetime) -> Appointment:
     return row
 
 
+def _arrived(row: Appointment, clinic_id: UUID, database_url: str) -> Appointment:
+    """Arrival belongs to the visit's own day, unlike the booking before it."""
+    with pinned_clock(database_url, row.start_at):
+        return _step(arrive, row, clinic_id=clinic_id)
+
+
 def build_service_world(graph: RbacGraph, database_url: str) -> LifecycleWorld:
     """One service booking (room + equipment, 10/10 buffers) per stored state."""
     setup = seed_appointment_setup(graph)
@@ -139,8 +147,8 @@ def build_service_world(graph: RbacGraph, database_url: str) -> LifecycleWorld:
     with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
         catalog = _catalog(setup)
         # Terminal states reuse the 08:10 slot once they release capacity.
-        rows["completed"] = _step(
-            arrive, book(setup, catalog, start="08:10"), clinic_id=clinic
+        rows["completed"] = _arrived(
+            book(setup, catalog, start="08:10"), clinic, database_url
         )
     with runtime_role(), tenant_context(graph.physician, graph.organization_a):
         rows["completed"] = _step(start, rows["completed"], clinic_id=clinic)
@@ -172,11 +180,11 @@ def build_service_world(graph: RbacGraph, database_url: str) -> LifecycleWorld:
     with runtime_role(), tenant_context(setup.actor_id, setup.organization_id):
         rows["held"] = _held_copy(template, template.start_at)
         rows["scheduled"] = book(setup, catalog, start="09:00")
-        rows["arrived"] = _step(
-            arrive, book(setup, catalog, start="09:50"), clinic_id=clinic
+        rows["arrived"] = _arrived(
+            book(setup, catalog, start="09:50"), clinic, database_url
         )
-        rows["in_progress"] = _step(
-            arrive, book(setup, catalog, start="10:40"), clinic_id=clinic
+        rows["in_progress"] = _arrived(
+            book(setup, catalog, start="10:40"), clinic, database_url
         )
     with runtime_role(), tenant_context(graph.physician, graph.organization_a):
         rows["in_progress"] = _step(start, rows["in_progress"], clinic_id=clinic)

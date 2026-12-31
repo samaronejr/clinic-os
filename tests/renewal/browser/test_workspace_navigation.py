@@ -364,6 +364,30 @@ SHORT_TAB_JS: Final = """(touched) => new Promise((done) => {
   if (touched) send(new PointerEvent('pointerdown', {bubbles: true}));
   requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)));
 })"""
+# One autosave of the note: the line about it and where the focused control stands,
+# before, at each change of the line, and once the page has drawn the last one. And
+# whether the page scrolled itself: in WebKit that stops a person's scroll, even by 0.
+SAVE_JS: Final = """() => new Promise((done) => {
+  const line = document.querySelector('#save-state');
+  const seen = [];
+  const {scrollBy} = window;
+  let scrolled = false;
+  window.scrollBy = (...by) => { scrolled = true; scrollBy.apply(window, by); };
+  const look = () => seen.push({state: line.dataset.state, height: line.offsetHeight,
+    top: document.activeElement.getBoundingClientRect().top});
+  look();
+  new MutationObserver((_, observer) => {
+    look();
+    if (line.dataset.state !== 'saved') return;
+    observer.disconnect();
+    window.scrollBy = scrollBy;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      look();
+      done({seen, scrolled});
+    }));
+  }).observe(line, {attributes: true, attributeFilter: ['data-state']});
+  document.querySelector('#id_plan').dispatchEvent(new Event('input', {bubbles: true}));
+})"""
 # Where each part of the patient bar stands, and whether its words fit.
 BANNER_JS: Final = """() => {
   const banner = document.querySelector('[data-patient-banner]');
@@ -1498,6 +1522,24 @@ def _assert_caret_line_shows(page: Page) -> None:
     assert line["top"] >= -0.5, line
 
 
+def _assert_a_save_moves_nothing(page: Page) -> None:
+    """The line about it grows below the note, but what has the focus stays in place."""
+    expect(page.locator("#save-state")).to_have_attribute("data-state", "saved")
+    # The last stop, where no engine makes up for the line, then the note: under a field
+    # in use the line has its room.
+    for control, grows in ((".site-footer a", True), ("#id_plan", False)):
+        page.locator(control).focus()
+        evaluate_js(page, DRAWN_FOCUS_JS)
+        save = evaluate_js(page, SAVE_JS)
+        before, *after = save["seen"]
+        saving = [look for look in after if look["state"] == "saving"]
+        assert saving, after
+        assert (saving[0]["height"] > before["height"]) is grows, (before, after)
+        assert save["scrolled"] is grows, save
+        for look in after:
+            assert look["top"] == pytest.approx(before["top"], abs=1), (before, after)
+
+
 def test_every_field_of_a_real_form_stops_above_the_bar(
     nav_browser: Browser,
     renewal_base_url: str,
@@ -1534,6 +1576,7 @@ def test_every_field_of_a_real_form_stops_above_the_bar(
         page.set_viewport_size({"width": 844, "height": 390})
         evaluate_js(page, ENLARGE_JS, {"fontSize": "200%"})
         assert set(_tab_through_the_page(page)) >= SOAP_FIELDS
+        _assert_a_save_moves_nothing(page)
     finally:
         context.close()
     for role, path, fields in (
@@ -1720,10 +1763,25 @@ def test_a_phone_page_starts_right_under_its_top_bar(
         click_to_navigate(
             page.locator("#command-palette-input-listbox [data-kind=patient]")
         )
-        expect(page.locator("[data-patient-banner]")).to_be_visible()
+        # The registry hides the pin without clearing the session. Messages
+        # shows both the tabs and the patient, but not actions for that patient.
+        assert page.url == registry
+        banner = page.locator("[data-patient-banner]")
+        expect(banner).to_have_count(0)
+        assert _title_top(page) <= tabbed
         goto_settled(page, preferences)
+        expect(banner).to_be_visible()
+        expect(banner).to_contain_text(nav_staff["patient_name"])
+        expect(banner.locator("button")).to_have_count(4)
         assert _title_top(page) <= patient
-        goto_settled(page, registry)
+        goto_settled(
+            page, f"{renewal_base_url}/clinics/{nav_staff['clinic_a']}/messages/"
+        )
+        expect(page.locator(".shell-subnav")).to_be_visible()
+        expect(banner).to_be_visible()
+        expect(banner).to_contain_text(nav_staff["patient_name"])
+        expect(banner.locator("button")).to_have_count(1)
+        expect(banner.locator(".patient-banner-close")).to_be_visible()
         assert _title_top(page) <= both
         _capture(page, renewal_artifact_root, "phone-title-patient", full_page=False)
     finally:

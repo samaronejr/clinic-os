@@ -46,7 +46,7 @@ from renewal.browser._first_viewport import (
     assert_work_starts,
 )
 from renewal.browser._fixture_secrets import new_access_code
-from renewal.browser._navigation import click_to_navigate, goto_settled
+from renewal.browser._navigation import click_to_navigate, expect_document, goto_settled
 from renewal.browser._page_wait import evaluate_js
 from renewal.browser._protected import encrypt
 from renewal.browser.a11y_support import check_page
@@ -622,9 +622,18 @@ def test_expired_session_keeps_the_saved_draft_and_explains_reentry(
         expect(page.locator("#id_q_text")).to_have_value(DRAFT)
         _expire_sessions(staff, data["patient"])
         page.locator("#id_q_text").fill(DRAFT + " não salvo")
-        with page.expect_response(lambda r: r.request.method == "POST") as denied:
-            press(page, "save")
+        with expect_document(page, wait_until="boosted_post") as denied:
+            page.locator('button[value="save"]').click()
         assert denied.value.status == FORBIDDEN
+        expect(page.get_by_text("Sua sessão terminou", exact=False)).to_be_visible()
+        expect(page.get_by_role("textbox")).to_have_value(DRAFT + " não salvo")
+        _no_browser_storage(page)
+
+        # Leave the copy open. Reopening the expired address in another tab
+        # must show the access gate, never the other tab's unsaved answer.
+        recovery = page
+        page = context.new_page()
+        goto_settled(page, recovery.url)
         expect(page.locator('[data-patient-gate="required"]')).to_be_visible()
         expect(page.locator("[data-gate-drafts]")).to_be_visible()
         _expect_support_panel(page)

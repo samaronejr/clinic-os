@@ -48,6 +48,7 @@ from apps.crm.services import (
 from apps.identity.models import Clinic
 from apps.identity.otp import privileged_totp_required
 from apps.intake.access import PatientAccessDeniedError
+from apps.intake.clinic_contact import clinic_contact
 from apps.intake.forms import PatientAccessForm
 from apps.intake.models import PatientClinicEnrollment
 from apps.intake.patient_access import (
@@ -105,7 +106,11 @@ def public_access(request: HttpRequest) -> HttpResponse:
         return redirect("crm:public-booking")
     form = PatientAccessForm(data=request.POST if request.method == "POST" else None)
     form.fields["code"].widget = PasswordInput(attrs=form.fields["code"].widget.attrs)
-    context: dict[str, object] = {"brand": brand, "access_form": form}
+    context: dict[str, object] = {
+        "brand": brand,
+        "access_form": form,
+        "contact": clinic_contact(clinic_id=brand.clinic_id),
+    }
     if request.method == "POST" and form.is_valid():
         session_id = redeem_invitation(brand.clinic_id, form.selected_code())
         if session_id is not None:

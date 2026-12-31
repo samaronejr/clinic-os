@@ -58,8 +58,13 @@ def project_search_item(
     *, clinic_id: UUID, item: PatientSearchItem
 ) -> PatientSearchItem:
     """Keep historical search matches but select their current survivor."""
+    return project_enrollment(clinic_id=clinic_id, enrollment_id=item.enrollment_id)
+
+
+def project_enrollment(*, clinic_id: UUID, enrollment_id: UUID) -> PatientSearchItem:
+    """Return the survivor's current display identity for a scoped match."""
     enrollment = PatientClinicEnrollment.objects.get(
-        pk=item.enrollment_id, clinic_id=clinic_id
+        pk=enrollment_id, clinic_id=clinic_id
     )
     aliases = patient_alias_set(clinic_id=clinic_id, patient_id=enrollment.patient_id)
     survivor = PatientClinicEnrollment.objects.select_related("patient").get(
@@ -153,8 +158,8 @@ def search_patients(
     with transaction.atomic():
         authorized_manager_clinic(clinic_id)
         # Patient identity lives only in tenant envelopes; the approved
-        # search contract (normalized substring, optional exact birth date,
-        # lower(name)/birth_date/patient ordering, 25-row pages) executes
+        # search contract (word matching, optional exact birth date,
+        # prefix ranking and deterministic 25-row pages) executes
         # inside the database boundary so ciphertext never feeds predicates
         # and only the authorized page's plaintext leaves the database.
         kek = _kek()

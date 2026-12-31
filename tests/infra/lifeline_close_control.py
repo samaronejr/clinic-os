@@ -17,6 +17,7 @@ from ops.testing import kill_domain_protocol as wire
 from infra.lifeline_evidence import Family, descriptors
 from infra.owned_family_witness import (
     SupervisorPair,
+    await_release,
     foreign_children,
     no_longer_waitable,
     require_hangup,
@@ -133,6 +134,7 @@ def _verify_first(witness: Witness, *, default: bool) -> None:
     require_hangup(witness.work)
     if witness.inner is not None:
         require_hangup(witness.inner)
+    await_release(witness.direct)
     require_hangup(witness.direct)
     no_longer_waitable(witness.direct)
     if default:
