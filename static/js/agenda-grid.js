@@ -216,6 +216,8 @@
     form.elements.expected_revision.value = link.getAttribute("data-revision");
     form.elements.command_id.value = uuid4();
     form.elements.day.value = cellOf(link).getAttribute("data-day");
+    // One window serves every visit: a desk chosen for one is not the next one's.
+    if (form.elements.location_id) form.elements.location_id.selectedIndex = 0;
     form.querySelectorAll("[data-lifecycle]").forEach(function (button) {
       button.hidden = allowed.indexOf(button.getAttribute("data-lifecycle")) === -1;
       button.disabled = false;

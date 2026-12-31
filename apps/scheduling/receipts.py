@@ -30,6 +30,14 @@ def named(appointment: Appointment, outcome: str = "") -> str:
     return gettext("Appointment booked for %(name)s.") % {"name": name}
 
 
+def arrival_outcome(ticket: str, desk: str) -> str:
+    """Say the queue number: the agenda has no queue to read it from."""
+    if not ticket:
+        return gettext("Arrival recorded.")
+    said = gettext("Arrival recorded. Ticket %(ticket)s.") % {"ticket": ticket}
+    return f"{desk} · {said}" if desk else said
+
+
 def remember(
     request: HttpRequest,
     target: str,

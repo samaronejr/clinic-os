@@ -23,6 +23,7 @@ from apps.scheduling.models import (
 from apps.scheduling.reception import (
     ArrivalReadiness,
     ReceptionAccessDeniedError,
+    arrival_locations,
     arrival_readiness,
     reception_clinic,
 )
@@ -243,11 +244,7 @@ def view_reception_day(*, clinic_id: UUID, day: date | None = None) -> Reception
         arrivals=arrivals,
         queue=queue,
         rooms=rooms,
-        locations=tuple(
-            Resource.objects.filter(
-                clinic_id=clinic_id, kind="location", active=True
-            ).order_by("name", "pk")
-        ),
+        locations=arrival_locations(clinic_id=clinic_id),
         delays=tuple(ClinicianDelay.objects.filter(clinic_id=clinic_id))
         if can_arrive
         else (),
