@@ -31,6 +31,8 @@ from renewal.browser._first_viewport import (
     assert_work_starts,
 )
 from renewal.browser._fixture_secrets import lock_dsn, worker_dsn
+from renewal.browser._live_press import press_once
+from renewal.browser._live_record import contact_on
 from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
@@ -47,13 +49,26 @@ from renewal.browser.test_availability import (
     _sign_in_receptionist,
     availability_staff,
 )
-from renewal.browser.test_realtime import _seed_visit, _today_scene
+from renewal.browser.test_realtime import (
+    INBOX_HINTS_JS,
+    RECONCILED_JS,
+    _grant_inbox,
+    _seed_visit,
+    _today_scene,
+)
 from renewal.browser.test_retention import csrf
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import Browser, BrowserContext, Locator, Page, Route
+    from playwright.sync_api import (
+        Browser,
+        BrowserContext,
+        Locator,
+        Page,
+        Request,
+        Route,
+    )
 
 __all__ = ("availability_staff",)
 DAYS = {1280: "2039-07-12", 768: "2039-07-13", 375: "2039-07-14"}
@@ -436,6 +451,110 @@ def _arrived_today(staff: dict[str, str], patient: str, *, after: int = 0) -> st
             [appointment],
         )
     return appointment
+
+
+@pytest.mark.parametrize("action", ["mouse", "touch"])
+@pytest.mark.parametrize("screen", ["today", "reception"])
+def test_live_press_hint_before_request(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+    action: str,
+    screen: str,
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(has_touch=True) as context:
+        context.add_init_script(INBOX_HINTS_JS)
+        page = context.new_page()
+        if screen == "today":
+            later = seed_result_patient(staff, "2039-08-17")
+            _arrived_today(staff, later["patient"])
+            _sign_in_physician(page, base, staff)
+            goto_settled(page, f"{base}/clinics/{staff['clinic_a']}/today/")
+            button = page.locator("[data-today-next] button[type=submit]")
+        else:
+            _sign_in_receptionist(page, base, staff)
+            goto_settled(
+                page, f"{base}/scheduling/clinics/{staff['clinic_a']}/reception/"
+            )
+            button = page.locator(".reception-date button")
+        if (
+            page.locator("[data-realtime-topic]").get_attribute("data-realtime-enabled")
+            == "true"
+        ):
+            wait_for_js(page, RECONCILED_JS)
+        stale = page.locator("[data-reception-stale], [data-worklist-stale]")
+        expect(stale).to_be_hidden()
+        press_once(button, action, hint=True)
+
+
+def test_live_press_changed_next_record(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    day = _seed_visit(staff, "Sintetico Primeiro")
+    later = seed_result_patient(staff, "2039-08-17")
+    _arrived_today(staff, later["patient"], after=30)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with (
+        browser.new_context(has_touch=True, service_workers="block") as clinician,
+        browser.new_context() as desk,
+    ):
+        clinician.add_init_script(INBOX_HINTS_JS)
+        page, other = clinician.new_page(), desk.new_page()
+        _sign_in_physician(page, base, staff)
+        _sign_in_receptionist(other, base, staff)
+        goto_settled(other, base + _agenda_path(staff, "day", day))
+        goto_settled(page, f"{base}/clinics/{staff['clinic_a']}/today/")
+        if (
+            page.locator("[data-realtime-topic]").get_attribute("data-realtime-enabled")
+            == "true"
+        ):
+            wait_for_js(page, RECONCILED_JS)
+        arriving = other.locator(ROWS).filter(has_text="Sintetico Primeiro")
+        second = arriving.locator('[name="appointment_id"]').first.input_value()
+        start = page.locator("[data-today-next] button[type=submit]")
+        with contact_on(start, second, "held"):
+            click_to_navigate(arriving.locator('button[value="arrive"]'))
+            expect(arriving).to_have_attribute("data-appointment-status", "arrived")
+
+
+def test_live_press_enter_still_opens_the_same_visit(
+    renewal_page: Page, renewal_base_url: str, availability_staff: dict[str, str]
+) -> None:
+    staff, base = _today_scene(availability_staff), renewal_base_url
+    day = _seed_visit(staff, "Sintetico Primeiro")
+    later = seed_result_patient(staff, "2039-08-17")
+    original = _arrived_today(staff, later["patient"], after=30)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context() as clinician, browser.new_context() as desk:
+        page, other = clinician.new_page(), desk.new_page()
+        _sign_in_physician(page, base, staff)
+        _sign_in_receptionist(other, base, staff)
+        goto_settled(other, base + _agenda_path(staff, "day", day))
+        goto_settled(page, f"{base}/clinics/{staff['clinic_a']}/today/")
+        start = page.locator("[data-today-next] button[type=submit]")
+        start.focus()
+        arriving = other.locator(ROWS).filter(has_text="Sintetico Primeiro")
+        click_to_navigate(arriving.locator('button[value="arrive"]'))
+        expect(arriving).to_have_attribute("data-appointment-status", "arrived")
+        page.evaluate("document.body.dispatchEvent(new CustomEvent('rt:inbox'))")
+        expect(page.locator("[data-worklist-stale]")).to_be_visible()
+        expect(start).to_be_focused()
+        with (
+            page.expect_request(
+                lambda r: r.is_navigation_request() and r.method == "POST"
+            ) as opened,
+            expect_document(page),
+        ):
+            page.keyboard.press("Enter")
+        assert parse_qs(opened.value.post_data or "")["appointment_id"] == [original]
 
 
 def test_today_shows_next_patient_brief_and_inbox_counts(
@@ -1579,6 +1698,65 @@ def _brief_source(
     return {"encounter": encounter, "marker": marker}
 
 
+def _generate_on_today(page: Page, url: str, staff: dict[str, str], root: Path) -> None:
+    """S10 has a live broker. Deliver the actual refusal during the press."""
+    button = page.get_by_role("button", name=_("Generate pre-visit brief"))
+    if not os.environ.get("CLINIC_RENEWAL_REALTIME_REDIS_URL"):
+        goto_settled(page, url)
+        _brief_post(page, button)
+        return
+    tickets: list[Route] = []
+
+    def hold(route: Route) -> None:
+        tickets.append(route)
+
+    # Render a genuinely eligible page. Withhold the request until the
+    # operator withdraws only its live lease, not chart access.
+    _grant_inbox(staff, root)
+    try:
+        page.route("**/rt/stream", hold, times=1)
+        with page.expect_request("**/rt/stream"):
+            goto_settled(page, url)
+        expect(page.locator("[data-worklist]")).to_have_attribute(
+            "data-realtime-enabled", "true"
+        )
+        assert len(tickets) == 1
+    finally:
+        _grant_inbox(staff, root, revoke=True)
+    commands: list[str] = []
+
+    def record(request: Request) -> None:
+        if request.url.endswith("/chart-assistant/"):
+            commands.append(request.method)
+
+    page.on("request", record)
+    try:
+        button.hover()
+        assert page.locator("[data-realtime-unavailable]").is_hidden()
+        with page.expect_response("**/chart-assistant/") as posted:
+            page.mouse.down()
+            try:
+                button.evaluate(
+                    "b => Promise.all(b.getAnimations().map(a => a.finished))"
+                )
+                before = element_box(button)
+                with page.expect_response("**/rt/stream") as denied:
+                    tickets[0].continue_()
+                assert denied.value.status == 403
+                expect(page.locator("[data-worklist]")).to_have_attribute(
+                    "data-realtime-state", "denied"
+                )
+                assert page.locator("[data-realtime-unavailable]").is_hidden()
+                assert page.locator("[data-worklist-stale]").is_hidden()
+                assert element_box(button) == before
+            finally:
+                page.mouse.up()
+    finally:
+        page.remove_listener("request", record)
+    assert commands == ["POST"]
+    assert posted.value.status == 200
+
+
 def chart_brief_journey(
     renewal_page: Page,
     renewal_base_url: str,
@@ -1620,8 +1798,7 @@ def chart_brief_journey(
         )["status"]
         == "seeded"
     )
-    goto_settled(page, url)
-    _brief_post(page, page.get_by_role("button", name=_("Generate pre-visit brief")))
+    _generate_on_today(page, url, staff, renewal_artifact_root)
     expect(page.locator("#chart-panel")).to_have_attribute(
         "data-chart-state", "generating"
     )

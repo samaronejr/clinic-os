@@ -31,6 +31,8 @@ from renewal.browser._first_viewport import (
     assert_work_starts,
 )
 from renewal.browser._fixture_secrets import new_access_code
+from renewal.browser._live_press import hold_answer, press_once
+from renewal.browser._live_record import contact_on
 from renewal.browser._navigation import (
     click_to_navigate,
     expect_document,
@@ -515,6 +517,186 @@ def _contact(
 
 def _new_name() -> str:
     return f"Paciente Sintetico {uuid4().hex[:8]}"
+
+
+def test_live_press_start_conversation(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    """Two closed threads lift the next patient's button under the finger."""
+    staff, base = availability_staff, renewal_base_url
+    provider = seed_provider(staff)
+    for sender in ("5511988880001", "5511988880002", "5511988880003"):
+        body = message_body(ADMINISTRATIVE, sender=sender)
+        assert provider.deliver(renewal_page, base, body).ok
+    operator = _organization_admin(staff)["id"]
+    grant_messages(staff, operator, staff["receptionist_id"], renewal_artifact_root)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with (
+        browser.new_context(
+            has_touch=True,
+            service_workers="block",
+            viewport={"width": 1440, "height": 900},
+        ) as desk,
+        browser.new_context() as other,
+    ):
+        page, peer = desk.new_page(), other.new_page()
+        for tab in (page, peer):
+            _sign_in_receptionist(tab, base, staff)
+        name = _new_name()
+        enrolled = {_register_patient(page, base, staff, name) for _ in range(2)}
+        assert len(enrolled) == 2
+        goto_settled(page, _inbox(staff, base))
+        _open_start(page)
+        page.locator("#start-query").fill(name)
+        click_to_navigate(page.locator("[data-start-panel] button"))
+        _settle_live_region(page)
+        expect(page.locator("tr[data-conversation]")).to_have_count(3)
+        candidates = page.locator(".candidate")
+        expect(candidates).to_have_count(2)
+        for candidate in candidates.all():
+            candidate.locator("[name=channel]").select_option("portal")
+            candidate.locator("[name=purpose]").select_option("transactional")
+        ids = candidates.locator("[name=enrollment_id]")
+        second = ids.last.input_value()
+        assert {ids.first.input_value(), second} == enrolled
+        with contact_on(
+            candidates.first.locator("button"), second, "held", "enrollment_id"
+        ):
+            for _ in range(2):
+                goto_settled(peer, _inbox(staff, base))
+                _open_thread(peer)
+                click_to_navigate(peer.locator('button[name="state"][value="closed"]'))
+        expect(page.locator("tr[data-conversation]")).to_have_count(1)
+
+
+def test_live_press_short_reply(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base = availability_staff, renewal_base_url
+    provider = seed_provider(staff)
+    assert provider.deliver(renewal_page, base, message_body(ADMINISTRATIVE)).ok
+    operator = _organization_admin(staff)["id"]
+    grant_messages(staff, operator, staff["receptionist_id"], renewal_artifact_root)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(
+        service_workers="block", viewport={"width": 1440, "height": 900}
+    ) as desk:
+        page = desk.new_page()
+        _sign_in_receptionist(page, base, staff)
+        goto_settled(page, _inbox(staff, base))
+        _open_thread(page)
+        incoming = page.locator(".thread__item--in")
+        expect(incoming).to_have_count(1)
+        page.locator("#reply-body").fill("Bom dia")
+
+        path = page.url
+        conversation = page.locator("#free-reply [name=conversation_id]").input_value()
+        sends: list[Request] = []
+
+        def sending(request: Request) -> bool:
+            return (
+                request.method == "POST"
+                and request.url == path
+                and parse_qs(request.post_data or "").get("action") == ["send"]
+            )
+
+        def intercept(route: Route) -> None:
+            if sending(route.request):
+                sends.append(route.request)
+                route.fulfill(status=204)
+            else:
+                route.continue_()
+
+        page.route(path, intercept)
+        button = page.locator("#free-reply button")
+        button.hover()
+        button.evaluate("""button => {
+          window.submits = 0;
+          button.form.addEventListener("submit", () => window.submits++);
+          document.body.addEventListener("rt:messages", () => window.hinted = true);
+        }""")
+        page.mouse.down()
+        # Measure the held position after the button's own :active animation.
+        button.evaluate("b => Promise.all(b.getAnimations().map(a => a.finished))")
+        before = button.bounding_box()
+        assert provider.deliver(renewal_page, base, message_body("Outra pergunta?")).ok
+        wait_for_js(page, "window.hinted")
+        wait_for_js(page, SETTLED_JS)
+        after = button.bounding_box()
+        with page.expect_request(sending) as sent:
+            page.mouse.up()
+            assert page.evaluate("window.submits") == 1, (before, after)
+        assert before == after
+        _assert_conversation_post(sent.value, path, conversation, "send")
+        expect(incoming).to_have_count(2)
+        assert sends == [sent.value]
+
+
+def test_live_press_removed_record(
+    renewal_page: Page,
+    renewal_base_url: str,
+    availability_staff: dict[str, str],
+) -> None:
+    staff, base = availability_staff, renewal_base_url
+    provider = seed_provider(staff)
+    for sender in ("5511988880001", "5511988880002"):
+        body = message_body(ADMINISTRATIVE, sender=sender)
+        assert provider.deliver(renewal_page, base, body).ok
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with (
+        browser.new_context(has_touch=True, service_workers="block") as desk,
+        browser.new_context() as other,
+    ):
+        page, peer = desk.new_page(), other.new_page()
+        for tab in (page, peer):
+            _sign_in_receptionist(tab, base, staff)
+            goto_settled(tab, _inbox(staff, base))
+            _settle_live_region(tab)
+        rows = page.locator("tr[data-conversation]")
+        expect(rows).to_have_count(2)
+        first = rows.first.get_attribute("data-conversation")
+        second = rows.last.get_attribute("data-conversation")
+        assert first
+        assert second
+        _open_thread(peer, conversation=first)
+        button = rows.first.locator("button")
+        with contact_on(button, second, "held", "conversation_id"):
+            click_to_navigate(peer.locator('button[name="state"][value="closed"]'))
+
+
+@pytest.mark.parametrize("action", ["mouse", "touch", "space", "enter", "submit"])
+def test_live_press_at_incoming_message(
+    renewal_page: Page,
+    renewal_base_url: str,
+    renewal_artifact_root: Path,
+    availability_staff: dict[str, str],
+    action: str,
+) -> None:
+    staff, base = availability_staff, renewal_base_url
+    provider = seed_provider(staff)
+    assert provider.deliver(renewal_page, base, message_body(ADMINISTRATIVE)).ok
+    operator = _organization_admin(staff)["id"]
+    grant_messages(staff, operator, staff["receptionist_id"], renewal_artifact_root)
+    browser = renewal_page.context.browser
+    assert browser is not None
+    with browser.new_context(has_touch=True) as desk:
+        page = desk.new_page()
+        _sign_in_receptionist(page, base, staff)
+        goto_settled(page, _inbox(staff, base))
+        _open_thread(page)
+        hold_answer(page, action)
+        assert provider.deliver(renewal_page, base, message_body("Outra pergunta?")).ok
+        press_once(page.locator('button[name="state"][value="open"]'), action)
+        expect(page.locator(".thread__item--in")).to_have_count(2)
 
 
 def test_a_new_inbound_message_appears_without_a_reload(

@@ -973,6 +973,35 @@ CPU_CALIBRATION_JS: Final = """() => {
 }"""
 
 
+@contextmanager
+def held_contact(
+    page: Page, x: float, y: float, *, mouse: bool = False
+) -> Iterator[None]:
+    """Split a real touch on Chromium. Other drivers expose only atomic taps."""
+    if mouse or _engine_of(page.context) != "chromium":
+        page.mouse.move(x, y)
+        page.mouse.down()
+        try:
+            yield
+        finally:
+            page.mouse.up()
+        return
+    session = page.context.new_cdp_session(page)
+    try:
+        session.send(
+            "Input.dispatchTouchEvent",
+            {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]},
+        )
+        try:
+            yield
+        finally:
+            session.send(
+                "Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}
+            )
+    finally:
+        session.detach()
+
+
 def virtual_authenticator(page: Page) -> tuple[CDPSession, str]:
     """Create an empty synthetic platform authenticator on Chromium."""
     if _engine_of(page.context) != "chromium":
