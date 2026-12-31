@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from django.core.exceptions import ValidationError
 from django.db import connection
+from django.db.models import BooleanField, F, Func
 
 from apps.audit.services import record_phase1_event
 from apps.ehr.models import Allergy, Encounter, HistoryAssessment, Problem
@@ -145,6 +146,30 @@ def entry_encounter(encounter: Encounter, kind: str, entry_id: UUID) -> UUID | N
     context = _context(encounter, kind)
     entry = next((e for e in context.entries if e.entry_id == entry_id), None)
     return None if entry is None else entry.assessment.encounter_id
+
+
+def history_encounter(*, clinic_id: UUID, patient_ids: tuple[UUID, ...]) -> UUID | None:
+    """Return the visit through which this actor may read the patient's history.
+
+    ``patient_ids`` is the patient's authorized lineage. The right is one for the
+    whole lineage in the clinic, so the newest visit answers for all of them.
+    ``read_history`` checks it again and audits the read; a page that only asks
+    whether there is something to read is no denied access.
+    """
+    newest = (
+        Encounter.objects.filter(clinic_id=clinic_id, patient_id__in=patient_ids)
+        .annotate(
+            care=Func(
+                F("pk"),
+                function="clinic_app.ehr_history_care",
+                output_field=BooleanField(),
+            )
+        )
+        .order_by("-created_at", "pk")
+        .values_list("pk", "care")
+        .first()
+    )
+    return newest[0] if newest is not None and newest[1] else None
 
 
 def read_history(*, clinic_id: UUID, encounter_id: UUID, kind: str) -> HistoryContext:

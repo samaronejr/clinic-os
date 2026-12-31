@@ -2167,6 +2167,7 @@ a.citation:hover,
 }
 
 .patient-banner-name {
+  z-index: calc(1 - var(--tight, 0));
   order: var(--tight, 0);
   flex-basis: var(--tight-row, auto);
   font-size: var(--text-body);
@@ -2176,6 +2177,7 @@ a.citation:hover,
 }
 
 .patient-banner-meta {
+  z-index: calc(1 - var(--tight, 0));
   order: calc(var(--tight, 0) * 2);
   color: var(--color-ink-soft);
   font-size: var(--text-small);
@@ -2208,7 +2210,7 @@ a.citation:hover,
   margin-block-start: calc(var(--tight, 0) * -1 * var(--space-1));
   padding-block-start: calc(var(--tight, 0) * var(--space-1));
   position: var(--tight-pin, static);
-  z-index: 1;
+  z-index: var(--tight, 0);
   top: 0;
   background: var(--color-surface-raised);
 }
@@ -2222,6 +2224,50 @@ a.citation:hover,
 .patient-banner-flags .icon {
   width: var(--text-small);
   height: var(--text-small);
+}
+
+/* The allergies by name: a phone's line holds fewer of them, and where the bar is tight
+   it counts them. A line that does not hold all opens the whole list. A finger has 44px
+   for it: the room above the line, under the words that stand there. Where the bar is
+   tight, the header is too near for that, and it has the line and the bar's edge. */
+.patient-banner-phone-line {
+  display: none;
+}
+
+.patient-banner-names {
+  display: var(--tight-names, inline);
+}
+
+.patient-banner-count {
+  display: var(--tight-count, none);
+}
+
+.patient-banner-allergies > summary {
+  position: relative;
+  display: flex;
+  list-style: none;
+  cursor: pointer;
+}
+
+.patient-banner-allergies > summary::-webkit-details-marker {
+  display: none;
+}
+
+.patient-banner-allergies > summary::before {
+  content: "";
+  position: absolute;
+  inset: max(100% - 44px, (var(--tight, 0) - 1) * 44px - var(--space-2)) 0 0;
+}
+
+.patient-banner-allergies > summary > .badge {
+  position: relative;
+  text-decoration: underline;
+}
+
+.patient-banner-allergies p {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
 }
 
 .patient-banner-actions {
@@ -2320,7 +2366,7 @@ a.citation:hover,
 
   .patient-banner-flags {
     flex: 999 1 11rem;
-    gap: var(--space-1);
+    gap: var(--line-2) var(--space-1);
   }
 
   .patient-banner-flags li {
@@ -2337,6 +2383,14 @@ a.citation:hover,
   .patient-banner-flags .icon {
     width: var(--text-micro);
     height: var(--text-micro);
+  }
+
+  .patient-banner-phone-line {
+    display: inline;
+  }
+
+  .patient-banner-wide-line {
+    display: none;
   }
 
   /* The visit in progress steps back, so it shares the line with an allergy. */
@@ -2369,6 +2423,8 @@ a.citation:hover,
       --tight-box: contents;
       --tight-row: 100%;
       --tight-pin: sticky;
+      --tight-names: none;
+      --tight-count: inline;
     }
   }
 }
@@ -2380,6 +2436,8 @@ a.citation:hover,
       --tight-box: contents;
       --tight-row: 100%;
       --tight-pin: sticky;
+      --tight-names: none;
+      --tight-count: inline;
     }
   }
 }
@@ -2390,6 +2448,8 @@ a.citation:hover,
     --tight-box: contents;
     --tight-row: 100%;
     --tight-pin: sticky;
+    --tight-names: none;
+    --tight-count: inline;
   }
 }
 

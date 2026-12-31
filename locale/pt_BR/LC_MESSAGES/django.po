@@ -7771,6 +7771,10 @@ msgstr "Problema"
 msgid "Allergy"
 msgstr "Alergia"
 
+#, python-format
+msgid "and %(count)s more"
+msgstr "e mais %(count)s"
+
 msgid "Result"
 msgstr "Resultado"
 

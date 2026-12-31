@@ -5,8 +5,9 @@ pinned under the navigation whenever a patient context is active
 page title, a URL, a data-* attribute, a toast or browser storage.
 
 Shows: the social name first when recorded (legal name after it), age in
-completed years, masked identifiers, the allergy assessment (encounter-bound
-physician only; otherwise no allergy statement at all), the active encounter,
+completed years, masked identifiers, the active allergies by name or the
+allergy assessment (only for a physician who may read the history; otherwise no
+allergy statement at all), the active encounter,
 delegate and restricted-record indicators, the patient actions the actor may
 use (POST forms, enrollment in the body) and "Close patient". Closing and
 switching go through static/js/patient-context.js (data-context-switch).
@@ -35,7 +36,7 @@ Context (include with `only` and pass csrf_token):
     </p>
     {% if patient.allergy_state or patient.active_encounter or patient.delegate or patient.restricted %}
     <ul class="patient-banner-flags" aria-label="{% trans "Patient indicators" %}">
-      {% if patient.allergy_state %}<li><span class="badge {% if patient.allergy_state == "documented" %}badge--error{% elif patient.allergy_state == "not_assessed" %}badge--warning{% else %}badge--muted{% endif %}">{% include "includes/components/icon.html" with name="alert" only %}{{ patient.allergy_label }}</span></li>{% endif %}
+      {% if patient.allergy_state %}{% with line=patient.allergies %}<li>{% if line.everything %}<details class="patient-banner-allergies"><summary>{% endif %}<span class="badge {% if patient.allergy_state == "documented" %}badge--error{% elif patient.allergy_state == "not_assessed" %}badge--warning{% else %}badge--muted{% endif %}">{% include "includes/components/icon.html" with name="alert" only %}{% if line %}<span{% if line.everything %} class="patient-banner-names"{% endif %}>{{ line.label }}: <span class="patient-banner-phone-line">{{ line.phone }}</span><span class="patient-banner-wide-line">{{ line.wide }}</span></span>{% if line.everything %}<span class="patient-banner-count">{{ patient.allergy_label }}</span>{% endif %}{% else %}{{ patient.allergy_label }}{% endif %}</span>{% if line.everything %}</summary><div role="list">{% for name in line.everything %}<p role="listitem">{{ name }}</p>{% endfor %}</div></details>{% endif %}</li>{% endwith %}{% endif %}
       {% if patient.active_encounter %}<li><span class="badge badge--info">{% trans "Encounter in progress" %}</span></li>{% endif %}
       {% if patient.delegate %}<li><span class="badge badge--pending">{% trans "Acting for a delegate" %}</span></li>{% endif %}
       {% if patient.restricted %}<li><span class="badge badge--warning">{% include "includes/components/icon.html" with name="lock" only %}{% trans "Restricted record" %}</span></li>{% endif %}

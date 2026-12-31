@@ -6,6 +6,13 @@
   padding-block-start: var(--space-1);
 }
 
+/* The page is the visit in progress. Where the bar names allergies, the visit's badge
+   leaves them its room, and stays for a screen reader. */
+.patient-banner-flags:has(.patient-banner-phone-line) li:has(.badge--info) {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
 @media (min-width: 64rem) {
   .patient-banner ~ main {
     padding-block-start: var(--space-2);
@@ -46,21 +53,9 @@
     padding-inline: var(--space-1);
   }
 
-  /* In a wider typeface the words of the visit and of a button break, not their rows:
-     on one line the shipped one needs no more than these widths. The second line of
-     the visit stands in the blank around its row, which is as high as the allergy. */
+  /* In a wider typeface the words of a button break, not their row: on one line the
+     shipped one needs no more than this width. */
   @container (min-width: 18.01rem) {
-    .patient-banner-flags li:has(.badge--info) {
-      max-block-size: calc(var(--text-meta) * var(--leading-title) + 2 * (var(--line-1) + var(--line-2)));
-      max-inline-size: max-content;
-      flex: 1 1 11.5rem;
-      align-items: center;
-    }
-
-    .patient-banner-flags .badge--info {
-      min-block-size: 100%;
-    }
-
     .patient-banner-actions form {
       max-inline-size: max-content;
       flex: 1 1 8rem;
